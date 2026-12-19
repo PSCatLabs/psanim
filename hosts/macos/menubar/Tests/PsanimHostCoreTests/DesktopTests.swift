@@ -546,11 +546,28 @@ private func defaultAt(_ s: CGSize) -> CGRect { DesktopGeometry.defaultFrame(ind
     u.note(FrameReadSummary(signals: ["cpu"]))
     #expect(!u.plainDragMoves)
     for reads in [FrameReadSummary(signals: ["hover"]), FrameReadSummary(signals: ["mousedown"]),
-                  FrameReadSummary(events: ["click"]), FrameReadSummary(complete: false)] {
+                  FrameReadSummary(events: ["click"]), FrameReadSummary(events: ["hit.deploy"]),
+                  FrameReadSummary(complete: false)] {
         var v = PointerUse()
         v.note(reads)
         #expect(!v.plainDragMoves, "\(reads)")
     }
+}
+
+@Test func aPressOnARegionIsToldOnItsOwnTrack() {
+    // #655: psanim_hits's answer, topmost first, and the track it adds to.
+    #expect(HitEvent.names(json: #"["ok","panel"]"#) == ["ok", "panel"])
+    #expect(HitEvent.names(json: #"["a \"quoted\" name","\u00e9t\u00e9"]"#) == [#"a "quoted" name"#, "été"])
+    #expect(HitEvent.names(json: "[]").isEmpty)
+    #expect(HitEvent.names(json: "").isEmpty)
+    #expect(HitEvent.names(json: "{}").isEmpty)
+    #expect(HitEvent.track("deploy") == "hit.deploy")
+    // A movie that reads only its regions' tracks uses the pointer; one
+    // that reads another dotted track does not.
+    #expect(PointerUse.isPointerEvent("hit.deploy"))
+    #expect(PointerUse.isPointerEvent("click"))
+    #expect(!PointerUse.isPointerEvent("audio.onset"))
+    #expect(!PointerUse.isPointerEvent("hit"))
 }
 
 @Test func whatAPressDoes() {

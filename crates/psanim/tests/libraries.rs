@@ -387,6 +387,288 @@ fn a_programs_own_motion_is_a_dictionary_from_u_and_bad_ones_are_explained() {
     assert!(e.to_string().contains("/scael"), "{e}");
 }
 
+// --- motions given their box: a change of coordinates (#37) ------------------
+
+const NAMES: [&str; 29] = [
+    "fade",
+    "rise",
+    "fall",
+    "slide-left",
+    "slide-right",
+    "pop",
+    "grow",
+    "zoom",
+    "drop",
+    "focus",
+    "spin",
+    "flip",
+    "unfold",
+    "unroll",
+    "wipe-right",
+    "wipe-left",
+    "wipe-up",
+    "wipe-down",
+    "mask-up",
+    "mask-down",
+    "mask-right",
+    "pulse",
+    "shake",
+    "wobble",
+    "jump",
+    "squash",
+    "blink",
+    "tada",
+    "dim",
+];
+
+/// `/name` as the dictionary form, with the block's box when `boxed`.
+fn spec(name: &str, boxed: bool) -> String {
+    let b = if boxed { " /Box [60 40 80 40]" } else { "" };
+    format!("<< /Motion /{name} /Seconds 1{b} >>")
+}
+
+#[test]
+fn a_motion_given_its_box_is_absent_moves_and_rests_exactly_like_the_drawing() {
+    let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
+    let rest = pixels(&mut plain, 0.0);
+    for (k, name) in NAMES.iter().enumerate() {
+        let entrance = k < 21;
+        let word = if entrance { "enters" } else { "emphasized" };
+        let mut m = load(&format!(
+            "{BLOCK} /scene {{ 1 {} {{ blk }} {word} count 0 ne {{ (left) print }} if }} def",
+            spec(name, true)
+        ));
+        m.take_output();
+        if entrance {
+            assert!(ink_at(&mut m, 0.5).is_none(), "{name}: before its time");
+            assert!(ink_at(&mut m, 1.0).is_none(), "{name}: visible at u = 0");
+        } else {
+            assert_eq!(pixels(&mut m, 0.5), rest, "{name}: moves before its time");
+        }
+        let mid = pixels(&mut m, 1.4);
+        assert!(mid != rest, "{name}: already at rest part-way");
+        assert!(mid.iter().any(|b| *b > 8), "{name}: nothing drawn part-way");
+        assert_eq!(
+            pixels(&mut m, 2.2),
+            rest,
+            "{name}: not the drawing once done"
+        );
+        assert_eq!(m.take_output(), "", "{name}: left something on the stack");
+    }
+}
+
+#[test]
+fn a_motion_given_its_box_lands_where_the_placed_layer_does() {
+    // Unturned, at 1 and at 2 pixels a unit: the same pose, drawn as vector.
+    for scale in [1.0, 2.0] {
+        for name in NAMES {
+            let opts = Options {
+                scale: psanim::Scale::Factor(scale),
+                ..Options::default()
+            };
+            let at = |boxed: bool| {
+                let mut m = Movie::load(
+                    &format!(
+                        "{HEAD}{BLOCK} /scene {{ 1 {} {{ blk }} {} }} def",
+                        spec(name, boxed),
+                        if NAMES.iter().position(|n| *n == name).unwrap() < 21 {
+                            "enters"
+                        } else {
+                            "emphasized"
+                        }
+                    ),
+                    &opts,
+                )
+                .unwrap_or_else(|e| panic!("{e}"));
+                ink_at(&mut m, 1.35).unwrap_or_else(|| panic!("{name}: nothing drawn"))
+            };
+            let (a, b) = (at(false), at(true));
+            let near = |p: u32, q: u32| p.abs_diff(q) as f64 <= 2.0 * scale;
+            assert!(
+                near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+                "{name} at {scale}x: layer {a:?}, vector {b:?}"
+            );
+        }
+    }
+    // Inside a viewport the box is in the viewport's coordinates.
+    for name in ["rise", "pop", "spin", "mask-up", "wipe-right", "jump"] {
+        let at = |boxed: bool| {
+            let b = if boxed { " /Box [20 20 60 30]" } else { "" };
+            let mut m = load(&format!(
+                "/scene {{ [30 10 150 100] {{ 1 1 1 setrgbcolor
+                   0.6 << /Motion /{name}{b} >> {{ 20 20 60 30 rectfill }} motion }} within }} def"
+            ));
+            ink_at(&mut m, 0.0).unwrap()
+        };
+        let (a, b) = (at(false), at(true));
+        let near = |p: u32, q: u32| p.abs_diff(q) <= 2;
+        assert!(
+            near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+            "{name} within: layer {a:?}, vector {b:?}"
+        );
+    }
+    // Text shown at a current point set before the motion moves with it.
+    for name in ["rise", "slide-left", "pop"] {
+        let at = |boxed: bool| {
+            let b = if boxed { " /Box [40 50 60 30]" } else { "" };
+            let mut m = load(&format!(
+                "/scene {{ /Helvetica-Bold findfont 40 scalefont setfont 1 1 1 setrgbcolor 40 50 moveto
+                   0.5 << /Motion /{name}{b} >> {{ (Ab) show }} motion }} def"
+            ));
+            ink_at(&mut m, 0.0).unwrap()
+        };
+        let mut rest = load(
+            "/scene { /Helvetica-Bold findfont 40 scalefont setfont 1 1 1 setrgbcolor 40 50 moveto (Ab) show } def",
+        );
+        let (r, a, b) = (ink_at(&mut rest, 0.0).unwrap(), at(false), at(true));
+        assert!(b != r, "{name}: the text did not move");
+        if name != "pop" {
+            let near = |p: u32, q: u32| p.abs_diff(q) <= 2;
+            assert!(
+                near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+                "{name}: layer {a:?}, vector {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_motion_given_its_box_moves_in_the_drawings_own_axes() {
+    // Turned a quarter: the block's "up" is the canvas's left. Its box is
+    // given in the turned coordinates.
+    let body = |s: &str| {
+        format!(
+            "/scene {{ 100 60 translate 90 rotate 1 1 1 setrgbcolor
+               0 {s} {{ -20 -30 40 20 rectfill }} motion }} def"
+        )
+    };
+    let mut rest = load(&body("<< /Motion /rise >>").replace("0 <<", "1 <<"));
+    let r = ink_at(&mut rest, 0.0).unwrap();
+    let u = "0.5";
+    let mut own =
+        load(&body("<< /Motion /rise /Box [-20 -30 40 20] >>").replace("0 <<", &format!("{u} <<")));
+    let o = ink_at(&mut own, 0.0).unwrap();
+    let mut screen = load(&body("<< /Motion /rise >>").replace("0 <<", &format!("{u} <<")));
+    let s = ink_at(&mut screen, 0.0).unwrap();
+    // /rise comes up from below: in its own axes from its right on the
+    // canvas, along x; in the canvas's from below, along y.
+    assert!(
+        o.0 > r.0 + 2 && o.1 == r.1 && o.3 == r.3,
+        "own axes: rest {r:?}, moving {o:?}"
+    );
+    assert!(
+        s.1 > r.1 + 2 && s.0 == r.0,
+        "canvas axes: rest {r:?}, moving {s:?}"
+    );
+    // Under a scale the offset is in the drawing's units: twice as far.
+    let d = |sc: &str| {
+        let mut m = load(&format!(
+            "/scene {{ 20 20 translate {sc} {sc} scale 1 1 1 setrgbcolor
+               0.5 << /Motion /slide-right /Box [0 0 20 10] >> {{ 0 0 20 10 rectfill }} motion }} def"
+        ));
+        let mut at_rest = load(&format!(
+            "/scene {{ 20 20 translate {sc} {sc} scale 1 1 1 setrgbcolor 0 0 20 10 rectfill }} def"
+        ));
+        ink_at(&mut at_rest, 0.0).unwrap().0 as i64 - ink_at(&mut m, 0.0).unwrap().0 as i64
+    };
+    let (one, two) = (d("1"), d("2"));
+    assert!(one > 2 && (two - 2 * one).abs() <= 1, "1x {one}, 2x {two}");
+}
+
+#[test]
+fn a_motion_given_its_box_leaves_the_graphics_state_as_it_would_at_rest() {
+    // Colour, the body's own change of coordinates and the current point
+    // after it are as at rest, moving or not, with a clip (mask-up) or not.
+    let soft = "motions /soft { << exch /u exch >> begin << /wipe [0 0 u 1] /feather 6 /dy 1 u sub 9 mul >> end } put";
+    for name in ["rise", "pop", "mask-up", "wipe-right", "fade", "soft"] {
+        let probe = |u: &str| {
+            eval_at(
+                soft,
+                &format!(
+                    "/Helvetica findfont 10 scalefont setfont 20 30 moveto
+                     {u} << /Motion /{name} /Box [20 28 20 12] >> {{ 1 0 0 setrgbcolor (Ab) show 5 0 translate }} motion
+                     [ currentrgbcolor currentpoint matrix currentmatrix aload pop count ] ==
+                     clippath pathbbox 4 array astore =="
+                ),
+                0.0,
+            )
+        };
+        assert_eq!(probe("0.5"), probe("1"), "{name}");
+    }
+}
+
+#[test]
+fn a_motion_dictionary_without_a_box_is_the_array_form_and_bad_ones_are_explained() {
+    let mut a = load(&format!(
+        "{BLOCK} /scene {{ 0 [/pop 1] {{ blk }} enters }} def"
+    ));
+    let mut d = load(&format!(
+        "{BLOCK} /scene {{ 0 << /Motion /pop /Seconds 1 >> {{ blk }} enters }} def"
+    ));
+    assert_eq!(pixels(&mut a, 0.4), pixels(&mut d, 0.4));
+    // Every word that takes a spec takes the dictionary, and a program's
+    // own motion with a feathered wipe draws a soft edge, not a hard one.
+    let b = "<< /Motion /rise /Seconds 1 /Box [60 40 80 40] >>";
+    for scene in [
+        format!("0 2 {b} {b} {{ blk }} onstage"),
+        format!("0 2 {{ {b} {b} {{ blk }} staged }} during"),
+        format!("1 {b} {{ blk }} {{ blk }} swapped"),
+        format!(
+            "/Helvetica findfont 20 scalefont setfont 60 40 moveto (Ab) /glyphs 0.1 {b} kinetic"
+        ),
+    ] {
+        let mut m = load(&format!(
+            "{BLOCK} /scene {{ 1 1 1 setrgbcolor {scene} }} def"
+        ));
+        assert!(ink_at(&mut m, 0.5).is_some(), "{scene}");
+    }
+    let mut m = load(&format!(
+        "{BLOCK} motions /soft {{ << exch /u exch >> begin << /wipe [0 0 u 1] /feather 20 >> end }} put
+         /scene {{ 0.5 << /Motion /soft /Box [60 40 80 40] >> {{ blk }} motion }} def"
+    ));
+    let f = m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    let row: Vec<u8> = (60..140)
+        .map(|x| f.premultiplied[((60 * f.width + x) * 4) as usize])
+        .collect();
+    assert!(
+        row.iter().any(|v| *v > 20 && *v < 235),
+        "no soft edge: {row:?}"
+    );
+    assert!(row[0] >= 252, "the still edge is not whole: {row:?}");
+    // Shrunk to a fifth, the still edges stay whole: the padding is in the
+    // posed coordinates, the feather in canvas units.
+    let mut m = load(&format!(
+        "{BLOCK} motions /soft2 {{ pop << /scale 0.2 /wipe [0 0 0.999 1] /feather 20 >> }} put
+         /scene {{ 0.5 << /Motion /soft2 /Box [60 40 80 40] >> {{ blk }} motion }} def"
+    ));
+    let f = m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    let px = |x: u32, y: u32| f.premultiplied[((y * f.width + x) * 4) as usize];
+    // The shrunk block spans 92..108 by 56..64 (y down): its middle row's
+    // left end and its middle column's ends are whole.
+    assert!(
+        px(93, 60) >= 250 && px(100, 57) >= 250 && px(100, 63) >= 250,
+        "{} {} {}",
+        px(93, 60),
+        px(100, 57),
+        px(100, 63)
+    );
+    assert_eq!(row[79], 0, "{row:?}");
+    for (bad, says) in [
+        ("<< /Motion /pop /Bx [0 0 1 1] >>", "/Bx"),
+        ("<< /Seconds 1 >>", "/Motion"),
+        ("<< /Motion /pop /Box [0 0 0 1] >>", "/Box"),
+        ("<< /Motion /pop /Box [0 0 1] >>", "/Box"),
+        ("<< /Motion (pop) >>", "/Motion"),
+        ("<< /Motion /pop /Vector 1 >>", "/Vector"),
+    ] {
+        let mut m = load(&format!(
+            "{BLOCK} /scene {{ 0 {bad} {{ blk }} enters }} def"
+        ));
+        let e = m.render_at(0.2).map(|_| ()).expect_err(bad);
+        assert!(e.to_string().contains(says), "{bad}: {e}");
+    }
+}
+
 #[test]
 fn swapped_and_echoed_and_rank() {
     let mut m = load(
@@ -409,6 +691,716 @@ fn swapped_and_echoed_and_rank() {
         nums(&eval_at("", "[ 0 1 3 { 4 /reverse rank } for ] ==", 0.0)),
         [3.0, 2.0, 1.0, 0.0]
     );
+}
+
+/// The built-ins whose every pose is an offset only (`motion.rs` pins the
+/// list): a `/Vector` motion moves them without a layer.
+const OFFSET_ONLY: [&str; 10] = [
+    "fade",
+    "rise",
+    "fall",
+    "slide-left",
+    "slide-right",
+    "drop",
+    "focus",
+    "shake",
+    "blink",
+    "dim",
+];
+
+#[test]
+fn a_vector_motion_without_a_box_moves_offsets_where_the_layer_does_and_places_the_rest() {
+    let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
+    let rest = pixels(&mut plain, 0.0);
+    for (k, name) in NAMES.iter().enumerate() {
+        let word = if k < 21 { "enters" } else { "emphasized" };
+        let at = |vector: bool, t: f64| {
+            let v = if vector { " /Vector true" } else { "" };
+            let mut m = load(&format!(
+                "{BLOCK} /scene {{ 1 << /Motion /{name} /Seconds 1{v} >> {{ blk }} {word} count 0 ne {{ (left) print }} if }} def"
+            ));
+            m.take_output();
+            let got = {
+                let f = m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+                (f.premultiplied.to_vec(), ink(&f))
+            };
+            assert_eq!(m.take_output(), "", "{name}: left something on the stack");
+            got
+        };
+        // At rest, the drawing; absent, nothing.
+        assert_eq!(at(true, 2.2).0, rest, "{name}: not the drawing once done");
+        if k < 21 {
+            assert!(at(true, 1.0).1.is_none(), "{name}: visible at u = 0");
+        }
+        for t in [1.2, 1.35, 1.6] {
+            let (l, v) = (at(false, t), at(true, t));
+            if OFFSET_ONLY.contains(name) {
+                let (a, b) = (l.1, v.1);
+                let near = |p: u32, q: u32| p.abs_diff(q) <= 1;
+                match (a, b) {
+                    (Some(a), Some(b)) => assert!(
+                        near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+                        "{name} at {t}: layer {a:?}, vector {b:?}"
+                    ),
+                    (a, b) => assert_eq!(a.is_some(), b.is_some(), "{name} at {t}"),
+                }
+            } else {
+                // Any pose that needs the drawing's box is placed as a
+                // layer, as without /Vector.
+                assert_eq!(l.0, v.0, "{name} at {t}");
+            }
+        }
+    }
+    // A program's own motion that is only an offset, under a scale: the
+    // offset is in canvas units along the canvas's axes, as a layer's.
+    let at = |v: &str| {
+        let mut m = load(&format!(
+            "motions /nudge {{ 1 exch sub 30 mul /dx exch << 3 1 roll >> }} put
+             /scene {{ 20 20 translate 2 2 scale 90 rotate 1 1 1 setrgbcolor
+               0.5 << /Motion /nudge{v} >> {{ 0 -30 20 10 rectfill }} motion }} def"
+        ));
+        ink_at(&mut m, 0.0).unwrap()
+    };
+    assert_eq!(at(""), at(" /Vector true"));
+}
+
+#[test]
+fn a_vector_motion_without_a_box_stays_sharp_and_carries_the_current_point() {
+    // Text at a current point set before the motion moves with it, and is
+    // drawn as type: every glyph edge pixel of the moved text is a pixel
+    // of the same text drawn at the moved place.
+    let src = |motion: &str| {
+        format!(
+            "/scene {{ /Helvetica-Bold findfont 40 scalefont setfont 1 1 1 setrgbcolor 40 50 moveto
+               {motion} }} def"
+        )
+    };
+    let mut v = load(&src(
+        "motions /up { 1 exch sub -10 mul /dy exch << 3 1 roll >> } put
+         0.5 << /Motion /up /Vector true >> { (Ab) show } motion",
+    ));
+    let mut moved = load(&src("0 -5 rmoveto (Ab) show"));
+    assert_eq!(pixels(&mut v, 0.0), pixels(&mut moved, 0.0));
+}
+
+#[test]
+fn kinetic_with_vector_gives_each_glyph_its_box() {
+    let src = |spec: &str| {
+        format!(
+            "/scene {{ /Helvetica-Bold findfont 30 scalefont setfont 1 1 1 setrgbcolor 20 50 moveto
+               (Kin) /glyphs 0.1 {spec} kinetic count 0 ne {{ (left) print }} if }} def"
+        )
+    };
+    let mut plain = load(
+        "/scene { /Helvetica-Bold findfont 30 scalefont setfont 1 1 1 setrgbcolor 20 50 moveto (Kin) show } def",
+    );
+    let rest = pixels(&mut plain, 0.0);
+    for name in ["pop", "spin", "rise", "wipe-right", "mask-up"] {
+        let mut l = load(&src(&format!("<< /Motion /{name} >>")));
+        let mut v = load(&src(&format!("<< /Motion /{name} /Vector true >>")));
+        v.take_output();
+        assert!(ink_at(&mut v, 0.0).is_none(), "{name}: drawn before");
+        assert_eq!(pixels(&mut v, 3.0), rest, "{name}: not the text once done");
+        // Part-way, each glyph about its own box: where the layers put it.
+        let (a, b) = (ink_at(&mut l, 0.25).unwrap(), ink_at(&mut v, 0.25).unwrap());
+        let near = |p: u32, q: u32| p.abs_diff(q) <= 2;
+        assert!(
+            near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+            "{name}: layers {a:?}, boxes {b:?}"
+        );
+        assert_eq!(v.take_output(), "", "{name}: left something on the stack");
+    }
+}
+
+#[test]
+fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
+    let probe = "[ currentrgbcolor currentpoint matrix currentmatrix aload pop count ] ==
+                 clippath pathbbox 4 array astore == newpath";
+    let soft = "motions /soft { << exch /u exch >> begin << /wipe [0 0 u 1] /feather 6 /dy 1 u sub 9 mul >> end } put
+                motions /dn { pop << /dy 10 >> } put";
+    // Inside an outer gsave, clip and layer of the caller's, which an
+    // unwinding that went too far would end.
+    let outer = |inner: &str| {
+        format!(
+            "gsave 3 4 translate 10 10 150 90 rectclip 0.9 {{ 20 30 moveto {inner} {probe} }} faded grestore"
+        )
+    };
+    let start = eval_at(soft, &outer(""), 0.0);
+    for spec in [
+        "/dn",
+        "/pop",
+        "/fade",
+        "<< /Motion /mask-up /Box [20 20 40 20] >>",
+        "<< /Motion /pop /Box [20 20 40 20] >>",
+        "<< /Motion /fade /Box [20 20 40 20] >>",
+        "<< /Motion /soft /Box [20 20 40 20] >>",
+        "<< /Motion /rise /Vector true >>",
+        "<< /Motion /pop /Vector true >>",
+    ] {
+        for body in [
+            "nonexistent",
+            "1 0 0 setrgbcolor 5 0 translate 1 0 div",
+            "gsave 9 9 translate 0 0 1 1 rectclip 1 0 div",
+            "0.5 /rise { 0.5 /pop { 1 0 div } motion } motion",
+            "0.5 { 0.5 { 1 0 div } blurred } faded",
+            "0 0 10 10 rectpath 4 { 1 0 div } softclip",
+            "<< >> begingroup 1 0 div",
+            "stop",
+        ] {
+            let run = |u: &str| {
+                eval_at(
+                    soft,
+                    &outer(&format!(
+                        "mark {{ {u} {spec} {{ {body} }} motion }} stopped pop cleartomark"
+                    )),
+                    0.0,
+                )
+            };
+            // The body's own changes stay, as at rest (only one body makes
+            // any); a gsave or group it left open is closed, and so are the
+            // layers of `faded`, `blurred` and `softclip` inside it, moving
+            // and at rest (#692).
+            let expected = if body.starts_with("1 0 0") {
+                eval_at(
+                    soft,
+                    &outer(&format!(
+                        "1 {spec} {{ {} }} motion",
+                        body.replace(" 1 0 div", "")
+                    )),
+                    0.0,
+                )
+            } else {
+                start.clone()
+            };
+            assert_eq!(run("0.5"), expected, "{spec} {{ {body} }}");
+            assert_eq!(run("1"), expected, "at rest: {spec} {{ {body} }}");
+        }
+    }
+    // An `exit` in the body leaves the loop around, at rest and moving.
+    for u in ["1", "0.5"] {
+        assert_eq!(
+            eval_at(
+                "",
+                &format!(
+                    "{{ 3 {{ {u} /rise {{ exit }} motion }} repeat (DONE) print }} stopped =="
+                ),
+                0.0
+            ),
+            "DONEfalse"
+        );
+    }
+    // On the scope's clock too, and through the words that shift it (#692).
+    let now = eval_at("", "now ==", 0.3);
+    for scene in [
+        "/rise { 1 0 div } entering",
+        "/rise { 1 0 div } leaving",
+        "0.1 /rise { 1 0 div } enters",
+        "3 /rise { 1 0 div } leaves",
+        "0.1 3 /rise /fade { 1 0 div } onstage",
+    ] {
+        let got = eval_at(
+            "",
+            &format!("mark {{ {scene} }} stopped pop cleartomark now =="),
+            0.3,
+        );
+        assert_eq!(got, now, "{scene}");
+    }
+    // What is drawn after it lands on the page, and the frame is whole.
+    let mut m = load(&format!(
+        "{BLOCK} /scene {{ mark {{ 0.5 /pop {{ 1 1 1 setrgbcolor 0 0 50 50 rectfill 1 0 div }} motion }} stopped pop cleartomark blk }} def"
+    ));
+    let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
+    assert_eq!(pixels(&mut m, 0.0), pixels(&mut plain, 0.0));
+    // A group the body left open ends on the layer thrown away, not on
+    // the page.
+    let mut m = load(&format!(
+        "{BLOCK} /scene {{ mark {{ 0.5 /pop {{ << >> begingroup 1 1 1 setrgbcolor 0 0 50 50 rectfill 1 0 div }} motion }} stopped pop cleartomark blk }} def"
+    ));
+    assert_eq!(pixels(&mut m, 0.0), pixels(&mut plain, 0.0));
+    // Text the body drew on the page before an effect inside it failed is
+    // still the frame's.
+    let mut m = load(
+        "/scene { /Helvetica findfont 20 scalefont setfont 1 1 1 setrgbcolor 20 20 moveto
+           mark { 0.8 << /Motion /rise /Vector true >> { (Shown) show 0.5 { (Gone) show 1 0 div } faded } motion } stopped pop cleartomark } def",
+    );
+    m.set_text_check(true);
+    m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
+    assert_eq!(text, ["Shown"]);
+    // Text drawn on the layer thrown away is not the frame's.
+    let mut m = load(
+        "/scene { /Helvetica findfont 20 scalefont setfont 1 1 1 setrgbcolor 20 20 moveto
+           mark { 0.5 /rise { (Gone) show 1 0 div } motion } stopped pop cleartomark
+           20 60 moveto (Kept) show } def",
+    );
+    m.set_text_check(true);
+    m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
+    assert_eq!(text, ["Kept"]);
+}
+
+/// The time, layer and scope words, each with `BODY` for its body, and
+/// set to run it at t = 0.5 (#692).
+const GUARDED_WORDS: [&str; 30] = [
+    "0 4 { BODY } during",
+    "0 { BODY } after",
+    "9 { BODY } before",
+    "0.2 { BODY } delayed",
+    "1 0.1 { BODY } staggered",
+    "2 { BODY } timescaled",
+    "1 { BODY } looped",
+    "1 { BODY } pingpong",
+    "0.1 { BODY } attime",
+    "0.1 1 { BODY } timewindow",
+    "{ BODY } reversed",
+    "{ BODY } globally",
+    "[ 9 { BODY } ] sequence",
+    "[ [9 { BODY }] ] reel",
+    "0.5 { BODY } faded",
+    "0.5 /multiply { BODY } blended",
+    "3 { BODY } blurred",
+    "3 1 { BODY } glowing",
+    "0 0 moveto 50 0 lineto 50 50 lineto closepath 4 { BODY } softclip",
+    "/k { BODY } cachedlayer",
+    "[10 10 80 60] { BODY } within",
+    "[10 10 80 60] 100 100 { BODY } fitted",
+    "1 /rise { BODY } motion",
+    "1 << /Motion /pop /Box [20 20 40 20] >> { BODY } motion",
+    "1 << /Motion /rise /Vector true >> { BODY } motion",
+    "0 /rise { BODY } enters",
+    "9 /rise { BODY } leaves",
+    "0 9 /rise /fade { BODY } onstage",
+    "/rise { BODY } entering",
+    "1 0.1 { 0 /rise { BODY } enters } staggered",
+];
+
+#[test]
+fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
+    // The clock, the view, the colour, alpha, matrix and clip, and the
+    // depth of every stack a body can leave open: layers, soft clips,
+    // pending effects, poses, text, gsaves, groups, fades, time scopes,
+    // views and cachedlayer drawings.
+    let probe =
+        "[ now width height currentrgbcolor currentalpha matrix currentmatrix aload pop count ] ==
+                 .motiondepth == clippath pathbbox 4 array astore == newpath";
+    // Inside an outer gsave, clip and layer of the caller's, which an
+    // unwinding that went too far would end.
+    let outer = |inner: &str| {
+        format!(
+            "gsave 3 4 translate 10 10 150 90 rectclip 0.9 {{ {inner} {probe} }} faded grestore"
+        )
+    };
+    let start = eval_at("", &outer(""), 0.5);
+    for word in GUARDED_WORDS {
+        for (body, error) in [
+            ("nonexistent", "/undefined"),
+            (
+                "gsave 9 9 translate 0 0 1 1 rectclip 1 0 div",
+                "/undefinedresult",
+            ),
+            ("0.5 { 0.5 { 1 0 div } blurred } faded", "/undefinedresult"),
+            ("0 9 { 0 { 1 0 div } after } during", "/undefinedresult"),
+            ("/k2 { 1 0 div } cachedlayer", "/undefinedresult"),
+            ("[0 0 5 5] { 1 0 div } within", "/undefinedresult"),
+            ("<< >> begingroup 1 0 div", "/undefinedresult"),
+            (
+                "1 0 0 setrgbcolor 5 0 translate 1 0 div",
+                "/undefinedresult",
+            ),
+            ("stop", ""),
+        ] {
+            let w = word.replace("BODY", body);
+            let got = eval_at(
+                "",
+                &outer(&format!(
+                    "mark {{ {w} }} stopped == cleartomark $error /errorname known {{ $error /errorname get }} {{ null }} ifelse =="
+                )),
+                0.5,
+            );
+            let (caught, rest) = got.split_once('\n').unwrap_or((&got, ""));
+            assert_eq!(caught, "true", "{w}");
+            let (name, state) = rest.split_once('\n').unwrap_or((rest, ""));
+            if !error.is_empty() {
+                assert_eq!(name, error, "{w}: the `stopped` saw another error");
+            }
+            // The body's own changes stay, as when it runs to its end;
+            // anything it or the word left open is closed.
+            let expected = if body.starts_with("1 0 0") {
+                let clean = word.replace("BODY", "1 0 0 setrgbcolor 5 0 translate");
+                eval_at("", &outer(&clean), 0.5)
+            } else {
+                start.clone()
+            };
+            assert_eq!(state, expected, "{w}");
+        }
+        // An `exit` in the body still leaves the loop around the word when
+        // a `stopped` is running, and what the word opened is closed.
+        let w = word.replace("BODY", "exit");
+        assert_eq!(
+            eval_at(
+                "",
+                &format!("{{ 3 {{ {w} }} repeat (DONE) print }} stopped =="),
+                0.5
+            ),
+            "DONEfalse",
+            "{w}"
+        );
+        let got = eval_at(
+            "",
+            &outer(&format!(
+                "mark {{ 3 {{ {w} }} repeat }} stopped pop cleartomark"
+            )),
+            0.5,
+        );
+        assert_eq!(got, start, "{w}: after an exit");
+    }
+    // `faded` on its group path (inside a transparency group): the
+    // caller's alpha and blend mode, which it sets around `begingroup`,
+    // are put back.
+    let group = |inner: &str| {
+        eval_at(
+            "",
+            &format!(
+                "<< >> begingroup 0.7 setalpha /Multiply setblendmode {inner}
+                 [ currentalpha currentblendmode ] == .motiondepth == endgroup"
+            ),
+            0.5,
+        )
+    };
+    let before = group("");
+    for scene in [
+        "mark { 0.5 { 1 0 div } faded } stopped pop cleartomark",
+        "mark { 0.5 /screen { 1 0 div } blended } stopped pop cleartomark",
+        "mark { 0.5 { << >> begingroup gsave 1 0 div } faded } stopped pop cleartomark",
+    ] {
+        assert_eq!(group(scene), before, "{scene}");
+    }
+    // What is drawn after a failed layer word lands on the page, and the
+    // frame is whole; text drawn on its layer is not the frame's.
+    let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
+    for word in [
+        "0.5 { BODY } faded",
+        "3 { BODY } blurred",
+        "/k { BODY } cachedlayer",
+    ] {
+        let w = word.replace("BODY", "1 1 1 setrgbcolor 0 0 50 50 rectfill 1 0 div");
+        let mut m = load(&format!(
+            "{BLOCK} /scene {{ mark {{ {w} }} stopped pop cleartomark blk }} def"
+        ));
+        assert_eq!(pixels(&mut m, 0.0), pixels(&mut plain, 0.0), "{w}");
+        let w = word.replace("BODY", "(Gone) show 1 0 div");
+        let mut m = load(&format!(
+            "/scene {{ /Helvetica findfont 20 scalefont setfont 1 1 1 setrgbcolor 20 20 moveto
+               mark {{ {w} }} stopped pop cleartomark 20 60 moveto (Kept) show }} def"
+        ));
+        m.set_text_check(true);
+        m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+        let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
+        assert_eq!(text, ["Kept"], "{w}");
+    }
+    // A body that is not a procedure runs as `exec` runs it, under a
+    // guard too.
+    for scene in [
+        "/b { 1 1 1 setrgbcolor 0 0 9 9 rectfill } def 7 0.5 /b cvx faded ==",
+        "/b { 1 1 1 setrgbcolor 0 0 9 9 rectfill } def 7 { 0.5 /b cvx faded } stopped == ==",
+        "7 { 3 /newpath load blurred } stopped == ==",
+    ] {
+        let got = eval_at("", scene, 0.5);
+        assert!(
+            got.ends_with('7') && !got.contains("true"),
+            "{scene}: {got}"
+        );
+    }
+    // A cachedlayer body that breaks its contract (it leaves an operand)
+    // under a `stopped`: nothing of it is left open either.
+    let got = eval_at(
+        "",
+        &outer("mark { /k3 { 1 } cachedlayer } stopped == cleartomark"),
+        0.5,
+    );
+    assert_eq!(got, format!("true\n{start}"));
+    // A cachedlayer that failed keeps nothing: the same key draws again,
+    // and rand goes on as if the body had not run.
+    let seq = eval_at(
+        "",
+        "5 srand mark { /k { rand pop 1 0 div } cachedlayer } stopped pop cleartomark rand ==
+         /k { 1 1 1 setrgbcolor 0 0 9 9 rectfill } cachedlayer (drawn) print",
+        0.0,
+    );
+    let plain = eval_at("", "5 srand rand ==", 0.0);
+    assert_eq!(seq, format!("{plain}\ndrawn"));
+}
+
+/// The library words that run a caller's procedure and are not time,
+/// layer or motion words (those are `GUARDED_WORDS`): each with its setup,
+/// `BODY` for the caller's procedure, and whether the word runs it inside
+/// a gsave or clip of its own; run at t = 0.5 (#700). A procedure carried
+/// in a dictionary (a skin slot, a paint stroke, a credits record) counts
+/// too, though the API's stack effects do not show it.
+const PROC_WORDS: [(&str, &str, bool); 19] = [
+    ("", "{ BODY } inplot", true),
+    ("", "0 0 moveto 90 50 lineto 1 4 { BODY } revealalong", true),
+    (
+        "",
+        "0 0 moveto 90 50 lineto 0 1 4 { BODY } revealband",
+        true,
+    ),
+    ("", "3 { pop BODY } around", true),
+    ("", "0 0.8 0.2 { BODY } squashed", true),
+    (
+        "",
+        "[ [/proc { BODY } 20] ] << /Box [0 0 200 120] /Speed 1 >> 60 creditsat",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Reveal 9 /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
+    ),
+    (
+        "/plan [ << /Kind /sweep /At 0 /For 2 /Across [6 154] /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 0.2 /Path { 10 20 moveto 150 50 lineto BODY } /Paint { pop } >> ] paintplan def",
+        "plan paintall",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto BODY } /Paint { pop } >> ] paintplan def",
+        "plan painttip",
+        true,
+    ),
+    (
+        "",
+        "0 10 [10 10 20 20] 8 { pop pop pop BODY } pachinkoreel",
+        true,
+    ),
+    (
+        "/m << /Skin << /lamps { pop BODY } >> >> pachinkonew def",
+        "m pachinkoscene",
+        true,
+    ),
+    (
+        "/m << /Skin << /overlay { pop BODY } >> >> pachinkonew def",
+        "m pachinkoscene",
+        true,
+    ),
+    (
+        "/m << /Skin << /ball { pop pop BODY } >> >> pachinkonew def",
+        "m pachinkoscene",
+        true,
+    ),
+    (
+        "/m << /Pins [[150 200 2]] /Skin << /nail { pop pop pop BODY } >> >> pachinkonew def",
+        "m pachinkoscene",
+        true,
+    ),
+    (
+        "",
+        "/Helvetica findfont 9 scalefont setfont 0 0 moveto (a b) { pop pop BODY } eachword",
+        false,
+    ),
+    (
+        "/w << >> worldnew def w 50 50 0 0 worldadd pop",
+        "w { pop pop BODY } worldballs",
+        false,
+    ),
+    (
+        "/w << /Pins [[50 40 4]] >> worldnew def w 51 60 0 0 worldadd pop w 0.5 worldstep",
+        "w { pop pop pop BODY } worldevents",
+        false,
+    ),
+];
+
+/// An error a `stopped` catches in a caller's procedure that a library word
+/// runs leaves none of the word's gsaves or clips in force (#700): the
+/// clip, the matrix, the colour and the depth of every stack a body can
+/// leave open are the caller's afterwards. Every pk library word whose
+/// stack effect takes a procedure is in this table or in `GUARDED_WORDS`.
+#[test]
+fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_clip() {
+    let probe =
+        "[ now currentrgbcolor currentalpha matrix currentmatrix aload pop count countdictstack ] ==
+                 .motiondepth == clippath pathbbox 4 array astore == newpath";
+    let outer =
+        |inner: &str| format!("gsave 3 4 translate 10 10 150 90 rectclip {inner} {probe} grestore");
+    for (setup, word, own) in PROC_WORDS {
+        let start = eval_at(setup, &outer(""), 0.5);
+        // A word with no gsave or clip of its own leaves what the
+        // procedure opened before it failed, as the procedure alone
+        // would: those bodies are for the words that open their own.
+        let bodies: &[&str] = if own {
+            &[
+                "nonexistent",
+                "gsave 9 9 translate 0 0 1 1 rectclip 1 0 div",
+                "<< >> begingroup 2 2 scale 1 0 div",
+                "stop",
+            ]
+        } else {
+            &["nonexistent", "stop"]
+        };
+        for body in bodies {
+            let w = word.replace("BODY", body);
+            let got = eval_at(
+                setup,
+                &outer(&format!("mark {{ {w} }} stopped == cleartomark")),
+                0.5,
+            );
+            let (caught, state) = got.split_once('\n').unwrap_or((&got, ""));
+            assert_eq!(caught, "true", "{setup} {w}: the procedure ran and failed");
+            assert_eq!(state, start, "{w}");
+        }
+    }
+    // The issue's case: the reel's clip is gone after a caught error.
+    let got = eval_at(
+        "",
+        "mark { 0 10 [10 10 20 20] 8 { 1 0 div } pachinkoreel } stopped pop cleartomark
+         clippath pathbbox 4 array astore ==",
+        0.5,
+    );
+    assert_eq!(got, eval_at("", "clippath pathbbox 4 array astore ==", 0.5));
+    // Every library word that takes a procedure is covered.
+    for e in psanim::api::API {
+        if psanim::api::library_of(e.category).is_some() && e.stack.contains("proc") {
+            let covered = PROC_WORDS
+                .iter()
+                .any(|(_, w, _)| w.split_whitespace().any(|t| t == e.name))
+                || GUARDED_WORDS
+                    .iter()
+                    .any(|w| w.split_whitespace().any(|t| t == e.name))
+                // Built only of guarded words (`enters`, `leaves`,
+                // `faded`, `delayed`, `motion`), which are tested above.
+                || ["swapped", "echoed", "emphasized", "leaving", "staged"].contains(&e.name);
+            assert!(
+                covered,
+                "{} takes a procedure: add it to PROC_WORDS",
+                e.name
+            );
+        }
+    }
+}
+
+#[test]
+fn an_error_nothing_catches_in_a_time_or_layer_word_is_reported_from_the_body() {
+    for word in GUARDED_WORDS {
+        let w = word.replace("BODY", "10 10 40 40 rectfill oops");
+        let mut m = load(&format!("/oops {{ 1 0 div }} def /scene {{ {w} }} def"));
+        let e = m.render_at(0.5).map(|_| ()).expect_err(word);
+        assert_eq!(e.kind, "undefinedresult", "{w}: {e}");
+        assert_eq!(
+            e.backtrace[0].procedure.as_deref(),
+            Some("oops"),
+            "{w}: {e}"
+        );
+        let names: Vec<_> = e
+            .backtrace
+            .iter()
+            .filter_map(|l| l.procedure.as_deref())
+            .collect();
+        assert!(!names.iter().any(|n| n.starts_with(".m")), "{w}: {names:?}");
+    }
+}
+
+#[test]
+fn an_error_nothing_catches_in_a_moving_body_is_reported_from_the_body() {
+    for spec in [
+        "/rise",
+        "<< /Motion /pop /Box [10 10 40 40] >>",
+        "<< /Motion /rise /Vector true >>",
+    ] {
+        let mut m = load(&format!(
+            "/oops {{ 1 0 div }} def /scene {{ 0.5 {spec} {{ 10 10 40 40 rectfill oops }} motion }} def"
+        ));
+        let e = m.render_at(0.0).map(|_| ()).expect_err(spec);
+        assert_eq!(e.kind, "undefinedresult", "{spec}: {e}");
+        assert_eq!(
+            e.backtrace[0].procedure.as_deref(),
+            Some("oops"),
+            "{spec}: {e}"
+        );
+    }
+}
+
+#[test]
+fn a_motion_sees_a_stopped_around_it_and_no_other_plumbing() {
+    // `.motiondepth?` reads PSCat's execution stack for a `stopped`: a
+    // PSCat move that shows it differently fails here, not in a film.
+    let none = "(-) print";
+    let seen = |scene: &str| {
+        let mut m = load(&format!(
+            "/c << /Size [100 60] /Duration 4 /Scene {{ .motiondepth? null eq {{ {none} }} {{ (+) print }} ifelse }} >> component
+             /probe {{ .motiondepth? null eq {{ {none} }} {{ (+) print }} ifelse }} def
+             /scene {{ {scene} }} def"
+        ));
+        m.take_output();
+        m.render_at(0.5).unwrap_or_else(|e| panic!("{e}"));
+        m.take_output()
+    };
+    assert_eq!(seen("probe"), "-");
+    assert_eq!(seen("{ probe } stopped pop"), "+");
+    assert_eq!(seen("0 2 { probe } during"), "-");
+    assert_eq!(seen("0 1 2 { 0.1 { probe } staggered } for"), "---");
+    assert_eq!(seen("[10 10 100 50] { probe } within"), "-");
+    assert_eq!(seen("/c << /Box [20 10 100 60] >> place"), "-");
+    assert_eq!(
+        seen("[ [2 { probe }] [0.2 /wipe-right] [2 { probe }] ] reel"),
+        "-"
+    );
+    assert_eq!(seen("0.5 /pop { probe } motion"), "-");
+    for word in GUARDED_WORDS {
+        let w = word.replace("BODY", "probe");
+        assert_eq!(seen(&w), "-", "{w}");
+        assert_eq!(seen(&format!("{{ {w} }} stopped pop")), "+", "{w}");
+    }
+    // The probe's kept copy of the stack holds nothing from an earlier
+    // probe: once a `stopped` has ended, it is not seen.
+    assert_eq!(
+        seen("{ probe } stopped pop probe { probe } stopped pop probe"),
+        "+-+-"
+    );
+    // Deeper than the kept copy holds (a new array then).
+    let deep = "/deep { 1 sub dup 0 gt { deep } { pop probe } ifelse 0 pop } def";
+    assert_eq!(seen(&format!("{deep} 300 deep")), "-");
+    assert_eq!(
+        seen(&format!("{deep} {{ 300 deep }} stopped pop 300 deep")),
+        "+-"
+    );
+    // From frame to frame of one movie.
+    let mut m = load(
+        "/probe { .motiondepth? null eq { (-) print } { (+) print } ifelse } def
+                      /scene { { probe } stopped pop probe } def",
+    );
+    m.take_output();
+    for t in [0.0, 0.1, 0.2] {
+        m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.take_output(), "+-");
+    }
+    // The guard is built from operators, whatever a movie names them.
+    assert_eq!(
+        eval_at(
+            "",
+            "true /.mgops load { type /operatortype eq and } forall ==",
+            0.0
+        ),
+        "true"
+    );
+    // And through all of them, a `stopped` around them.
+    for scene in [
+        "0 2 { probe } during",
+        "[10 10 100 50] { probe } within",
+        "/c << /Box [20 10 100 60] >> place",
+        "[ [2 { probe }] [0.2 /wipe-right] [2 { probe }] ] reel",
+        "0.5 /pop { probe } motion",
+    ] {
+        assert_eq!(seen(&format!("{{ {scene} }} stopped pop")), "+", "{scene}");
+    }
 }
 
 // --- time: scripts, storyboards, cascades -----------------------------------
@@ -965,6 +1957,122 @@ fn lookat_fills_the_frame_with_a_box_and_visiblebox_reports_it() {
         "midnight's ground is near black: {}",
         at(10, 10)
     );
+}
+
+#[test]
+fn parallax_layers_follow_a_share_of_the_camera() {
+    // On a 200x120 canvas the camera at rest looks at (100, 60) at zoom 1.
+    // At (300, 60) zoom 2, a layer at 0.5 sees from (200, 60) at zoom
+    // sqrt 2; at 1 it is the world; at 0 the frame itself.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           0.5 { visiblebox == } parallax  1 { visiblebox == } parallax  0 { visiblebox == } parallax
+           visiblebox ==
+         grestore",
+        0.0,
+    ));
+    let h = 100.0 / 2f64.sqrt();
+    let want = [
+        200.0 - h,
+        60.0 - 0.6 * h,
+        2.0 * h,
+        1.2 * h,
+        250.0,
+        30.0,
+        100.0,
+        60.0,
+        0.0,
+        0.0,
+        200.0,
+        120.0,
+        250.0,
+        30.0,
+        100.0,
+        60.0,
+    ];
+    assert_eq!(v.len(), want.len(), "{v:?}");
+    for (got, want) in v.iter().zip(want) {
+        assert!((got - want).abs() < 1e-4, "{v:?}");
+    }
+    // A layer at 1 draws exactly what the world draws, through lookat too.
+    let draw = "1 1 1 setrgbcolor 230 40 30 20 rectfill 0.5 setgray 260 70 10 10 rectfill";
+    let world = pixels(
+        &mut load(&format!(
+            "/scene {{ gsave [ 200 20 100 60 ] lookat {draw} grestore }} def"
+        )),
+        0.0,
+    );
+    let layer = pixels(
+        &mut load(&format!(
+            "/scene {{ gsave [ 200 20 100 60 ] lookat 1 {{ {draw} }} parallax grestore }} def"
+        )),
+        0.0,
+    );
+    assert!(world == layer, "1 is the world");
+    // The camera's frame is wherever it was set up: in a `within` region,
+    // a layer at 0 fills that region, not the canvas.
+    let mut m = load(
+        "/scene { [ 20 10 100 60 ] { gsave 150 30 2 0 camera
+           0 { 1 1 1 setrgbcolor 0 0 width height rectfill } parallax grestore } within } def",
+    );
+    assert_eq!(
+        ink_at(&mut m, 0.0).map(|b| (b.0, b.1, b.2, b.3)),
+        Some((20, 50, 120, 110))
+    );
+    // No dictionary is open around the body, it sees its caller's operands,
+    // and the transformation comes back.
+    let out = eval_at(
+        "",
+        "gsave 300 60 2 0 camera matrix currentmatrix
+           7 countdictstack 0.5 { countdictstack /pdef 1 def } parallax
+           == == == pdef == matrix currentmatrix .mateq ==
+         grestore",
+        0.0,
+    );
+    let words: Vec<&str> = out.split_whitespace().collect();
+    assert_eq!(words[0], words[1], "{out}");
+    assert_eq!(words[2..], ["7", "1", "true"], "{out}");
+    // A camera of its own in a layer, or a scoped one beside the layers,
+    // leaves the outer camera's layers working.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           0.5 { gsave 100 60 1 0 camera grestore } parallax
+           gsave [ 0 0 50 30 ] lookat grestore
+           0 { visiblebox == } parallax
+         grestore",
+        0.0,
+    ));
+    assert_eq!(v, [0.0, 0.0, 200.0, 120.0]);
+    // A camera at rest nested under it leaves the matrix as it was, so it
+    // cannot be the camera a layer means; however many scoped cameras came
+    // between, the outer one is still found.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           gsave 100 60 1 0 camera grestore
+           40 { gsave 10 10 1 0 camera grestore } repeat
+           0 { visiblebox == } parallax
+         grestore
+         gsave 100 60 1 0 camera 0 { visiblebox == } parallax grestore",
+        0.0,
+    ));
+    assert_eq!(v, [0.0, 0.0, 200.0, 120.0, 0.0, 0.0, 200.0, 120.0]);
+    // Anywhere but right under a camera it says so.
+    for scene in [
+        "0.5 { } parallax",
+        "gsave 300 60 2 0 camera 10 0 translate 0.5 { } parallax grestore",
+    ] {
+        let e = load(&format!("/scene {{ {scene} }} def"))
+            .render_at(0.5)
+            .map(|_| ())
+            .expect_err(scene);
+        assert!(
+            e.to_string().contains("right under a camera"),
+            "{scene}: {e}"
+        );
+    }
 }
 
 #[test]
@@ -3737,4 +4845,138 @@ fn barcues_lands_a_long_rise_on_time_and_takes_at_most_64_bars() {
     let mut m = load("/scene { [ 65 { 1 } repeat ] << /Time [0 1] >> barcues pop } def");
     let err = m.render_at(0.0).unwrap_err().to_string();
     assert!(err.contains("limitcheck"), "{err}");
+}
+
+/// The top of bar `i` in `HEARD`'s frame (1 pixel a unit), as a value: the
+/// highest lit row of its column, counted up from the base at row 110.
+fn bar_top(f: &Frame, i: u32) -> f64 {
+    let x = 20 + 160 * i / 3 + 26;
+    (0..f.height)
+        .find(|&y| {
+            let o = ((y * f.width + x) * 4) as usize;
+            f.premultiplied[o..o + 3].iter().any(|c| *c > 8)
+        })
+        .map_or(0.0, |y| 110.0 - y as f64)
+}
+
+#[test]
+fn bars_ease_linear_rise_in_step_with_their_glides() {
+    // #583: `/Ease /linear` grows each bar evenly, as its glide rises evenly
+    // in pitch, so mid-rise the bar's top is the value of the pitch then
+    // sounding. The default (cubic-out) runs ahead of it.
+    let linear = HEARD.replace(
+        "/Values false >> bars",
+        "/Values false /Ease /linear >> bars",
+    );
+    let mut m = Movie::load(&linear, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let mut heard = Vec::new();
+    for f in 0..150 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        heard.extend(m.take_sounds().list);
+    }
+    assert_eq!(heard.len(), 3, "{heard:?}");
+    let mut eased = Movie::load(HEARD, &Options::default()).unwrap();
+    for (i, s) in heard.iter().enumerate() {
+        let (from, to, len) = (
+            s.opts.from.unwrap(),
+            s.opts.pitch.unwrap(),
+            s.opts.length.unwrap(),
+        );
+        for k in 1..4 {
+            let dt = len * k as f64 / 4.0;
+            // the glide's pitch at dt (voice.rs: from·(to/from)^(dt/len)),
+            // heard as a value: 220 Hz is 0, two octaves up is 100
+            let f = from * (to / from).powf(dt / len);
+            let heard_value = (f / 220.0).log2() / 2.0 * 100.0;
+            let m = &mut Movie::load(&linear, &Options::default()).unwrap();
+            let top = bar_top(&m.render_at(s.t + dt).unwrap(), i as u32);
+            assert!(
+                (top - heard_value).abs() <= 1.5,
+                "bar {i} at {dt:.3} s into its glide: top {top}, the glide sounds {heard_value:.2}"
+            );
+            if k == 2 {
+                let ahead = bar_top(&eased.render_at(s.t + dt).unwrap(), i as u32);
+                let value = (to / 220.0).log2() / 2.0 * 100.0;
+                assert!(
+                    ahead > heard_value + 0.3 * value,
+                    "cubic-out bar {i}: {ahead}, the glide {heard_value:.2}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn barcues_never_cues_a_short_rise_before_its_bar_starts() {
+    // #583: a rise under the shortest glide (0.02 s) used to start its glide
+    // that much before the bar, so a bar rising at 0 was cued before 0 and,
+    // at 60 steps a second, never sounded.
+    let mut m = Movie::load(
+        "<< /Size [80 60] /Duration 1 /FPS 60 /Background [0 0 0] >> animation
+/pkchart use
+[10 10 60 40] [0 1] [0 100] plotframe
+/cues [50] << /Time [0 0.001] /Stagger 0 /Range [0 100] >> barcues def
+/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def
+/scene { ground } def\n",
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut heard = Vec::new();
+    for f in 0..30 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        heard.extend(m.take_sounds().list);
+    }
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].name, "glide");
+    assert!(heard[0].t.abs() < 1e-9, "{}", heard[0].t);
+    assert!((heard[0].opts.length.unwrap() - 0.02).abs() < 1e-9);
+    // A rise of 0.02 s or more still lands as its bar does.
+    let out = eval_at(
+        "",
+        "[50] << /Time [1 1.001] /Stagger 0 /Range [0 100] >> barcues 0 get 0 get ==
+         [50] << /Time [1 1.5] /Stagger 0 /Range [0 100] >> barcues 0 get 0 get ==",
+        0.0,
+    );
+    assert_eq!(nums(&out), vec![1.0, 1.0], "{out}");
+}
+
+#[test]
+fn hbars_take_the_same_ease_and_any_curve_draws() {
+    // `hbars` takes `bars`' /Ease: half-way through a linear rise a row is
+    // half its length (cubic-out: seven eighths).
+    let right = |ease: &str| {
+        let mut m = load(&format!(
+            "/scene {{ [20 10 160 100] [0 100] [0 1] plotframe
+               [100] << /Grow 0.5 /Stagger 0 /Values false {ease} >> hbars }} def"
+        ));
+        let f = m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+        let y = 60;
+        (0..f.width)
+            .rev()
+            .find(|&x| {
+                let o = ((y * f.width + x) * 4) as usize;
+                f.premultiplied[o..o + 3].iter().any(|c| *c > 8)
+            })
+            .map_or(0, |x| x + 1)
+    };
+    assert!(
+        (right("/Ease /linear") as i32 - 100).abs() <= 1,
+        "{}",
+        right("/Ease /linear")
+    );
+    assert!((right("") as i32 - 160).abs() <= 1, "{}", right(""));
+    // Overshooting and undershooting curves, labels counting, draw at every
+    // moment of the rise (a bar below its base is not drawn).
+    for ease in ["/elastic-out", "/back-in", "/bounce-out", "/hold"] {
+        for word in ["bars", "hbars"] {
+            let mut m = load(&format!(
+                "/scene {{ [20 10 160 100] [0 100] [0 100] plotframe
+                   [40 90] << /Grow 0 2 ramp /Ease {ease} /Count true >> {word} }} def"
+            ));
+            for k in 0..=20 {
+                m.render_at(k as f64 * 0.1)
+                    .unwrap_or_else(|e| panic!("{word} {ease} at {k}: {e}"));
+            }
+        }
+    }
 }

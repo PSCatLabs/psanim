@@ -117,7 +117,8 @@ interpreter, and should not need to.
 
 - Native (`ops.rs`): the clock and scope stack, easing curves, keyframe
   evaluation, hashing and noise, arc-length path operations (`trimpath`,
-  `pathpoint`, `resamplepath`, `morphpath`), layers and pixel effects.
+  `pathpoint`, `resamplepath`, `resampleeach`, `morphpath`), layers and
+  pixel effects.
 - PostScript (`prelude.ps`): the combinators themselves. `during` is
   `.during { exec .timepop } if`: the native half decides and pushes the
   scope, the PostScript half runs the body.
@@ -200,7 +201,9 @@ gets a frame.
 
 A **text signal** is a short string a live host sets (`Movie::set_text`),
 read with `textsignal`, which gives a default when none is set: an
-offline render, which has none, draws the default. It is held in the same
+offline render with none draws the default. Offline, `--text NAME=VALUE`
+sets one, and a `--signals` CSV column whose header ends in `$` gives one
+that changes with time, each text held until the next. It is held in the same
 signal table, so the reads it makes count for sleeping and for a
 `cachedlayer` like any input. It is data: the program gets it as a string.
 

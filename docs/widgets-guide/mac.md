@@ -422,14 +422,19 @@ misbehave:
 - **The live microphone.** The audio visualizer has been run from sound
   files, but nobody has yet allowed the microphone and watched the bars
   move with music.
-- **What the Mac plays** (`"source": "output"`). Built and its settings
-  tested, but never started: nobody has seen its permission prompt or
-  watched the bars follow music in headphones.
+- **What the Mac plays** (`"source": "output"`). Run by the owner: the
+  bars follow the music on speakers and on earbuds, once the app that
+  started `psanim-menubar` (the terminal) was allowed System Audio
+  Recording by hand; started from a terminal, no prompt came. The app
+  bundle `psanim-menubar.app`, opened with `open`, is expected to ask for
+  itself; nobody has seen that prompt yet.
   `hosts/macos/examples/visualizer-output.json` is the config to try.
 - **Sound** (`"sound"` in the config). The timing and the mix are
   tested offline, sample by sample, and the app ran with sound on at
   volume 0, but nobody has listened to it: how loud the sounds are,
-  whether they keep time with the picture to the ear, Mute Sound, and a
+  whether they keep time with the picture to the ear, Mute Sound (and
+  that it is remembered when the app starts again), the engine pausing
+  after 30 s with no sound and waking for the next, and a
   widget not hearing its own sounds through `"source": "output"`.
   `hosts/macos/examples/sound.json` (a metronome) is the config to try,
   and `pachinko.json` and `abyss.json` sound too.

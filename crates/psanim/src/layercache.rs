@@ -99,6 +99,8 @@ pub(crate) struct Drawing {
     pub depth: usize,
     /// The count of clock and input reads when the body began.
     pub reads: u64,
+    /// The hit regions tagged so far when the body began (`Ctx::hit_tags`).
+    pub hit_tags: u64,
     /// `rrand` when the body began.
     pub seed: i64,
     /// The dictionary stack's height the body must leave.
@@ -415,6 +417,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 key: Vec::new(),
                 depth: 0,
                 reads: 0,
+                hit_tags: 0,
                 seed: 0,
                 dicts: 0,
                 dict_stack: None,
@@ -436,6 +439,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         {
             let mut c = ctx.borrow_mut();
             let reads = c.reads.seen();
+            let hit_tags = c.hit_tags;
             let cache = &mut c.layer_cache;
             let (Some(key), Some(d)) = (cache.looked.take(), cache.drawing.last_mut()) else {
                 drop(c);
@@ -444,6 +448,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             d.key = key;
             d.depth = i.operand_count().saturating_sub(1);
             d.reads = reads;
+            d.hit_tags = hit_tags;
             d.seed = seed;
             d.dicts = dicts;
             d.dict_stack = Some(dict_stack);
@@ -478,11 +483,20 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let same = i.pop_bool()?;
         let dicts = i.pop_int()?;
         let seed = i.pop_int()?;
-        let Some(d) = ctx.borrow_mut().layer_cache.drawing.pop() else {
+        // The body broke the contract: the drawing stays open, as a body
+        // that failed does, for `.cacheabort` (#692) or the next frame.
+        let Some(d) = ctx
+            .borrow()
+            .layer_cache
+            .drawing
+            .last()
+            .map(|d| (d.layers, d.depth, d.dicts))
+        else {
             return fail(ctx, PsError::Rangecheck, ".cacheend without .cachebegin");
         };
+        let (layers, depth, dicts0) = d;
         crate::ops::refuse_unclosed_inside(i, ctx, WHO)?;
-        if ctx.borrow().layers.len() != d.layers {
+        if ctx.borrow().layers.len() != layers {
             return fail(
                 ctx,
                 PsError::Rangecheck,
@@ -494,12 +508,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "cachedlayer's procedure must leave the {what} stack as it found it (it began with {before} and ended with {after}): a kept picture runs no procedure, so it could not do the same"
             )
         };
-        if i.operand_count() != d.depth {
-            let msg = unbalanced("operand", d.depth as i64, i.operand_count() as i64);
+        if i.operand_count() != depth {
+            let msg = unbalanced("operand", depth as i64, i.operand_count() as i64);
             return fail(ctx, PsError::Rangecheck, msg);
         }
-        if dicts != d.dicts {
-            let msg = unbalanced("dictionary", d.dicts, dicts);
+        if dicts != dicts0 {
+            let msg = unbalanced("dictionary", dicts0, dicts);
             return fail(ctx, PsError::Rangecheck, msg);
         }
         if !same {
@@ -509,6 +523,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "cachedlayer's procedure must leave the same dictionaries on the dictionary stack as it found (it ended with as many, but not the same ones): a kept picture runs no procedure, so it could not do the same",
             );
         }
+        let Some(d) = ctx.borrow_mut().layer_cache.drawing.pop() else {
+            return fail(ctx, PsError::Rangecheck, ".cacheend without .cachebegin");
+        };
         let Some(below) = ctx.borrow_mut().layers.pop() else {
             return fail(ctx, PsError::Rangecheck, ".cacheend without its layer");
         };
@@ -518,7 +535,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let dirty = [raster.x, raster.y, raster.x + raster.w, raster.y + raster.h];
         crate::ops::put_spare(ctx, layer, dirty);
         let mut c = ctx.borrow_mut();
-        let pure = seed == d.seed && c.reads.seen() == d.reads;
+        // A body that tagged a hit region is not kept either: a kept
+        // picture runs nothing, so a later frame would have no region (#78).
+        let pure = seed == d.seed && c.reads.seen() == d.reads && c.hit_tags == d.hit_tags;
         if let Some(expect) = &d.expect
             && pure
             && !expect.same_as(&raster)
@@ -539,6 +558,32 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             i.push_value(save)?;
         }
         i.push_int(d.seed);
+        Ok(())
+    });
+    // n .cacheabort save|null seed true | false: a body failed inside a
+    // `stopped` (#692): forget the drawings begun past n, keeping nothing,
+    // and hand back the save and the seed the outermost of them began with,
+    // for `srand` and `restore` as `.cacheend` would; false when none was
+    // begun. Its layer is `.motionunwind`'s to drop.
+    reg(interp, ctx, ".cacheabort", |i, ctx| {
+        let n = i.pop_int()?.max(0) as usize;
+        let mut c = ctx.borrow_mut();
+        let cache = &mut c.layer_cache;
+        cache.looked = None;
+        if cache.drawing.len() <= n {
+            drop(c);
+            i.push_bool(false);
+            return Ok(());
+        }
+        let first = cache.drawing.drain(n..).next();
+        drop(c);
+        let Some(d) = first else {
+            i.push_bool(false);
+            return Ok(());
+        };
+        i.push_value(d.save.as_ref().unwrap_or(&Value::Null))?;
+        i.push_int(d.seed);
+        i.push_bool(true);
         Ok(())
     });
     // .cacherect matrix true | false: where the raster to put down goes, as

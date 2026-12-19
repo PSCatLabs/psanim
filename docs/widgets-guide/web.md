@@ -84,7 +84,8 @@ cd ~/my-site && python3 -m http.server 8000     # then open http://localhost:800
 ([Writing your own](writing.md#catalog-entries-that-make-good-widgets)
 lists the ones made for this). `params` sets its settings, as JSON.
 `Signal` tells the clock to read the time of day, which every widget is
-given as the signal `clock`.
+given as the signal `clock` (and the time of the week as `weektime`, which
+a playlist's scenes read with `/Clock /signal`).
 
 The widget is as wide as CSS makes it (300 pixels unless you say), and
 as tall as its shape needs.
@@ -162,7 +163,9 @@ ci.event("deploy");
 The widget passes the pointer to its program on its own: `mousex` and
 `mousey` (where it is over the widget, in the program's units), `hover`,
 `mousedown`, and a `click` event the program reads with
-`/click sinceevent`; and `pointerx` and `pointery`, the pointer
+`/click sinceevent` (a click on a shape named with `hitregion` is also
+a `hit.NAME` event: "Telling the page what was pressed", below); and
+`pointerx` and `pointery`, the pointer
 anywhere on the page, which is how the eyes follow it. A key pressed
 while the widget has focus is a `keydown` event, and its code the signal
 `key`.
@@ -173,8 +176,8 @@ The page can listen for clicks on the element as on any other:
 document.getElementById("ci").addEventListener("click", () => console.log("clicked"));
 ```
 
-The widget cannot yet tell the page which part of its picture was
-clicked.
+To learn which part of the picture was pressed, listen for
+`psanim-hit` instead ("Telling the page what was pressed", below).
 
 ### 6. Time
 
@@ -258,16 +261,36 @@ the `sound` attribute; without it the widget is silent:
   name and set of options.
 - `widget.sounds` maps a sound's name to a file's URL, fetched and decoded
   once, played at the sound's `/Gain` and `/Pan` instead of the voice of
-  that name (or as a new name). A name in neither is silent, with a
-  warning in the console.
+  that name (or as a new name). An entry may also be `{ file: URL, gain:
+  0.8 }`, the gain (0 to 1) times the sound's `/Gain`: the shape
+  `psanim render --sounds` and the macOS host's `"sounds"` take (#194). A
+  name in neither is silent, with a warning in the console.
+- A movie's `/Cues` (sounds at times it declares in advance, #194) play
+  too, each at its own time as the frame showing it goes up, with the
+  same voices, files and volume, again each time a loop goes round. The
+  cues the page missed (before the first click, while it was hidden) are
+  not played late.
+- `sounds="map.json"` loads the map from a file instead (a URL, relative
+  to the page; the files in it are relative to the map): the JSON that
+  `psanim render --sounds` takes, so one map serves the film and the
+  page. Once loaded it replaces `widget.sounds` (and setting
+  `widget.sounds` afterwards replaces it); removing the attribute
+  empties it. A map that does not load is a warning in the console, and
+  the one before it stays.
 - Browsers start sound only after a click or a key, so nothing sounds
   until the page's first one (anywhere on the page, not only on the
-  widget); the sounds before it are dropped, not saved up.
+  widget); the sounds before it are dropped, not saved up. A click that
+  comes while the sound's scripts are still loading starts it too
+  (checked in Chromium and WebKit, not yet in Safari).
 - Each sound starts with the picture its tick drew, or up to one frame
   after it, never before; sounds of one frame keep their spacing. One
   that comes more than 0.25 s late (the frame drawn on waking, after the
-  tab was hidden) is dropped, and at most 32 sound at once. The mix is at
-  0.6, the macOS host's default volume.
+  tab was hidden) is dropped, and at most 32 sound at once.
+- The `volume` attribute (or `widget.volume`) sets the widget's volume, 0
+  to 1, for every sound it makes, those playing included; 0.6 without it,
+  the macOS host's default. A value out of range is clamped, one that is
+  not a number is the default. `<psanim-widget src="metronome.ps" sound
+  volume="0.3">`
 - `widget.soundStats` counts what it played and dropped, and how long after
   its picture each sound starts. `web/test/sound.html` is a metronome to
   try it with.
@@ -406,6 +429,9 @@ visualizer does which is the table in
 | `audio` | Listen: `mic`, `file:URL` or `#id` (above, "7. Sound"). |
 | `bands` | How many bands a listening widget hears in (default 16, at most 64). |
 | `sound` | Play the sounds the program makes (above, "Making sounds"), from the page's first click or key on. Off without it. |
+| `sounds` | The URL of a sound map (JSON: a name to a file, or to `{ "file", "gain" }`), relative to the page, its files relative to it (above, "Making sounds"). |
+| `volume` | The sounds' volume, 0 to 1 (default 0.6). |
+| `alt` | What a screen reader reads for the picture, instead of the program's `/Title` and the words it draws (below, "Screen readers"). `alt=""` marks it decorative. |
 
 ## Events from the widget
 
@@ -415,6 +441,7 @@ visualizer does which is the table in
 | `psanim-error` | The error, as the engine reports it, with `printed`: what the program printed before it failed. |
 | `psanim-print` | `{ text, phase, time }`: what the program printed with `print`, `=` or `==`. `phase` is `"setup"` while it opens, then `"frame"`, with the movie time; a frame the engine skipped prints nothing. |
 | `psanim-audio` | `{ state, message }` for a widget that listens: `waiting` (for a click), `starting`, `listening`, `denied` (the microphone was refused), `error` (with why), `stopped`. |
+| `psanim-hit` | `{ name, x, y }`: a press on a shape the program named with `hitregion` (below). `name` is the topmost region holding the point; `x`, `y` are where, in canvas units with y up, as `mousex` and `mousey`. A press on no region sends none. The program gets the same press as the event `hit.NAME`. |
 
 ```js
 const w = document.querySelector("psanim-widget");
@@ -424,6 +451,125 @@ w.addEventListener("psanim-print", (e) => console.log(e.detail.phase, e.detail.t
 
 `psanim-print` is handy while you write a widget: put `(count: ) print n
 ==` in its `scene` and watch the browser's console.
+
+### Telling the page what was pressed
+
+A program names the shapes a person can press with `hitregion`: it takes
+the current path as the region, in the place it is drawn, and leaves the
+path for the `fill` that follows. A press on the widget sends the page
+`psanim-hit` with the name of the topmost region under it:
+
+```postscript
+%!PS
+<< /Size [200 80] /Duration 1 >> animation
+/button { % x name label
+  3 1 roll /n exch def /x exch def
+  newpath x 20 moveto 80 0 rlineto 0 40 rlineto -80 0 rlineto closepath
+  n hitregion 0.2 0.4 0.8 setrgbcolor fill
+  1 setgray /Helvetica 16 selectfont x 14 add 34 moveto show
+} def
+/scene { 10 /deploy (Deploy) button 110 /cancel (Cancel) button } def
+```
+
+```js
+w.addEventListener("psanim-hit", (e) => {
+  if (e.detail.name === "deploy") startDeploy();
+});
+```
+
+The program hears the press too. The widget adds an event on the track
+`hit.NAME` for the topmost region, at the movie time of the press's
+`click` event, so a widget can answer its own buttons with no code on
+the page (#655). A press on no region adds only `click`. Here each press
+on the button turns it from blue to orange and back:
+
+```postscript
+%!PS
+<< /Size [200 80] /Duration 1 >> animation
+/scene {
+  newpath 10 20 moveto 80 0 rlineto 0 40 rlineto -80 0 rlineto closepath
+  /deploy hitregion
+  /hit.deploy eventcount 2 mod 1 eq { 0.9 0.6 0.1 } { 0.2 0.4 0.8 } ifelse
+  setrgbcolor fill
+} def
+```
+
+A region is the frame's own: the engine forgets them as each frame
+starts, so a program tags them in every frame that shows them (a
+persistent movie, in its overlay: its scene, which runs once a tick,
+tags none), and a widget asleep on an unchanged picture still answers
+for the picture it shows. A region is the whole path, whatever the clip;
+under `/MotionBlur` it is the last sample's. The widget asks the engine
+after the press, so a press made while the next frame is being drawn
+is answered by that frame's regions, and its `hit.NAME` event names
+that frame's region. While a motion is moving
+the shapes (an entrance under way) or inside `onplane`, `hitregion` tags
+nothing, as the shapes are not where they were drawn. The path need not
+be painted: an unpainted circle larger than a small dot makes a target a
+finger can find. `eohitregion` uses the even-odd rule. The engine's own
+call is `hitsAt(x, y)` (`psanim.js`), `psanim_hits` in C and
+`Movie::hits_at` in Rust, for any other host.
+
+## Screen readers
+
+A widget tells a screen reader what it shows, with nothing to set up:
+
+- **Its name** is the program's `/Title`: the picture is an image of that
+  name, described by its `/Description`, and the widget itself, where Tab
+  stops, a group of that name. Every catalog entry has both. A page's own
+  `aria-label` or `role` on the element wins.
+- **The words it draws** are read with it: the strings the frame shows,
+  in the order the program drew them (`(CPU) show (67) show` reads "CPU
+  67"), updated at most once a second. `widget.shownText` has them.
+- **A change to those words is announced**, politely, once it has held
+  for a second and a half: a stat panel that settles on a new number says
+  it, while a counter or a clock that changes every frame is never
+  announced, only read when asked. The words a widget shows until they
+  first hold that long are not announced, so a page of widgets does not
+  talk over itself as it opens.
+- **Only what changed is said**, where that is clear: the words between
+  those that stayed at the start and at the end ("CPU 67 %" to "CPU 70 %"
+  says "70"; a chat's new message between the old ones says the message),
+  or, for a list that scrolled on, what came in at its end. A change that
+  only took words away, or that kept none at either end, says all the
+  words.
+- **A loop says each change once.** Words the widget has already shown
+  long enough to announce are not announced again until the page gives it
+  an input: `setSignal`, `setText` or `event` with something new, a press,
+  or a key (not Tab, a modifier, or a chord with Ctrl, Alt or Meta, which
+  is how screen readers take their own commands). A credits roll or a chat
+  that loops is announced on its first round only, while a status the page
+  sets from "failed" back to "passed" says "passed" again. Opening another
+  movie starts afresh; the same one opened again at a new size does not.
+
+Some pictures have characters but no words to read. A split-flap board or
+an odometer draws each character on its own, overprinted and clipped to
+its window; the widget reads nothing for those rather than a jumble (a
+frame with strings drawn over others, more than 160 strings, or mostly
+strings of one character). A terminal that leaves faded copies of a line
+under it reads nothing while the copies overlap, and its lines once they
+have faded. A persistent movie reads nothing either: its canvas keeps
+text earlier frames drew, which the frame's own record does not have.
+Clocks drawn as segments or dots and spinners draw no text at all.
+For all of these the title is what is read, unless the page says more with
+`alt`:
+
+```html
+<psanim-widget entry="clock-digital" params='{"Signal": "clock"}' alt="The time in London"></psanim-widget>
+<psanim-widget entry="spinner" alt=""></psanim-widget>   <!-- decorative: nothing is read -->
+```
+
+`alt` replaces both the title and the drawn words, and turns the
+announcements off. `<psanim-player>` names its picture the same way (the
+title, the description, `alt`), without the drawn words. The engine's own
+call is `frameText()` in `psanim.js`.
+
+Checked by `scripts/browser_smoke.mjs` in Playwright's Chromium, where it
+reads the accessibility tree the browser builds (the image, the group, the
+words, the announcement in a polite live region), and in Playwright's
+WebKit with Playwright's own role query (13 December 2026). **Not checked
+with a real screen reader** (VoiceOver, NVDA, JAWS), nor in Safari or
+Firefox themselves.
 
 ## A film, not a widget
 
@@ -463,7 +609,9 @@ inside the page, not heard. `scripts/browser_smoke.mjs` checks a
 frame's sounds to the sample in an `OfflineAudioContext` in Playwright's
 Chromium and WebKit, and in Chromium the metronome
 (`web/test/sound.html`) on the page's thread and in a Worker
-([Audio](../audio.md#sound-out-design-notes) has the numbers). **Not run:
+([Audio](../audio.md#sound-out-design-notes) has the numbers). In
+Chromium and WebKit it also checks a first click made while the sound's
+scripts are still loading, and the `volume` attribute (#579). **Not run:
 Firefox, Safari, and anyone listening.**
 
 The module needs WebAssembly SIMD (since #465, [wasm.md](../wasm.md)): a

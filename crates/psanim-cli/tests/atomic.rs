@@ -153,6 +153,7 @@ fn a_video_replaces_the_old_file_and_leaves_no_temporary_file() {
             "v.alpha.webm",
             "v.apng",
             "v.gif",
+            "v.mkv",
             "v.mov",
             "v.mp4",
             "v.webm"
@@ -163,7 +164,7 @@ fn a_video_replaces_the_old_file_and_leaves_no_temporary_file() {
 /// The video formats, as an extension and the `--format` that names it
 /// when the extension does not; WebP is left out, since Homebrew's ffmpeg
 /// cannot write it.
-const VIDEO_FORMATS: [(&str, Option<&str>); 7] = [
+const VIDEO_FORMATS: [(&str, Option<&str>); 8] = [
     ("mp4", None),
     ("gif", None),
     ("webm", None),
@@ -171,6 +172,7 @@ const VIDEO_FORMATS: [(&str, Option<&str>); 7] = [
     ("mov", Some("prores")),
     ("4444.mov", Some("prores4444")),
     ("apng", None),
+    ("mkv", Some("ffv1")),
 ];
 
 /// `args`, with `--format F` after them when there is one.
@@ -520,6 +522,42 @@ fn signal_and_wait(
     }
 }
 
+/// Read a child's output on a thread as it comes, for the text once the
+/// pipe closes: a child's last write must not wait for a reader that waits
+/// for it to exit (a Mac's pipe can hold as little as 512 bytes, #629).
+#[cfg(unix)]
+fn drain(mut r: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = r.read_to_string(&mut s);
+        s
+    })
+}
+
+/// The pids of `parent`'s children, those whose command line matches
+/// `pattern` (a regex) when given. A listing that fails panics: it is
+/// never read as no children.
+#[cfg(unix)]
+fn children_of(parent: u32, pattern: Option<&str>) -> Vec<String> {
+    let mut pgrep = Command::new("pgrep");
+    pgrep.arg("-P").arg(parent.to_string());
+    if let Some(p) = pattern {
+        pgrep.arg("-f").arg(p);
+    }
+    let out = pgrep.output().unwrap();
+    // pgrep exits 1 when nothing matches.
+    assert!(
+        matches!(out.status.code(), Some(0 | 1)),
+        "pgrep failed ({}): {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+}
+
 /// `-o` a FIFO nobody reads: the write waits for a reader, and one Ctrl-C
 /// ends the wait and the run (#495). Before, the open blocked and only a
 /// second Ctrl-C ended it.
@@ -528,25 +566,67 @@ fn signal_and_wait(
 fn ctrl_c_ends_a_write_into_a_fifo_nobody_reads() {
     use std::os::unix::fs::FileTypeExt;
     use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::Duration;
     let d = scratch("fifo-interrupt");
     let red = movie(&d, "red.ps", "1 0 0", None);
     let fifo = d.join("f.png");
     mkfifo(&fifo);
-    let mut child = default_signals(
-        Command::new(env!("CARGO_BIN_EXE_psanim"))
-            .args(["frame", "-q", "-o"])
-            .arg(&fifo)
-            .arg(&red),
-    )
-    .spawn()
-    .unwrap();
-    // The frame is drawn in well under this; the run then waits on the FIFO.
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert!(child.try_wait().unwrap().is_none(), "it ended early");
-    let status = signal_and_wait(&mut child, "INT", "frame -o FIFO");
-    assert_eq!(status.signal(), Some(2), "{status:?}");
-    assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
-    assert_eq!(listing(&d), ["f.png", "red.ps"]);
+    // Killed if an assert fails, so no run is left waiting on the FIFO.
+    struct Reaped(std::process::Child);
+    impl Drop for Reaped {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // Nothing shows that the run has reached the wait before Ctrl-C: the
+    // open that waits for a reader fails and is tried again, and holds
+    // nothing. `--json` says afterwards where the Ctrl-C landed: in the
+    // write, an output error "interrupted"; while the frame was drawn, the
+    // engine's interrupt; before psanim caught Ctrl-C, nothing, as the
+    // default action also ends the run by signal 2 (#617). Only the first
+    // tests the wait, so a Ctrl-C that came too early is sent again to a
+    // new run, after a longer settle.
+    let wrote = format!("cannot write {}: interrupted", fifo.display());
+    for settle in [1500, 6000, 24000] {
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .args(["frame", "-q", "--json", "-o"])
+                    .arg(&fifo)
+                    .arg(&red)
+                    .stdout(Stdio::piped()),
+            )
+            .spawn()
+            .unwrap(),
+        );
+        let child = &mut reaped.0;
+        let out = drain(child.stdout.take().unwrap());
+        // The frame is drawn in well under this; the run then waits on the
+        // FIFO.
+        std::thread::sleep(Duration::from_millis(settle));
+        assert!(child.try_wait().unwrap().is_none(), "it ended early");
+        let status = signal_and_wait(child, "INT", "frame -o FIFO");
+        let out = out.join().unwrap();
+        assert_eq!(status.signal(), Some(2), "{status:?}: {out}");
+        assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        assert_eq!(listing(&d), ["f.png", "red.ps"]);
+        if out.trim().is_empty() {
+            continue; // before psanim caught Ctrl-C
+        }
+        let v: serde_json::Value = serde_json::from_str(out.trim()).expect(&out);
+        if v["error"]["kind"] == "interrupt" {
+            continue; // while the frame was drawn
+        }
+        assert_eq!(
+            (&v["error"]["phase"], &v["error"]["message"]),
+            (&"output".into(), &wrote.as_str().into()),
+            "{out}"
+        );
+        return;
+    }
+    panic!("frame -o FIFO: every Ctrl-C came before the run reached the wait");
 }
 
 /// `render -o` a FIFO nobody reads: ffmpeg, which writes the video into
@@ -604,28 +684,44 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
             fifo.clone(),
         );
         let child = &mut reaped.0;
-        // ffmpeg starts at once and waits on the FIFO; psanim's frames are
+        // ffmpeg's own stderr is a log file, so only psanim holds this.
+        let said = drain(child.stderr.take().unwrap());
+        // The encoder: psanim's one child, and the one that writes the
+        // FIFO (`ffmpeg -version`, an earlier child, is also the only one
+        // while it runs). Waited for, not slept for: a loaded machine has
+        // taken over 1.5 s to start psanim and get it there (#614).
+        let writes_fifo = format!("atomic-ffmpeg-fifo-{case}/v\\.gif");
+        let started = Instant::now();
+        let ffmpeg = loop {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{case}: it ended early"
+            );
+            let children = children_of(child.id(), None);
+            if children.len() == 1 && children_of(child.id(), Some(&writes_fifo)) == children {
+                break children[0].clone();
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{case}: no encoder after 60 s; psanim's children: {children:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // ffmpeg waits on the FIFO from the start; psanim's frames are
         // drawn in well under this, and it then waits too.
         std::thread::sleep(Duration::from_millis(1500));
         assert!(
             child.try_wait().unwrap().is_none(),
             "{case}: it ended early"
         );
-        // The encoder, the one child left (`ffmpeg -version` has ended).
-        let out = Command::new("pgrep")
-            .arg("-P")
-            .arg(child.id().to_string())
-            .output()
-            .unwrap();
-        let children: Vec<String> = String::from_utf8_lossy(&out.stdout)
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
-        assert_eq!(children.len(), 1, "{case}: psanim's children: {children:?}");
-        let ffmpeg = children[0].clone();
+        let children = children_of(child.id(), None);
+        assert_eq!(
+            children,
+            std::slice::from_ref(&ffmpeg),
+            "{case}: psanim's children"
+        );
         let status = signal_and_wait(child, "INT", &format!("render -o FIFO ({case})"));
-        let mut said = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        let said = said.join().unwrap();
         assert_eq!(status.signal(), Some(2), "{case}: {status:?}: {said}");
         assert!(said.contains("interrupted"), "{case}: {said}");
         // ffmpeg is gone too, not left waiting for a reader.
@@ -645,6 +741,160 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
         }
         assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
         assert_eq!(listing(&d), ["m.ps", "v.gif"], "{case}");
+    }
+}
+
+/// Ctrl-C after the last frame, while a movie's sounds are mixed (#576):
+/// while ffmpeg reads the soundtrack to mix them over, and while the
+/// second ffmpeg adds the mix to the finished video. A stand-in `ffmpeg`
+/// on PATH runs the real one, but for the one call it stalls in (a
+/// `sleep`, which never reads its stdin or ends by itself), and says its
+/// pid when it is there, so the Ctrl-C lands where the test means it to.
+/// One Ctrl-C ends the run by the signal, the stand-in is killed, the old
+/// output is as it was and no `.psanim-*` file is left. Before, the decode
+/// went on to its end, and the mix and limiter loops did not look.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_while_the_sounds_are_mixed_ends_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let real = Command::new("sh")
+        .args(["-c", "command -v ffmpeg"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8_lossy(&real.stdout).trim().to_string();
+    assert!(!real.is_empty(), "no ffmpeg on PATH");
+    for stall in ["decode", "mux"] {
+        let d = scratch(&format!("mix-interrupt-{stall}"));
+        let bin = d.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let mark = d.join("stalled");
+        // The decode is the call that writes f32le to stdout (`-` last);
+        // the mux, the one that copies the video.
+        let pattern = if stall == "decode" {
+            "*\" -f f32le \"*\" - \""
+        } else {
+            "*\" -c:v copy \"*"
+        };
+        let standin = bin.join("ffmpeg");
+        fs::write(
+            &standin,
+            format!(
+                "#!/bin/sh\ncase \" $* \" in {pattern}) echo $$ > '{}.tmp' && mv '{0}.tmp' '{0}'; exec sleep 60;; esac\nexec '{real}' \"$@\"\n",
+                mark.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&standin, fs::Permissions::from_mode(0o755)).unwrap();
+        // A mono tone to mix over, three seconds.
+        let tone = d.join("tone.wav");
+        ok(&Command::new(&real)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=3",
+                "-ac",
+                "1",
+            ])
+            .arg(&tone)
+            .output()
+            .unwrap());
+        let src = d.join("m.ps");
+        fs::write(
+            &src,
+            "<< /Size [64 48] /Duration 3 /FPS 30 /StepRate 60 >> animation\n\
+             /n 0 def\n\
+             /step { n 45 mod 0 eq { /click sound } if /n n 1 add def } def\n\
+             /scene { 0 0 64 48 rectfill } def\n",
+        )
+        .unwrap();
+        let out = d.join("v.mp4");
+        fs::write(&out, b"before").unwrap();
+        let before = listing(&d);
+        struct Reaped(std::process::Child);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .args(["render", "-q", "--json", "-j", "1", "--audio"])
+                    .arg(&tone)
+                    .arg("-o")
+                    .arg(&out)
+                    .arg(&src)
+                    .env("PATH", path)
+                    .stdout(Stdio::piped()),
+            )
+            .spawn()
+            .unwrap(),
+        );
+        let child = &mut reaped.0;
+        // Read as it comes: a run that is not stalled is not held up by a
+        // full pipe.
+        let mut stdout = child.stdout.take().unwrap();
+        let said = std::thread::spawn(move || {
+            let mut said = String::new();
+            let _ = std::io::Read::read_to_string(&mut stdout, &mut said);
+            said
+        });
+        let started = Instant::now();
+        let pid = loop {
+            if let Ok(pid) = fs::read_to_string(&mark) {
+                break pid.trim().to_string();
+            }
+            if let Some(s) = child.try_wait().unwrap() {
+                let said = said.join().unwrap();
+                panic!("{stall}: it ended before the stall ({s:?}): {said}");
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{stall}: the stand-in never stalled"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let status = signal_and_wait(child, "INT", &format!("Ctrl-C in the {stall}"));
+        let said = said.join().unwrap();
+        assert_eq!(status.signal(), Some(2), "{stall}: {status:?}: {said}");
+        if stall == "decode" {
+            // Where it landed: the decode's own error.
+            assert!(
+                said.contains("interrupted while ffmpeg read the soundtrack"),
+                "{stall}: {said}"
+            );
+        }
+        // The stand-in is gone, not left sleeping.
+        let started = Instant::now();
+        while Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{stall}: the stand-in {pid} is still running"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(fs::read(&out).unwrap(), b"before", "{stall}");
+        let mut after = listing(&d);
+        after.retain(|n| n != "stalled");
+        assert_eq!(after, before, "{stall}");
     }
 }
 
@@ -754,6 +1004,8 @@ fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
             .unwrap(),
         );
         let child = &mut reaped.0;
+        let out = drain(child.stdout.take().unwrap());
+        let err = drain(child.stderr.take().unwrap());
         // Wait until the second frame has moved in: the move is at the FIFO.
         let started = Instant::now();
         while frame(1) == old1 {
@@ -766,12 +1018,10 @@ fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
         }
         std::thread::sleep(Duration::from_millis(300));
         let status = signal_and_wait(child, "INT", "a sequence's move");
-        let mut said = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        let said = err.join().unwrap();
+        let out = out.join().unwrap();
         assert_eq!(status.signal(), Some(2), "{status:?}: {said}");
         if json {
-            let mut out = String::new();
-            std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();
             let v: serde_json::Value = serde_json::from_str(out.trim()).expect(&out);
             let p = &v["error"]["partly_moved"];
             assert_eq!(

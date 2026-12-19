@@ -13,7 +13,16 @@
 //!   or the server (if it dies, the system closes the handle). A process
 //!   the child starts is in the job from birth, and the child itself is
 //!   created suspended (`prepare`) and let run only once it is in the job
-//!   (`attach`), so it cannot start anything before that.
+//!   (`attach`), so it cannot start anything before that. When the system
+//!   will not make the job or put the child in it, `attach` kills the
+//!   child, still suspended, and the call fails (#585): run without a job,
+//!   a cancel or the time limit would stop psanim alone and leave the
+//!   ffmpeg it started running.
+//!
+//! `render` puts its own ffmpeg in a Job Object as well (`prepare_job`,
+//! `job_or_none`; Windows only, #495), for an ffmpeg on PATH that is a
+//! launcher running the real one. There a refused job is not an error:
+//! ffmpeg runs without one, as before.
 
 use std::process::{Child, Command};
 
@@ -34,25 +43,79 @@ pub fn prepare(cmd: &mut Command) {
 /// A spawned child and what it starts, to be killed together.
 pub struct Group {
     #[cfg(windows)]
-    job: Option<windows::Job>,
+    job: windows::Job,
 }
 
 /// Right after spawning: put the child in its group (and, on Windows, let
 /// it run). When the system refuses (a Job Object cannot be made or
-/// joined), the kill reaches the child alone, as it did before.
-pub fn attach(child: &Child) -> Group {
+/// joined), the child is killed before it has run and reaped, and the
+/// error says why.
+pub fn attach(child: &mut Child) -> Result<Group, String> {
     #[cfg(windows)]
     {
-        let job = windows::Job::holding(child);
-        // Whether or not it is held, the child must run.
-        windows::resume(child);
-        Group { job }
+        attach_with(child, windows::Job::holding)
     }
     #[cfg(not(windows))]
     {
         let _ = child;
-        Group {}
+        Ok(Group {})
     }
+}
+
+/// `attach`, with the job made by `holding` (a test's stand-in fails).
+#[cfg(windows)]
+fn attach_with(
+    child: &mut Child,
+    holding: impl FnOnce(&Child) -> std::io::Result<windows::Job>,
+) -> Result<Group, String> {
+    match holding(child) {
+        Ok(job) => {
+            windows::resume(child);
+            Ok(Group { job })
+        }
+        Err(e) => {
+            // Still suspended: it has started nothing.
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(format!(
+                "cannot put psanim in a Job Object ({e}), so a cancel or the time limit could not stop the ffmpeg a render starts; the call was not run"
+            ))
+        }
+    }
+}
+
+/// A Job Object for a child that runs whether or not the system makes one
+/// (Windows): `render` puts its ffmpeg in one, so that killing an ffmpeg
+/// that is a launcher reaches the real ffmpeg it started (#495). The child
+/// was spawned after [`prepare_job`]. Unlike [`attach`], a refusal does
+/// not fail the call: the child runs without a job, as it did before, and
+/// a kill reaches it alone.
+#[cfg(windows)]
+pub fn job_or_none(child: &Child) -> Option<windows::Job> {
+    job_or_none_with(child, windows::Job::holding)
+}
+
+/// `job_or_none`, with the job made by `holding` (a test's stand-in fails).
+#[cfg(windows)]
+fn job_or_none_with(
+    child: &Child,
+    holding: impl FnOnce(&Child) -> std::io::Result<windows::Job>,
+) -> Option<windows::Job> {
+    let job = holding(child).ok();
+    // Let it run in either case: never left suspended.
+    windows::resume(child);
+    job
+}
+
+/// Before spawning a child for [`job_or_none`]: create it suspended, so it
+/// starts nothing before it is in the job. Its process group is left as
+/// it is.
+#[cfg(windows)]
+pub fn prepare_job(cmd: &mut Command) {
+    std::os::windows::process::CommandExt::creation_flags(
+        cmd,
+        windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
+    );
 }
 
 impl Group {
@@ -70,16 +133,15 @@ impl Group {
                 .status();
         }
         #[cfg(windows)]
-        if let Some(job) = &self.job {
-            job.terminate();
-        }
+        self.job.terminate();
         let _ = child.kill();
         let _ = child.wait();
     }
 }
 
 #[cfg(windows)]
-mod windows {
+pub mod windows {
+    use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
 
@@ -113,8 +175,9 @@ mod windows {
     unsafe impl Sync for Job {}
 
     impl Job {
-        /// A job holding `child`, or None if one cannot be made or joined.
-        pub fn holding(child: &Child) -> Option<Job> {
+        /// A job holding `child`, or the system's error if one cannot be
+        /// made or joined.
+        pub fn holding(child: &Child) -> io::Result<Job> {
             // SAFETY: plain system calls. The handle made here is owned by
             // the returned `Job` (closed on drop, or at once on failure),
             // the information struct is zeroed (a valid value for it) and
@@ -123,7 +186,7 @@ mod windows {
             unsafe {
                 let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
                 if handle.is_null() {
-                    return None;
+                    return Err(io::Error::last_os_error());
                 }
                 let job = Job(handle);
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
@@ -134,13 +197,17 @@ mod windows {
                     (&raw const info).cast(),
                     size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
                 );
+                // The error is read before `job` is dropped: closing the
+                // handle could overwrite it.
                 if set == 0 {
-                    return None;
+                    let e = io::Error::last_os_error();
+                    return Err(e);
                 }
                 if AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) == 0 {
-                    return None;
+                    let e = io::Error::last_os_error();
+                    return Err(e);
                 }
-                Some(job)
+                Ok(job)
             }
         }
 
@@ -165,7 +232,7 @@ mod windows {
 }
 
 #[cfg(all(test, windows))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
@@ -186,7 +253,7 @@ mod tests {
     }
 
     /// PowerShell's answer to one expression, trimmed.
-    fn powershell(expr: &str) -> String {
+    pub(crate) fn powershell(expr: &str) -> String {
         let out = Command::new("powershell.exe")
             .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", expr])
             .output()
@@ -195,7 +262,7 @@ mod tests {
     }
 
     /// The process id of the ping `parent` started, once it has.
-    fn ping_of(parent: u32) -> String {
+    pub(crate) fn ping_of(parent: u32) -> String {
         let started = Instant::now();
         loop {
             let id = powershell(&format!(
@@ -212,7 +279,7 @@ mod tests {
         }
     }
 
-    fn running(pid: &str) -> bool {
+    pub(crate) fn running(pid: &str) -> bool {
         powershell(&format!(
             "if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ 'yes' }} else {{ 'no' }}"
         )) == "yes"
@@ -238,8 +305,7 @@ mod tests {
         );
 
         let mut child = spawn_cmd_with_ping();
-        let group = attach(&child);
-        assert!(group.job.is_some(), "no job object for the child");
+        let group = attach(&mut child).expect("a job object for the child");
         let ping = ping_of(child.id());
         group.kill(&mut child);
         let started = Instant::now();
@@ -257,8 +323,7 @@ mod tests {
     #[test]
     fn dropping_the_group_kills_what_is_left() {
         let mut child = spawn_cmd_with_ping();
-        let group = attach(&child);
-        assert!(group.job.is_some(), "no job object for the child");
+        let group = attach(&mut child).expect("a job object for the child");
         let ping = ping_of(child.id());
         drop(group);
         let started = Instant::now();
@@ -270,5 +335,54 @@ mod tests {
             std::thread::sleep(Duration::from_millis(200));
         }
         let _ = child.wait();
+    }
+
+    /// A child the system will not put in a job is killed before it runs
+    /// (#585): it has exited, it never started its ping, and the error
+    /// says why.
+    #[test]
+    fn a_child_with_no_job_never_runs() {
+        let mut child = spawn_cmd_with_ping();
+        let pid = child.id();
+        let refused = attach_with(&mut child, |_| {
+            Err(std::io::Error::other("refused by the test"))
+        });
+        let Err(why) = refused else {
+            panic!("attach ran the child without a job");
+        };
+        assert!(why.contains("refused by the test"), "{why}");
+        assert!(
+            child.try_wait().unwrap().is_some(),
+            "cmd.exe {pid} is still running"
+        );
+        // A count, so a query that failed (and printed nothing) is not
+        // read as "no ping".
+        let pings = powershell(&format!(
+            "@(Get-CimInstance Win32_Process -Filter \"ParentProcessId={pid} and Name='PING.EXE'\" -ErrorAction Stop).Count"
+        ));
+        assert_eq!(pings, "0", "cmd.exe {pid}: ping.exe processes");
+    }
+
+    /// A job the system will not make leaves the child running, not
+    /// suspended (`render`'s ffmpeg, #495): it starts its ping.
+    #[test]
+    fn a_child_with_no_job_runs_without_one() {
+        let mut cmd = Command::new("cmd.exe");
+        prepare_job(&mut cmd);
+        cmd.raw_arg("/d /c ping -n 120 127.0.0.1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().unwrap();
+        let job = job_or_none_with(&child, |_| {
+            Err(std::io::Error::other("refused by the test"))
+        });
+        assert!(job.is_none());
+        let ping = ping_of(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &ping])
+            .output();
     }
 }

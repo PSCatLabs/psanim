@@ -16,6 +16,9 @@ pub struct Common {
     pub seed: Option<i64>,
     pub params: BTreeMap<String, Param>,
     pub signal_files: Vec<PathBuf>,
+    /// `--text NAME=VALUE`, in the order given: text signals for
+    /// `textsignal`, set after the `--signals` files.
+    pub texts: Vec<(String, String)>,
     pub untrusted: bool,
     pub max_steps: Option<u64>,
     pub max_seconds: Option<f64>,
@@ -42,6 +45,7 @@ const SWITCHES: &[&str] = &[
     "keep-frames",
     "all",
     "sheet",
+    "no-sounds",
 ];
 
 impl Common {
@@ -111,6 +115,14 @@ impl Common {
                 "shutter" => c.shutter = Some(num(flag, &value(&mut it)?)?),
                 "read-root" => c.read_roots.push(PathBuf::from(value(&mut it)?)),
                 "signals" => c.signal_files.push(PathBuf::from(value(&mut it)?)),
+                "text" => {
+                    let v = value(&mut it)?;
+                    let (k, v) = v
+                        .split_once('=')
+                        .filter(|(k, _)| !k.is_empty())
+                        .ok_or_else(|| format!("--text wants name=value, got '{v}'"))?;
+                    c.texts.push((k.to_string(), v.to_string()));
+                }
                 "param" => {
                     let v = value(&mut it)?;
                     let (k, v) = v
@@ -177,6 +189,9 @@ impl Common {
             let text = std::fs::read_to_string(f)
                 .map_err(|e| format!("cannot read {}: {e}", f.display()))?;
             signals.extend(Signals::from_csv(&text).map_err(|e| format!("{}: {e}", f.display()))?);
+        }
+        for (name, text) in &self.texts {
+            signals.set_text(name, Some(text));
         }
         let mut budget = if self.untrusted {
             Budget::untrusted()

@@ -22,6 +22,8 @@ struct MovieMeta {
     var unitHeight: Double = 0
     /// Width over height, from the canvas.
     var aspect: Double? { unitWidth > 0 && unitHeight > 0 ? unitWidth / unitHeight : nil }
+    /// The sounds the movie declares at their times (`/Cues`, #194).
+    var cues: [SoundEvent] = []
 }
 
 /// A rendered frame: premultiplied RGBA, rows top to bottom.
@@ -129,7 +131,8 @@ final class Movie {
                 loop: (m["loop"] as? Bool) ?? false, pure: (m["mode"] as? String ?? "pure") == "pure",
                 persistent: (m["mode"] as? String) == "persistent", tickRate: num("tick_rate")),
             pixelWidth: Int(num("pixel_width")), pixelHeight: Int(num("pixel_height")),
-            title: m["title"] as? String ?? "", unitWidth: num("width"), unitHeight: num("height"))
+            title: m["title"] as? String ?? "", unitWidth: num("width"), unitHeight: num("height"),
+            cues: SoundEvent.parse(list: m["cues"] as? [[String: Any]] ?? []))
     }
 
     func setSignal(_ name: String, _ value: Double) {
@@ -171,6 +174,38 @@ final class Movie {
     func event(_ name: String, at t: Double) {
         guard let h = handle, !name.contains("\0") else { return }
         _ = psanim_event(h, name, t)
+    }
+
+    /// The names of the hit regions (`hitregion`) of the picture last drawn
+    /// that hold the point (`x`, `y`), canvas units with y up, topmost
+    /// first (`psanim_hits`); none for no handle.
+    func hits(x: Double, y: Double) -> [String] {
+        guard let h = handle, let p = psanim_hits(h, x, y) else { return [] }
+        // Copied at once: the string is the handle's until the next call.
+        return HitEvent.names(json: String(cString: p))
+    }
+
+    /// The `hit.NAME` tracks `pressHit` added to, for `clearHits`.
+    private var hitTracks = Set<String>()
+
+    /// A press at (`x`, `y`) made at movie time `t`: when hit regions hold
+    /// it, an event at `t` on the topmost's track `hit.NAME` (#655).
+    /// Returns that name.
+    @discardableResult
+    func pressHit(x: Double, y: Double, at t: Double) -> String? {
+        guard let name = hits(x: x, y: y).first else { return nil }
+        let track = HitEvent.track(name)
+        event(track, at: t)
+        hitTracks.insert(track)
+        return name
+    }
+
+    /// Forget the events `pressHit` added (a loop's clock went round). Called
+    /// on the same queue as the presses, so it takes every press made before
+    /// and none made after, whenever the host hears of them.
+    func clearHits() {
+        hitTracks.forEach(clearEvents)
+        hitTracks.removeAll()
     }
 
     /// Forget the track's events (a loop's clock went round).

@@ -498,6 +498,44 @@ fn an_odometer_carries_only_as_the_wheels_below_roll_past_nine() {
     assert!(entry_sized("odometer", "200 88", p, 29.0) == at("1234", 0.0));
 }
 
+#[test]
+fn a_fast_odometer_wheel_is_blurred_and_a_still_one_crisp() {
+    // Four wheels at 200x88; the brightest red in wheel k's columns (k from the left).
+    let brightest = |px: &[u8], k: usize| -> u8 {
+        let x0 = 14 + k * 44;
+        (0..88)
+            .flat_map(|y| (x0..x0 + 40).map(move |x| (y * 200 + x) * 4))
+            .map(|i| px[i])
+            .max()
+            .unwrap()
+    };
+    // 300 a second at 10 frames a second: the units wheel turns 30 digits a frame.
+    let p = "/From 0 /To 300 /Start 0 /Over 1 /Ease /linear /Digits 4 /Commas false";
+    let moving = entry_sized("odometer", "200 88", p, 0.55);
+    let still = entry_sized(
+        "odometer",
+        "200 88",
+        "/From 7 /To 7 /Digits 4 /Commas false",
+        0.55,
+    );
+    // A digit in front is drawn in full ink; averaged over its turn no pixel is.
+    assert!(brightest(&still, 3) > 230, "{}", brightest(&still, 3));
+    assert!(brightest(&moving, 3) < 200, "{}", brightest(&moving, 3));
+    // The thousands wheel does not turn below 1000: crisp, as when still.
+    assert!(brightest(&moving, 0) > 230, "{}", brightest(&moving, 0));
+}
+
+#[test]
+fn an_odometer_wrapping_past_its_capacity_turns_forward() {
+    // 9500 to 10500 on four wheels: at 0.5 s the frame's turn runs from about
+    // 9966.7 to 10000, which the wheels show as 9966.7 to 0 (it rendered with a
+    // rangecheck when both ends were wrapped together without a safe digit index).
+    let p = "/From 9500 /To 10500 /Start 0 /Over 1 /Ease /linear /Digits 4 /Commas false";
+    let before = entry_sized("odometer", "200 88", p, 0.45);
+    let wrap = entry_sized("odometer", "200 88", p, 0.5);
+    assert!(before != wrap);
+}
+
 // ---- /ledmatrix ----------------------------------------------------------------
 
 /// A raw LED movie of a grid, as the host's parameters would give it.
@@ -652,7 +690,16 @@ fn the_five_row_font_has_lower_case_when_asked() {
     }
     assert_eq!(
         still("a", true),
-        ["...", "...", ".##", "#.#", ".##"].map(|r| format!("..{r}.."))
+        ["....", ".##.", "...#", "#.##", ".###"].map(|r| format!(".{r}.."))
+    );
+    // a c e o s are a row taller than the x-height; o is closed, not c; c is not e.
+    assert_eq!(
+        still("o", true),
+        ["....", ".##.", "#..#", "#..#", ".##."].map(|r| format!(".{r}.."))
+    );
+    assert_eq!(
+        still("c", true),
+        ["...", ".##", "#..", "#..", ".##"].map(|r| format!("..{r}.."))
     );
     // Capitals and the 7-row font are as they were.
     assert_eq!(still("A", true), still("A", false));
@@ -1057,6 +1104,186 @@ fn chat_themes_restyle_and_a_dictionary_overrides_one_colour() {
 }
 
 #[test]
+fn chat_sets_its_messages_in_the_font_it_is_given() {
+    let s = "/Script [ [ /them (hello there) << /At 1 /Typing 0.5 >> ] [ /me (a longer reply to wrap) << /At 2.5 /Typing 1 >> ] ] /Hold 1";
+    let helv = chat_frame(&format!("{s} /Font /Helvetica"), 3.0);
+    assert!(helv == chat_frame(s, 3.0), "Helvetica is the default");
+    assert!(helv != chat_frame(&format!("{s} /Font /Times-Roman"), 3.0));
+    // a name given as text is the same font; the field being typed in takes it too
+    assert!(
+        chat_frame(&format!("{s} /Font (Times-Roman)"), 2.2)
+            == chat_frame(&format!("{s} /Font /Times-Roman"), 2.2)
+    );
+    assert!(chat_frame(s, 2.2) != chat_frame(&format!("{s} /Font /Times-Roman"), 2.2));
+}
+
+#[test]
+fn chat_group_names_its_people_and_waits_for_each_to_read() {
+    // the same two messages as a two-person chat and as a group: the group adds a
+    // name and an initial, so it looks different
+    let two = "/Script [ [ /them (hi all) << /At 1 /Typing 0.5 >> ] [ /me (hey) << /At 2 /Typing 0.5 >> ] ] /Hold 1";
+    let group = "/Script [ [ /ana (hi all) << /At 1 /Typing 0.5 >> ] [ /me (hey) << /At 2 /Typing 0.5 >> ] ] /Hold 1";
+    assert!(chat_frame(two, 3.0) != chat_frame(group, 3.0));
+    // /People names a /them sender too, and turns the group look on
+    assert!(chat_frame(two, 3.0) != chat_frame(&format!("{two} /People << /them (Ana) >>"), 3.0));
+    assert!(
+        chat_frame(&format!("{group} /People << /ana (Ana) >>"), 3.0)
+            != chat_frame(&format!("{group} /People << /ana (Zed) >>"), 3.0)
+    );
+    // each person reads at the time given; the film lasts until the last of them
+    let reads = |r: &str| {
+        chat_duration(&format!(
+            "/Script [ [ /ana (hi) << /At 1 /Typing 0.5 >> ] [ /ben (yo) << /At 2 /Typing 0.5 >> ] \
+             [ /me (hey) << /At 3 /Typing 0.5 /Read {r} >> ] ] /Hold 0"
+        ))
+    };
+    assert!((reads("<< /ana 1 /ben 4 >>") - 7.8).abs() < 1e-9);
+    assert!((reads("<< /ana 1 /ben 2 >>") - 5.8).abs() < 1e-9);
+    assert!((reads("1") - 4.8).abs() < 1e-9);
+    // /me in /People is not one of the readers
+    let me_named = chat_duration(
+        "/Script [ [ /ana (hi) << /At 1 /Typing 0.5 >> ] [ /me (hey) << /At 2 /Typing 0.5 /Read << /ana 1 >> >> ] ] \
+         /Hold 0 /People << /ana (Ana) /me (Me) >>",
+    );
+    assert!((me_named - 3.8).abs() < 1e-9, "{me_named}");
+    // the second reader's initial appears after the first's
+    let p = "/Script [ [ /ana (hi) << /At 1 /Typing 0.5 >> ] [ /ben (yo) << /At 2 /Typing 0.5 >> ] \
+             [ /me (hey) << /At 3 /Typing 0.5 /Read << /ana 1 /ben 4 >> >> ] ] /Hold 1";
+    let one = chat_frame(p, 5.0);
+    assert!(one != chat_frame(p, 3.9), "the first reader");
+    assert!(one != chat_frame(p, 7.6), "the second reader");
+}
+
+#[test]
+fn chat_edits_and_deletes_a_message_after_it_arrives() {
+    let plain = "/Script [ [ /them (see you at eight) << /At 1 /Typing 0.5 >> ] ] /Hold 5";
+    let edited = "/Script [ [ /them (see you at eight) << /At 1 /Typing 0.5 /Edit (see you at nine instead) /EditAt 2 >> ] ] /Hold 5";
+    let deleted =
+        "/Script [ [ /them (see you at eight) << /At 1 /Typing 0.5 /Delete 2 >> ] ] /Hold 5";
+    // as sent, all three look the same; later the edit and the deletion show
+    assert!(chat_frame(plain, 2.0) == chat_frame(edited, 2.0));
+    assert!(chat_frame(plain, 2.0) == chat_frame(deleted, 2.0));
+    let late_e = chat_frame(edited, 4.0);
+    let late_d = chat_frame(deleted, 4.0);
+    assert!(late_e != chat_frame(plain, 4.0));
+    assert!(late_d != chat_frame(plain, 4.0));
+    assert!(late_e != late_d);
+    // the film waits for them: arrives at 1, changes at 3, and 0.8 to settle
+    assert!((chat_duration(&edited.replace("/Hold 5", "/Hold 0")) - 3.8).abs() < 1e-9);
+    assert!((chat_duration(&deleted.replace("/Hold 5", "/Hold 0")) - 3.8).abs() < 1e-9);
+}
+
+#[test]
+fn chat_shows_a_photo_card() {
+    let text = "/Script [ [ /them (the view) << /At 1 /Typing 0.5 >> ] ] /Hold 5";
+    let photo = "/Script [ [ /them (the view) << /At 1 /Typing 0.5 /Image true >> ] ] /Hold 5";
+    let bare = "/Script [ [ /them () << /At 1 /Typing 0.5 /Image true >> ] ] /Hold 5";
+    let f = chat_frame(photo, 3.0);
+    assert!(f != chat_frame(text, 3.0));
+    assert!(f != chat_frame(bare, 3.0));
+    let off = text.replace("/Typing 0.5", "/Typing 0.5 /Image false");
+    assert!(chat_frame(text, 3.0) == chat_frame(&off, 3.0));
+}
+
+#[test]
+fn chat_grows_my_message_in_whole_with_no_flash_of_its_tail() {
+    // Sent at 2 with no dots before it (no typing, no composer): a tenth of a second later it has barely
+    // begun, so nothing of it is drawn in its full blue yet (it once was a thin
+    // line with a full-size tail); settled, it is a whole bubble.
+    let p = "/Script [ [ /me (on my way) << /At 2 /Typing 0 >> ] ] /Hold 3 /Composer false /Header false";
+    let blue = |f: &[u8]| {
+        f.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[2] > 200 && p[0] < 90)
+            .count()
+    };
+    assert_eq!(blue(&chat_frame(p, 2.1)), 0);
+    let settled = blue(&chat_frame(p, 3.0));
+    assert!(settled > 500, "{settled}");
+}
+
+#[test]
+fn chat_header_says_typing_only_once_the_dots_show() {
+    // The dots start at 2: for the first frames they are too small to see, and the
+    // header still says "online"; a little later it says typing.
+    let p = "/Script [ [ /them (see you there) << /At 3 /Typing 1 >> ] ] /Hold 1";
+    let header = |t: f64| chat_frame(p, t)[29 * 200 * 4..61 * 200 * 4].to_vec();
+    assert!(header(1.9) == header(2.07), "typing before the dots show");
+    assert!(header(1.9) != header(2.3), "no typing while the dots show");
+}
+
+#[test]
+fn chat_words_fit_their_bubble_as_it_widens_into_the_message() {
+    // A long message's dots widen into it from 3: at no moment are its words cut
+    // off at the bubble's edge. The bubble's right edge stays clear of ink.
+    let p = "/Script [ [ /them (a long message that fills the width of a bubble) << /At 3 /Typing 1 >> ] ] \
+             /Hold 2 /Frame false /Header false /Composer false";
+    for k in 0..12 {
+        let t = 3.0 + k as f64 * 0.04;
+        let f = chat_frame(p, t);
+        let px = f.as_chunks::<4>().0;
+        // in each row, the bubble's last pixel against the last of its ink
+        for y in 0..400 {
+            let row = &px[y * 200..(y + 1) * 200];
+            let bubble = row
+                .iter()
+                .rposition(|p| (226..=238).contains(&p[0]) && p[2] > p[0]);
+            let ink = row
+                .iter()
+                .rposition(|p| p[0] < 200 && p[1] < 200 && p[2] < 200);
+            if let (Some(b), Some(i)) = (bubble, ink) {
+                assert!(
+                    i + 3 <= b,
+                    "t {t}: ink at x {i}, the bubble ends at {b} (row {y})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn chat_bubbles_fade_under_the_header_as_the_list_scrolls() {
+    // Twelve messages scroll up under the header. The row just under its edge
+    // (y 32 of 400: with no phone around it, the list starts 64 of 800 units
+    // down) is all but the background, never a bubble cut off there.
+    let msgs: String = (0..12)
+        .map(|i| {
+            format!(
+                "[ {} (message number {i} with a few words) << /At {} /Typing 0.5 >> ]",
+                if i % 2 == 0 { "/them" } else { "/me" },
+                2 + i * 2
+            )
+        })
+        .collect();
+    let p = format!("/Script [ {msgs} ] /Hold 2 /Frame false /Composer false");
+    let mut darkest = 255;
+    for k in 0..60 {
+        let f = chat_frame(&p, 12.0 + k as f64 * 0.25);
+        let row = &f.as_chunks::<4>().0[32 * 200..33 * 200];
+        darkest = row
+            .iter()
+            .map(|p| p[0].min(p[1]).min(p[2]))
+            .min()
+            .unwrap()
+            .min(darkest);
+    }
+    assert!(darkest > 215, "a bubble at the header's edge: {darkest}");
+}
+
+#[test]
+fn chat_header_names_a_typist_until_their_dots_turn_into_the_message() {
+    // Ana's message arrives at 2, the moment Ben starts typing. Her dots take a
+    // moment to fade into it, and the header names her until they have.
+    let p = "/Script [ [ /ana (ramen tonight?) << /At 2 /Typing 1 >> ] \
+             [ /ben (in) << /At 4 /Typing 2 >> ] ] /Hold 1";
+    // the header's rows, in the 200 x 400 frame
+    let header = |t: f64| chat_frame(p, t)[29 * 200 * 4..61 * 200 * 4].to_vec();
+    assert!(header(1.5) == header(2.1), "Ana, while her dots fade");
+    assert!(header(2.1) != header(2.4), "then Ben");
+}
+
+#[test]
 fn signal_entries_take_the_signal_name_as_text_and_value_entries_need_no_labels() {
     // As --param or the browser gives it: text, not a name.
     for entry in ["counter", "gauge", "stat"] {
@@ -1104,6 +1331,8 @@ fn theme_given_as_text_selects_the_theme() {
         "counter",
         "horizon",
         "timeseries",
+        "dashboard",
+        "titlecard",
     ] {
         let mut opts = Options::default();
         opts.params
@@ -1398,4 +1627,240 @@ fn a_style_param_names_a_known_style_and_never_runs_another_word() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---- /dancers -------------------------------------------------------------------
+
+/// A movie with the backing dancers placed with these params, and its signals.
+fn dancers(params: &str, csv: Option<&str>) -> Movie {
+    let src = format!(
+        "<< /Size [420 200] /Duration 12 /FPS 10 /Background [0 0 0] >> animation
+         /d /dancers << /Params << /Pets [/kitty /frog /chick] {params} >> >> instance
+         /scene {{ /d << /After /hold >> place }} def"
+    );
+    let mut opts = Options::default();
+    if let Some(csv) = csv {
+        opts.signals = psanim::Signals::from_csv(csv).unwrap();
+    }
+    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn dancers_dance_only_to_music_and_sleep_still_without_it() {
+    let mut m = dancers("", None);
+    assert_ne!(frame_at(&mut m, 1.1), frame_at(&mut m, 1.3));
+    for p in ["/Tempo 0", "/Beat /beat", "/Beat (beat)", "/From 20"] {
+        let mut m = dancers(p, None);
+        let a = frame_at(&mut m, 1.0);
+        assert_eq!(a, frame_at(&mut m, 2.7), "{p}: asleep should be still");
+        assert_eq!(a, frame_at(&mut m, 9.0), "{p}: asleep should be still");
+    }
+    // When the music stops they settle, then are asleep and still.
+    let mut m = dancers("/Until 4", None);
+    assert_ne!(frame_at(&mut m, 3.1), frame_at(&mut m, 3.3));
+    assert_eq!(frame_at(&mut m, 6.0), frame_at(&mut m, 9.0));
+    // An event track is a beat too.
+    let csv = "t,level,beat!\n0,0.9,x\n0.5,0.5,x\n1,0.9,x\n1.5,0.5,x\n2,0.9,x\n2.5,0.5,x\n";
+    let mut m = dancers("/Beat /beat /Level /level", Some(csv));
+    assert_ne!(frame_at(&mut m, 1.1), frame_at(&mut m, 1.3));
+    assert_eq!(frame_at(&mut m, 6.0), frame_at(&mut m, 9.0));
+    // An event track says only when its last event was, so its pets step
+    // together whatever /Ripple says.
+    let mut r = dancers("/Beat /beat /Level /level /Ripple 0.07", Some(csv));
+    for t in [1.02, 1.3, 2.05, 4.0] {
+        assert_eq!(frame_at(&mut m, t), frame_at(&mut r, t), "at {t}");
+    }
+    // A ripple puts each pet a little after the one on its left.
+    assert_ne!(
+        frame_at(&mut dancers("", None), 1.1),
+        frame_at(&mut dancers("/Ripple 0.07", None), 1.1)
+    );
+}
+
+/// The right half of a frame, as rows of pixels.
+fn right_half(f: &[u8], width: usize) -> Vec<u8> {
+    f.chunks(width * 4)
+        .flat_map(|row| row[width * 2..].to_vec())
+        .collect()
+}
+
+#[test]
+fn a_rippling_dancer_waits_for_its_own_first_beat() {
+    // Two pets, the second 2 s behind the first: it is asleep and still
+    // until its first beat arrives at 2 s, then dances.
+    let mut m = dancers("/Pets [/frog /bear] /Ripple 2", None);
+    let w = m.meta().pixel_width as usize;
+    let half = |m: &mut Movie, t| right_half(&frame_at(m, t), w);
+    let asleep = half(&mut m, 0.6);
+    assert_eq!(asleep, half(&mut m, 1.2), "asleep before its first beat");
+    assert_eq!(asleep, half(&mut m, 1.9), "asleep before its first beat");
+    assert_ne!(half(&mut m, 3.1), half(&mut m, 3.3), "dancing after it");
+}
+
+#[test]
+fn dancers_are_the_pets_named_one_slot_each() {
+    let width = |pets: psanim::Param| {
+        let mut o = Options::default();
+        o.params.insert("Pets".into(), pets);
+        Movie::load(catalog::source("dancers").unwrap(), &o)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .meta()
+            .width
+    };
+    use psanim::Param::{Array, Name, Text};
+    assert_eq!(width(Array(vec![Name("frog".into())])), 140);
+    // Text is a name; a name not in the troupe, or anything else, is left out.
+    let mixed = Array(vec![
+        Text("kitty".into()),
+        Name("quit".into()),
+        Name("bear".into()),
+    ]);
+    assert_eq!(width(mixed), 280);
+    // Nobody named: the frog alone.
+    assert_eq!(width(Array(vec![])), 140);
+    assert_eq!(width(Name("scene".into())), 140);
+}
+
+#[test]
+fn dancers_and_twiddle_dance_to_one_beat_together() {
+    let src = "<< /Size [600 200] /Duration 6 /FPS 10 /Background [0 0 0] >> animation
+         /beat << /Tempo 120 /Until 3 >> def
+         /tw /twiddle << /Params beat >> instance
+         /d /dancers << /Params beat >> instance
+         /scene { /tw << /Box [0 0 200 200] /After /hold >> place
+                  /d << /Box [200 0 400 100] /After /hold >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(frame_at(&mut m, 1.1), frame_at(&mut m, 1.3));
+    assert_eq!(frame_at(&mut m, 5.0), frame_at(&mut m, 5.9));
+}
+
+// ---- /dashboard -----------------------------------------------------------------
+
+fn dashboard(params: &str) -> Result<Movie, String> {
+    let src = format!(
+        "<< /Size [800 400] /Duration 12 /FPS 10 /Background /transparent >> animation
+         /w /dashboard << /Params << /Width 800 /Height 400 {params} >> >> instance
+         /scene {{ /w << /After /hold >> place }} def"
+    );
+    Movie::load(&src, &Options::default()).map_err(|e| e.to_string())
+}
+
+/// Whether the part [x0, x1) x [y0, y1) of a frame (pixels, from the top
+/// left) has ink.
+fn ink_in(f: &psanim::Frame, x0: usize, x1: usize, y0: usize, y1: usize) -> bool {
+    let w = f.width as usize;
+    f.premultiplied
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .any(|(i, p)| (x0..x1).contains(&(i % w)) && (y0..y1).contains(&(i / w)) && p[3] > 0)
+}
+
+#[test]
+fn a_dashboard_puts_a_panel_in_each_cell_and_nothing_in_a_spare_one() {
+    let mut m = dashboard(
+        "/Ground false /Cols 2 /Panels [ [/stat << >>] [/gauge << >>] [(status) << >>] ]",
+    )
+    .unwrap();
+    let f = m.render_at(2.0).unwrap();
+    // cells 0, 1, 2 hold a panel, the fourth (bottom right) is empty
+    assert!(ink_in(&f, 40, 360, 40, 160), "top left");
+    assert!(ink_in(&f, 440, 760, 40, 160), "top right");
+    assert!(ink_in(&f, 40, 360, 240, 360), "bottom left");
+    assert!(!ink_in(&f, 420, 800, 210, 400), "the spare cell");
+    // a panel is made the shape of its cell: no bars, so the card reaches
+    // across the cell's whole width (16 margin, 12 gap)
+    assert!(ink_in(&f, 18, 24, 100, 110), "the card fills its cell");
+    assert!(ink_in(&f, 380, 386, 100, 110), "the card fills its cell");
+}
+
+#[test]
+fn a_dashboard_panel_names_a_component_and_runs_nothing() {
+    for name in ["(quit)", "/quit", "/scene"] {
+        let e = dashboard(&format!("/Panels [ [{name} << >>] ]"))
+            .err()
+            .unwrap_or_else(|| panic!("{name}: no error"));
+        assert!(e.contains("no component named"), "{name}: {e}");
+    }
+}
+
+#[test]
+fn a_dashboard_passes_its_theme_to_panels_that_name_none() {
+    let frame = |params: &str| {
+        let mut m = dashboard(params).unwrap();
+        frame_at(&mut m, 2.0)
+    };
+    let p = "/Ground false /Panels [ [/stat << >>] ]";
+    let paper = frame(&format!("{p} /Theme (paper)"));
+    assert_ne!(frame(p), paper);
+    assert_eq!(
+        paper,
+        frame("/Ground false /Panels [ [/stat << /Theme /paper >>] ] /Theme /paper")
+    );
+}
+
+#[test]
+fn dancers_listening_sleep_in_silence_so_a_live_host_can_too() {
+    let csv = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../widgets/visualizers/fixture/music.csv"),
+    )
+    .unwrap();
+    for ripple in [0.0, 0.07] {
+        let mut o = Options {
+            signals: psanim::Signals::from_csv(&csv).unwrap(),
+            ..Options::default()
+        };
+        o.params
+            .insert("Beat".into(), psanim::Param::Name("audio".into()));
+        o.params
+            .insert("Ripple".into(), psanim::Param::Number(ripple));
+        let mut m =
+            Movie::load(catalog::source("dancers").unwrap(), &o).unwrap_or_else(|e| panic!("{e}"));
+        // the fixture is silent from 28 s to 34 s
+        m.render_at(10.0).unwrap();
+        assert!(!m.unchanged_at(10.1), "/Ripple {ripple}: dancing");
+        m.render_at(32.0).unwrap();
+        assert!(m.unchanged_at(33.0), "/Ripple {ripple}: asleep and still");
+    }
+}
+
+// ---- /titlecard -----------------------------------------------------------------
+
+fn titlecard_at(params: &[(&str, psanim::Param)], t: f64) -> Vec<u8> {
+    hosted_frame("titlecard", params, t).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn a_titlecard_arrives_line_by_line_then_holds_still() {
+    assert!(!has_ink(&titlecard_at(&[], 0.1)), "nothing before /Start");
+    let held = titlecard_at(&[], 2.0);
+    assert!(has_ink(&held));
+    assert_ne!(titlecard_at(&[], 0.5), held, "still arriving at 0.5 s");
+    assert_eq!(titlecard_at(&[], 3.9), held, "held");
+    // /Out takes it away again
+    use psanim::Param::Number;
+    let out = [("Out", Number(3.0))];
+    assert_eq!(titlecard_at(&out, 2.0), held);
+    assert!(!has_ink(&titlecard_at(&out, 3.5)), "gone after /Out");
+}
+
+#[test]
+fn a_titlecard_takes_only_the_tones_and_entrances_it_knows() {
+    use psanim::Param::{Name, Text};
+    let want = titlecard_at(&[], 2.0);
+    for word in ["quit", "scene", "tc-line", "fg"] {
+        for v in [Name(word.into()), Text(word.into())] {
+            for key in ["Tone", "Enter", "Align"] {
+                assert_eq!(
+                    titlecard_at(&[(key, v.clone())], 2.0),
+                    want,
+                    "/{key} {v:?} is the default"
+                );
+            }
+        }
+    }
+    // a tone it knows changes the rule and the kicker
+    assert_ne!(titlecard_at(&[("Tone", Text("bad".into()))], 2.0), want);
 }

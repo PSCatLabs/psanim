@@ -316,6 +316,70 @@ fn param_literals_are_values_and_bad_ones_usage_errors() {
     }
 }
 
+/// `--text NAME=VALUE` sets a text signal for render, check and sheet,
+/// over a `--signals` file's text column of the same name (#564).
+#[test]
+fn text_flag_and_csv_text_columns_reach_textsignal() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let ps = movie(
+        "text_flag",
+        &format!(
+            "{HEAD}/scene {{ /title (none) textsignal print (|) print
+                             /caption (none) textsignal print (;) print }} def"
+        ),
+    );
+    let csv = dir.join("text_flag.csv");
+    std::fs::write(
+        &csv,
+        "t,title$,caption$\n0,from the file,\"one, two\"\n0.5,,\"\"\n",
+    )
+    .unwrap();
+    for (command, frames) in [
+        ("render", &["--fps", "4"][..]),
+        ("sheet", &["--fps", "4", "--frame", "0,1,2,3"][..]),
+        ("check", &["--fps", "4"][..]),
+    ] {
+        let ext = if command == "render" { "gif" } else { "png" };
+        let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg(command)
+            .arg(&ps)
+            .args(frames)
+            .arg("--signals")
+            .arg(&csv)
+            .args(["--text", "title=Hello, world=1", "--json", "-o"])
+            .arg(dir.join(format!("text_flag_{command}.{ext}")))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let r: serde_json::Value = serde_json::from_str(text.lines().last().unwrap_or(""))
+            .unwrap_or_else(|e| panic!("{command}: {e}: {text}"));
+        assert_eq!(r["ok"], true, "{command}: {r}");
+        let printed = r["printed"].as_str().unwrap();
+        // The flag wins over the file's column; the file's other column
+        // changes at 0.5 s to the empty text.
+        assert!(
+            printed.contains("Hello, world=1|one, two;Hello, world=1|one, two;")
+                && printed.contains("Hello, world=1|;"),
+            "{command}: {printed}"
+        );
+        assert!(!printed.contains("from the file"), "{command}: {printed}");
+    }
+    // Without a name, or without `=`, it is a usage error.
+    for bad in ["=x", "title"] {
+        let (code, r, _) = run_raw(&[
+            "info".as_ref(),
+            ps.as_os_str(),
+            "--text".as_ref(),
+            bad.as_ref(),
+        ]);
+        assert_eq!(
+            (code, &r["error"]["kind"]),
+            (2, &serde_json::json!("usage")),
+            "{bad}: {r}"
+        );
+    }
+}
+
 #[test]
 fn a_seam_of_a_one_frame_movie_shows_that_frame() {
     let ps = movie(
@@ -536,13 +600,29 @@ fn render_audio_muxes_a_soundtrack_in_sync_with_the_frames() {
             2.1,
             &[0.6, 1.6][..],
         ),
+        // ProRes with PCM, FFV1 with FLAC (#24).
+        (
+            "flash.mov",
+            &["--format", "prores"][..],
+            3.0,
+            &[0.0, 1.0, 2.0][..],
+        ),
+        (
+            "flash.mkv",
+            &["--format", "ffv1"][..],
+            3.0,
+            &[0.0, 1.0, 2.0][..],
+        ),
     ] {
         let (out, r) = render(name, extra);
         assert_eq!(r["audio"]["cut"], true, "{r}");
-        assert_eq!(
-            r["audio"]["codec"],
-            if name.ends_with("mp4") { "aac" } else { "opus" }
-        );
+        let codec = match name.rsplit('.').next() {
+            Some("mp4") => "aac",
+            Some("webm") => "opus",
+            Some("mov") => "pcm_s16le",
+            _ => "flac",
+        };
+        assert_eq!(r["audio"]["codec"], codec);
         let (v, a) = (stream_seconds(&out, "v:0"), stream_seconds(&out, "a:0"));
         assert!((v - seconds).abs() < frame, "{name}: video {v}");
         assert!((a - v).abs() < frame, "{name}: audio {a} vs video {v}");
@@ -668,6 +748,25 @@ fn render_mixes_the_sounds_a_step_makes_once_each_where_they_play() {
     for (name, extra, want, catchup) in [
         ("clicks.mp4", &[][..], &[0.0, 0.75, 1.5, 2.25][..], 0),
         ("clicks.webm", &[][..], &[0.0, 0.75, 1.5, 2.25][..], 0),
+        // ProRes takes the mix as PCM, FFV1 as FLAC (#24).
+        (
+            "clicks.mov",
+            &["--format", "prores"][..],
+            &[0.0, 0.75, 1.5, 2.25][..],
+            0,
+        ),
+        (
+            "clicks.4444.mov",
+            &["--format", "prores4444"][..],
+            &[0.0, 0.75, 1.5, 2.25][..],
+            0,
+        ),
+        (
+            "clicks.mkv",
+            &["--format", "ffv1"][..],
+            &[0.0, 0.75, 1.5, 2.25][..],
+            0,
+        ),
         ("clicks_from.mp4", &["--from", "1"][..], &[0.5, 1.25][..], 2),
     ] {
         let (out, r) = render(name, extra);
@@ -752,6 +851,245 @@ fn render_mixes_the_sounds_a_step_makes_once_each_where_they_play() {
     assert_eq!(got.len(), want.len(), "over the soundtrack: {got:?}");
     for (g, w) in got.iter().zip(want) {
         assert!((g - w).abs() < tol, "over the soundtrack: {g}, want {w}");
+    }
+}
+
+/// A video's colour tags, as ffprobe says them: space, primaries,
+/// transfer.
+fn colour_tags(out: &std::path::Path) -> String {
+    let o = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+        .args([
+            "stream=color_space,color_primaries,color_transfer",
+            "-of",
+            "compact=p=0:nk=1",
+        ])
+        .arg(out)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// An MP4 and a ProRes say BT.709 for the primaries and the transfer too,
+/// not only the colour space (#576), also after the sounds are added to
+/// the finished video by a copy. A WebM says the same primaries and
+/// transfer, and the BT.601 matrix its pixels are made with (#629).
+#[test]
+fn videos_are_colour_tagged() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let silent = movie("tagged", &format!("{HEAD}{SCENE}"));
+    let sounding = clicking("tagged_clicks", "/click sound");
+    let webm = "smpte170m|bt709|bt709";
+    for (ps, name, extra, mixed, want) in [
+        (&silent, "tagged.mp4", &[][..], false, "bt709|bt709|bt709"),
+        (
+            &sounding,
+            "tagged_mixed.mp4",
+            &[][..],
+            true,
+            "bt709|bt709|bt709",
+        ),
+        (
+            &silent,
+            "tagged.mov",
+            &["--format", "prores"][..],
+            false,
+            "bt709|bt709|bt709",
+        ),
+        (
+            &sounding,
+            "tagged_mixed.mov",
+            &["--format", "prores4444"][..],
+            true,
+            "bt709|bt709|bt709",
+        ),
+        (&silent, "tagged.webm", &[][..], false, webm),
+        (&sounding, "tagged_mixed.webm", &[][..], true, webm),
+        (
+            &silent,
+            "tagged_alpha.webm",
+            &["--format", "webm-alpha"][..],
+            false,
+            webm,
+        ),
+    ] {
+        let out = dir.join(name);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        args.extend(extra.iter().map(std::ffi::OsStr::new));
+        let (code, r, _) = run_raw(&args);
+        assert_eq!(code, 0, "{r}");
+        assert_eq!(
+            r["sounds"]["mixed"].as_bool().unwrap_or(false),
+            mixed,
+            "{r}"
+        );
+        assert_eq!(colour_tags(&out), want, "{name}");
+    }
+}
+
+/// A WebM's pixels are what its tags say (#629): pure red comes out of the
+/// encoder as BT.601's luma (81 in limited range), not BT.709's (63).
+#[test]
+fn webm_pixels_are_bt601() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let ps = movie(
+        "red_webm",
+        "<< /Size [64 48] /Duration 0.2 /FPS 10 /Background [1 0 0] >> animation\n\
+         /scene { } def",
+    );
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("red.webm");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let o = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&out)
+        .args([
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "yuv420p",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let luma = o.stdout.first().copied().unwrap_or(0);
+    assert!((79..=83).contains(&luma), "red's luma is {luma}");
+}
+
+/// Whether ffmpeg is here with the encoders an MP4 and ProRes need. On CI
+/// they must be: a test that skipped there would pin nothing.
+fn have_video_tools() -> bool {
+    let encoders = Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let have = encoders.contains(" libx264 ") && encoders.contains(" prores_ks ");
+    assert!(
+        have || std::env::var_os("CI").is_none(),
+        "CI has no ffmpeg with libx264 and prores_ks"
+    );
+    have
+}
+
+/// An MP4's and a ProRes's pixels are BT.709's, as tagged (#631): pure red
+/// and pure green decode to BT.709's limited-range Y, U and V, not
+/// BT.601's (red: Y 63 U 102 V 240, not 81 90 240; green: 173 42 26, not
+/// 145 54 34). The conversion is said in the filter chain, so an ffmpeg
+/// whose own would be BT.601 is caught here rather than in a film.
+#[test]
+fn mp4_and_prores_pixels_are_bt709() {
+    if !have_video_tools() {
+        eprintln!("skipped: needs ffmpeg with libx264 and prores_ks");
+        return;
+    }
+    // Left half red, right half green.
+    let ps = movie(
+        "red_green",
+        "<< /Size [64 48] /Duration 0.2 /FPS 10 /Background [1 0 0] >> animation\n\
+         /scene { 0 1 0 setrgbcolor 32 0 32 48 rectfill } def",
+    );
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    for (name, extra) in [
+        ("red_green.mp4", &[][..]),
+        ("red_green.mov", &["--format", "prores"][..]),
+        ("red_green_4444.mov", &["--format", "prores4444"][..]),
+    ] {
+        let out = dir.join(name);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        args.extend(extra.iter().map(std::ffi::OsStr::new));
+        let (code, r, _) = run_raw(&args);
+        assert_eq!(code, 0, "{r}");
+        // The first frame as 8-bit planar 4:4:4: a change of layout and
+        // depth only, which keeps the file's matrix.
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv444p"])
+            .arg("-")
+            .output()
+            .unwrap();
+        let (w, h) = (64, 48);
+        assert_eq!(o.stdout.len(), 3 * w * h, "{name}");
+        let at =
+            |x: usize, y: usize| [0, 1, 2].map(|plane| o.stdout[plane * w * h + y * w + x] as i32);
+        for (what, x, want) in [("red", 8, [63, 102, 240]), ("green", 56, [173, 42, 26])] {
+            let got = at(x, h / 2);
+            assert!(
+                got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 3),
+                "{name}: {what} decodes to Y U V {got:?}, not BT.709's {want:?}"
+            );
+        }
+    }
+}
+
+/// `render --no-sounds` leaves the movie's sounds out (#576): the file is
+/// the one a movie that makes no sound gives, with only `--audio` if
+/// any, and a name no voice has is no error; `"sounds"` still counts them.
+#[test]
+fn no_sounds_leaves_the_sounds_out() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let boing = clicking("no_sounds_boing", "/boing sound");
+    let silent = clicking("no_sounds_silent", "");
+    let track = dir.join("no_sounds.wav");
+    click_wav(&track, 3.0);
+    for (case, extra) in [("plain", &[][..]), ("audio", &["--audio", ""][..])] {
+        let render = |ps: &std::path::Path, out: &str, flags: &[&str]| {
+            let out = dir.join(out);
+            let mut args: Vec<&std::ffi::OsStr> = vec![
+                "render".as_ref(),
+                ps.as_os_str(),
+                "-o".as_ref(),
+                out.as_os_str(),
+            ];
+            for f in extra.iter().chain(flags) {
+                args.push(if f.is_empty() {
+                    track.as_os_str()
+                } else {
+                    std::ffi::OsStr::new(*f)
+                });
+            }
+            let (code, r, stderr) = run_raw(&args);
+            assert_eq!(code, 0, "{case}: {r}");
+            assert!(!stderr.contains("warning"), "{case}: {stderr}");
+            (std::fs::read(&out).unwrap(), r)
+        };
+        let (muted, r) = render(&boing, &format!("no_sounds_{case}.mp4"), &["--no-sounds"]);
+        assert_eq!(r["sounds"]["count"], 4, "{case}: {r}");
+        assert_eq!(r["sounds"]["names"]["boing"], 4, "{case}: {r}");
+        assert_eq!(r["sounds"]["mixed"], false, "{case}: {r}");
+        let (quiet, q) = render(&silent, &format!("no_sounds_{case}_silent.mp4"), &[]);
+        assert_eq!(q["sounds"], serde_json::Value::Null, "{case}: {q}");
+        assert_eq!(r["audio"], q["audio"], "{case}");
+        assert!(muted == quiet, "{case}: the files differ");
     }
 }
 
@@ -1348,6 +1686,7 @@ fn render_alpha_formats_keep_transparency_after_decoding() {
             false,
         ),
         ("apng", "a.apng", &["codec_name=apng", "pix_fmt=rgba"], true),
+        ("ffv1", "a.mkv", &["codec_name=ffv1", "pix_fmt=bgra"], true),
     ] {
         let out = dir.join(name);
         render(format, &out);
@@ -1420,6 +1759,145 @@ fn render_alpha_formats_keep_transparency_after_decoding() {
     );
     let white = pixel(&first_frame_rgba(&dir.join("opaque.apng"), false), 60, 4);
     assert_eq!(white, [255, 255, 255, 255]);
+}
+
+/// FFV1 is lossless: every frame decodes to the bytes of the PNG
+/// sequence's, alpha included (#24).
+#[test]
+fn render_ffv1_is_lossless() {
+    if !has_encoder("ffv1") {
+        eprintln!("skipped: needs ffmpeg with ffv1");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ffv1_format");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ps = dir.join("moving.ps");
+    std::fs::write(
+        &ps,
+        CLEAR.replace("40 16 16 16", "frame 4 mul 30 add 16 16 16"),
+    )
+    .unwrap();
+    let render = |args: &[&str], out: &std::path::Path| {
+        let o = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg("render")
+            .arg(&ps)
+            .arg("-q")
+            .args(args)
+            .arg("-o")
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+    };
+    let decode = |input: &std::path::Path| {
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(input)
+            .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        o.stdout
+    };
+    render(&["--format", "ffv1"], &dir.join("a.mkv"));
+    render(&[], &dir.join("frames"));
+    let video = decode(&dir.join("a.mkv"));
+    let pngs = decode(&dir.join("frames").join("frame_%05d.png"));
+    assert_eq!(video.len(), 3 * 64 * 48 * 4);
+    assert!(video == pngs, "the FFV1 frames differ from the PNGs");
+}
+
+/// `--gif-colors` caps the palette; `--gif-dither` takes ffmpeg's dithers;
+/// either on a format that is not a GIF is a usage error (#24).
+#[test]
+fn render_gif_palette_and_dither_options() {
+    if !has_encoder("gif") {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gif_options");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ps = dir.join("ramp.ps");
+    // A grey ramp: many colours, so a small palette shows.
+    std::fs::write(
+        &ps,
+        "<< /Size [64 48] /Duration 0.3 /FPS 10 >> animation
+/scene { 0 1 63 { dup 63 div frame 0.1 mul add setgray 0 1 48 rectfill } for } def",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg("render")
+            .arg(&ps)
+            .arg("-q")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let colours = |file: &std::path::Path| {
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(file)
+            .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        o.stdout
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    };
+    let full = dir.join("full.gif");
+    let o = run(&["-o", full.to_str().unwrap()]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(colours(&full) > 16, "{}", colours(&full));
+    for dither in [
+        "bayer:3",
+        "none",
+        "floyd_steinberg",
+        "sierra2",
+        "sierra3",
+        "burkes",
+        "heckbert",
+    ] {
+        let small = dir.join(format!("small-{}.gif", dither.replace(':', "")));
+        let o = run(&[
+            "--gif-colors",
+            "8",
+            "--gif-dither",
+            dither,
+            "-o",
+            small.to_str().unwrap(),
+        ]);
+        assert!(o.status.success(), "{dither}: {o:?}");
+        assert!(colours(&small) <= 8, "{dither}: {}", colours(&small));
+    }
+    for (args, says) in [
+        (
+            &["--gif-colors", "8", "-o", "x.mp4"][..],
+            "--gif-colors is for a GIF",
+        ),
+        (
+            &["--gif-dither", "none", "-o", "x.webm"][..],
+            "--gif-dither is for a GIF",
+        ),
+        (&["--gif-colors", "1", "-o", "x.gif"][..], "outside 2..=256"),
+        (
+            &["--gif-dither", "bayer:9", "-o", "x.gif"][..],
+            "is not a dither",
+        ),
+    ] {
+        let o = run(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(says),
+            "{args:?}: {o:?}"
+        );
+    }
 }
 
 /// An animated WebP keeps alpha (#24). It needs ffmpeg built with libwebp:
@@ -1498,4 +1976,289 @@ fn render_webp_is_an_animated_webp_with_alpha() {
     } else {
         eprintln!("note: this ffmpeg cannot decode an animated WebP; read as a container only");
     }
+}
+
+/// The example of `/Cues` and a sound map (#194).
+fn cue_example(file: &str) -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sound")).join(file)
+}
+
+/// `render` with `args` (OsStr or str), and `--json`.
+fn render_with(args: &[&dyn AsRef<std::ffi::OsStr>]) -> (i32, serde_json::Value, String) {
+    let mut all: Vec<&std::ffi::OsStr> = vec!["render".as_ref()];
+    all.extend(args.iter().map(|a| a.as_ref()));
+    run_raw(&all)
+}
+
+/// #194's acceptance check: three cards land on storyboard beats, each
+/// with a thud as it stops, and a marimba note from the sound map rings as
+/// the last beat starts. Lengthen a beat and every sound moves with its
+/// card, the cue list untouched. A cue plays at its own time (no frame's
+/// lag), a map's name is looked up before the voices, `--from` keeps the
+/// cues in the span at their offsets, and a name nothing makes stops the
+/// render before its first frame.
+#[test]
+fn render_mixes_cues_at_their_own_times_from_a_sound_map() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let ps = cue_example("cues.ps");
+    let map = cue_example("sounds.json");
+    // `check` names the cue no voice makes, unless the map names it.
+    let (code, r, _) = run_raw(&["check".as_ref(), ps.as_os_str()]);
+    assert_eq!(code, 0, "{r}");
+    let warned = r["warnings"].to_string();
+    assert!(
+        warned.contains("sounds /marimba, which") && warned.contains("--sounds"),
+        "{r}"
+    );
+    assert_eq!(r["movie"]["cues"].as_array().unwrap().len(), 4, "{r}");
+    assert_eq!(r["movie"]["cues"][3]["name"], "marimba", "{r}");
+    assert_eq!(r["movie"]["cues"][0]["opts"]["Gain"], 0.8, "{r}");
+    let (code, r, _) = run_raw(&[
+        "check".as_ref(),
+        ps.as_os_str(),
+        "--sounds".as_ref(),
+        map.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert!(!r["warnings"].to_string().contains("/marimba"), "{r}");
+    if !have_audio_tools() {
+        eprintln!("skipped the renders: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    // A cue's sound starts on its own time, to the onset finder's grain
+    // on an AAC track (a frame is 33 ms).
+    let tol = 0.008;
+    for (beat, want) in [("1.0", [1.0, 2.0, 3.0, 3.5]), ("1.6", [1.0, 2.6, 4.2, 5.3])] {
+        let out = dir.join(format!("cues_{beat}.mp4"));
+        let param = format!("Beat={beat}");
+        let (code, r, _) = render_with(&[&ps, &"--sounds", &map, &"--param", &param, &"-o", &out]);
+        assert_eq!(code, 0, "{r}");
+        assert_eq!(r["sounds"]["cues"], 4, "{r}");
+        assert_eq!(r["sounds"]["names"]["thud"], 3, "{r}");
+        assert_eq!(r["sounds"]["names"]["marimba"], 1, "{r}");
+        assert_eq!(r["sounds"]["mixed"], true, "{r}");
+        let got = click_onsets_apart(&out, 0.2);
+        assert_eq!(got.len(), want.len(), "Beat {beat}: onsets at {got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < tol, "Beat {beat}: onset at {g}, want {w}");
+        }
+    }
+    // From 1.5 s: the cue at 1.0 is left out, the rest come 1.5 s sooner.
+    let out = dir.join("cues_from.mp4");
+    let (code, r, _) = render_with(&[
+        &ps,
+        &"--sounds",
+        &map,
+        &"--from",
+        &"1.5",
+        &"--to",
+        &"3.2",
+        &"-o",
+        &out,
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["sounds"]["cues"], 2, "{r}");
+    let got = click_onsets_apart(&out, 0.2);
+    assert_eq!(got.len(), 2, "{got:?}");
+    for (g, w) in got.iter().zip([0.5, 1.5]) {
+        assert!((g - w).abs() < tol, "--from 1.5: onset at {g}, want {w}");
+    }
+    // The map's file, not a voice: a name the map gives to a voice's name
+    // plays the file.
+    let knock = movie(
+        "cue_knock",
+        "<< /Size [64 48] /Duration 1 /FPS 10 /Cues [ [0.2 /knock] ] >> animation\n\
+         /scene { 0 0 64 48 rectfill } def",
+    );
+    let pcm = |out: &std::path::Path| -> Vec<f32> {
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(out)
+            .args(["-f", "f32le", "-ac", "2", "-ar", "48000", "-"])
+            .output()
+            .unwrap();
+        // The left side.
+        o.stdout
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .step_by(2)
+            .map(|b| f32::from_le_bytes(*b))
+            .collect()
+    };
+    let as_voice = dir.join("cue_knock_voice.wav");
+    let as_file = dir.join("cue_knock_file.wav");
+    let knock_map = dir.join("knock_map.json");
+    std::fs::copy(cue_example("marimba.wav"), dir.join("marimba.wav")).unwrap();
+    std::fs::write(
+        &knock_map,
+        r#"{"knock": {"file": "marimba.wav", "gain": 0.5}}"#,
+    )
+    .unwrap();
+    // Lossless (FFV1 takes the mix as FLAC), and no limiter at work (the
+    // sounds are quiet), so the samples are the mix's own...
+    let (code, r, _) = render_with(&[
+        &knock,
+        &"--format",
+        &"ffv1",
+        &"-o",
+        &as_voice.with_extension("mkv"),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let (code, r, _) = render_with(&[
+        &knock,
+        &"--sounds",
+        &knock_map,
+        &"--format",
+        &"ffv1",
+        &"-o",
+        &as_file.with_extension("mkv"),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let (v, f) = (
+        pcm(&as_voice.with_extension("mkv")),
+        pcm(&as_file.with_extension("mkv")),
+    );
+    assert_eq!(v.len(), f.len());
+    assert_ne!(v, f, "the map's knock is the voice's");
+    // ... the file's samples, at the map's gain, from 0.2 s: its peak is
+    // the sample's (-3.5 dBFS, 0.67) times 0.5, times 1/√2 on each side.
+    let peak = f.iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(
+        (peak - 0.668 * 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01,
+        "{peak}"
+    );
+    let first = f.iter().position(|v| v.abs() > 1e-4).unwrap();
+    assert!((first as f64 / 48_000.0 - 0.2).abs() < 0.001, "{first}");
+    // A cue nothing makes: the render stops before its first frame, naming
+    // it, and writes nothing.
+    let out = dir.join("cues_unmapped.mp4");
+    std::fs::write(&out, b"before").unwrap();
+    let (code, r, _) = render_with(&[&ps, &"-o", &out]);
+    assert_eq!(code, 1, "{r}");
+    assert_eq!(r["error"]["kind"], "sound", "{r}");
+    assert_eq!(r["error"]["frame"], serde_json::Value::Null, "{r}");
+    let said = r["error"]["message"].to_string();
+    assert!(said.contains("cue 3") && said.contains("/marimba"), "{r}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"before");
+    // A map that names a file that is not there is a usage error.
+    let bad = dir.join("missing_map.json");
+    std::fs::write(&bad, r#"{"marimba": "nowhere.wav"}"#).unwrap();
+    let (code, r, _) = render_with(&[&ps, &"--sounds", &bad, &"-o", &out]);
+    assert_eq!(code, 2, "{r}");
+    assert!(
+        r["error"]["message"].to_string().contains("nowhere.wav"),
+        "{r}"
+    );
+    // So is a cue's file ffmpeg cannot read, before the first frame.
+    std::fs::write(dir.join("not_sound.wav"), b"this is not a sound").unwrap();
+    std::fs::write(&bad, r#"{"marimba": "not_sound.wav"}"#).unwrap();
+    let (code, r, _) = render_with(&[&ps, &"--sounds", &bad, &"-o", &out]);
+    assert_eq!(code, 2, "{r}");
+    assert!(
+        r["error"]["message"].to_string().contains("/marimba"),
+        "{r}"
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), b"before");
+    // A file is played for its first 10 s: of a 12 s file of a click a
+    // second, the clicks at 0 to 9 s.
+    let long = dir.join("long_clicks.wav");
+    click_wav(&long, 12.0);
+    let long_map = dir.join("long_map.json");
+    std::fs::write(&long_map, r#"{"clicks": "long_clicks.wav"}"#).unwrap();
+    let long_ps = movie(
+        "cue_long",
+        "<< /Size [64 48] /Duration 12 /FPS 10 /Cues [ [0 /clicks] ] >> animation\n\
+         /scene { 0 0 64 48 rectfill } def",
+    );
+    let out_long = dir.join("cue_long.mkv");
+    let (code, r, _) = render_with(&[
+        &long_ps,
+        &"--sounds",
+        &long_map,
+        &"--format",
+        &"ffv1",
+        &"-o",
+        &out_long,
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let got = click_onsets(&out_long);
+    assert_eq!(got.len(), 10, "{got:?}");
+    assert!((got[9] - 9.0).abs() < 0.002, "{got:?}");
+    // --no-sounds leaves the cues out: the film is the one the movie
+    // without them makes, to the byte.
+    let source = std::fs::read_to_string(&ps).unwrap();
+    let start = source.find("   /Cues [").unwrap();
+    let end = source[start..].find("   ]\n").unwrap() + start + "   ]\n".len();
+    let bare = movie(
+        "cues_bare",
+        &format!("{}{}", &source[..start], &source[end..]),
+    );
+    let muted = dir.join("cues_muted.mp4");
+    let plain = dir.join("cues_plain.mp4");
+    let (code, r, _) = render_with(&[&ps, &"--no-sounds", &"-o", &muted]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["sounds"]["cues"], 4, "{r}");
+    assert_eq!(r["sounds"]["mixed"], false, "{r}");
+    let (code, r, _) = render_with(&[&bare, &"-o", &plain]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["sounds"], serde_json::Value::Null, "{r}");
+    assert!(
+        std::fs::read(&muted).unwrap() == std::fs::read(&plain).unwrap(),
+        "--no-sounds differs from the movie with no cues"
+    );
+}
+
+/// A map's file that only a step's `sound` may name is checked before the
+/// first frame too (#194): one ffmpeg cannot read stops a simulation's
+/// render with a usage error and leaves the target alone. A pure movie has
+/// no step to name it, so it is not looked at there.
+#[test]
+fn a_sound_maps_file_only_a_step_names_is_checked_before_the_first_frame() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(dir.join("step_not_sound.wav"), b"this is not a sound").unwrap();
+    let map = dir.join("step_only_map.json");
+    std::fs::write(&map, r#"{"pin": "step_not_sound.wav"}"#).unwrap();
+    let sim = movie(
+        "step_only_file",
+        "<< /Size [64 48] /Duration 2 /FPS 10 >> animation\n\
+         /n 0 def\n\
+         /step { /n n 1 add def n 15 eq { /pin sound } if } def\n\
+         /scene { 0 0 64 48 rectfill } def",
+    );
+    let out = dir.join("step_only_file.mp4");
+    std::fs::write(&out, b"before").unwrap();
+    let (code, r, _) = render_with(&[&sim, &"--sounds", &map, &"-o", &out]);
+    assert_eq!(code, 2, "{r}");
+    let said = r["error"]["message"].to_string();
+    assert!(
+        said.contains("/pin") && said.contains("step_not_sound.wav"),
+        "{r}"
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), b"before");
+    // A pure movie never sounds a step: the same map renders.
+    let pure = movie(
+        "step_only_file_pure",
+        "<< /Size [64 48] /Duration 1 /FPS 10 >> animation\n/scene { 0 0 64 48 rectfill } def",
+    );
+    let (code, r, _) = render_with(&[&pure, &"--sounds", &map, &"-o", &out]);
+    assert_eq!(code, 0, "{r}");
+}
+
+/// pkchart's `barcues` builds a list `/Cues` takes as it is (#194, #479).
+#[test]
+fn barcues_go_into_cues_as_they_are() {
+    let ps = movie(
+        "barcues_cues",
+        "/pkchart use\n\
+         /cues [ 42 67 35 ] << /Time [0.5 2] /Range [0 100] >> barcues def\n\
+         << /Size [64 48] /Duration 3 /FPS 10 /Cues cues >> animation\n\
+         /scene { 0 0 64 48 rectfill } def",
+    );
+    let (code, r, _) = run_raw(&["info".as_ref(), ps.as_os_str()]);
+    assert_eq!(code, 0, "{r}");
+    let cues = r["movie"]["cues"].as_array().unwrap();
+    assert_eq!(cues.len(), 3, "{r}");
+    assert!(cues.iter().all(|c| c["name"] == "glide"), "{r}");
+    assert!(cues[0]["opts"]["Pitch"].as_f64().unwrap() > 220.0, "{r}");
 }

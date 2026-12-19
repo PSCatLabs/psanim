@@ -202,15 +202,57 @@ grestore
 `morphpath` carries point *i* of one outline to point *i* of the other, so
 where the two start decides whether the shape melts or twists. For a pair
 you will morph, `alignpath` turns the second array to start where it moves
-least (and walks it the same way round); do it once in setup. A shape with
-a hole is two contours, which `morphpath` cannot match; draw it as one
-outline instead: a thick pen stroke turned into an outline with
-`strokepath` is a single contour even for a 0 or an 8 (the pen path of a
-0 starts and ends at one point, so the outline is cut by a slit of zero
-width and fills as a ring). The `/clock-morph` catalog entry does exactly
-this for its ten digits.
+least (and walks it the same way round); do it once in setup.
 
-Both arrays are plain `[x y x y ...]` in the user space that was current
+### Shapes of several contours
+
+A letter with a hole, or a word, is several contours, and one array from
+`resamplepath` runs them together with bridges between. `resampleeach`
+gives one array per contour instead, and `alignpath` given two such lists
+pairs them: an outline with an outline, a hole with a hole, each with the
+partner nearest in place and size, every pair turned to move least. A
+contour with no partner shrinks to its own centre, or grows from it, so
+an A (one hole) becomes a B (two) by growing the second hole. Fill with
+`fill` or `eofill`: a hole never turns into an outline on the way. A
+contour left over shrinks or grows where it is, so when the shapes lie
+far apart a shrinking hole can be left behind by its moving outline for a
+while; morph shapes that overlap, as the letters below do.
+
+```postscript
+%!PS
+<< /Size [640 360] /Duration 4 /FPS 30 /Background [0.08 0.09 0.12] >> animation
+
+% A glyph's contours, 80 points each, centred on the origin.
+/contours {  % string -> [[x y ...] ...]
+  /Times-Bold findfont 220 scalefont setfont
+  newpath 0 0 moveto dup stringwidth pop 2 div neg -75 rmoveto
+  true charpath 80 resampleeach
+} def
+% Paired once, in setup: [A B'] for each pair of letters.
+/pairs [ (A) (B)  (B) (8)  (o) (g) ] def
+/shapes [ 0 2 4 { /k exch def
+  pairs k get contours dup pairs k 1 add get contours alignpath 2 array astore
+} for ] def
+
+/scene {
+  0 1 2 { /k exch def
+    gsave 120 k 200 mul add 180 translate
+      shapes k get aload pop  0.6 3.2 /cubic-inout tween  morphpath
+      1 0.75 0.3 setrgbcolor fill
+    grestore
+  } for
+} def
+```
+
+A flat array and a list mix: a circle from `resamplepath` into a glyph's
+list becomes its outline, and the glyph's holes grow. The other way to
+morph a 0 or an 8 is one outline: a thick pen stroke turned into an
+outline with `strokepath` is a single contour (the pen path of a 0 starts
+and ends at one point, so the outline is cut by a slit of zero width and
+fills as a ring). The `/clock-morph` catalog entry does that for its ten
+digits.
+
+The arrays are plain `[x y x y ...]` in the user space that was current
 when they were sampled (y up, like everything). `morphpath` and `polypath`
 place points in the user space current when *they* run, so an array made
 once in setup can be drawn many times under different `translate`s and
@@ -490,7 +532,9 @@ total from `reelduration`.
 ```
 
 Transitions: `/cut /dissolve /dip /wipe-left /wipe-right /wipe-up
-/wipe-down /iris /push-left /push-right /zoom`. Under `/dissolve`, the
+/wipe-down /softwipe-left /softwipe-right /softwipe-up /softwipe-down
+/iris /push-left /push-right /zoom` (the `softwipe`s are the wipes with
+a feathered edge). Under `/dissolve`, the
 wipes and `/iris` the incoming clip is drawn over the outgoing one,
 which is not faded: give each clip its own ground, as above, or what the
 incoming clip leaves uncovered stays at full strength and vanishes when
@@ -538,24 +582,40 @@ for a dissolve; otherwise the audience sees two of it.
 
 ### Parallax
 
-Depth from one number: draw each layer under its own camera, offset by a
-fraction of the travel. Far layers move less, are dimmer, and can be
-`blurred`.
+Depth from one number: `p { ... } parallax`, right under the camera, runs
+a layer that moves the share p of the camera's travel (and of its zoom).
+1 is the world, a far range of hills 0.2 or so, 0 stays in the frame (a
+sun), a foreground above 1. Draw the farthest first; far layers can also be
+paler and `blurred`. Inside a layer, `visiblebox` is the part of that layer
+in view, so a layer as wide as the journey draws only the columns on screen.
 
 ```postscript
-/travel 0 4 /sine-inout tween 900 mul def            % how far the camera has gone
-[ [0.15 0.28 0.36 0.48 60] [0.45 0.18 0.24 0.34 110] [1.0 0.09 0.11 0.16 170] ] {
-  aload pop /top exch def /b exch def /g exch def /r exch def /depth exch def
-  gsave
-    travel depth mul neg 0 translate                 % far layers (small depth) slide less
-    r g b setrgbcolor
-    0 1 30 { /i exch def
-      i 120 mul 0 moveto
-      i 120 mul 60 add  top [i depth] hash01 60 mul add  lineto
-      i 120 mul 120 add 0 lineto closepath fill
-    } for
-  grestore
-} forall
+% pitch proc tiles: run proc with i for every column of that pitch the frame
+% shows, and one more either side, so each layer draws only what is in view
+/tiles {
+  /tp exch def /tw exch def
+  visiblebox aload pop pop exch pop                  % x w
+  1 index tw div floor cvi 1 sub                     % x w i0
+  3 1 roll add tw div ceiling cvi                    % i0 i1
+  1 exch /tp load for
+} def
+0.66 0.80 0.93 backdrop                              % sky: frame coordinates
+gsave
+  0 4 /sine-inout tween dup 320 1200 between 180  3 -1 roll 1 1.15 between  0  camera
+  0 { 1 0.95 0.78 setrgbcolor 470 260 30 0 360 arc fill } parallax         % the sun: fixed
+  0.25 { 0.60 0.67 0.82 setrgbcolor 200 { /i exch def                     % far mountains
+    i 200 mul -100 moveto  i 200 mul 100 add 190 [i 1] hash01 90 mul add lineto
+    i 200 mul 200 add -100 lineto fill } tiles } parallax
+  0.45 { 0.42 0.62 0.47 setrgbcolor 150 { /i exch def                     % hills
+    i 150 mul 75 add 55 70 [i 2] hash01 30 mul add 0 360 arc fill
+    i 150 mul -200 151 230 rectfill } tiles } parallax
+  0.55 0.43 0.30 setrgbcolor 100 { /i exch def                            % the world: ground, posts
+    i 100 mul -300 101 370 rectfill
+    0.35 0.26 0.18 setrgbcolor i 100 mul 40 add 70 8 56 rectfill
+    0.55 0.43 0.30 setrgbcolor } tiles
+  1.5 { 0.10 0.22 0.13 setrgbcolor 240 { /i exch def                     % near bushes
+    [i 3] hash01 0.65 lt { i 240 mul [i 4] hash01 120 mul add 25 60 0 360 arc fill } if } tiles } parallax
+grestore
 ```
 
 ## Keyframes
@@ -573,8 +633,9 @@ The easing named after a key shapes the arrival only; the next key's
 easing shapes the departure. Where a motion should go on through a key,
 make them agree there: `/quad-in` into `/sine-inout` arrives at speed
 and leaves from rest, so the motion stops dead (`/quad-in` then
-`/quad-out` carries the speed through). `smoothkeys` passes through
-every key without stopping.
+`/quad-out` carries the speed through), and `check` warns. `smoothkeys`
+passes through every key without stopping. Mark a stop you mean with
+`/stop` after the key: `[0 0  1 100 /quad-in /stop  2 200 /sine-inout]`.
 
 ## Procedures that take time as a parameter
 

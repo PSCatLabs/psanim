@@ -167,7 +167,11 @@ fn ink_varies_its_colour_over_a_drum_heavy_mix() {
     opts.params.insert("Compact".into(), Param::Number(0.0));
     let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"));
     let mut places = Vec::new();
-    for t in [6.0, 9.0, 12.0, 15.0, 18.0, 21.0] {
+    // Between kicks: a bloom's ink is read up to 60 ms after its beat (at
+    // most now), so in its first two frames it may still move, and since
+    // the fixture's beats are on its kicks (#485) a whole second lands
+    // just after one.
+    for t in [6.25, 9.25, 12.25, 15.25, 18.25, 21.25] {
         let now = read(&mut m, t);
         let later = read(&mut m, t + 1.0);
         for b in now.chunks(2) {
@@ -185,6 +189,55 @@ fn ink_varies_its_colour_over_a_drum_heavy_mix() {
             "no bloom placed in {lo}..{hi}: {places:?}"
         );
     }
+}
+
+/// Ink over the fixture, its `bloom` replaced by one that prints each
+/// bloom's age and place (bn age lv p bloom) and draws nothing.
+fn ink_probe() -> Movie {
+    let src = std::fs::read_to_string(root().join("widgets/visualizers/ink.ps")).unwrap()
+        + "\n/bloom { 4 2 roll exch pop =only ( ) print = pop } def\n";
+    let mut opts = Options {
+        signals: fixture(),
+        ..Options::default()
+    };
+    opts.params.insert("Compact".into(), Param::Number(0.0));
+    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Ink sets a bloom only against the beats before it that were about as
+/// loud (#566): the quiet passage sits lower on the spectrum than the
+/// music, so set against it the first beats after the silence were all at
+/// the cool end (0.56 to 1). Now they take inks from the warm half too.
+#[test]
+fn ink_does_not_colour_a_change_of_level() {
+    let mut m = ink_probe();
+    let now = read(&mut m, 37.9);
+    // The blooms of the music after the silence (34 s on): younger than 3.9 s.
+    let after: Vec<f64> = now.chunks(2).filter(|b| b[0] < 3.9).map(|b| b[1]).collect();
+    assert!(after.len() >= 6, "{now:?}");
+    let low = after.iter().copied().fold(1.0, f64::min);
+    assert!(
+        low < 0.45,
+        "the first beats after the silence all sit at the cool end: {after:?}"
+    );
+}
+
+/// A quiet note's small bloom goes sooner than a big one (#566), so the
+/// quiet passage's dots are gone by the time ink's page stills in the
+/// silence (2.2 s in), instead of staying on it as specks: the still page
+/// is the paper.
+#[test]
+fn ink_leaves_no_specks_through_a_silence() {
+    let path = root().join("widgets/visualizers/ink.ps");
+    let mut m = load_visualizer(&path, false, None, fixture());
+    let f = m.render_at(31.0).unwrap();
+    let px = f.premultiplied;
+    let paper = [px[0], px[1], px[2]];
+    let marked = px
+        .chunks(4)
+        .filter(|p| (0..3).any(|c| p[c].abs_diff(paper[c]) > 4))
+        .count();
+    assert_eq!(marked, 0, "pixels off the paper in the silence");
 }
 
 /// Without a producer of waveforms (the browser's feed, an analyzer that
@@ -293,8 +346,10 @@ fn the_beats_of_the_music_are_its_kicks() {
     );
     let mut m = probe_movie(s, COUNT_SINCE);
     let beats = beat_times(&mut m, frames());
-    // The kick at the first reading is a beat: before it is silence (#519).
-    assert_eq!(beats.first(), Some(&0.0), "{beats:?}");
+    // The first kick, after the silent lead-in (#485), is a beat: it rises
+    // over the silence. (A sound at the very first reading is one too,
+    // #519: src/listen.rs tests that.)
+    assert_eq!(beats.first(), Some(&fx::MUSIC_LEAD_IN), "{beats:?}");
     for &b in &beats {
         let near = if b < 8.0 { 0.08 } else { 0.035 };
         assert!(off_kick(b) < near, "a beat off the kick at {b}");
@@ -1041,7 +1096,7 @@ fn every_visualizer_is_compiled_in_and_places_by_name() {
 
 /// The tunnel's panel is a full tunnel from the first sound (#432): no
 /// empty tunnel building from the far end, which `check` found blank at
-/// 0.1 to 0.2 s. Its rings at 0.13 s light about as much of the panel as
+/// 0.1 to 0.2 s. Its rings 0.13 s after the first sound light about as much of the panel as
 /// they do in full flight.
 #[test]
 fn the_tunnel_is_full_from_the_first_sound() {
@@ -1054,9 +1109,10 @@ fn the_tunnel_is_full_from_the_first_sound() {
             .filter(|p| p[..3].iter().any(|&c| c > 40))
             .count()
     };
-    let (first, flight) = (lit(0.13), lit(5.0));
+    // 0.13 s after the first sound, the kick that ends the lead-in (#485).
+    let (first, flight) = (lit(fx::MUSIC_LEAD_IN + 0.13), lit(5.0));
     assert!(
         first * 2 > flight,
-        "lit at 0.13 s: {first} pixels, at 5 s: {flight}"
+        "lit 0.13 s after the first sound: {first} pixels, at 5 s: {flight}"
     );
 }

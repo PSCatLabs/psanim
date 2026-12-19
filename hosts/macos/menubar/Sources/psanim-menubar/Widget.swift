@@ -47,6 +47,8 @@ final class Widget: NSObject, NSPopoverDelegate {
     private var pollers: [FeedPoller] = []
     private var systemPollers: [SystemPoller] = []
     private let clockNames: [String]
+    /// The signal names the config declares (a feed named `weektime` replaces the wall clock's).
+    private let declaredSignals: [String]
     /// Readings of the recorded signals, given to each movie with their times.
     private var log = SignalLog()
     /// The signals that are recorded rather than set (a `cores` feed adds one per core).
@@ -60,18 +62,26 @@ final class Widget: NSObject, NSPopoverDelegate {
     private var filePollers: [FilePoller] = []
     private var events = EventLog()
     /// The widget's sound out (#476), when its config turns sound on; one
-    /// surface at a time sounds (`tick`). Muted from a menu, for the session.
+    /// surface at a time sounds (`tick`). Muted from a menu, remembered
+    /// across launches (`mutes`, #580).
     private var soundOut: SoundOut?
     /// Its OSC out (#478), when its config gives `sound.osc`: every sound
     /// played (or that would be, with `on` false) is sent there too.
     private var oscOut: OscOut?
     private(set) var muted = false
+    private let mutes: Mutes
     private var soundStats = SoundStats()
+    /// How far the sounding surface's frames have taken the movie's cues:
+    /// one for all the surfaces (#684).
+    private let cueCursor = CueCursorBox()
 
     /// `deskIndex`: this widget's place among the desktop widgets.
-    init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn) {
+    init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn,
+         mutes: Mutes)
+    {
         self.config = config
         self.host = host
+        self.mutes = mutes
         if config.place.contains(.menubar) {
             item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             bar = Surface(kind: .menubar, widget: config, host: host, heightPx: 36)
@@ -80,6 +90,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             bar = nil
         }
         clockNames = config.signals.filter { $0.value.feed == .clock }.map(\.key)
+        declaredSignals = Array(config.signals.keys)
         super.init()
         var system: [Double: [(name: String, feed: FeedConfig)]] = [:]
         for (name, feed) in config.signals.sorted(by: { $0.key < $1.key }) {
@@ -156,6 +167,10 @@ final class Widget: NSObject, NSPopoverDelegate {
             o.warn = { m in FileHandle.standardError.write(Data("psanim-menubar: \(name): \(m)\n".utf8)) }
             oscOut = o
         }
+        if soundOut != nil || oscOut != nil, mutes.isMuted(config.name) {
+            muted = true
+            psanim_menubar.log("psanim-menubar: \(config.name): sound muted (remembered; Mute Sound in its menu turns it back on)")
+        }
         buildPanel()
         if let bar {
             let px = barHeightPx()
@@ -171,6 +186,8 @@ final class Widget: NSObject, NSPopoverDelegate {
             }
             d.soundItems = { [weak self] in self?.soundMenuItems() ?? [] }
             d.surface.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
+            d.surface.onCues = { [weak self] c in self?.playCues(c) }
+            d.surface.cueCursor = cueCursor
             desk = d
         }
     }
@@ -202,7 +219,7 @@ final class Widget: NSObject, NSPopoverDelegate {
 
     func tick(now: CFTimeInterval) {
         let elapsed = now - t0
-        let sig = frameSignals(signals, clockNames: clockNames)
+        let sig = frameSignals(signals, clockNames: clockNames, declared: declaredSignals)
         let txt = texts.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
         // The waveform banks, made once a tick and only if a surface draws.
         var waveMade = false
@@ -217,6 +234,9 @@ final class Widget: NSObject, NSPopoverDelegate {
             ? fullScreen?.surface ?? (popover.isShown ? panel : nil) ?? desk.flatMap { $0.hidden ? nil : $0.surface }
             : nil
         for s in [bar, panel, desk?.surface, fullScreen?.surface].compactMap({ $0 }) { s.soundOn = s === sounding }
+        // One cue cursor for every surface (#684): kept across a takeover,
+        // so no cue plays twice; afresh once sounding starts again.
+        if sounding == nil { cueCursor.cursor.reset() }
         if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
             bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events,
                      texts: txt)
@@ -262,15 +282,16 @@ final class Widget: NSObject, NSPopoverDelegate {
         pollers.forEach { $0.start() }
         systemPollers.forEach { $0.start() }
         filePollers.forEach { $0.start() }
-        // The sound out first: this process is then known to Core Audio
-        // when the output tap looks for it to leave out.
-        if !muted { startSound() }
         audioFeed?.start()
     }
 
     // MARK: sound
 
-    private func startSound() {
+    /// Start the sound out and the OSC out, unless muted. The app starts
+    /// every widget's before any feed, so this process is known to Core
+    /// Audio when an output tap looks for it to leave out (#580).
+    func startSound() {
+        guard !muted else { return }
         oscOut?.start()
         guard let out = soundOut, let why = out.start() else { return }
         FileHandle.standardError.write(Data("psanim-menubar: \(config.name): sound: \(why)\n".utf8))
@@ -292,6 +313,19 @@ final class Widget: NSObject, NSPopoverDelegate {
         }
     }
 
+    /// The movie's cues (`/Cues`, #194) the sounding surface's frame took,
+    /// each at its host time: played as a frame's sounds are, by the sound
+    /// out and the OSC out, unless muted.
+    private func playCues(_ play: [(SoundEvent, Double)]) {
+        let local = soundOut?.running == true, osc = oscOut?.running == true
+        guard local || osc, !muted, !play.isEmpty else { return }
+        soundStats.cues(played: play.count)
+        if local { soundOut?.play(play) }
+        if osc {
+            oscOut?.send(OSC.soundPackets(play, hostNow: CACurrentMediaTime(), unixNow: Date().timeIntervalSince1970))
+        }
+    }
+
     /// "Mute Sound", for a widget whose config turns sound or OSC on.
     func soundMenuItems() -> [NSMenuItem] {
         guard soundOut != nil || oscOut != nil else { return [] }
@@ -303,6 +337,7 @@ final class Widget: NSObject, NSPopoverDelegate {
 
     @objc private func toggleMute() {
         muted.toggle()
+        mutes.set(config.name, muted: muted)
         if muted {
             soundOut?.stop()
             oscOut?.stop()
@@ -592,6 +627,8 @@ final class Widget: NSObject, NSPopoverDelegate {
         }
         f.onImage = { [weak self] _ in self?.updateStatus() }
         f.surface.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
+        f.surface.onCues = { [weak self] c in self?.playCues(c) }
+        f.surface.cueCursor = cueCursor
         f.drawWhenOccluded = fullScreenWhenOccluded
         fullScreen = f
         onFullScreenChange?()
@@ -611,6 +648,8 @@ final class Widget: NSObject, NSPopoverDelegate {
                             heightPx: Int((panelHeightPoints * scale).rounded()))
             p.onImage = { [weak self] img, _, err in self?.showPanel(img, err) }
             p.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
+            p.onCues = { [weak self] c in self?.playCues(c) }
+            p.cueCursor = cueCursor
             p.pointerOnScreen = { [weak self] in
                 guard let v = self?.panelImage, let w = v.window, let size = v.image?.size else { return nil }
                 let box = w.convertToScreen(v.convert(v.bounds, to: nil))
@@ -684,7 +723,9 @@ final class Widget: NSObject, NSPopoverDelegate {
             let rows = audioLog.rowsTotal - statsRows
             statsRows = audioLog.rowsTotal
             let age = audioLog.rows.last.map { "\(Int(((CACurrentMediaTime() - t0 - $0.t) * 1000).rounded())) ms" } ?? "-"
-            audioPart = "; audio rows \(rows) newest \(age) ago"
+            // The system output exactly silent since it started (#677).
+            let silent = audioFeed?.silentHint == true ? " (exactly silent: no permission?)" : ""
+            audioPart = "; audio rows \(rows) newest \(age) ago\(silent)"
         }
         let fullPart = fullScreen.map { "; \($0.stats()) \(s($0.surface))" } ?? ""
         let oscPart = oscOut.map { o -> String in
@@ -692,7 +733,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             return " osc \(o.running ? "" : "(stopped) ")sent \(sent) failed \(failed)"
         } ?? ""
         let soundPart = soundOut.map { out -> String in
-            var part = "; \(out.running ? "" : "(stopped) ")\(soundStats.take())"
+            var part = "; \(out.running ? (out.idle ? "(idle) " : "") : "(stopped) ")\(soundStats.take())"
             // Where the mixer put them: on their sample, or late at a
             // buffer's start; and how far ahead of now a buffer is heard.
             if let (m, lead) = out.takeTiming(), m.onTime + m.late > 0 || m.hostTimed + m.guessed > 0 {
@@ -732,5 +773,30 @@ struct FileFeedState {
         self.config = config
         tracker = AgentTracker(slots: config.slots, window: config.window, stale: config.stale, settle: config.settle)
         clock = AgentClock(replay: config.replay)
+    }
+}
+
+/// The widgets muted from their menus, shared by every widget and written
+/// after each change (#580).
+final class Mutes {
+    private var store: MuteStore
+
+    init(url: URL) {
+        let (s, problem) = MuteStore.load(url)
+        store = s
+        if let problem { log("psanim-menubar: \(problem)") }
+    }
+
+    func isMuted(_ name: String) -> Bool { store.isMuted(name) }
+
+    func set(_ name: String, muted: Bool) {
+        guard store.isMuted(name) != muted else { return }
+        do {
+            if let problem = try store.set(name, muted: muted) {
+                log("psanim-menubar: \(problem); the old file is kept as \(store.backupURL.path)")
+            }
+        } catch {
+            log("psanim-menubar: cannot save \(store.url.path): \(error)")
+        }
     }
 }

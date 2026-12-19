@@ -52,9 +52,14 @@ inside a playlist.
   55 inch screen; the labels (card captions, rooms, NOW and NEXT, 3.3 to 3.8
   vmin) are fine print, for people who walk up to read them.
 
-The film is a recording of one moment (11:45, Tuesday): a real display
-would pass the real time, and a live page would set a `weektime` signal
-(`/Clock /signal`) so the clock keeps going after the loop wraps.
+The film is a recording of one moment (11:45, Tuesday): a rendered loop
+shows the same minute each time it plays. Live, give the playlist
+`/Clock /signal` and the clock tiles read the real time:
+`<psanim-player>`, `<psanim-widget>` and the macOS host set the
+`weektime` signal (local seconds since Monday 00:00) before every frame
+they draw. The schedule still follows `/Day` and `/Time` plus movie
+time, so a live page also seeks to the present (chapter
+`skills/psanim/references/signage.md`, "Running for ever").
 
 `psanim bench` on a laptop, 1280x720: median 3 to 4 ms a frame, 95th
 percentile 11 to 23 ms and slowest sampled frame 20 to 31 ms over two runs

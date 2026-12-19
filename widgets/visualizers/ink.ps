@@ -1,12 +1,14 @@
 %!PS
 % ink: each beat drops a bloom of ink on paper. The bloom's colour is the
-% sound's colour at that beat against the beats just before it (lower than
-% they were, warm: vermilion and crimson; between, magenta and violet;
-% higher, cool: indigo and teal), its size the level then, so a quiet note
-% leaves a small dot. A bloom spreads over its first half
+% sound's colour at that beat against the beats just before it as loud as
+% it (lower than they were, warm: vermilion and crimson; between, magenta
+% and violet; higher, cool: indigo and teal), its size the level then, so
+% a quiet note leaves a small dot. A bloom spreads over its first half
 % second, feathers at the edge, and dries lighter, the pigment pooling in a
-% darker rim as it goes; old ink fades away over six seconds, so the page
-% never fills. It is psanim's own look: no twiddle original.
+% darker rim as it goes; old ink fades away over six seconds (a quiet
+% note's dot in two), so the page never fills, and a silence after a quiet
+% passage leaves the paper clean. It is psanim's own look: no twiddle
+% original.
 %
 % Reads (docs/audio.md): audio.level and audio.band.0-15, at the moment of
 % each beat, and pkaudio's beats.
@@ -25,12 +27,13 @@
 %   colour and size  the 16 bands and the level as they were just after
 %                    the beat (0.06 s, signalat that one moment): the
 %                    level picks the size; the bands' centre of mass, set
-%                    against the centres of the 15 beats before it, the
-%                    ink. Those beats are past, so a bloom keeps its
-%                    colour (#483).
-%   where and shape  a hash of the beat's number (audiobeats less n): its
-%                    place on the page, the wobble of its edge, its
-%                    splashes.
+%                    against the centres of the 15 beats before it that
+%                    were about as loud, the ink. Those beats are past, so
+%                    a bloom keeps its colour (#483, #566).
+%   where and shape  the beat's number (audiobeats less n): its place on
+%                    the page, stepped round it so neighbours fall apart
+%                    (#566), and from a hash of it the wobble of its edge
+%                    and its splashes.
 %   silence          audioquiet is held for 2.2 s (QuietFor), so the
 %                    newest ink dries in front of you, then everything is
 %                    read at that one moment and the page is still.
@@ -56,7 +59,9 @@
 % the bands at up to 15 more beats: timed old and new by turns (Apple M4,
 % load about 2), the panel went from 1.85 to 2.05-2.11 ms a frame over the
 % fixture and from 2.42-2.45 to 2.78-2.79 ms over the rag's first minute
-% (medians). The timing is of the engine, not of the macOS host.
+% (medians). #566 adds a comparison of levels per beat of each window and
+% a few multiplies per bloom; timed only with the machine's load at about
+% 160, too noisy to use (medians 2.2-2.4 ms old, 2.4-2.7 ms new). The timing is of the engine, not of the macOS host.
 % Silence is a still frame, and the host sleeps through it (the folder's
 % test checks it).
 % /Aspect (the panel's width over its height, 2 by default; a host's full
@@ -108,20 +113,34 @@ ifelse
 % 0.075) so a mix that never moves does not flicker through every ink on
 % noise. At 120 beats a minute that is the last 8 s of music: on the
 % fixture the inks go round with its chords, warm to cool and back every
-% 4 s, from 0.15 to 0.85 of the span. A change of level shows as a run at
-% one end: the quiet passage's beats sit lower than the loud ones before
-% them, so its blooms are warm (0 to 0.11), and the first beats after the
-% silence, set against the quiet ones, cool (0.56 to 1). On the rag,
-% measured at its beats over its 130 s, 16 to 24% of the blooms fall in
-% each fifth of the span (the old fixed scale put 81% in the middle
-% three fifths, 11% at the warm end).
+% 4 s, from 0.15 to 0.85 of the span. On the rag, measured at its beats
+% over its 130 s, 17 to 23% of the blooms fall in each fifth of the span
+% (the old fixed scale put 81% in the middle three fifths, 11% at the
+% warm end).
+% Only the beats about as loud as the bloom's own count (#566): within
+% inklevel of its level (0 to 1 as it picks the size; 0.2 is about 7 dB).
+% A quieter sound sits lower on the spectrum, its treble under the floor
+% first, so set against loud beats a quiet passage's blooms were all warm
+% and the first loud beats after it all cool (12 and 5 blooms in a row on
+% the fixture). Set against beats of their own level, the first beats after
+% the silence take inks from 0.19 to 0.79 of the span (0.31 to 0.71 on the
+% fixture of #485, 100 rows a second), and no more than 4
+% in a row fall at one end. The fixture's quiet passage keeps one ink,
+% magenta to violet (0.42 to 0.57; 0.45 to 0.47 since #485): 24 dB down only its bass drum is
+% above the floor, its centres spread 0.016, under inkspan, and so there
+% is no colour in it to show. On the rag the longest run at the warm end
+% went from 15 blooms to 9; the rest of the rag is as before. A beat
+% unlike any before it in level is placed against itself: the middle.
 /inkwin 16 def
 /inkspan 0.1 def
+/inklevel 0.2 def
 
 % p inkhue -> h: the ink for a place 0 (low) to 1 (high), round the colour
 % wheel the warm way down: vermilion, crimson, magenta, violet, indigo,
-% teal (no muddy greens or yellows).
-/inkhue { 0 max 1 min 0.56 mul neg 0.06 add dup 0 lt { 1 add } if } def
+% teal (no muddy greens or yellows). The warm end is red-leaning vermilion
+% (11 degrees), not orange (22, before #566): dried, the orange read as
+% terracotta, brown beside the teal.
+/inkhue { 0 max 1 min 0.53 mul neg 0.03 add dup 0 lt { 1 add } if } def
 
 % The outline of bloom bn, radius 1 about the origin: a circle pushed about
 % by five waves of the bloom's own phases, the finer ones growing as the
@@ -171,18 +190,37 @@ ifelse
   /bc exch def /blv exch def /bage exch def /bn exch def
   /grow 1 2.71828 bage 0.3 div neg exp sub def          % spreading, 0 to 1
   /wet 2.71828 bage 1.1 div neg exp def                 % wet, 1 to 0
-  % old ink goes; a new drop lands over two frames, not one
-  /fade 1 bage inklife 0.3 mul inklife smooth sub  bage 0.07 div 1 min mul def
+  % old ink goes; a new drop lands over two frames, not one. A small drop
+  % dries and goes sooner: a quiet note's dot lasts a little over 2 s, not
+  % 6 (#566), so a quiet passage's dots are gone when the clock stops 2.2 s
+  % into a silence (QuietFor; the fixture's last goes 0.4 s before). A soft
+  % note in the last 2 s before a silence still holds. It is the clock that
+  % ages it, so nothing comes back when the sound does. The shortest life
+  % is for a level up to 0.25 and the longest from 0.55 (#485): with the
+  % beats on the kicks, as a feed of 100 rows a second gives them, the
+  % level 60 ms after a quiet passage's beat reads 0.18 to 0.25, where it
+  % read 0.02 to 0.06 when the fixture's beats came 20 ms late, and from 0
+  % to 0.5 those dots lasted 3.5 s and were still on the page in the silence.
+  /blife inklife 0.35 0.65 blv 0.25 sub 0.3 div 0 max 1 min mul add mul def
+  /fade 1 bage blife 0.3 mul blife smooth sub  bage 0.07 div 1 min mul def
   /bfull 2 blv 1.5 exp 30 mul add def            % its radius once spread
   /br bfull 0.3 0.7 grow mul add mul def
   /wob 0.02 0.05 grow mul add def
   /shp inkshape def
   /ih bc inkhue def
-  % drying, the ink goes lighter and paler: brightness and saturation
+  % drying, the ink goes lighter but keeps its colour: brightness up and
+  % saturation a little up too, for a thin wash of a cool ink over the warm
+  % paper reads grey (#566; at 3 s old an indigo bloom's middle measured
+  % 0.078 of chroma when it went paler as it dried, 0.145 now)
   /dry 1 wet sub def
-  /ib 0.42 0.33 dry mul add def  /is 0.72 1 0.3 dry mul sub mul def
+  /ib 0.42 0.38 dry mul add def  /is 0.72 1 0.1 dry mul add mul def
   gsave
-  [ bn 4 ] hash01 W 40 sub mul 20 add  [ bn 5 ] hash01 H 30 sub mul 15 add translate
+  % where: the beat's number stepped round the page by the plastic number's
+  % two irrationals (an R2 sequence), so the blooms on the page at once,
+  % which are consecutive beats, fall apart from each other instead of on
+  % each other in dark clusters (#566), each pushed a little by its hash
+  bn 0.7548776662 mul [ bn 4 ] hash01 0.12 mul add 0.44 add dup floor sub W 40 sub mul 20 add
+  bn 0.5698402910 mul [ bn 5 ] hash01 0.12 mul add 0.44 add dup floor sub H 30 sub mul 15 add translate
   % the feather: three faint layers, each turned a little, so the edge
   % bleeds unevenly into the paper; once dry only the nearest is left
   gsave
@@ -257,8 +295,11 @@ ifelse
   inkb 1 sub -1 0 {
     /bi exch def
     /iwlo 1 def /iwhi 0 def
+    /iwlv bl bi get 2 get def
     bl bi  bl length bi sub inkwin min  getinterval {
-      3 get dup iwlo min /iwlo exch def  iwhi max /iwhi exch def
+      dup 2 get iwlv sub abs inklevel le {
+        3 get dup iwlo min /iwlo exch def  iwhi max /iwhi exch def
+      } { pop } ifelse
     } forall
     iwhi iwlo sub inkspan lt {
       /iwlo iwhi iwlo add inkspan sub 2 div def  /iwhi iwlo inkspan add def

@@ -1,0 +1,608 @@
+// export.js: render a movie to a video file in the page, with WebCodecs
+// (#7): no CLI, no ffmpeg.
+//
+//   import { exportVideo, exportFormats } from "./export.js";
+//   await exportFormats();                    // ["mp4", "webm"]: what this browser can encode,
+//                                             // those that can carry the sound first
+//   const { blob } = await exportVideo(engine, source, { format: "mp4" });
+//
+// Each frame is rendered from its time, k / fps for every frame k of the
+// movie, in order, at the movie's own size (scale 1) and rate: what
+// `psanim render` renders, not what a player happened to show. The frames
+// are flattened onto the movie's /Background, padded by a pixel to even
+// sizes, converted to BT.709 limited-range YUV 4:2:0 here (so the colour
+// is the one the file says it is), and encoded:
+//
+//   format   video   audio   as `psanim render --format` names them
+//   mp4      H.264   AAC     (no sound where the browser cannot encode AAC or its
+//                             priming cannot be measured: `audio` says)
+//   webm     VP9     Opus
+//
+// The sound is `render`'s mix (crates/psanim-cli/src/mix.rs, ported here):
+// the sounds a simulation's step makes (`sound`), each placed one frame
+// after its tick and never before the frame that shows it, and the
+// declaration's `/Cues` at their own times, made by the built-in voices,
+// panned, summed, a sound still playing at the end faded over 50 ms, and
+// limited to -1 dBFS; a stereo track at 48 kHz. A movie that makes no sound
+// has no audio track, as from `render`.
+//
+// WebCodecs needs a secure context (https or localhost); run in
+// Playwright's Chromium 159 and WebKit 27.2 (docs/wasm.md, "Saving a
+// video"). exportFormats() says what this browser can do: the formats it
+// can encode the sound of first (#696), so that the default, the first, is
+// one with sound where there is one (Linux Chromium has no AAC encoder:
+// there it is ["webm", "mp4"]).
+
+import { voiceKey } from "./widget-core.js";
+import { muxMp4, muxWebm } from "./mux.js";
+
+/** A copy of an ArrayBuffer or a view's bytes. */
+function copyBytes(d) {
+  return ArrayBuffer.isView(d)
+    ? new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength))
+    : new Uint8Array(d.slice(0));
+}
+
+/** The mix's sample rate (mix.rs RATE). */
+export const RATE = 48000;
+/** The loudest sample the mix may have: -1 dBFS, as an f32 (mix.rs CEILING). */
+const CEILING = Math.fround(0.8912509381337456);
+const ATTACK = 0.005;
+const RELEASE = 0.05;
+const FADE = 0.05;
+/** The most voice samples the export keeps made at once (64 MB), as mix.rs
+ * CACHE_SAMPLES. */
+const CACHE_SAMPLES = 16 << 20;
+/** A key frame every this many seconds. */
+const KEY_EVERY = 2;
+
+// ---- the mix: mix.rs, line for line, so the numbers are its numbers ----
+
+/** sin(2πx) (psanim::voice::sin2pi): the voices' own sine, so a pan's
+ * gains are the native mix's to the bit. */
+export function sin2pi(x) {
+  let r = x - Math.floor(x + 0.5);
+  if (r > 0.25) r = 0.5 - r;
+  else if (r < -0.25) r = -0.5 - r;
+  const t = r * (2 * Math.PI);
+  const t2 = t * t;
+  let p = 1 / 355687428096000;
+  p = p * -t2 + 1 / 1307674368000;
+  p = p * -t2 + 1 / 6227020800;
+  p = p * -t2 + 1 / 39916800;
+  p = p * -t2 + 1 / 362880;
+  p = p * -t2 + 1 / 5040;
+  p = p * -t2 + 1 / 120;
+  p = p * -t2 + 1 / 6;
+  p = p * -t2 + 1;
+  return Math.min(1, Math.max(-1, t * p));
+}
+
+/** Left and right gains for `pan`, -1 to 1: equal power (mix.rs pan_gains). */
+export function panGains(pan) {
+  const x = (Math.min(1, Math.max(-1, pan)) + 1) / 8;
+  return [sin2pi(x + 0.25), sin2pi(x)];
+}
+
+/** Where a step's sound plays, in seconds from the first frame (mix.rs
+ * place): one frame after its tick `t`, never before the frame `shown`
+ * that shows it; a persistent movie's one tick sooner. */
+export function place(t, shown, start, fps, tickRate, persistent) {
+  const lag = 1 / fps - (persistent ? 1 / tickRate : 0);
+  return Math.max(Math.max(t + lag, shown) - start, 0);
+}
+
+/**
+ * Turn the interleaved stereo `buf` (a Float32Array) down where it would
+ * pass `ceiling`, looking ahead (mix.rs limit): no sample passes it, and
+ * below it nothing changes.
+ */
+export function limit(buf, ceiling = CEILING, rate = RATE) {
+  const frames = buf.length / 2;
+  const peak = (i) => Math.max(Math.abs(buf[2 * i]), Math.abs(buf[2 * i + 1]));
+  let over = false;
+  for (let i = 0; i < frames && !over; i++) over = peak(i) > ceiling;
+  if (!over) return;
+  const need = new Float64Array(frames);
+  for (let i = 0; i < frames; i++) {
+    const p = peak(i);
+    need[i] = p > ceiling ? ceiling / p : 1;
+  }
+  const a = Math.max(Math.round(ATTACK * rate), 1);
+  const ahead = new Float64Array(frames);
+  const q = new Int32Array(frames);   // a deque of rising minima
+  let head = 0;
+  let tail = 0;
+  for (let j = frames - 1; j >= 0; j--) {
+    while (tail > head && need[q[tail - 1]] >= need[j]) tail--;
+    q[tail++] = j;
+    while (tail > head && q[head] > j + a) head++;
+    ahead[j] = need[q[head]];
+  }
+  const release = 1 / (RELEASE * rate);
+  let sum = 0;
+  let gain = 1;
+  for (let i = 0; i < frames; i++) {
+    sum += ahead[i];
+    if (i > a) sum -= ahead[i - a - 1];
+    const terms = Math.min(i + 1, a + 1);
+    const mean = (sum + (a + 1 - terms)) / (a + 1);
+    const attack = Math.min(mean, need[i]);
+    gain = Math.min(attack, gain + (1 - gain) * release);
+    if (gain < 1) {
+      buf[2 * i] = buf[2 * i] * gain;
+      buf[2 * i + 1] = buf[2 * i + 1] * gain;
+    }
+  }
+}
+
+/**
+ * The mix (mix.rs Mix::render): `placed` ([{ at, name, opts }], `at` in
+ * seconds) over `seconds` of interleaved stereo at `rate`, limited.
+ * `samples(name, opts)` gives a sound's samples at /Gain 1 (a
+ * Float32Array); the mix applies /Gain and /Pan.
+ */
+export function mix(placed, seconds, samples, rate = RATE) {
+  const n = Math.max(Math.round(seconds * rate), 0);
+  const out = new Float32Array(2 * n);
+  const fade = Math.min(Math.max(Math.round(FADE * rate), 1), Math.max(n, 1));
+  for (const p of placed) {
+    const first = Math.round(p.at * rate);
+    if (first >= n) continue;
+    const s = samples(p.name, p.opts ?? {});
+    const cut = first + s.length > n;
+    const gain = p.opts?.Gain ?? 1;
+    const [l, r] = panGains(p.opts?.Pan ?? 0);
+    const left = l * gain;
+    const right = r * gain;
+    const m = Math.min(s.length, n - first);
+    for (let i = 0; i < m; i++) {
+      const at = first + i;
+      let v = s[i];
+      if (cut && at >= n - fade) v *= (n - at) / fade;
+      out[2 * at] += Math.fround(v * left);
+      out[2 * at + 1] += Math.fround(v * right);
+    }
+  }
+  limit(out, CEILING, rate);
+  return out;
+}
+
+// ---- the pictures ----
+
+let rgbScratch = new Uint8Array(0);
+
+/**
+ * Straight RGBA `rgba` (`w` by `h`) flattened onto `matte` ([r, g, b],
+ * 0 to 255) and converted to I420, BT.709 limited range, `W` by `H` (even;
+ * the extra column and row are black, as `render`'s pad). Returns `out`.
+ */
+export function toI420(rgba, w, h, W, H, matte, out = new Uint8Array((W * H * 3) / 2)) {
+  // Flattened RGB, W by H, black past the picture (kept between frames).
+  if (rgbScratch.length !== W * H * 3) rgbScratch = new Uint8Array(W * H * 3);
+  const rgb = rgbScratch;
+  if (w < W) for (let y = 0; y < H; y++) rgb.fill(0, 3 * (y * W + w), 3 * (y * W + W));
+  if (h < H) rgb.fill(0, 3 * h * W);
+  const mul255 = (a, b) => {
+    const t = a * b + 128;
+    return (t + (t >> 8)) >> 8;
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const s = 4 * (y * w + x);
+      const d = 3 * (y * W + x);
+      const a = rgba[s + 3];
+      if (a === 255) {
+        rgb[d] = rgba[s];
+        rgb[d + 1] = rgba[s + 1];
+        rgb[d + 2] = rgba[s + 2];
+      } else {
+        const inv = 255 - a;
+        rgb[d] = Math.min(255, mul255(rgba[s], a) + mul255(matte[0], inv));
+        rgb[d + 1] = Math.min(255, mul255(rgba[s + 1], a) + mul255(matte[1], inv));
+        rgb[d + 2] = Math.min(255, mul255(rgba[s + 2], a) + mul255(matte[2], inv));
+      }
+    }
+  }
+  // BT.709: Y = 16 + 219 (0.2126 R + 0.7152 G + 0.0722 B) / 255, and the
+  // colour differences scaled to 16..240 about 128.
+  const kr = 0.2126;
+  const kb = 0.0722;
+  const kg = 1 - kr - kb;
+  const ys = 219 / 255;
+  const cs = 224 / 255;
+  for (let i = 0, p = 0; i < W * H; i++, p += 3) {
+    out[i] = Math.round(16 + ys * (kr * rgb[p] + kg * rgb[p + 1] + kb * rgb[p + 2]));
+  }
+  const u = W * H;
+  const v = u + (W * H) / 4;
+  const cw = W / 2;
+  for (let y = 0; y < H / 2; y++) {
+    for (let x = 0; x < cw; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const p = 3 * ((2 * y + dy) * W + 2 * x + dx);
+        r += rgb[p];
+        g += rgb[p + 1];
+        b += rgb[p + 2];
+      }
+      r /= 4;
+      g /= 4;
+      b /= 4;
+      const yy = kr * r + kg * g + kb * b;
+      out[u + y * cw + x] = Math.round(128 + (cs * (b - yy)) / (2 * (1 - kb)));
+      out[v + y * cw + x] = Math.round(128 + (cs * (r - yy)) / (2 * (1 - kr)));
+    }
+  }
+  return out;
+}
+
+// ---- codecs ----
+
+/** H.264 High at the lowest level that holds `w` by `h` at `fps`. */
+function avcCodec(w, h, fps) {
+  const mbs = Math.ceil(w / 16) * Math.ceil(h / 16);
+  const levels = [[30, 1620, 40500], [31, 3600, 108000], [32, 5120, 216000], [40, 8192, 245760],
+    [42, 8704, 522240], [50, 22080, 589824], [51, 36864, 983040], [52, 36864, 2073600],
+    [60, 139264, 4177920], [61, 139264, 8355840], [62, 139264, 16711680]];
+  const level = levels.find(([, f, s]) => mbs <= f && mbs * fps <= s)?.[0] ?? 62;
+  return `avc1.6400${level.toString(16).padStart(2, "0")}`;
+}
+
+/** VP9 profile 0, 8 bits, at the lowest level that holds it. */
+function vp9Codec(w, h, fps) {
+  const size = w * h;
+  const levels = [[10, 36864, 829440], [11, 73728, 2764800], [20, 122880, 4608000], [21, 245760, 9216000],
+    [30, 552960, 20736000], [31, 983040, 36864000], [40, 2228224, 83558400], [41, 2228224, 160432128],
+    [50, 8912896, 311951360], [51, 8912896, 588251136], [52, 8912896, 1176502272],
+    [60, 35651584, 1176502272], [61, 35651584, 2353004544], [62, 35651584, 4706009088]];
+  const level = levels.find(([, s, r]) => size <= s && size * fps <= r)?.[0] ?? 62;
+  return `vp09.00.${level}.08`;
+}
+
+const FORMATS = {
+  // Bits a pixel a frame: about what `render`'s CRF 16 (H.264) and CRF 28
+  // (VP9) spend on a movie's flat colour and sharp edges, a little over.
+  mp4: { video: avcCodec, audio: "mp4a.40.2", audioBitrate: 192000, bpp: 0.25, type: "video/mp4" },
+  webm: { video: vp9Codec, audio: "opus", audioBitrate: 128000, bpp: 0.2, type: "video/webm" },
+};
+
+function videoConfig(format, w, h, fps) {
+  const f = FORMATS[format];
+  const config = {
+    codec: f.video(w, h, fps),
+    width: w,
+    height: h,
+    framerate: fps,
+    bitrate: Math.max(200000, Math.round(w * h * fps * f.bpp)),
+    latencyMode: "quality",
+  };
+  if (format === "mp4") config.avc = { format: "avc" };
+  return config;
+}
+
+function audioConfig(format) {
+  const f = FORMATS[format];
+  return { codec: f.audio, sampleRate: RATE, numberOfChannels: 2, bitrate: f.audioBitrate };
+}
+
+async function supported(Encoder, config) {
+  try {
+    return (await Encoder?.isConfigSupported(config))?.supported === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether this browser's AudioEncoder takes `format`'s sound (AAC for an
+ * MP4, Opus for a WebM). An MP4's sound needs its encoder's priming
+ * measured too, which exportVideo does, once a page, when it has sound to
+ * encode; this does not (it would encode and decode a burst of noise to
+ * answer): where the priming cannot be measured, an MP4 counted here as
+ * carrying its sound is saved without it. */
+async function carriesSound(format) {
+  return typeof AudioEncoder === "function" && supported(AudioEncoder, audioConfig(format));
+}
+
+/** The formats this browser can encode a movie to, "mp4" and "webm" (each
+ * with its video codec at 640 by 360, 30 fps), those whose sound it can
+ * encode too first (#696), "mp4" before "webm" otherwise: ["mp4", "webm"]
+ * where both carry their sound, ["webm", "mp4"] where only a WebM does (no
+ * AAC encoder, as in Chromium on Linux). [] where there is no WebCodecs.
+ * exportVideo's default is the first. */
+export async function exportFormats() {
+  if (typeof VideoEncoder !== "function") return [];
+  const withSound = [];
+  const without = [];
+  for (const format of Object.keys(FORMATS)) {
+    if (!(await supported(VideoEncoder, videoConfig(format, 640, 360, 30)))) continue;
+    ((await carriesSound(format)) ? withSound : without).push(format);
+  }
+  return [...withSound, ...without];
+}
+
+/** An error of the export's own (not the program's). */
+function fail(message) {
+  const e = new Error(message);
+  e.name = "ExportError";
+  return e;
+}
+
+/**
+ * Render the movie `source` on `engine` (a PsAnim) to a video file.
+ * Options: `format` ("mp4" or "webm"; default the first exportFormats()
+ * gives: one that can carry the sound where this browser has one), `params` (the program's parameters, as engine.open takes them),
+ * `sound` (false: leave the sounds out, as `render --no-sounds`),
+ * `onProgress(done, total)` after each frame, `signal` (an AbortSignal).
+ * Returns { blob, format, width, height, fps, frames, duration, video,
+ * audio, sounds }: `video` and `audio` the codecs (`audio` null when the
+ * file has no sound), `sounds` how many sounds the movie made (cues and a
+ * step's `sound`): in the file unless `audio` is null, when the browser
+ * could not encode the format's sound. The engine is
+ * left with the movie open at scale 1. Throws PsAnimError when the program
+ * fails, as engine.open and engine.render do.
+ */
+export async function exportVideo(engine, source, { format, params = {}, sound = true, onProgress, signal } = {}) {
+  if (typeof VideoEncoder !== "function") {
+    throw fail("this browser has no WebCodecs VideoEncoder (it needs a secure context: https or localhost)");
+  }
+  if (format == null) {
+    format = (await exportFormats())[0];
+    if (!format) throw fail("this browser cannot encode H.264 or VP9 with WebCodecs");
+  }
+  if (!Object.hasOwn(FORMATS, format)) throw fail(`no export format ${JSON.stringify(format)}: mp4 or webm`);
+  const meta = engine.open(source, { scale: 1, params });
+  engine.takePrinted();
+  const w = meta.pixel_width;
+  const h = meta.pixel_height;
+  const W = w + (w % 2);
+  const H = h + (h % 2);
+  const fps = meta.fps;
+  const frames = meta.frames;
+  const matte = (meta.background ?? [0, 0, 0]).map((c) => Math.round(c * 255));
+  const vConfig = videoConfig(format, W, H, fps);
+  if (!(await supported(VideoEncoder, vConfig))) {
+    throw fail(`this browser cannot encode ${vConfig.codec} at ${W}x${H}, ${fps} fps for ${format}`);
+  }
+  const check = () => {
+    if (signal?.aborted) throw signal.reason ?? fail("the export was stopped");
+  };
+
+  // Video: one frame at a time, its time k / fps.
+  const timescale = Math.round(fps * 1000);
+  const vChunks = [];
+  let description = null;
+  let encodeError = null;
+  const vEncoder = new VideoEncoder({
+    output: (chunk, m) => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      if (m?.decoderConfig?.description && !description) description = copyBytes(m.decoderConfig.description);
+      vChunks.push({ data, us: chunk.timestamp, key: chunk.type === "key" });
+    },
+    error: (e) => { encodeError = e; },
+  });
+  vEncoder.configure(vConfig);
+  const placed = [];
+  const persistent = meta.mode === "persistent";
+  const yuv = new Uint8Array((W * H * 3) / 2);
+  const keyEvery = Math.max(1, Math.round(KEY_EVERY * fps));
+  try {
+    for (let k = 0; k < frames; k++) {
+      check();
+      if (encodeError) throw encodeError;
+      const t = k / fps;
+      const f = engine.render(t);
+      toI420(f.data, f.width, f.height, W, H, matte, yuv);
+      for (const s of engine.takeSounds()) {
+        if (!s.catchup) placed.push({ at: place(s.t, t, 0, fps, meta.tick_rate, persistent), name: s.name, opts: s.opts });
+      }
+      engine.takePrinted();
+      const frame = new VideoFrame(yuv, {
+        format: "I420", codedWidth: W, codedHeight: H,
+        timestamp: Math.round((k * 1e6) / fps), duration: Math.round(1e6 / fps),
+        colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false },
+      });
+      vEncoder.encode(frame, { keyFrame: k % keyEvery === 0 });
+      frame.close();
+      while (vEncoder.encodeQueueSize > 2 && !encodeError) await new Promise((r) => setTimeout(r, 0));
+      onProgress?.(k + 1, frames);
+    }
+    await vEncoder.flush();
+  } finally {
+    if (vEncoder.state !== "closed") vEncoder.close();
+  }
+  if (encodeError) throw encodeError;
+  check();
+  // Presentation times from the encoder's own (microseconds), in frames.
+  const video = {
+    codec: vConfig.codec, width: W, height: H, timescale, description,
+    frames: vChunks.map((c) => ({ data: c.data, key: c.key, pts: Math.round((c.us * fps) / 1e6) * 1000, duration: 1000 })),
+    duration_ms: (frames / fps) * 1000,
+  };
+
+  // Sound: the cues in the film's span, and the step's sounds, mixed.
+  const seconds = frames / fps;
+  if (sound) {
+    const end = Math.min(seconds, meta.duration);
+    for (const c of meta.cues ?? []) {
+      if (c.t >= 0 && c.t < end) placed.push({ at: c.t, name: c.name, opts: c.opts });
+    }
+  }
+  let audio = null;
+  let audioCodec = null;
+  if (sound && placed.length) {
+    const aConfig = audioConfig(format);
+    // AAC's priming is the encoder's own: measured, or no sound.
+    const priming = !(await carriesSound(format)) ? null : format === "mp4" ? await aacPriming(aConfig) : 0;
+    if (priming != null) {
+      // Each waveform made once for its name and options, the cache bounded
+      // as mix.rs bounds it: past CACHE_SAMPLES it starts again, so a step
+      // whose pitch never repeats costs time, not memory.
+      const made = new Map();
+      let held = 0;
+      const samples = (name, opts) => {
+        const o = Object.fromEntries(Object.entries(opts).filter(([key]) => key !== "Gain" && key !== "Pan"));
+        const key = voiceKey(name, o);
+        let s = made.get(key);
+        if (!s) {
+          s = engine.voice(name, o, RATE);
+          if (held + s.length > CACHE_SAMPLES) {
+            made.clear();
+            held = 0;
+          }
+          held += s.length;
+          made.set(key, s);
+        }
+        return s;
+      };
+      const track = mix(placed, seconds, samples);
+      audio = await encodeAudio(track, aConfig, check, priming);
+      audioCodec = aConfig.codec;
+    }
+  }
+  const bytes = format === "mp4" ? muxMp4({ video, audio }) : muxWebm({ video, audio });
+  return {
+    blob: new Blob([bytes], { type: FORMATS[format].type }),
+    format, width: W, height: H, fps, frames, duration: seconds,
+    video: vConfig.codec, audio: audioCodec, sounds: sound ? placed.length : 0,
+  };
+}
+
+/** Encode interleaved stereo `track` (RATE) with `config`; the muxer's
+ * audio: { codec, rate, channels, description, delay, frames }. */
+async function encodeAudio(track, config, check, priming) {
+  const chunks = [];
+  let description = null;
+  let error = null;
+  const encoder = new AudioEncoder({
+    output: (chunk, m) => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      if (m?.decoderConfig?.description && !description) description = copyBytes(m.decoderConfig.description);
+      chunks.push({ data, us: chunk.timestamp, dus: chunk.duration });
+    },
+    error: (e) => { error = e; },
+  });
+  encoder.configure(config);
+  const n = track.length / 2;
+  const block = RATE / 10;
+  try {
+    for (let s = 0; s < n; s += block) {
+      check();
+      if (error) throw error;
+      const m = Math.min(block, n - s);
+      const data = new AudioData({
+        format: "f32", sampleRate: RATE, numberOfChannels: 2, numberOfFrames: m,
+        timestamp: Math.round((s * 1e6) / RATE), data: track.subarray(2 * s, 2 * (s + m)),
+      });
+      encoder.encode(data);
+      data.close();
+    }
+    await encoder.flush();
+  } finally {
+    if (encoder.state !== "closed") encoder.close();
+  }
+  if (error) throw error;
+  const opus = config.codec === "opus";
+  // Opus says its pre-skip in its header (OpusHead, bytes 10 and 11).
+  const delay = opus && description?.length >= 12 ? description[10] | (description[11] << 8) : opus ? 312 : priming;
+  const toSamples = (us) => Math.round((us * RATE) / 1e6);
+  // An AAC frame is 1024 samples, whatever the microseconds round to.
+  const frames = !opus ? chunks.map((c, i) => ({ data: c.data, pts: i * 1024, duration: 1024 })) : chunks.map((c, i) => {
+    const pts = toSamples(c.us);
+    const next = i + 1 < chunks.length ? toSamples(chunks[i + 1].us) : pts + toSamples(c.dus ?? 0);
+    return { data: c.data, pts, duration: Math.max(next - pts, 0) };
+  });
+  return {
+    codec: config.codec, rate: RATE, channels: 2, description, delay, frames, samples: n,
+    bitrate: config.bitrate,
+  };
+}
+
+let primingMeasured = null;
+
+/**
+ * The AAC encoder's priming: the samples it puts before the sound, which
+ * the MP4's edit list skips. Each encoder has its own (Apple's, which
+ * Chromium and Safari use on macOS, 2112), so it is measured, once a page:
+ * a burst of noise 0.05 s in is encoded with `config`, decoded with
+ * WebCodecs' AudioDecoder (which leaves the priming in: it has no edit
+ * list to read), and found again by cross-correlation; the lag is the
+ * priming. Null when it cannot be measured (no AudioDecoder, a decode that
+ * fails, or no clear match): the MP4 then has no sound, not sound at the
+ * wrong time. Measured 2112 in Chromium 159 and WebKit 27.2 on macOS.
+ */
+function aacPriming(config) {
+  primingMeasured ??= measurePriming(config).catch(() => null);
+  return primingMeasured;
+}
+
+async function measurePriming(config) {
+  if (typeof AudioDecoder !== "function") return null;
+  const n = 12000;
+  const [from, to] = [2400, 7200];
+  const src = new Float32Array(n);
+  let seed = 1;
+  for (let i = from; i < to; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    src[i] = (seed / 2147483648 - 0.5) * 0.8;
+  }
+  const interleaved = new Float32Array(2 * n);
+  for (let i = 0; i < n; i++) interleaved[2 * i] = interleaved[2 * i + 1] = src[i];
+  const chunks = [];
+  let decoderConfig = null;
+  const encoder = new AudioEncoder({
+    output: (c, m) => {
+      chunks.push(c);
+      if (m?.decoderConfig) decoderConfig ??= m.decoderConfig;
+    },
+    error: () => {},
+  });
+  encoder.configure(config);
+  const data = new AudioData({ format: "f32", sampleRate: RATE, numberOfFrames: n, numberOfChannels: 2, timestamp: 0, data: interleaved });
+  encoder.encode(data);
+  data.close();
+  await encoder.flush();
+  encoder.close();
+  if (!decoderConfig || !chunks.length) return null;
+  const parts = [];
+  let failed = false;
+  const decoder = new AudioDecoder({
+    output: (d) => {
+      const f = new Float32Array(d.numberOfFrames);
+      d.copyTo(f, { planeIndex: 0, format: "f32-planar" });
+      parts.push(f);
+      d.close();
+    },
+    error: () => { failed = true; },
+  });
+  decoder.configure(decoderConfig);
+  for (const c of chunks) decoder.decode(c);
+  await decoder.flush();
+  decoder.close();
+  if (failed) return null;
+  const total = parts.reduce((k, f) => k + f.length, 0);
+  const decoded = new Float32Array(total);
+  let at = 0;
+  for (const f of parts) {
+    decoded.set(f, at);
+    at += f.length;
+  }
+  let energy = 0;
+  for (let i = from; i < to; i++) energy += src[i] * src[i];
+  let best = -Infinity;
+  let lag = 0;
+  for (let k = 0; k + to <= total && k < 8192; k++) {
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += src[i] * decoded[i + k];
+    if (sum > best) {
+      best = sum;
+      lag = k;
+    }
+  }
+  // A clear match carries most of the burst's energy (the codec loses a little).
+  return best > 0.5 * energy ? lag : null;
+}

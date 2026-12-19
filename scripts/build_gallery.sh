@@ -161,6 +161,20 @@ for name in "${names[@]}"; do
   fi
   rm -f "$out/.key" "$out/.deps" "$out"/.reads-*
   echo "== $name"
+  # A piece may set its GIF's palette: "% Gif: colors=N dither=NAME", either or both
+  # (`render --gif-colors` and `--gif-dither`, which check the values). Without the line
+  # the GIF is rendered as it always was. Read before anything renders, so a bad line
+  # stops the build at once.
+  gif=() words=()
+  read -r -a words <<< "$(sed -n 's/^% *Gif:\(.*\)/\1/p' "$src" | head -1)"
+  for w in ${words[@]+"${words[@]}"}; do
+    case $w in
+      colors=*) v=${w#colors=}; if [[ $v =~ ^[0-9]+$ ]]; then gif+=(--gif-colors "$v"); continue; fi ;;
+      dither=*) v=${w#dither=}; if [[ $v =~ ^[a-z0-9_:]+$ ]]; then gif+=(--gif-dither "$v"); continue; fi ;;
+    esac
+    echo "$src: \"% Gif:\" takes colors=N and dither=NAME, not '$w'" >&2
+    exit 1
+  done
   # Each run records the compiled-in sources it read.
   rec=$out/.reads
   # A piece that reads host data names its recording: "% Signals: FILE.csv" (beside it).
@@ -212,7 +226,7 @@ for name in "${names[@]}"; do
   # (the published site does: the GIFs are about half its size).
   records=("$rec-info" "$rec-check" "$rec-render")
   if [ -z "${NOGIF:-}" ]; then
-    PSANIM_RECORD_READS=$rec-gif $P render "$src" ${sig[@]+"${sig[@]}"} -o "$out/$name.gif" --width 480 --fps 20 -q
+    PSANIM_RECORD_READS=$rec-gif $P render "$src" ${sig[@]+"${sig[@]}"} -o "$out/$name.gif" --width 480 --fps 20 ${gif[@]+"${gif[@]}"} -q
     records+=("$rec-gif")
   fi
   cp "$src" "$out/$name.ps"

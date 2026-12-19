@@ -15,8 +15,9 @@ What psanim does not do today, stated plainly, and what would come next.
 - Layers are raster. `faded`, `blurred` and `glowing` work on pixels at
   output resolution, which is right for video and means there is no
   vector (SVG or PDF) export of a frame that uses them.
-- Video is 4:2:0 through ffmpeg. No alpha video, no
-  ProRes or image-sequence formats other than PNG.
+- MP4 and WebM are 4:2:0 through ffmpeg. Alpha video is `webm-alpha`,
+  `prores4444` or `ffv1`, opaque ProRes `prores` (`docs/cli.md`, "Alpha,
+  ProRes, APNG and WebP"). The only image sequence is PNG.
 - The canvas is at most 8000 pixels a side (PSCat's limit).
 
 **Model**
@@ -35,8 +36,11 @@ What psanim does not do today, stated plainly, and what would come next.
 - `trimpath` and friends flatten curves to polylines (about 1.5 pixels
   per chord), invisible at normal sizes, visible if the result is scaled
   up a great deal afterwards.
-- `morphpath` handles one closed outline per shape; it does not match
-  the separate contours of two glyphs.
+- `morphpath` pairs the contours of two shapes (`resampleeach`,
+  `alignpath`) by role, position and size, and grows or shrinks the ones
+  left over about their own centres; it does not split or merge a
+  contour, so a hole that closes up as a letter changes is a hole
+  shrinking away, not an outline pinching shut.
 - An error inside a scene names each of the movie's procedures that was
   running, the element, and its line in the movie's source. A procedure
   made at run time (`array`, `copy`, an executable string) or belonging
@@ -76,8 +80,9 @@ What psanim does not do today, stated plainly, and what would come next.
   entry, `psanim-mcp`), is tested on the runner. The MCP server's cancel
   and time limit put the child `psanim` in a Job Object that kills what it
   holds when closed, so the ffmpeg a render started dies with it, as the
-  process group does on macOS and Linux; tests of the Job Object and of a
-  cancelled and a timed-out render run there (#393). Not tested on
+  process group does on macOS and Linux; a call whose child the system
+  will not put in a job fails before the child runs (#585); tests of the
+  Job Object and of a cancelled and a timed-out render run there (#393). Not tested on
   Windows: the MCP server's handling of symlinks under its roots (that
   part of `tests/mcp.rs` is Unix-only).
 - `psanim render --audio` asks ffmpeg for its `twoloop` AAC coder: 9.1's
@@ -101,10 +106,15 @@ What psanim does not do today, stated plainly, and what would come next.
   body on a layer and place that, so a large scale-up is soft while it
   moves, and each concurrent motion costs a canvas-sized layer (measured:
   about 1 to 1.5 ms per moving thing at 1280x720; 24 at once, 23 ms a
-  frame).
+  frame). A motion given the drawing's box (`<< /Motion /pop /Box b >>`,
+  #37) is a change of coordinates instead: sharp, with a layer only for
+  an opacity below 1, a blur or a feathered wipe; so is one given
+  `/Vector true` whose pose is only an offset, and each glyph of a
+  `kinetic` given it.
 - A motion measures what was painted. Applied to something that covers
   the frame (a ground) it moves the frame. Motions move in screen
-  directions whatever the transformation.
+  directions whatever the transformation, unless given the drawing's box
+  (#37).
 - Text in a `face` font is UTF-8 with PSCat's fallback faces and colour
   emoji, but Korean, Japanese, Chinese, Thai, Arabic, the Indic scripts,
   Armenian, Georgian and Ethiopic have no face yet (each character draws
@@ -162,8 +172,11 @@ agent with the report it came from (summarised in
    parts of one fraction move together); colour per term inside a run
    list (today a term is marked by drawing over its `runbox`); and
    pairing a term with two (one 3 becoming two halves).
-3. **Soft and ragged reveals**: a feathered or noisy edge for `spotlight`,
-   wipes and wash fronts, which now cut hard.
+3. **Soft and ragged reveals**: done in 0.3.0 (#32): `softclip`, a
+   motion's `/feather`, `spotlight`'s dictionary form and the
+   `/softwipe-*` transitions. Still missing: a front whose progress
+   varies along its length (a stroke, not a band), and a pooled, darker
+   wet edge.
 4. **Typography**: tracking as an option of `kinetic` and as a motion
    ("tracks out"); text fitted by cap height with the box it ends up in
    returned; a flow layout (stack lines top-down with gaps) so fitted
@@ -175,9 +188,11 @@ agent with the report it came from (summarised in
    (`tracer`, `lineat`), #105; cross-fading ticks (`plotaxes /Fade`).
 6. **Diagrams**: a layered layout for graphs given as data; a section
    header / lower-third word; labels along curved edges.
-7. **Motion**: vector motions when a pivot is given (no rasterization);
-   motion along the text's own axis under rotation; per-contour
-   `morphpath`.
+7. **Motion**: a vector scale or turn without a box, and the drawing's
+   own axes on the layer path. Done: per-contour `morphpath` (#17);
+   vector motions, and motion along the drawing's own axes, for a motion
+   given the drawing's box, a `/Vector` offset without one, and a box for
+   each unit of `kinetic` (#37).
 8. **Diagnostics**. Done: a `stackleft` names the procedure that left
    the operands (#18); `check` warns on text held past the canvas's edge, on type
    below a legible size and on a character with no glyph, looks around each

@@ -13,6 +13,7 @@ use std::rc::Rc;
 use pscat::host::{ClockSource, PathSegment, Value};
 use pscat::{Interp, Page, PsError};
 
+use crate::contours;
 use crate::ctx::{
     ClipMask, Ctx, FadeGroup, LayerEnd, MAX_LAYERS, MAX_SCOPES, Running, TimeScope, hash01, wiggle,
 };
@@ -299,16 +300,20 @@ pub(crate) fn ease_named(ctx: &Shared, name: &str, x: f64) -> Result<f64, PsErro
     }
 }
 
-/// One keyframe: time, value, and the easing of the segment arriving at it.
-struct Key<'a> {
-    t: f64,
-    v: &'a Value,
-    ease: Option<&'a str>,
+/// One keyframe: time, value, the easing of the segment arriving at it,
+/// and whether a stop there is meant (`/stop`, which `psanim check` then
+/// does not report: `crate::keystops`).
+pub(crate) struct Key<'a> {
+    pub t: f64,
+    pub v: &'a Value,
+    pub ease: Option<&'a str>,
+    pub stop: bool,
 }
 
-/// Parse `[t v /ease t v ...]`: a time, a value, and optionally the name of
-/// the easing used to arrive at that value.
-fn parse_keys<'a>(ctx: &Shared, items: &'a [Value]) -> Result<Vec<Key<'a>>, PsError> {
+/// Parse `[t v /ease /stop t v ...]`: a time, a value, optionally the name
+/// of the easing used to arrive at that value, and optionally `/stop`,
+/// which marks a stop at the key as meant. It changes nothing drawn.
+pub(crate) fn parse_keys<'a>(ctx: &Shared, items: &'a [Value]) -> Result<Vec<Key<'a>>, PsError> {
     let mut keys = Vec::new();
     let mut k = 0;
     while k < items.len() {
@@ -316,17 +321,21 @@ fn parse_keys<'a>(ctx: &Shared, items: &'a [Value]) -> Result<Vec<Key<'a>>, PsEr
             return fail(
                 ctx,
                 PsError::Typecheck,
-                "keyframes: expected [time value /easing? time value ...]",
+                "keyframes: expected [time value /easing? /stop? time value ...]",
             );
         };
         k += 2;
         let ease = match items.get(k) {
-            Some(Value::Name(n)) => {
+            Some(Value::Name(n)) if n.as_str() != "stop" => {
                 k += 1;
                 Some(n.as_str())
             }
             _ => None,
         };
+        let stop = matches!(items.get(k), Some(Value::Name(n)) if n.as_str() == "stop");
+        if stop {
+            k += 1;
+        }
         if keys.last().is_some_and(|p: &Key| p.t > t) {
             return fail(
                 ctx,
@@ -334,12 +343,29 @@ fn parse_keys<'a>(ctx: &Shared, items: &'a [Value]) -> Result<Vec<Key<'a>>, PsEr
                 "keyframes: times must not decrease",
             );
         }
-        keys.push(Key { t, v, ease });
+        keys.push(Key { t, v, ease, stop });
     }
     if keys.is_empty() {
         return fail(ctx, PsError::Rangecheck, "keyframes: the array is empty");
     }
     Ok(keys)
+}
+
+/// While `psanim check` looks for them ([`crate::Movie::set_key_check`]),
+/// note the keys of a track the motion stops dead at. Called after the
+/// track was evaluated, so it parses.
+fn note_key_stops(ctx: &Shared, word: &'static str, items: &[Value], now: f64) {
+    if !ctx.borrow().record_stops {
+        return;
+    }
+    let Ok(keys) = parse_keys(ctx, items) else {
+        return;
+    };
+    let found = crate::keystops::find(word, items, &keys, now);
+    let mut c = ctx.borrow_mut();
+    for s in found {
+        c.note_key_stop(s);
+    }
 }
 
 pub(crate) fn eval_keys(ctx: &Shared, items: &[Value], t: f64) -> Result<Value, PsError> {
@@ -486,6 +512,134 @@ fn keep_outside(px: &mut [u8], orig: &[u8], w: usize, h: usize, r: [usize; 4]) {
 /// The most points `alignpath` compares (its work grows as the square).
 const ALIGN_MAX_POINTS: usize = 2048;
 
+/// The most contours `alignpath` pairs in one shape (the pairing's work grows
+/// as the cube).
+const ALIGN_MAX_CONTOURS: usize = 256;
+
+/// The most points `resampleeach` gives, all subpaths together.
+const EACH_MAX_POINTS: usize = 200_000;
+
+/// A shape as `morphpath` and `alignpath` take it: one outline as a flat
+/// `[x y x y ...]`, or a list of contours, each one of those (from
+/// `resampleeach`).
+enum Shape {
+    Flat(Vec<f64>),
+    Contours(Vec<Vec<f64>>),
+}
+
+impl Shape {
+    /// As a list of contours: a flat outline is a list of one (none, if it
+    /// is empty), held to the rule `pop_shape` holds a list's contours to.
+    fn contours(self, ctx: &Shared, who: &str) -> Result<Vec<Vec<f64>>, PsError> {
+        match self {
+            Shape::Contours(c) => Ok(c),
+            Shape::Flat(f) if f.is_empty() => Ok(Vec::new()),
+            Shape::Flat(f) if f.len() % 2 != 0 || f.len() == 2 => fail(
+                ctx,
+                PsError::Rangecheck,
+                format!("{who}: an outline must hold x y pairs, two at least"),
+            ),
+            Shape::Flat(f) => Ok(vec![f]),
+        }
+    }
+}
+
+/// Pop a [`Shape`]. A list of contours must hold arrays of x y pairs, each
+/// empty or of two points at least.
+fn pop_shape(i: &mut Interp, ctx: &Shared, who: &str) -> Result<Shape, PsError> {
+    match i.pop_numbers() {
+        Ok(flat) => return Ok(Shape::Flat(flat)),
+        Err(PsError::Typecheck) => {}
+        Err(e) => return Err(e),
+    }
+    let v = i.pop_value()?;
+    let parsed = match &v {
+        Value::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                Value::Array(c) => c.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>(),
+                _ => None,
+            })
+            .collect::<Option<Vec<Vec<f64>>>>(),
+        _ => None,
+    };
+    // On an error the operand goes back where it was.
+    let Some(out) = parsed else {
+        i.push_value(&v)?;
+        return fail(
+            ctx,
+            PsError::Typecheck,
+            format!(
+                "{who} takes an array of x y pairs (from resamplepath) or an array of such arrays, one a contour (from resampleeach)"
+            ),
+        );
+    };
+    if out.iter().any(|c| c.len() % 2 != 0 || c.len() == 2) {
+        i.push_value(&v)?;
+        return fail(
+            ctx,
+            PsError::Rangecheck,
+            format!("{who}: a contour must hold x y pairs, two at least (or none)"),
+        );
+    }
+    Ok(Shape::Contours(out))
+}
+
+/// `alignpath`'s limits on lists of contours: the pairing and turning are
+/// native work outside the interpreter's budgets.
+fn check_contours_to_align(ctx: &Shared, a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(), PsError> {
+    if a.len().max(b.len()) > ALIGN_MAX_CONTOURS {
+        return fail(
+            ctx,
+            PsError::Limitcheck,
+            format!("alignpath: at most {ALIGN_MAX_CONTOURS} contours per shape"),
+        );
+    }
+    let n = a.iter().chain(b).map(|c| c.len() / 2).max().unwrap_or(0);
+    if n > ALIGN_MAX_POINTS {
+        return fail(
+            ctx,
+            PsError::Limitcheck,
+            format!("alignpath: at most {ALIGN_MAX_POINTS} points per contour (resample to fewer)"),
+        );
+    }
+    let sizes: std::collections::BTreeSet<usize> = a
+        .iter()
+        .chain(b)
+        .filter(|c| !c.is_empty())
+        .map(|c| c.len())
+        .collect();
+    if sizes.len() > 1 {
+        return fail(
+            ctx,
+            PsError::Rangecheck,
+            "alignpath: every contour of the two shapes must hold the same number of points (resampleeach both with the same count)",
+        );
+    }
+    // The turning compares every pair of points of each pair of contours.
+    let work: usize = a.iter().map(|c| (c.len() / 2).pow(2)).sum();
+    if work > ALIGN_MAX_POINTS * ALIGN_MAX_POINTS {
+        return fail(
+            ctx,
+            PsError::Limitcheck,
+            format!(
+                "alignpath: too many points to compare ({} contours of {n}; resample to fewer)",
+                a.len()
+            ),
+        );
+    }
+    Ok(())
+}
+
+/// A list of contours as a PostScript array of arrays.
+fn contour_value(cs: &[Vec<f64>]) -> Value {
+    Value::Array(
+        cs.iter()
+            .map(|c| Value::Array(c.iter().map(|x| Value::Real(*x)).collect()))
+            .collect(),
+    )
+}
+
 pub(crate) fn with_canvas_pixels(
     i: &mut Interp,
     ctx: &Shared,
@@ -559,7 +713,12 @@ pub(crate) fn begin_layer(i: &mut Interp, ctx: &Shared, who: &str, example: &str
     let (mut layer, dirty) = take_spare(ctx, w, h)?;
     raster::clear_area(layer.premultiplied_rgba8_mut(), w as usize, dirty);
     let below = i.swap_canvas(layer).map_err(|_| PsError::Rangecheck)?;
-    ctx.borrow_mut().layers.push(below);
+    let shown = i.shown_text_count();
+    let mut c = ctx.borrow_mut();
+    let n = c.layers.len();
+    c.layer_text.truncate(n);
+    c.layer_text.push(shown);
+    c.layers.push(below);
     Ok(())
 }
 
@@ -826,6 +985,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     crate::physics::install(interp, ctx);
     crate::sound::install(interp, ctx);
     crate::layercache::install(interp, ctx);
+    crate::soft::install(interp, ctx);
     // --- declaration ----------------------------------------------------
     reg(interp, ctx, ".animation", |i, ctx| {
         let decl = i.pop_value()?;
@@ -1372,6 +1532,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         };
         let t = ctx.borrow().scope().t;
         let v = eval_keys(ctx, &items, t)?;
+        note_key_stops(ctx, "keyframes", &items, t);
         i.push_value(&v)?;
         Ok(())
     });
@@ -1381,6 +1542,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         };
         let t = i.pop_f64()?;
         let v = eval_keys(ctx, &items, t)?;
+        note_key_stops(ctx, "keyat", &items, t);
         i.push_value(&v)?;
         Ok(())
     });
@@ -1503,9 +1665,58 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_numbers(&pathmath::resample(&polys, n as usize));
         Ok(())
     });
+    reg(interp, ctx, "resampleeach", |i, ctx| {
+        let n = i.pop_int()?;
+        if !(2..=20_000).contains(&n) {
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "resampleeach: the point count must be between 2 and 20000",
+            );
+        }
+        let polys = flat_path(i, ctx)?;
+        if polys.is_empty() {
+            return fail(
+                ctx,
+                PsError::NoCurrentPoint,
+                "resampleeach: there is no current path",
+            );
+        }
+        if polys.len().saturating_mul(n as usize) > EACH_MAX_POINTS {
+            return fail(
+                ctx,
+                PsError::Limitcheck,
+                format!(
+                    "resampleeach: at most {EACH_MAX_POINTS} points in all ({} subpaths of {n}: resample to fewer)",
+                    polys.len()
+                ),
+            );
+        }
+        let each = contours::resample_each(&polys, n as usize);
+        i.push_value(&contour_value(&each))
+    });
     reg(interp, ctx, "morphpath", |i, ctx| {
         let u = i.pop_f64()?;
-        let (b, a) = (i.pop_numbers()?, i.pop_numbers()?);
+        let (b, a) = (
+            pop_shape(i, ctx, "morphpath")?,
+            pop_shape(i, ctx, "morphpath")?,
+        );
+        let (a, b) = match (a, b) {
+            (Shape::Flat(a), Shape::Flat(b)) => (a, b),
+            (a, b) => {
+                let (a, b) = (a.contours(ctx, "morphpath")?, b.contours(ctx, "morphpath")?);
+                return match contours::morph_contours(&a, &b, u) {
+                    Ok(path) => i.set_current_path(&path),
+                    Err(k) => fail(
+                        ctx,
+                        PsError::Rangecheck,
+                        format!(
+                            "morphpath: contour {k} of the two shapes holds a different number of points (resample both with the same count)"
+                        ),
+                    ),
+                };
+            }
+        };
         if a.len() != b.len() || a.len() < 4 || a.len() % 2 != 0 {
             return fail(
                 ctx,
@@ -1527,7 +1738,18 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
 
     reg(interp, ctx, "alignpath", |i, ctx| {
-        let (b, a) = (i.pop_numbers()?, i.pop_numbers()?);
+        let (b, a) = (
+            pop_shape(i, ctx, "alignpath")?,
+            pop_shape(i, ctx, "alignpath")?,
+        );
+        let (a, b) = match (a, b) {
+            (Shape::Flat(a), Shape::Flat(b)) => (a, b),
+            (a, b) => {
+                let (a, b) = (a.contours(ctx, "alignpath")?, b.contours(ctx, "alignpath")?);
+                check_contours_to_align(ctx, &a, &b)?;
+                return i.push_value(&contour_value(&contours::align_contours(&a, &b)));
+            }
+        };
         if a.len() != b.len() || a.len() < 4 || a.len() % 2 != 0 {
             return fail(
                 ctx,
@@ -2745,6 +2967,10 @@ pub const TRANSITIONS: &[&str] = &[
     "wipe-right",
     "wipe-up",
     "wipe-down",
+    "softwipe-left",
+    "softwipe-right",
+    "softwipe-up",
+    "softwipe-down",
     "iris",
     "push-left",
     "push-right",

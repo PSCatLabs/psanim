@@ -172,6 +172,9 @@ pub struct Placement {
     pub src: (f64, f64, f64, f64),
     /// The part of the destination that may be painted.
     pub clip: (f64, f64, f64, f64),
+    /// Source pixels over which the edge of `src` fades, centred on it
+    /// (#32); 0 cuts it hard.
+    pub feather: f64,
 }
 
 /// The box of what is painted on a layer: [`ink_box`], public.
@@ -193,8 +196,18 @@ pub fn composite_placed(dst: &mut [u8], src: &[u8], w: usize, h: usize, place: &
     if sx1 <= sx0 || sy1 <= sy0 {
         return;
     }
+    // A feathered edge fades across `src`'s edge, over the feather's width
+    // centred on it: what is read grows by half of it.
+    let f = place.feather.max(0.0);
+    let soft = f > 0.0;
+    let (ex0, ey0, ex1, ey1) = if soft {
+        let g = f / 2.0;
+        (sx0 - g, sy0 - g, sx1 + g, sy1 + g)
+    } else {
+        (sx0, sy0, sx1, sy1)
+    };
     // The destination box: the mapped corners of the source box.
-    let corners = [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)]
+    let corners = [(ex0, ey0), (ex1, ey0), (ex0, ey1), (ex1, ey1)]
         .map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
     let lo = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::INFINITY, f64::min);
     let hi = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
@@ -218,11 +231,20 @@ pub fn composite_placed(dst: &mut [u8], src: &[u8], w: usize, h: usize, place: &
     .max(0.0) as usize;
     // Inverse map.
     let inv = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det];
-    let (ix0, iy0) = (sx0.floor().max(0.0) as i64, sy0.floor().max(0.0) as i64);
+    let (ix0, iy0) = (ex0.floor().max(0.0) as i64, ey0.floor().max(0.0) as i64);
     let (ix1, iy1) = (
-        (sx1.ceil() as i64).min(w as i64),
-        (sy1.ceil() as i64).min(h as i64),
+        (ex1.ceil() as i64).min(w as i64),
+        (ey1.ceil() as i64).min(h as i64),
     );
+    // How much of a source point is shown, by its distance outside `src`
+    // (negative inside): a half at the edge, all of it half a feather in.
+    let shown = |u: f64, v: f64| -> f64 {
+        let ramp = |d: f64| {
+            let t = (0.5 - d / f).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        ramp((sx0 - u).max(u - sx1)) * ramp((sy0 - v).max(v - sy1))
+    };
     let texel = |x: i64, y: i64| -> [f64; 4] {
         if x < ix0 || y < iy0 || x >= ix1 || y >= iy1 {
             return [0.0; 4];
@@ -249,11 +271,16 @@ pub fn composite_placed(dst: &mut [u8], src: &[u8], w: usize, h: usize, place: &
                 texel(iu, iv + 1),
                 texel(iu + 1, iv + 1),
             );
+            let opw = if soft {
+                op * shown(u + 0.5, v + 0.5)
+            } else {
+                op
+            };
             let mut s = [0.0f64; 4];
             for c in 0..4 {
                 let top = p00[c] + (p10[c] - p00[c]) * a;
                 let bot = p01[c] + (p11[c] - p01[c]) * a;
-                s[c] = (top + (bot - top) * b) * op;
+                s[c] = (top + (bot - top) * b) * opw;
             }
             if s[3] < 0.5 {
                 continue;
@@ -510,6 +537,219 @@ pub fn mask_mix(buf: &mut [u8], orig: &[u8], alpha: &[u8]) {
             }
         }
     }
+}
+
+/// How [`soften_mask`] reshapes a mask's edge, in canvas pixels (#32).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoftEdge {
+    /// The width over which the edge goes from nothing to full, centred on
+    /// it; 0 keeps it as drawn.
+    pub feather: f64,
+    /// How far the edge wanders either way, by a noise fixed to the
+    /// canvas; 0 keeps it straight.
+    pub ragged: f64,
+    pub seed: u32,
+}
+
+/// Three box passes of radius `r` along one line of a one-byte mask,
+/// repeating its ends (a Gaussian-like blur of the line). `tmp` is scratch.
+fn box3_line(line: &mut [u8], r: usize, tmp: &mut Vec<u8>) {
+    let len = line.len();
+    if len == 0 {
+        return;
+    }
+    let win = (2 * r + 1) as u32;
+    let half = win / 2;
+    for _ in 0..3 {
+        tmp.clear();
+        tmp.extend_from_slice(line);
+        let at = |i: isize| u32::from(tmp[i.clamp(0, len as isize - 1) as usize]);
+        let mut sum: u32 = (-(r as isize)..=r as isize).map(at).sum();
+        for (i, out) in line.iter_mut().enumerate() {
+            *out = ((sum + half) / win) as u8;
+            let i = i as isize;
+            sum = sum + at(i + r as isize + 1) - at(i - r as isize);
+        }
+    }
+}
+
+/// `support` grown by `by` pixels on every side, on the canvas.
+fn grown(support: [usize; 4], by: usize, w: usize, h: usize) -> [usize; 4] {
+    [
+        support[0].saturating_sub(by),
+        support[1].saturating_sub(by),
+        (support[2] + by).min(w),
+        (support[3] + by).min(h),
+    ]
+}
+
+/// A hash of a lattice point to -1..1.
+fn lattice(ix: i64, iy: i64, seed: u32) -> f64 {
+    let mut z = (ix as u32).wrapping_mul(0x8DA6_B343)
+        ^ (iy as u32).wrapping_mul(0xD816_3841)
+        ^ seed.wrapping_mul(0xCB1A_B31F);
+    z ^= z >> 13;
+    z = z.wrapping_mul(0x5BD1_E995);
+    z ^= z >> 15;
+    f64::from(z) / f64::from(u32::MAX) * 2.0 - 1.0
+}
+
+/// Smooth value noise in -1..1 at (x, y) in lattice cells. Integer hashing
+/// and plain arithmetic only, so every platform (and wasm) agrees.
+fn value_noise(x: f64, y: f64, seed: u32) -> f64 {
+    let (fx, fy) = (x.floor(), y.floor());
+    let (ix, iy) = (fx as i64, fy as i64);
+    let fade = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (a, b) = (fade(x - fx), fade(y - fy));
+    let top = lattice(ix, iy, seed) + (lattice(ix + 1, iy, seed) - lattice(ix, iy, seed)) * a;
+    let bot =
+        lattice(ix, iy + 1, seed) + (lattice(ix + 1, iy + 1, seed) - lattice(ix, iy + 1, seed)) * a;
+    top + (bot - top) * b
+}
+
+/// Two octaves of [`value_noise`], `cell` pixels to the large one,
+/// stretched so the edge uses most of its -1..1 range.
+fn ragged_noise(x: f64, y: f64, cell: f64, seed: u32) -> f64 {
+    let n = 0.65 * value_noise(x / cell, y / cell, seed)
+        + 0.35
+            * value_noise(
+                x * 3.0 / cell + 0.37,
+                y * 3.0 / cell + 0.71,
+                seed ^ 0x9E37_79B9,
+            );
+    (n * 1.6).clamp(-1.0, 1.0)
+}
+
+/// Soften a coverage mask (one byte a pixel, `w` by `h`, 0 outside
+/// `support`) in place: blur it by `edge.feather`, then move its edge by
+/// up to `edge.ragged` with a noise fixed to the canvas (across by the
+/// row, down by the column, so a straight front keeps its shape as it
+/// moves). Moving reads the
+/// mask at a displaced point, so it is pointwise: masks that tile the
+/// canvas still tile it once each is moved, and with no feather a mask of
+/// whole pixels stays one. Returns the new support.
+pub fn soften_mask(
+    alpha: &mut [u8],
+    w: usize,
+    h: usize,
+    support: [usize; 4],
+    edge: &SoftEdge,
+    scratch: &mut Vec<u8>,
+) -> [usize; 4] {
+    let mut support = support;
+    if support[2] <= support[0] || support[3] <= support[1] {
+        return [0, 0, 0, 0];
+    }
+    let mut tmp = Vec::new();
+    // Feather: three box passes each way, whose spread (sigma) puts most
+    // of the ramp (about 3.3 sigma) inside the feather's width.
+    if let Some(r) = box_radius(edge.feather / 3.3, w, h).filter(|_| edge.feather > 0.0) {
+        let area = grown(support, kernel_reach(r) + 1, w, h);
+        let [x0, y0, x1, y1] = area;
+        for y in y0..y1 {
+            box3_line(&mut alpha[y * w + x0..y * w + x1], r, &mut tmp);
+        }
+        let mut col = Vec::with_capacity(y1 - y0);
+        for x in x0..x1 {
+            col.clear();
+            col.extend((y0..y1).map(|y| alpha[y * w + x]));
+            box3_line(&mut col, r, &mut tmp);
+            for (y, v) in (y0..y1).zip(&col) {
+                alpha[y * w + x] = *v;
+            }
+        }
+        support = area;
+    }
+    // Ragged: read the mask a noise's distance away.
+    if edge.ragged > 0.0 {
+        let reach = edge.ragged.ceil() as usize + 1;
+        let area = grown(support, reach, w, h);
+        scratch.clear();
+        scratch.extend_from_slice(alpha);
+        let src = &scratch[..];
+        let cell = (3.0 * edge.ragged).max(4.0);
+        let (sx, sy) = (edge.seed, edge.seed.wrapping_add(0x68E3_1DA4));
+        let nearest = edge.feather <= 0.0;
+        let read = |x: i64, y: i64| -> f64 {
+            let x = x.clamp(0, w as i64 - 1) as usize;
+            let y = y.clamp(0, h as i64 - 1) as usize;
+            f64::from(src[y * w + x])
+        };
+        const TILE: usize = 16;
+        let [ax0, ay0, ax1, ay1] = area;
+        // Across x the shift depends on the row alone, down y on the
+        // column alone: an upright or level edge keeps its shape as it
+        // travels across the canvas, rather than crawling (#32).
+        let shift_x: Vec<f64> = (0..h)
+            .map(|y| edge.ragged * ragged_noise(0.5, y as f64 + 0.5, cell, sx))
+            .collect();
+        let shift_y: Vec<f64> = (0..w)
+            .map(|x| edge.ragged * ragged_noise(x as f64 + 0.5, 0.5, cell, sy))
+            .collect();
+        for ty in (ay0..ay1).step_by(TILE) {
+            for tx in (ax0..ax1).step_by(TILE) {
+                let tile = [tx, ty, (tx + TILE).min(ax1), (ty + TILE).min(ay1)];
+                // Where everything the tile can read is one value, moving
+                // the reads changes nothing.
+                let [gx0, gy0, gx1, gy1] = grown(tile, reach + 1, w, h);
+                let first = src[gy0 * w + gx0];
+                if (gy0..gy1).all(|y| src[y * w + gx0..y * w + gx1].iter().all(|v| *v == first)) {
+                    continue;
+                }
+                for y in tile[1]..tile[3] {
+                    for x in tile[0]..tile[2] {
+                        let px = x as f64 + shift_x[y];
+                        let py = y as f64 + shift_y[x];
+                        let v = if nearest {
+                            read(px.round() as i64, py.round() as i64)
+                        } else {
+                            let (fx, fy) = (px.floor(), py.floor());
+                            let (a, b) = (px - fx, py - fy);
+                            let (ix, iy) = (fx as i64, fy as i64);
+                            let top = read(ix, iy) + (read(ix + 1, iy) - read(ix, iy)) * a;
+                            let bot =
+                                read(ix, iy + 1) + (read(ix + 1, iy + 1) - read(ix, iy + 1)) * a;
+                            top + (bot - top) * b
+                        };
+                        alpha[y * w + x] = v.round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+        }
+        support = area;
+    }
+    support
+}
+
+/// Scale `buf` by a mask (one byte a pixel) within `within`, the rectangle
+/// outside which `buf` is transparent; with `outside`, by what the mask
+/// leaves out (255 minus it). Returns the rectangle that may still hold
+/// paint.
+pub fn mask_apply(
+    buf: &mut [u8],
+    w: usize,
+    alpha: &[u8],
+    support: [usize; 4],
+    within: [usize; 4],
+    outside: bool,
+) -> [usize; 4] {
+    if !outside {
+        mask_multiply(buf, w, alpha, support, within);
+        return intersect(within, support);
+    }
+    let [x0, y0, x1, y1] = intersect(within, support);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let k = 255 - u32::from(alpha[y * w + x]);
+            if k == 255 {
+                continue;
+            }
+            for c in &mut buf[(y * w + x) * 4..(y * w + x) * 4 + 4] {
+                *c = mul255(u32::from(*c), k) as u8;
+            }
+        }
+    }
+    within
 }
 
 /// Add a blurred copy of `buf` back onto itself, `strength` times: a glow

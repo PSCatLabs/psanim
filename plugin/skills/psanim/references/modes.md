@@ -63,9 +63,23 @@ whatever *it* changes is rolled back as usual.
   (`docs/audio.md`, "Sound out"). Only `step` and a persistent scene may
   sound; anywhere else it is an error. `psanim check` lists the sounds a
   run made, by name, and `psanim render` mixes them into the film
-  (`docs/cli.md`, "Sounds a movie makes"); `psanim voice thud` writes
+  (`docs/cli.md`, "Sounds a movie makes"; `--no-sounds` leaves them out); `psanim voice thud` writes
   one voice to a WAV to hear it. A step that will sound later must not
-  say `stepsettled` meanwhile.
+  say `stepsettled` meanwhile. Each `/click`, `/tick`, `/thud`, `/knock`,
+  `/pluck` or `/whoosh` is the same noise every time; give `/Seed n` (a
+  whole number) to vary repeats, from a small set such as a ball's
+  index or a count mod 8 (each seed is made and kept once per host).
+  A `/pluck` above about 2 kHz dies fast, and from 4 kHz is a burst.
+  A sound at a time known in advance (a storyboard beat, `counts`, a
+  plan's `planmark`) needs no step: declare it in the animation
+  dictionary, worked out above `animation`, so a pure movie sounds too:
+  `/Cues [ /c1 beat 0.5 add [ exch /thud 0.8 ] ... ]` gives
+  `[t /name]`, `[t /name gain]` or `[t /name << opts >>]` entries
+  (`docs/audio.md`, "Cues"). A render plays each at its own time, and
+  so does a widget with sound on (the page, the macOS host), again each
+  loop; your
+  own samples come from `psanim render --sounds map.json`, a name to a
+  file or `{"file": ..., "gain": 0.8}`, looked up before the voices.
 - No motion blur.
 - **Iteration cost.** Every CLI invocation starts from tick 0, so `psanim
   frame --at 20` simulates twenty seconds before it draws, and a sheet of
@@ -219,14 +233,20 @@ arrives as an array or dictionary. A host never gives a procedure.
 A signal is a number that varies with time and comes from outside: audio
 level, a data series, a pointer. An event track is a list of moments.
 `psanim render m.ps --signals beats.csv` loads them from CSV: first column
-time, other columns signals; a header ending in `!` is an event track.
+time, other columns signals; a header ending in `!` is an event track,
+one ending in `$` a text signal for `textsignal`, each text held until
+the next (quote a text with a comma in it).
 
 ```
-t,level,beat!
-0.00,0.10,
-0.50,0.90,x
-1.00,0.30,x
+t,level,beat!,title$
+0.00,0.10,,Intro
+0.50,0.90,x,
+1.00,0.30,x,"Act one, scene two"
 ```
+
+`--text NAME=VALUE` gives a text signal for the whole movie:
+`psanim render m.ps --text 'title=Opening night'`, read with
+`/title (Untitled) textsignal`.
 
 ```postscript partial
 /level signal 200 mul 40 add             % radius follows the level

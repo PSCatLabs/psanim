@@ -21,8 +21,7 @@
   gsave
     setlinewidth 1 setlinecap 1 setlinejoin
     0 exch trimpath strokepath clip newpath
-    exec
-  grestore
+    .motiondepth? { grestore } .mguard grestore
   newpath
 } bind def
 % u0 u1 width proc revealband -     like revealalong, for the stretch of the
@@ -34,15 +33,14 @@
   gsave
     setlinewidth 0 setlinecap 1 setlinejoin
     trimpath strokepath clip newpath
-    exec
-  grestore
+    .motiondepth? { grestore } .mguard grestore
   newpath
 } bind def
 % n proc around -      run proc n times, turned evenly about the origin,
 %                      with the copy's index on the stack
 /.aroundstep {           % i n proc
   gsave 3 1 roll 1 index exch 360 exch div mul rotate   % proc i   (rotated i*360/n)
-  exch exec grestore
+  exch .motiondepth? { grestore } .mguard grestore
 } bind def
 /around {
   1 index 1 sub 0 exch 1 exch           % n proc 0 1 n-1
@@ -96,6 +94,8 @@
 % /Paint with u: an /along's /Path is the current path, `/From 0 /To u`
 % grows a dry medium; with /Reveal (and for a sweep) the library clips and
 % /Paint is given 1. `Seed srand` comes immediately before /Path and /Paint.
+% /Cache c (an /along with /Reveal, or a /sweep) draws that whole stroke
+% once with `cachedlayer`, keyed [c k], and puts its pixels down after.
 % No dictionary is open around any procedure of the caller's.
 /paintplan { .paintplan } bind def
 
@@ -133,9 +133,27 @@
     dup type /nametype eq { ease } { exec } ifelse
   } ifelse
 } bind def
+% d k proc .paintkeep d k     run proc (d k -> d k), which paints stroke k
+%   whole: as it is, or, for a stroke with /Cache c, inside `cachedlayer`
+%   keyed [c k], so the stroke is drawn once and its pixels put down
+%   through the clip in force from then on. rand is put back after the
+%   stroke's own seeding and painting, which lets `cachedlayer` keep it.
+/.paintkeep {
+  2 index /Cache get dup null eq { pop exec } { % d k proc c
+    2 index 2 array astore exch                 % d k key proc
+    { rrand 3 1 roll null exec 3 -1 roll srand }
+    dup length array copy cvx dup 4 4 -1 roll put
+    cachedlayer
+  } ifelse
+} bind def
 % d k u pass .paintdraw -     draw stroke k as far as u (a soak: its pass)
 /.paintdraw {
   .paintsettle gsave
+  { .paintdrawn } .motiondepth? { grestore } .mguard grestore
+} bind def
+% d k u pass .paintdrawn -     .paintdraw's body, in its gsave: the guard
+%   closes what a failing /Path or /Paint left open, and the gsave
+/.paintdrawn {
   3 index /Kind get
   dup /soak eq { pop
     3 index exch .paintseed pop
@@ -147,8 +165,7 @@
     1 index sub                                 % d k lo w
     3 index /Axis get /x eq { -1e5 exch 2e5 } { -1e5 3 1 roll 2e5 exch } ifelse
     rectclip newpath
-    1 index -1 .paintseed pop
-    1 .paintpaint pop pop
+    { 1 index -1 .paintseed pop 1 .paintpaint } .paintkeep pop pop
   } { pop                                       % along: d k u
     2 index -1 .paintseed pop
     newpath 2 index 2 index .paintpath pop pop
@@ -157,13 +174,12 @@
       setlinewidth 1 setlinecap 1 setlinejoin
       0 exch trimpath strokepath clip newpath   % lw cap join d k
       5 2 roll setlinejoin setlinecap setlinewidth
-      1 index -1 .paintseed pop newpath .paintpath
-      1 index -1 .paintseed pop 1 .paintpaint pop pop
+      { 1 index -1 .paintseed pop newpath .paintpath
+        1 index -1 .paintseed pop 1 .paintpaint } .paintkeep pop pop
     } { pop
       2 index -1 .paintseed pop .paintpaint pop pop
     } ifelse
   } ifelse } ifelse
-  grestore
 } bind def
 % plan n .paintunit -     lay unit n (a whole stroke, or a pass of a soak)
 /.paintunit {
@@ -206,9 +222,9 @@
     .paintease
     1 index /Kind get /along eq {
       gsave
-        1 index -1 .paintseed pop newpath 1 index 3 index .paintpath pop pop
-        pathpoint
-      grestore                                  % plan s d x y a
+        { 1 index -1 .paintseed pop newpath 1 index 3 index .paintpath pop pop
+          pathpoint }
+      .motiondepth? { grestore } .mguard grestore  % plan s d x y a
     } {
       1 index /Across get aload pop 1 index sub 3 -1 roll mul add
       1 index /Axis get /x eq { height 2 div 0 } { width 2 div exch 90 } ifelse

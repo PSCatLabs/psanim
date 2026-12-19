@@ -143,7 +143,9 @@ ground
 | `swapped` | `t spec { A } { B }` | A until t, B from t (B's clock starts at t; A's is the outer clock) |
 | `motion` | `u spec { }` | you drive it: 0 absent, 1 in place |
 
-A spec is `/name`, `[/name seconds]` or `[/name seconds /easing]`.
+A spec is `/name`, `[/name seconds]` or `[/name seconds /easing]`, or a
+dictionary, `<< /Motion /rise /Seconds 0.8 /Ease /cubic-out /Box [x y w h] >>`
+(every key but `/Motion` optional; `/Box` and `/Vector` are below).
 
 - **Entrances**: `/fade /rise /fall /slide-left /slide-right /pop /grow
   /zoom /drop /focus /spin /flip /unfold /unroll /wipe-right /wipe-left
@@ -154,12 +156,78 @@ A spec is `/name`, `[/name seconds]` or `[/name seconds /easing]`.
   from the right, moving left.
 - A motion moves in the frame's own directions whatever transformation
   is in force: `/rise` under `90 rotate` still rises up the screen.
+  Give it the drawing's box to move in the drawing's own directions.
 - `/mask-up` is the kinetic-type line reveal: the thing rises into its
   own box from below, cut off at the box's edge. `/unfold` grows from the
   bottom edge (bars); `/unroll` from the left (rules).
 - Choosing: `/rise` or `/fade` for text, `/pop` for objects that should
   feel placed, `/wipe-right` for rules and underlines, `/drop` once per
   film at most.
+
+**A motion given its box.** With `/Box`, the drawing's resting box in
+the current coordinates, the motion is not measured and moved as pixels:
+its pose becomes a change of coordinates in that box's own space. The
+drawing stays sharp while it scales (no soft `/zoom` or `/pop`), and under
+a rotation `/rise` rises along the drawing's own up. Offsets are then in
+the box's units, so under `2 2 scale` a `/slide-left` travels twice as
+far; `/blur` and a wipe's `/feather` stay in canvas units. A wipe or
+`/mask` is a clip (a body's own clip, set without `gsave`, then lasts
+only to the motion's end, not past it as at rest); an opacity below 1, a
+blur or a feathered wipe still draws the moving thing on a layer, so a
+fading motion costs what it did. Give the box
+the drawing really has (a `showin` box, a node's box): the pivot and
+`/dxrel` are read from it, not measured. Build any path inside the
+braces (a path made before the motion stays where it was), and give
+`kinetic`, which hands one spec to every glyph, `/Vector true` instead
+(below): it makes each glyph's box itself. At
+rest the drawing is exactly as without a motion, as always.
+
+**Sharp without a box.** `/Vector true` (and no `/Box`) keeps a motion
+that only moves the drawing sharp: a pose that is only an offset is a
+change of coordinates, along the canvas's axes as the layer moves, with a
+layer only for an opacity below 1 or a blur. The built-ins that are
+offsets all the way through are `/fade /rise /fall /slide-left
+/slide-right /drop /focus /shake /blink /dim`; it pays for the ones that
+move (`/rise /fall /slide-left /slide-right /drop /shake`) once they are
+opaque, when no layer is left (about a tenth of the layer's cost), and
+gains nothing for `/fade /focus /blink /dim`, which only change opacity
+or blur. Any other pose (a scale,
+a turn, a mask, a wipe) needs the drawing's box, so it is measured and
+placed as a layer, as without `/Vector`. In `kinetic` it does more:
+each glyph, word or line gets its own `/Box`, the ink box of its
+outline, so every motion stays sharp, `/pop` and `/spin` included,
+about each unit's own centre.
+
+```postscript
+ground /title 40 face /fg ink
+100 220 moveto
+(Sharp letters) /glyphs 0.06 << /Motion /pop /Vector true >> kinetic
+100 120 moveto
+<< /Motion /rise /Vector true >> { (and a sharp rise) show } entering
+```
+
+**An error in a body.** An error inside a motion's braces that a
+`stopped` around the motion catches leaves no layer, pose, clip or change
+of coordinates of the motion's open, moving or at rest; a `gsave` the body
+left open is closed, and so is a transparency group, and the layers of
+`faded`, `blurred` or `softclip` inside the body. The body's own changes
+(a colour, a translate) stay. The same holds for the words that shift the
+clock (`during`, `after`, `staggered`, and so `enters`, `leaves` and
+`onstage`), for `faded`, `blended`, `blurred`, `glowing`, `softclip` and
+`cachedlayer` on their own, and for `within` and `fitted`: after the
+`stopped`, `now`, `width` and the layers are the caller's again. An `exit`
+in a body still leaves the loop around the word. An error nothing
+catches is reported from the body's own lines, as ever.
+
+```postscript
+ground /title 36 face /fg ink
+gsave 320 180 translate 18 rotate
+  /tb [ -170 -24 340 48 ] def
+  1.6 << /Motion /pulse /Box tb >> {
+    0.3 << /Motion /rise /Seconds 0.8 /Box tb >> { (along its own axis) tb /c showin } enters
+  } emphasized
+grestore
+```
 
 Your own motion is a procedure in `motions` that takes u and returns a
 dictionary (keys: `/dx /dy` in canvas units, `/dxrel /dyrel` in multiples
@@ -241,6 +309,31 @@ the beat's length); `/name { } frombeat` from its start to the end of the
 film. `/name beat` is its start time and `/name beatspan` its start and
 end, for arithmetic. `storyboard` goes before `animation`.
 
+**A whole shot leaving.** To take everything in a beat off by one motion
+over its last seconds, wrap the beat's drawing (not its `ground`) in
+`leaving`: the drawing is measured and moved as one, entrances nested
+inside it included. Keep `ground` outside the braces, or the ground is
+measured too and the whole frame moves. With a transition into the
+next beat, the exit and the transition overlap; time the exit to end
+with it.
+
+```postscript
+%!PS
+[ /title 3 [0.6 /dissolve] /build 3 ] storyboard
+<< /Size [640 360] /Duration storylength /FPS 30 >> animation
+/pkstage use /pkmotion use
+/scene {
+  /title {
+    ground /title 30 face /fg ink
+    [/fall 0.8] {
+      320 200 moveto (everything in the shot) showcenter
+      0.4 /pop { /accent ink 320 140 20 disc } enters
+    } leaving
+  } inbeat
+  /build { ground /title 30 face /fg ink 320 180 moveto (the next shot) showcenter } inbeat
+} def
+```
+
 ## Rows of things
 
 `array gap { } cascade` runs the body per element with `item i` on the
@@ -297,13 +390,16 @@ stage {
 `smoothkeys` instead of `keyframes` passes through each framing without
 stopping: a tour. With `keyframes`, mind the easings on either side of a
 key the camera moves through: the speed into a key comes from the
-incoming easing and the speed out from the outgoing one, and nothing
-warns when they disagree. Arriving with an `-in` easing (or none) and
-leaving with an `-in` or `-inout` one, `/quad-in` into `/sine-inout`
-say, stops the move dead at the key and starts it again. Pair `-in`
-with `-out` to carry the speed through, use `-inout` on both sides for
-a deliberate pause, or use `smoothkeys`. `boxA boxB boxunion` frames two things together.
-`visiblebox` is what the frame shows, for skipping off-screen work.
+incoming easing and the speed out from the outgoing one. Arriving with
+an `-in` easing (or none) and leaving with an `-in` or `-inout` one,
+`/quad-in` into `/sine-inout` say, stops the move dead at the key and
+starts it again, and `psanim check` warns. Pair `-in` with `-out` to
+carry the speed through, use `-inout` on both sides for a deliberate
+pause, or use `smoothkeys`; a stop that is meant, or that cannot be seen
+(an amplitude), is marked `/stop` after the key (`1 100 /quad-in /stop`). `boxA boxB boxunion` frames two things together.
+`visiblebox` is what the frame shows, for skipping off-screen work;
+inside `p { ... } parallax` it is what that layer shows (patterns.md,
+"Parallax").
 `box amount spotlight` washes everything drawn so far, except the box,
 toward the ground colour. It acts on what is already drawn: draw
 afterwards anything that must stay at full strength.

@@ -9,6 +9,7 @@
 //   engine.setSignal("clock", 12 * 3600);               // live inputs
 //   engine.event("click", 3.2);                         // an event at movie time 3.2
 //   if (!engine.unchanged(1.3)) draw(engine.render(1.3)); // skip a frame that would repeat
+//   label.textContent = engine.frameText();              // the words that frame shows
 //   console.log(engine.takePrinted());                  // what the program printed since
 //   for (const s of engine.takeSounds()) play(s);       // { t, name, opts, catchup } from `sound`
 //   const thud = engine.voice("thud", { Gain: 0.5 }, 48000); // a built-in voice's samples
@@ -153,6 +154,31 @@ export class PsAnim {
     return this.x.pa_unchanged(time) === 1;
   }
 
+  /**
+   * The names of the hit regions (`hitregion` in the program) of the last
+   * frame rendered that hold the point (`x`, `y`), topmost first, each
+   * once: ["ok"]. The point is in canvas units with y up, as the `mousex`
+   * and `mousey` signals are. [] for none, before the first render and
+   * after a failed one. It runs no PostScript.
+   */
+  hitsAt(x, y) {
+    const n = this.x.pa_hits(x, y);
+    return n > 0 ? JSON.parse(this.#string(this.x.pa_out_ptr(), n)) : [];
+  }
+
+  /**
+   * The words the last frame rendered shows, for a screen reader: its
+   * strings in drawing order, one space apart, each once (at most 1024
+   * bytes). "" when it drew no text, when the characters it drew are a
+   * picture (a split-flap board, an odometer's wheels: overprinted, or
+   * mostly one character a string), for a persistent movie, before the
+   * first render and after a failed one. It runs no PostScript.
+   */
+  frameText() {
+    const n = this.x.pa_frame_text();
+    return n > 0 ? this.#string(this.x.pa_out_ptr(), n) : "";
+  }
+
   /** Set a signal the program reads with `/name signal`. */
   setSignal(name, value) {
     this.#withString(name, (p, n) => this.x.pa_set_signal(p, n, value));
@@ -232,7 +258,7 @@ export class PsAnim {
   /**
    * The sounds the last `render` made (`sound` in a simulation's `step` or
    * a persistent movie's scene), oldest first, each
-   * { t, name, opts: { Gain, Pitch, Length, Pan, From, Hold } (only those given), catchup },
+   * { t, name, opts: { Gain, Pitch, Length, Pan, From, Hold, Seed } (only those given), catchup },
    * `t` being the movie time of the tick that made it. A host plays the
    * ones whose `catchup` is false (the rest ran only to catch up: again
    * after a seek back, or by the first or a backward frame to reach the
@@ -252,7 +278,8 @@ export class PsAnim {
    * mono, from -1 to 1, at `rate` samples a second, the sound starting at
    * the first sample: the same to the bit as the native engine makes them,
    * so a page sounds as the rendered film does. `opts` takes `Gain` (0 to
-   * 1), `Pitch` (Hz), `Length` (s), and for `glide` `From` and `Hold`;
+   * 1), `Pitch` (Hz), `Length` (s), for `glide` `From` and `Hold`, and for the
+   * voices made of noise `Seed` (a whole number, 0 to 2147483647);
    * `Pan` is accepted and left to the caller's mix. Needs no open movie.
    * Throws PsAnimError (kind `voice`) for an unknown name or a bad option.
    * @returns {Float32Array} a copy, the caller's to keep

@@ -7,7 +7,7 @@ reads them (#190, part of the audio epic #189). The producers are:
 
 - the command line's analyzer, from a file into a `--signals` CSV (#192);
 - the macOS host's `audio` feed, from the microphone or a file (#176),
-  or what the Mac plays (`"source": "output"`, #199, not yet run);
+  or what the Mac plays (`"source": "output"`, #199; run by the owner, #466);
 - the browser's `audio` feed, from the microphone or a file (#198;
   [Widgets in a web page](widgets-guide/web.md), "Sound").
 
@@ -170,11 +170,22 @@ threshold, the constants in `psanim::audio`:
   frames before the sound count 0); at least the flux of each of the 6
   frames before it (`audio::ONSET_HOLD_FRAMES`, so a kick whose pitch
   falls is one onset, not two); more than the next frame's (none after
-  the last); and at least 50 ms after the last onset. Its time is the
-  frame's start.
+  the last); and at least 50 ms after the last onset frame.
+- **Time** (#682). An onset's time is its frame's start, or the frame
+  before's when that frame rose more than the onset frame itself, both
+  read 60 dB down from the onset frame's loudest band (each band's
+  amplitude divided by that band's before it is put on the one scale),
+  and the frame before is at least 50 ms after the last onset's time.
+  The one scale stops at −60 dB: the first frame of a quiet sound's rise
+  (only its last 10 ms in the window, under the window's tail) is cut off
+  there, so its flux peaks a frame later. On the fixture's music 24 dB
+  down every kick and hat was 10 ms late, and every one by 20 dB down;
+  timed from their own loudest band they are on their frames from 6 dB up
+  to 30 dB down. Which frames are onsets does not change.
 
 A producer decides a frame one frame after it ends, so live an onset is
-known about 20 ms after the sound starts. A sound that stops abruptly
+known 20 ms after its time, or 30 ms when it is timed from the frame
+before. A sound that stops abruptly
 (a tone cut off mid-wave) clicks, and the click is an onset.
 
 The rule before #315 was a level rule (a frame 18 dB above the quietest
@@ -273,12 +284,20 @@ sound that starts at the first reading (the fixture's first kick, a
 feed opened mid-song) is an accent, and in the first second of readings
 an onset rises over a second partly silent. Started at ten places in
 Maple Leaf Rag, that gave 49 beats from onsets in the first 3 s against
-37 when a read before the first reading returned the first. An onset's
-beat counts 30 ms after it, once the level there is in: a reading
-centred on the onset hears only half of the attack, so on Maple Leaf Rag
-the accents that need the 30 ms rise a median 0.038 at the onset and
-0.059 within it, and with no wait the accents found (with no bands, the
-accent rule alone) fall from 115 to 70. A host that sets `audio.level` (or a
+37 when a read before the first reading returned the first. An onset is
+judged on the level up to 30 ms after it: a reading centred on the
+onset hears only half of the attack, so on Maple Leaf Rag the accents
+that need the 30 ms rise a median 0.038 at the onset and 0.059 within
+it, and with no wait the accents found (with no bands, the accent rule
+alone) fall from 115 to 70. The 30 ms is the most it waits (#682): its
+beat counts from the first reading, at the onset or 10, 20 or 30 ms
+after it, that shows the accent, once that reading is in, so a loud
+accent (the fixture's first kick, and its first after the silence)
+counts on the onset's own frame. A look between two readings reads the
+later one too, so it counts from that reading's time. A beat the tempo places up to 10 ms
+(a flux step) after an onset counts at the onset, the beat heard; live,
+an onset that arrives after that moment leaves the beat where the tempo
+placed it. A host that sets `audio.level` (or a
 band) instead of recording it gives one value with no past, and setting
 it again starts the beats over from the readings there are. With a level
 set rather than recorded, every onset at least /BeatGap after the last
@@ -356,10 +375,11 @@ the pkaudio library's shared words (bands that rise at once and fall in
 time, the live beat rule, silence), and checked against a fixture of
 synthetic music in these names, `widgets/visualizers/fixture/music.csv`:
 [Writing a visualizer](widgets-guide/writing.md#writing-a-visualizer).
-Its level and bands are the music's left channel's, about 33 rows a
-second; its waveform banks are both channels', every 0.27 s (about 4 a
-second, to keep the file near 340 KB), so between those rows a frame
-sees two windows blended.
+Its level and bands are the music's left channel's, 100 rows a second
+as the analyzer and the hosts give them; its waveform banks are both
+channels', every 0.27 s (about 4 a second, to keep the file near
+680 KB), so between those rows a frame sees two windows blended. The
+music starts after half a second of silence, with a kick at 0.5 s.
 
 ## Sound out (design notes)
 
@@ -371,8 +391,9 @@ mix of the sounds a step makes (#475: `docs/cli.md`, "Sounds a movie
 makes"), the macOS host's playback (#476), the browser's playback
 (#477: below, "The browser"), the macOS host's OSC out (#478: below,
 "OSC out") and the first consumers (#479: pkpachinko's sounds and
-pkchart's `barcues`, below) are built; `/Cues` and the sound map (#194)
-are not yet. The demo works with no engine change.
+pkchart's `barcues`, below) are built, and so are `/Cues`, `render`'s
+sound map and the hosts playing the cues (#194: below, "Cues"). The demo
+works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -436,12 +457,13 @@ word. The real design (below) costs one word, one declaration key
 
 A sound is said only where code runs exactly once for each moment:
 
-- **Before the film, for times known in advance: `/Cues`** (#194). A
-  storyboard beat, a `counts` time, a plan's mark or a data-driven
-  schedule worked out in setup (the demo's cues are all of this kind). A
-  render mixes them; a live host reads them from the meta and schedules
-  them ahead on its audio clock, again at each loop. They have no
-  latency and no jitter.
+- **Before the film, for times known in advance: `/Cues`** (#194, below,
+  "Cues"). A storyboard beat, a `counts` time, a plan's mark or a
+  data-driven schedule worked out above `animation` (the demo's cues
+  are all of this kind). A render mixes them at their own times. A live
+  host reads them from the meta and schedules each ahead on its audio
+  clock, again at each loop (below, "Cues"). They have none of a step's
+  one-frame lag.
 - **While running, for what a simulation decides: `sound`**
   (#473). `/name sound` or `/name << /Gain 0.5 /Pitch 660 >> sound`
   inside `step`: a pin hit seen by `worldevents`, a jackpot, a click
@@ -450,9 +472,10 @@ A sound is said only where code runs exactly once for each moment:
   tick's time, so the sound is stamped with it. The spike ran a
   `step` against the visualizers' fixture (`--signals
   widgets/visualizers/fixture/music.csv`): it saw each `audio.onset`
-  through `eventcount` on the tick it landed, and each of pkaudio's
-  `audiobeats` 33 ms after its onset (0.533 s for the onset at 0.5,
-  at 60 ticks a second). A beat can therefore be sounded from `step`.
+  through `eventcount` on the tick it landed, and pkaudio's first
+  `audiobeats` (accents) on their onsets' ticks too: 0.5 s for the
+  onset at 0.5 and 1.0 s for the one at 1, at 60 ticks a second (33 ms
+  later before #682). A beat can therefore be sounded from `step`.
 
   ```postscript
   %!PS
@@ -493,7 +516,7 @@ A sound is said only where code runs exactly once for each moment:
 
 One declaration serves both outputs: `/Cues` and the `sound` outbox are
 what `render` mixes into the film (#194, #475) and what a live host
-plays (#476, #477). `render` places a step's sound by the live rule
+plays (#476, #477, #194). `render` places a step's sound by the live rule
 below, with the frame shown at its own time: one frame interval after
 the tick, never before the frame that first shows what the tick did (a
 persistent movie's tick paints its own frame, so its sound is on it).
@@ -506,14 +529,16 @@ a moment inside a pure component needs #74 first, as #194 does.
 ### What a sound is
 
 A name and options: `/Gain` 0 to 1, `/Pitch` 20 to 20000 Hz, `/Length`
-0.02 to 10 s, `/Pan` -1 to 1, and for `glide` `/From` (20 to 20000 Hz)
-and `/Hold` (0 to 10 s, with `/Length` at most 10 in all): the built-in
+0.02 to 10 s, `/Pan` -1 to 1, for `glide` `/From` (20 to 20000 Hz)
+and `/Hold` (0 to 10 s, with `/Length` at most 10 in all), and for the
+voices made of noise `/Seed` (a whole number, 0 to 2147483647): the built-in
 voices' own keys and ranges (`crate::voice`), so a step can say anything
 a voice can make. Names resolve in order:
 
-1. the host's sound map, a name to a file and a gain (#194's `render
-   --sounds map.json`, the Mac widget's `"sounds"`, the page's `sounds`
-   property), for samples, licensed and small as D7 says;
+1. the host's sound map, a name to a file and a gain (`render --sounds
+   map.json`, the Mac widget's `"sounds"`, the page's `sounds` property,
+   all one shape: below, "Cues"), for samples, licensed and small as D7
+   says;
 2. a built-in voice (#474): `click`, `tick`, `thud`, `knock`, `pluck`,
    `chime`, `tone`, `glide`, `whoosh`. These sound with no asset.
 
@@ -530,6 +555,151 @@ widget. The owner decided (12-10, on #201) that synthesis belongs in
 the engine crate, as a module of its own that decodes and analyses
 nothing: `psanim::voice` computes samples as the engine computes
 pixels, with no audio I/O.
+
+### Cues
+
+`/Cues` in the animation dictionary (#194) lists sounds at times known
+before the film starts, so a pure movie can sound: `[ [t /name] [t /name
+gain] [t /name << options >>] ... ]`, with `t` in seconds of movie time,
+the name as `sound` takes it (1 to 64 bytes) and either a gain from 0 to
+1 or the options dictionary `sound` takes (`/Gain`, `/Pitch`, `/Length`,
+`/Pan`, `/From`, `/Hold`, `/Seed`, with its ranges). So `barcues`'s list
+goes in as it is. It is read and checked at `animation` (a bad one is the
+declaration's error), at most 10 000 cues, and carried in the meta
+(`"cues"` in `info --json`, `psanim_info`, the page's meta): `[{"t", "name",
+"opts"}]`, in the order given. `check` lists them, and warns about a
+name nothing makes and a cue at or after the end, which is never heard.
+
+Work the times out above `animation`, from the same data the scene draws
+from, and retiming the film moves its sounds with it. The two supported
+sources: a storyboard's beats or `counts`,
+
+```postscript
+%!PS
+% Four cards land on storyboard beats, written in counts at 120 a
+% minute; each thuds as it stops, and a tick keeps the time.
+/Fall 0.5 def
+[ /intro 2 counts /c1 2 counts /c2 2 counts /c3 2 counts /end 4 counts ] storyboard
+/cards [ /c1 /c2 /c3 ] def
+<< /Size [320 180] /Duration storylength /FPS 30 /Background [0.05 0.16 0.11]
+   /Cues [
+     cards { beat Fall add [ exch /thud 0.8 ] } forall   % each card lands
+     0 1 11 { counts [ exch /tick 0.3 ] } for            % the count
+   ] >> animation
+/scene {
+  0 1 2 {
+    /i exch def
+    cards i get beat dup Fall add /quad-in tween 190 50 between /y exch def
+    0.95 0.93 0.88 setrgbcolor 40 i 90 mul add y 60 80 rectfill
+  } for
+} def
+```
+
+and a plan read with `planmark`, the same plan that draws the screen:
+
+```postscript
+%!PS
+% A terminal session is data: the plan that draws the screen also says
+% when the build starts (a tick) and when the tests pass (a chime).
+/session [
+  [/type (make test)] [/mark /built] [/lines (cc a.c\ncc b.c\nlink) 0.25]
+  [/out (all 12 tests passed)] [/mark /passed]
+] 3 << /Prompt ($ ) /Tail 1 >> sessionplan def
+<< /Size [480 200] /Duration session planlength /FPS 30
+   /Cues [
+     [ session /built planmark /tick 0.5 ]
+     [ session /passed planmark /chime 0.6 ]
+   ] >> animation
+/scene {
+  /Courier 16 selectfont 0.6 1 0.6 setrgbcolor
+  session now 6 40 screenat pop pop
+  /rows exch def
+  0 1 rows length 1 sub { /i exch def 20 170 i 24 mul sub moveto rows i get show } for
+} def
+```
+
+`examples/sound/cues.ps` is #194's acceptance check: three cards land on
+storyboard beats, each with a thud as it stops, and a marimba note from a
+sound map (`examples/sound/sounds.json`, its `marimba.wav` made for it
+from ffmpeg's sine source, CC0). Rendered with `--param Beat=1.0` and
+`1.6`, every sound started within 8 ms (the test's bound; the onset
+finder reads an AAC track) of the time its cue gives, the beat plus the
+fall, which is when the scene's tween puts the card down: 1.0, 2.0, 3.0
+and 3.5 s, then 1.0, 2.6, 4.2 and 5.3 s, the cue list untouched (the
+test `render_mixes_cues_at_their_own_times_from_a_sound_map`). Measured
+against the cues' times, not the pictures, and not heard.
+
+Not supported: the times of `script`'s cursor (it runs in the scene, and
+its times are not known above `animation`), and moments inside a
+component that its owner does not publish (#74).
+
+**Rendering.** `psanim render` mixes the cues in the span with the
+sounds the steps make (`docs/cli.md`, "Sounds a movie makes"). A cue
+plays at its own time, to the sample: the frame that shows `t` is
+already its moment, so it has none of a step's one-frame lag. With
+`--from` and `--to` the cues in the span keep their offsets, and one
+before it is left out. A name in neither the sound map nor the voices
+stops the render before its first frame, naming the cue; `--no-sounds`
+leaves the cues out with the rest.
+
+**The sound map** is one JSON shape for every host: an object of names,
+each a file's path, or `{"file": path, "gain": 0.8}` with the gain (0 to
+1, default 1) multiplying the sound's own `/Gain`. `render --sounds
+map.json` reads it (relative paths from the map's folder), the macOS
+host's widget config takes it as `"sound": {"sounds": ...}` (relative to
+the config), the page as `widget.sounds` (URLs). A name in the map is
+played from its file before a built-in voice of that name is, at the
+sound's `/Gain` (times the entry's gain) and `/Pan`; its other options do
+not change it, so a piano is one file a note. `render` and the macOS host
+play a file as one channel, the mean of its channels, and only its first
+10 s; the page plays the file as the browser decodes it, every channel
+and its whole length. In a render the sound map's files are read by
+ffmpeg, so any format it reads works.
+
+**Live.** The macOS host and the page play a movie's cues too, from
+its meta, through the same voices, files, volume and mute as its other
+sounds, with no one-frame lag: one rule in both (`CueSchedule`, in
+`web/sound-out.js` and the host's `Sound.swift`, tested on one table,
+`web/test/cue-cases.json`):
+
+- Each frame of the surface that sounds takes the cues due from where
+  the last frame's reach ended up to one frame interval `D` past its own
+  time, so each cue is taken once, by the frame before it (or the one on
+  it), even a frame the engine sleeps through (a still picture). A cue
+  at `p` taken by a frame at `u` plays at `shown + (p - u)` on the
+  host's audio clock (`shown` as for a step's sound, below, "Live"), so
+  the cues one frame takes keep their spacing to the sample, and a cue
+  sounds as the frame showing its time goes up. Across frames they move
+  with the frames' own jitter (a few milliseconds, measured below).
+- Time is counted on the movie's unwrapped clock: a looping movie's
+  rounds end to end, so its cues play again each round, the cue at 0
+  included. A held movie plays each once; a cue at or after the
+  duration is never heard, as in a render.
+- A frame on the same time as the last (drawn again) takes none, and
+  so does one a little behind it (less than its `D`), except for cues
+  past the last frame's reach. The first frame that sounds (the page's
+  first gesture, unmuting), a step back of `D` or more, and a step
+  forward of more than `D` plus 0.25 s (a frame over 0.25 s late: a
+  widget waking, a stall) take afresh from the frame's own time: cues
+  already past are not played late, as catch-up sounds are not. At most
+  64 a frame.
+- On the macOS host a widget's surfaces share where the taking has got
+  to (#684): the surface that takes over sounding (the panel opened,
+  full screen, back to the desktop window) goes on from the last one's
+  reach, so a cue near the switch is taken, and played and sent over
+  OSC, once. A cue a frame took plays when that frame goes up, even if
+  another surface has taken over by then.
+- The page asks the engine for a cue's voice with the frame that takes
+  it; the macOS host makes it on its sound out's queue, as for a step's
+  sound (a voice not ready by its time starts as soon as it is, and an
+  engine paused after 30 s of silence starts again with the next sound,
+  late by its start-up, about 60 ms).
+- `<psanim-widget sounds="map.json">` loads the map from a URL
+  (relative to the page; its files relative to the map, as `render`
+  takes them from the map's folder), so one file serves the film and the
+  page.
+
+Not built yet: cue pitch for a file, and ducking.
 
 ### Built-in voices
 
@@ -557,25 +727,29 @@ demo's levels, which were lower: a `/Gain` is as loud as the same
 `gain=` in `cue_demo.py`, so the balance the demo's films had holds
 (`whoosh` normalised to −1 dBFS would be 14 dB louder than the demo's). `whoosh` and `glide` swell in by design; their
 first sample sounds, quietly. Any rate from 8 000 to 192 000 samples a
-second.
+second. The last 2 ms ramp to that 0 on a smootherstep (#628), so a
+host can stop a voice at its end without a click and the ramp has no
+corner to tick at.
 
 | Voice | Keys | What it is (defaults in brackets) |
 |---|---|---|
-| `click` | `/Gain` | a dry 12 ms click: a burst of high-passed noise, for a button or a switch |
-| `tick` | `/Gain` `/Pitch` | a 50 ms ping at /Pitch (2600 Hz) with a hiss, for a card's edge or a clock |
-| `thud` | `/Gain` `/Pitch` | a sine falling from 1.8 × /Pitch to /Pitch (50 Hz) with a knock of brown noise, 0.45 s, for an impact |
-| `knock` | `/Gain` `/Pitch` | a hollow wooden knock, three damped partials over /Pitch (220 Hz), 0.18 s |
-| `pluck` | `/Gain` `/Pitch` `/Length` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner |
+| `click` | `/Gain` `/Seed` | a dry 12 ms click: a burst of high-passed noise, for a button or a switch |
+| `tick` | `/Gain` `/Pitch` `/Seed` | a 50 ms ping at /Pitch (2600 Hz) with a hiss, for a card's edge or a clock |
+| `thud` | `/Gain` `/Pitch` `/Seed` | a sine falling from 1.8 × /Pitch to /Pitch (50 Hz) with a knock of brown noise, 0.45 s, for an impact |
+| `knock` | `/Gain` `/Pitch` `/Seed` | a hollow wooden knock, three damped partials over /Pitch (220 Hz), 0.18 s |
+| `pluck` | `/Gain` `/Pitch` `/Length` `/Seed` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner, and above about 4 kHz (at 44.1 or 48 kHz) it is a burst of under 20 ms, not a note |
 | `chime` | `/Gain` `/Pitch` `/Length` | a bell of three partials of /Pitch (880 Hz) ringing for /Length (1.8 s), for an arrival |
 | `tone` | `/Gain` `/Pitch` `/Length` | a sine at /Pitch (440 Hz) held for /Length (0.4 s), for a value heard as pitch |
 | `glide` | `/Gain` `/Pitch` `/Length` `/From` `/Hold` | a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), then holding /Pitch for /Hold (0 s); with a hold, the rise is quieter |
-| `whoosh` | `/Gain` `/Pitch` `/Length` | pink noise in two octaves around /Pitch (900 Hz) swelling for /Length (0.5 s), for something moving |
+| `whoosh` | `/Gain` `/Pitch` `/Length` `/Seed` | pink noise in two octaves around /Pitch (900 Hz) swelling for /Length (0.5 s), for something moving |
 
 The options are a JSON object with these keys, each a number: `Gain` 0
-to 1, `Pitch` and `From` 20 Hz up to just under half the rate (0.45 of
-it), `Length` 0.02 to 10 s, `Hold` 0 to 10 s (`Length` plus `Hold` at
-most 10). `Pan` is accepted and ignored: where a sound sits is the
-host's mix. A key a voice does not read is ignored, whatever its
+to 1, `Pitch` and `From` 20 Hz to 20 kHz and below 0.45 of the sample
+rate (under 19,845 Hz at 44.1 kHz; at 48 kHz, 20 kHz is the limit; a
+`thud` starts at 1.8 × `Pitch`, which must be below 0.45 of the rate
+too, so its `Pitch` stays under 0.25 of it), `Length` 0.02 to 10 s,
+`Hold` 0 to 10 s (`Length` plus `Hold` at most 10), `Seed` a whole number 0 to 2147483647. `Pan` is accepted and
+ignored: where a sound sits is the host's mix. A key a voice does not read is ignored, whatever its
 value, so a host can pass a movie's options on as they are; a key not
 in that list, a value out of range for a key the voice reads, an
 unknown voice or a rate out of range is an error.
@@ -583,14 +757,53 @@ unknown voice or a rate out of range is an error.
 rises from the axis's pitch and holds its bar's note (`barsound.ps`).
 
 The thud, tick, whoosh, chime, tone and glide are the demo's
-`cue_demo.py` recipes; `click`, `knock` (the modes of a struck wooden
+`cue_demo.py` recipes (the glide's attack, swell and release, #622,
+the tone's attack and release, #628, and the chime's 2.5 ms attack,
+#637, turn smoothly where the demo's ramps were straight: a straight
+ramp's corner is a faint broadband tick); `click`, `knock` (the modes of a struck wooden
 bar) and `pluck` (Karplus-Strong, its all-pass tuned at the note itself,
-measured within 3 cents up to 2 kHz; above a few kHz the string's own
-damping leaves a short burst more than a note) are new. Noise comes from a fixed seed, so every
-`thud` is the same `thud`.
+measured within 3 cents up to 2 kHz) are new.
+
+**A high `pluck` is a burst, not a note** (#569). Each time round the
+string loses a little to the average of two neighbours that makes it a
+string, more the higher the note, and a note goes round /Pitch times a
+second, so high notes die much sooner than /Length says. Measured with
+the default /Length 1, the time from the loudest moment until the sound
+(its level over 1 ms) first falls 20 dB below it: at 44.1 and 48 kHz
+about 75 ms at 2 kHz, 30 ms at 3 kHz, 12 to 15 ms at 4 kHz and 8 to 14
+ms above, a tick with a pitch rather than a note. The loss goes with
+/Pitch over the sample rate, so at a lower rate it starts lower: at
+22.05 kHz a 2 kHz pluck falls 20 dB in 23 ms, and at 8 kHz a 1 kHz one
+in 20 ms. For a ringing note above about 2 kHz use `chime` or `tone`.
+
+**Noise and `/Seed`.** `click`, `tick`, `thud`, `knock`, `pluck` and
+`whoosh` are made with noise (`click` and `whoosh` all of it; the strike
+of `tick`, `thud` and `knock`; the string's first shape in `pluck`). The
+noise comes from a fixed seed, so every `thud` is the same `thud`, as a
+sample would be. `/Seed` picks another noise: a whole number from 0 to
+2147483647, where 0 (the default) is the voice's own, and the same seed
+gives the same sound to the bit. Every seed has the same recipe and
+is scaled to the same peak (the voice's level), except as below for
+`click` and `pluck`; the detail moves, so a run of sounds with seeds 1,
+2, 3 is one thing heard again, not a loop of one sample. At the same
+peak, the loudness (RMS) of `click` and `pluck` moved with the seed by
+up to 3.4 and 3.8 dB (48 kHz, seeds 0 to 9; at 44.1 and 48 kHz every
+`click` seed from 1 to 9 was louder than seed 0), so for these two a
+seed louder than seed 0 at the same options and rate is turned down to
+seed 0's loudness (#625), and so peaks lower; a quieter one is left at
+the level, since raising it would take its peak past it. Measured at 48 kHz over seeds 0 to 9,
+after this: `click` within 0.01 dB of seed 0 (0.4 dB at 96 kHz), `pluck`
+within 1 dB at 110, 330 and 1000 Hz but up to 4.6 dB quieter at 2 kHz,
+where it is a short burst (above); the others move by 2 dB or less. The
+spectrum's centre moves by under 10% (`pluck`, whose string starts from
+the noise, by up to 35%); `thud` and `knock` change least, their noise
+being only the strike. Seed 0 is never rescaled: every default sound is
+as it was. `chime`, `tone`
+and `glide` have no noise and ignore it. The OSC message (below)
+carries `/Seed` as its last argument.
 
 **The same to the bit everywhere.** The voices use only `+ - * /`,
-`floor` and bit operations on `f64`, which IEEE 754 rounds alike on
+`sqrt`, `floor` and bit operations on `f64`, which IEEE 754 rounds alike on
 every platform: sine, exponential and logarithm are computed in the
 module, never by the platform's maths library, whose last bits differ.
 `crates/psanim/tests/voices/golden.txt` holds a hash of each case's
@@ -637,8 +850,8 @@ same file.
   A persistent movie's tick paints the frame at its own time, so its
   sound comes one tick sooner, `shown(F) + max(0, t + D - tick - tF)`
   with `tick` one tick (`1 / tick_rate`), as `render` places it (#475):
-  with frames drawn at the tick rate, on the frame it paints. The browser follows this (#477); the
-  macOS host plays it a tick later for now.
+  with frames drawn at the tick rate, on the frame it paints. The browser (#477) and the
+  macOS host follow this.
   The spacing between sounds is exact to the tick within one frame's
   batch. Across frames it moves with any jitter in when frames are
   shown, unless the host keeps a smoothed offset from movie time to its
@@ -661,7 +874,9 @@ same file.
   `stepsettled` sleep, after a stall or a reload, runs many ticks at
   once. A sound more than 0.25 s older than the frame (or than one
   frame interval, if that is longer) is dropped, and at most 32 voices
-  sound at once.
+  sound at once. Nothing that sounds is cut: a voice that gives way to
+  the 33rd, and the mix on Mute Sound or stop, fade out over 10 ms
+  (#637).
 - **One surface sounds.** A Mac widget draws on up to four surfaces
   (menu bar, desk, panel, full screen), each its own movie, so each
   would emit the same sounds. The one being used sounds; the menu bar's
@@ -690,7 +905,10 @@ worker and cached.
 [the guide](widgets-guide/web.md#7-sound) says how a page uses it). Off
 without the attribute. The page's first click or key, anywhere on it,
 makes or resumes the AudioContext that `web/audio-context.js` shares
-with the audio feed; until it runs, a frame asks for no voices and its
+with the audio feed, within that click or key even while
+`sound-out.js` and `audio-context.js` are still loading (#579: the
+context is kept in a `globalThis` slot, so `widget.js` can make it
+before either has loaded, as Safari wants); until it runs, a frame asks for no voices and its
 sounds are dropped. Each frame's result carries its sounds, and the
 samples of each built-in voice the page does not hold yet for that
 name, options (without `/Pan`) and rate: made by `engine.voice` in the
@@ -700,7 +918,9 @@ record again. A name in the `sounds` property (a name to a URL) is a
 file, fetched and decoded once per URL and played at `/Gain`; a name in
 neither is a warning, once, and silence. Each sound is an
 `AudioBufferSourceNode` through a `GainNode` and a `StereoPannerNode`
-(`/Pan`) into the widget's gain (0.6, the macOS host's default volume),
+(`/Pan`) into the widget's gain (its `volume` attribute, 0 to 1; 0.6 by
+default, the macOS host's default volume; a change glides there in a few
+milliseconds),
 started with `start(when)`:
 
 - `when` is the rule above, `shown + D - (tF - t)` clamped to `shown` ...
@@ -715,7 +935,10 @@ started with `start(when)`:
   sound older than its frame by more than 0.25 s, or than `D` when that is
   longer, is dropped; so is a catch-up sound, uncounted. At most 32 sound
   at once: a new one stops the one that starts first (or is dropped, when
-  it would be that one).
+  it would be that one). The one that gives way fades out over 10 ms on
+  a smootherstep, and turning the sound off (`stop`) fades the whole mix
+  so, rather than cutting what sounds (#637: a cut is a click); one not
+  started yet just stops.
 - A frame's own step is stamped with the start of its tick: the frame at
   0.5 s of a 30 fps movie carries the sound of the tick at 0.4667 s. So
   in steady running at the movie's rate `tF - t` is one interval and the
@@ -762,7 +985,39 @@ Mac), Safari (it would play aloud), and a person listening.
 `scripts/browser_smoke.mjs` checks the rule to the sample in an
 `OfflineAudioContext` (Chromium and WebKit: three ticks of one frame at
 samples 4800, 5600 and 6400 at 48 kHz, panned left, centre and right),
-and the metronome on both threads in Chromium (CI runs that one).
+and the metronome on both threads in Chromium (CI runs that one). Until
+its click nothing of Playwright's runs in the page, whose `evaluate`
+gives the page user activation as a click would (#645): the page itself
+reports, on the console, no activation, no context, nothing played and
+four beats dropped, and after the click no more sounds play than the
+beats since it, and none of a tick offered before it. After the click
+its waits count beats, not seconds (#649): on a loaded machine the
+frames come slower, and a simulation's beats with them (89 frames and 5
+beats in 6 s, every one played, failed the old 6 s wait), so it waits
+for the first sound played (within 6 beats offered) and then judges
+windows of 12 beats, at most 2 dropped in one, and no beat missing (the
+ticks offered from the last before the click on are every half second). The frame after a
+stall of the machine runs the ticks it missed and the rule drops their
+sounds stale, rightly (an 8 s freeze of the page's main thread dropped
+15 of the 16 beats in it): a span with a wait of over 200 ms between two
+frames (a stale sound needs 250, and a frame is seen up to an animation
+frame late) is such a stall (with none, no sound is stale), and the next
+is judged instead, for up to 120 s. A page that offers no beats at all
+fails after a wall-clock cap (20 s for the first, 30 s a window),
+counting only time in which the page had animation frames (at most a
+second a poll): on a machine whose load average was over 100,
+Playwright's Chromium gave the page none for over 20 s while its script
+ran on (up to 120 s in all). A first click that lands while
+`sound-out.js` and `audio-context.js` are still loading (the script
+holds both) makes the context within the click, and the metronome sounds
+from that one click, with no second (#579); that check too runs nothing
+of Playwright's in the page before its click (#649), and waits for its
+first sound by beats:
+checked in Playwright's Chromium 159 (muted) and, with the metronome
+silent, its WebKit 27.2, whose context ran after the click. Neither
+browser holds a context to a gesture the way Safari does, so the Node
+test `web/test/sound-cold.test.mjs` does, with a stand-in context that
+runs only when resumed within one. Not run in Safari.
 
 ### A synth engine (SuperCollider)
 
@@ -782,7 +1037,7 @@ commands to a sound file, which would fit `render`. Against it:
 
 So psanim does not depend on it. The event stream is the interface:
 an optional OSC out in the Mac host (#478, built: next section) sends
-every sound as `/psanim/sound name t gain pitch length pan from hold` in
+every sound as `/psanim/sound name t gain pitch length pan from hold seed` in
 a timetagged bundle. SuperCollider, Pure Data, Max or a DAW can then
 voice a widget their own way, and the built-in voices stay the
 default. Nothing of SuperCollider is installed or bundled.
@@ -824,7 +1079,7 @@ it.
   frame's catch-up sound not sent, each bundle's time 16.4 to 16.6 ms
   after it arrived.
 - The message's address is `/psanim/sound`; its type tags are
-  `,sfffffff`; its arguments, in order:
+  `,sfffffffi`; its arguments, in order:
 
 | # | Argument | Type | Value |
 |---|---|---|---|
@@ -836,12 +1091,16 @@ it.
 | 6 | `pan` | float32 | `/Pan`, -1 left to 1 right; 0 when not given |
 | 7 | `from` | float32 | `/From` in Hz (`glide`); 0 when not given |
 | 8 | `hold` | float32 | `/Hold` in seconds (`glide`); 0 when not given |
+| 9 | `seed` | int32 | `/Seed`, 0 to 2147483647 (the noise voices); 0 when not given (the voice's own noise) |
 
 A given `/Pitch`, `/Length` or `/From` is never 0, so 0 means "not
 given". `t` is for information: as a float32 it is about 8 ms coarse
 after a day of a `"time": "run"` widget, and the timetag, not `t`, is
 when the sound plays. A receiver that only knows the first six
-arguments can ignore the last two. The host does not wait for an
+arguments can ignore the last three. `seed` (#625) is an int32, not a
+float32, because a float32 cannot hold every seed past 16777216; a
+receiver that voices a noise sound can seed its own noise with it, so
+that one seed is one sound each time. The host does not wait for an
 answer. With no one listening on a port of this Mac, sends are refused
 (a line on stderr, `failed` in `--stats`) and dropped, never sent late;
 a receiver started after the host (or again) gets the sounds from then
@@ -900,9 +1159,9 @@ timetag, so each sound plays as it arrives, up to a frame early or late:
 |
 [route sound]
 |
-[route tick knock thud]     <- one outlet a name; each gets t gain pitch length pan from hold
+[route tick knock thud]     <- one outlet a name; each gets t gain pitch length pan from hold seed
 |
-[unpack f f f f f f f]
+[unpack f f f f f f f f]
 ```
 
 Max's `[udpreceive 57120]` should take the same message (not tried).
@@ -921,21 +1180,29 @@ only with its sound on.
 
 **pkchart's `barcues`** turns a bar chart's values and its `/Grow`
 timing into a cue list, `[t /name opts]`, one glide a bar from 220 Hz to
-its pitch on the scale above, landing as the bar lands. Until `/Cues`
-(#194), a pure scene cannot sound, so a chart that sounds is a simulation
-whose `step` sounds each cue on the tick it falls in; the scene stays a
-function of time. `gallery/bars-you-can-hear` is `barsound.ps` built this
-way. Measured on its MP4 (30 fps, 5 ms onset grid): each glide starts on
-the frame its bar's first pixel shows (one frame after the beat, as the
-render places a step's sound), the held pitches are 393.8, 556.9, 357.4,
-745.1, 465.1, 588.7 and 328.9 Hz (220·2^(v/50) to 0.1 Hz), the highest
-is the tallest bar, and nothing sounds between one bar's note and the
-next bar's rise. A person has not yet named the tallest bar with eyes
-shut.
+its pitch on the scale above, landing as the bar lands. Its list is
+what `/Cues` takes (#194), so a chart can stay a pure movie that sounds
+in a render. `gallery/bars-you-can-hear` came before `/Cues`: it is a
+simulation whose `step` sounds each cue on the tick it falls in (so
+each glide plays a frame after its beat, the render's rule for a step);
+the scene stays a function of time. It is `barsound.ps` built this way,
+and is left so: moving it to `/Cues` would move each glide a frame
+sooner, a change to hear before making. Measured on its MP4 (30 fps, 5 ms onset
+grid): each glide starts on the frame its bar's first pixel shows (one
+frame after the beat, as the render places a step's sound), the held
+pitches are 393.8, 556.9, 357.4, 745.1, 465.1, 588.7 and 328.9 Hz
+(220·2^(v/50) to 0.1 Hz), the highest is the tallest bar, and nothing
+sounds between one bar's note and the next bar's rise. Since #583 its
+bars grow evenly (`bars` `/Ease /linear`), as the glide rises evenly in
+pitch: mid-rise, each bar's top is within 3.4 units (mean 1.1 to 3.2) of
+the value its pitch then sounds (about a frame ahead, the render's
+one-frame placement), where the default cubic-out grow ran a mean 9 to
+29 units ahead (37 at most). A person has not yet named the tallest bar
+with eyes shut.
 
-The cue's third element is the options dictionary of `sound`, where
-#194 plans a gain number and leaves pitch out: whether `/Cues` takes this
-shape is open (#194).
+The cue's third element is the options dictionary of `sound`: `/Cues`
+takes this shape as well as a gain alone (the owner's call on #194,
+12-10).
 
 ## What was run
 

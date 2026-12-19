@@ -236,6 +236,80 @@ fn the_onset_decisions_have_margin() {
     }
 }
 
+/// An onset is timed from the start of its sound at any level (#682):
+/// in the music from 6 dB up to 30 dB down, every onset near a kick or a
+/// hat (each on a 10 ms frame) is on it. Timed on the one scale, the
+/// quiet passage's (24 dB down) came a frame late, and all of them by
+/// 20 dB down.
+#[test]
+fn onsets_are_on_their_sounds_at_any_level() {
+    let music = fx::music(fx::RATE);
+    for db in [6.0, 0.0, -10.0, -20.0, -30.0] {
+        let gain = 10f64.powf(db / 20.0) as f32;
+        let sound: Vec<f32> = music.iter().map(|x| x * gain).collect();
+        let onsets = fx::onsets(&sound, fx::RATE);
+        let mut near = 0;
+        for t in &onsets {
+            // Kicks on the beats, hats on the off-beats: every 0.25 s.
+            let off = t - (t * 4.0).round() / 4.0;
+            if off.abs() < 0.03 {
+                near += 1;
+                assert!(off.abs() < 1e-9, "{db} dB: an onset at {t}");
+            }
+        }
+        assert!(near >= 100, "{db} dB: {near} onsets on kicks and hats");
+    }
+}
+
+/// The choice of the frame an onset is timed from has margin on the
+/// fixtures the producers are checked against: the frame before rose at
+/// least a quarter more than the onset frame, or at most four fifths as
+/// much, so a producer whose FFT rounds differently times them alike.
+#[test]
+fn the_onset_times_have_margin() {
+    for (name, sound) in [
+        ("clicks", fx::clicks(fx::RATE)),
+        ("notes", fx::notes(fx::RATE)),
+        ("sweep", fx::sweep(fx::RATE)),
+        ("music", fx::music(fx::RATE)),
+    ] {
+        let bands = fx::onset_bands(&sound, fx::RATE);
+        for t in fx::onsets_of_flux(&fx::flux_of_bands(&bands)) {
+            let i = (t * audio::ROWS_PER_SECOND).round() as usize;
+            if i == 0 {
+                continue;
+            }
+            let loudest = bands[i].iter().copied().fold(0.0, f64::max);
+            let (before, at) = (
+                fx::rise(&bands, i - 1, loudest),
+                fx::rise(&bands, i, loudest),
+            );
+            assert!(
+                before >= 1.25 * at || before <= 0.8 * at,
+                "{name}: the onset at {t} rose {at}, the frame before {before}"
+            );
+        }
+    }
+}
+
+/// The producers read the fixture from 16-bit WAV files, the reference
+/// from the samples before: the onsets are the same at the same times.
+#[test]
+fn the_onsets_are_the_same_from_16_bit_samples() {
+    for (name, rate, sound) in [
+        ("clicks", fx::RATE, fx::clicks(fx::RATE)),
+        ("notes", fx::RATE, fx::notes(fx::RATE)),
+        ("notes @ 44.1k", 44_100, fx::notes(44_100)),
+        ("sweep", fx::RATE, fx::sweep(fx::RATE)),
+    ] {
+        assert_eq!(
+            fx::onsets(&sound, rate),
+            fx::onsets(&fx::quantized(&sound), rate),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn the_wav_writer_writes_a_header_and_samples() {
     let w = fx::wav(&[0.0, 1.0, -1.0], 48_000);

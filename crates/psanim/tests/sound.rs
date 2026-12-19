@@ -299,6 +299,25 @@ fn a_failure_retried_twice_does_not_sound_what_was_taken_again() {
 }
 
 #[test]
+fn a_step_can_seed_a_noise_voice() {
+    // /Seed (#569) reaches the sound, its JSON and the voice: two thuds a
+    // tick apart with other seeds are two noises.
+    let mut m = load(
+        "<< /Size [8 8] /Duration 1 /FPS 10 >> animation
+         /step { stepnow 1 ge stepnow 2 le and { /thud << /Seed stepnow >> sound } if } def
+         /scene { } def",
+    );
+    let got = play(&mut m, 0, 5);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!((got[0].opts.seed, got[1].opts.seed), (Some(1.0), Some(2.0)));
+    let made = |o: &psanim::SoundOpts| {
+        let v = psanim::voice::VoiceOptions::from_json(&o.to_json().to_string()).unwrap();
+        psanim::voice::render("thud", &v, 48_000).unwrap()
+    };
+    assert_ne!(made(&got[0].opts), made(&got[1].opts));
+}
+
+#[test]
 fn a_step_can_say_a_whole_glide() {
     // /From and /Hold, as the glide voice takes them (#474).
     let mut m = load(

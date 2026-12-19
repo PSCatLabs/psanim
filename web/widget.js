@@ -65,10 +65,42 @@
 //            without it. The page's first user gesture (a click or a key
 //            anywhere on it) starts the sound, as the browsers' autoplay
 //            rule wants; the sounds of frames before it are dropped.
+//            A movie's `/Cues` (sounds at times it declares, #194) play
+//            too, each at its own time, again at each loop.
+//   sounds   the URL of a sound map (JSON, the shape `psanim render
+//            --sounds` takes: a name to a file, or to { "file", "gain" }),
+//            fetched relative to the page; its files are relative to the
+//            map. Loaded, it replaces the `sounds` property; removed, it
+//            empties it.
+//   volume   the sounds' volume, 0 to 1 (default 0.6, the macOS host's);
+//            out of range is clamped, anything else is the default.
+//            Changing it changes the sounds playing too.
+//   alt      the words a screen reader reads for the picture, instead of
+//            the movie's /Title and the text its frames draw (below);
+//            alt="" marks it decorative: nothing is read
+//
+// Screen readers: the picture is an image named by the movie's /Title (its
+// /Description describes it), and the host a group of that name, unless the
+// page gives its own role or aria-label. The words the frame shows (the
+// strings it draws, in drawing order: engine.frameText) are read with it,
+// at most once a second, and a change to them is announced, politely, once
+// it has held for 1.5 s: a counter or a clock that changes every frame is
+// read when asked, never announced. Only the words that changed are said
+// where that is clear (a new number between a label and its unit, a line
+// added). Words already announced are not announced again until the page
+// gives the widget an input (setSignal, setText, event, a press, or a key
+// other than Tab, a modifier or a chord with Ctrl, Alt or Meta), so a
+// looping movie says each change once, and a resize does not reset that. The words a movie shows until they
+// first hold that long are not announced. A movie whose characters are a picture (a split-flap board, an
+// odometer), a persistent movie, and one that draws no text give the name
+// only; `alt` gives words of the page's own. widget.shownText has them.
 //
 // Inputs, set before every frame it draws
 //   clock      local seconds since midnight, fractions included (what the
 //              catalog clocks read with /Signal /clock)
+//   weektime   local seconds since Monday 00:00, fractions included (what
+//              `weektime` reads outside a playlist, and in a playlist's
+//              scenes with /Clock /signal)
 //   mousex, mousey   pointer position in canvas units, y up
 //   mousedown  1 while a button is down over the widget
 //   hover      1 while the pointer is over the widget
@@ -90,13 +122,19 @@
 // until then, and stays false if the microphone is refused.
 // Events (tracks for `/name sinceevent` and `/name eventcount`)
 //   click      a press on the widget
+//   hit.NAME   a press on the widget's region NAME (`hitregion`), the
+//              topmost holding it, at the click's time; none when the
+//              press is on no region
 //   keydown    a key press while it had focus
 //   and any event the page adds with widget.event(name)
 // Sound (with the `sound` attribute)
 //   widget.sounds = { name: URL, ... }  a sound's name to a sound file,
 //              fetched and decoded once, played at the sound's /Gain and
 //              /Pan instead of the built-in voice of that name (or as a
-//              new name). A name in neither is silent, with a warning.
+//              new name). An entry may be { file: URL, gain: 0 to 1 }
+//              instead, the gain times the sound's /Gain (#194). A name
+//              in neither is silent, with a warning.
+//   widget.volume  the `volume` attribute, as a number (0 to 1)
 //   widget.soundStats  { played, dropped, afterPictureMeanMs,
 //              afterPictureMaxMs, jitterMeanMs, jitterMaxMs, baseLatency,
 //              outputLatency }, or null while sound is off
@@ -112,29 +150,52 @@
 // program printed, `phase` "setup" while it opened, else "frame" at movie
 // time `time`; a frame the engine slept through prints nothing) and
 // psanim-audio (detail: { state, message }: the feed's state, one of
-// waiting (for a gesture), starting, listening, denied, error, stopped).
+// waiting (for a gesture), starting, listening, denied, error, stopped)
+// and psanim-hit (detail: { name, x, y }: a press on a region the picture
+// shown named with `hitregion`, the topmost holding the point when they
+// overlap, at x, y in canvas units with y up, as mousex and mousey; none
+// when no region holds it).
 
 import { PsAnimError } from "./psanim.js";
-import { pointerReadings, fillsBox } from "./widget-core.js";
+import { pointerReadings, fillsBox, clockSignals, changedWords } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
  * page's gesture finds it loaded (Safari starts sound only within it). */
 let soundModule = null;
-let contextLoaded = null; // audio-context.js, once loaded: a gesture can resume the context at once
 function soundOuts() {
-  // The context's module first, alone: it is tiny, so a gesture that comes
-  // while sound-out.js loads most likely finds it (and a page without
-  // sound never needs it).
-  import("./audio-context.js").then((m) => (contextLoaded = m), () => {});
   soundModule ??= import("./sound-out.js");
   return soundModule;
+}
+
+/** The page's AudioContext, made or resumed now, within a gesture, even
+ * while sound-out.js still loads: Safari starts a context only within one.
+ * It is kept where audio-context.js keeps it (its CONTEXT_SLOT, with the
+ * same options), so the sound out and the audio feed take this one; a page
+ * without sound never loads that module, so it is not imported here. */
+const CONTEXT_SLOT = Symbol.for("psanim.audioContext");
+const CONTEXT_OPTIONS = { latencyHint: "interactive" };
+function resumePageContext() {
+  try {
+    globalThis[CONTEXT_SLOT] ??= new AudioContext(CONTEXT_OPTIONS);
+    globalThis[CONTEXT_SLOT].resume().catch(() => {});
+  } catch { /* no Web Audio */ }
+}
+
+/** The `volume` attribute: 0 to 1, the default (VOLUME in sound-out.js, the
+ * macOS host's) when it is absent or not a number. */
+const DEFAULT_VOLUME = 0.6;
+function parseVolume(value) {
+  const v = value == null || String(value).trim() === "" ? NaN : Number(value);
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : DEFAULT_VOLUME;
 }
 
 /** Widgets whose sound waits for a gesture: a click or a key anywhere on
  * the page starts them all (the context may run only after one). */
 const awaitingGesture = new Set(); // functions to call from the gesture
 const GESTURES = ["pointerdown", "keydown", "touchend"];
+/** Keys that are only modifiers (KeyboardEvent.key). */
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Fn"]);
 function pageGesture() {
   for (const f of [...awaitingGesture]) f();
 }
@@ -160,10 +221,8 @@ function audioFeeds() {
   return feedModule;
 }
 
-/** Local seconds since midnight, with the fraction. */
-export function secondsSinceMidnight(d = new Date()) {
-  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
-}
+// Kept here too: the package has exported it from psanim/widget since 0.2.
+export { secondsSinceMidnight, secondsSinceMonday } from "./widget-core.js";
 
 const css = `
 :host { display: inline-block; position: relative; line-height: 0; width: 300px; }
@@ -183,17 +242,39 @@ canvas { display: block; width: 100%; height: auto; }
           background: rgba(0, 0, 0, 0.55); color: #f2f2f2; font: 12px system-ui, sans-serif; text-align: center;
           pointer-events: none; }
 .listen:empty { display: none; }
+/* For a screen reader only: the words the picture shows, and their changes. */
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+      clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 `;
 
+/** A screen reader is given the words the picture shows at most this often
+ * (ms), and told of a change once they have held this long: a clock or a
+ * counter that changes every frame is read when asked, never announced. */
+const TEXT_EVERY_MS = 1000;
+const TEXT_SETTLE_MS = 1500;
+/** An announcement is taken out again after this long (ms), so the words
+ * are not read twice when the page is read through. */
+const TEXT_ANNOUNCED_MS = 10000;
+/** At most this many words a widget has settled on are remembered, so
+ * that a loop does not announce them again (#688). */
+const TEXT_REMEMBERED = 64;
+
 export class PsAnimWidget extends HTMLElement {
-  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound"];
+  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound", "volume", "sounds", "alt"];
 
   constructor() {
     super();
     this._request = 0;
     const root = this.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${css}</style><canvas part="canvas"></canvas><p class="listen" part="listen"></p><pre class="err" role="alert"></pre>`;
+    root.innerHTML = `<style>${css}</style><canvas part="canvas"></canvas><p class="sr words"></p>` +
+      `<p class="sr said" aria-live="polite"></p><p class="listen" part="listen"></p><pre class="err" role="alert"></pre>`;
     this.canvas = root.querySelector("canvas");
+    this.wordsNote = root.querySelector(".words");   // the words shown, read when asked
+    this.saidNote = root.querySelector(".said");     // a change to them, announced
+    // The host's own role and name, as defaults a page's role and
+    // aria-label attributes win over (where the browser has them).
+    try { this.internals = this.attachInternals?.() ?? null; } catch { this.internals = null; }
+    this.words = { now: "", since: 0, shown: null, shownAt: -Infinity, said: null, timer: 0, heard: new Set(), program: null };
     this.err = root.querySelector(".err");
     this.listenNote = root.querySelector(".listen");
     this.feed = null;               // the audio feed, once it listens (audio-feed.js)
@@ -223,6 +304,7 @@ export class PsAnimWidget extends HTMLElement {
     this.frameSkips = 0;            // animation frames with nothing new to draw
     this.soundOut = null;           // the sound out, with `sound` (sound-out.js)
     this.soundFiles = {};           // the `sounds` property
+    this.soundMapRequest = 0;       // which `sounds` map (attribute or property) is current
     this.soundEpoch = 0;            // which voices the page holds (widget-core.js voicesFor)
     this.soundDriver = null;        // the engine those voices came from
     this.soundWant = 0;             // which turning on is current
@@ -233,6 +315,108 @@ export class PsAnimWidget extends HTMLElement {
   /** Where the engine runs: "worker", "main", or null before it opens. */
   get thread() {
     return this.driver?.thread ?? null;
+  }
+
+  /** The words the picture shows, as a screen reader is given them: the
+   * `alt` attribute when there is one, else the text the last frame drew
+   * (engine.frameText: "" for none, or for characters drawn as a picture). */
+  get shownText() {
+    return this.getAttribute("alt") ?? this.words.now;
+  }
+
+  /** Name the picture for a screen reader: the canvas is an image named by
+   * `alt`, else by the movie's /Title (its /Description as the
+   * description), and the host a group of that name. `alt=""` makes it
+   * decorative: nothing is read. */
+  #label() {
+    const alt = this.getAttribute("alt");
+    const title = this.meta?.title || this.meta?.description || "";
+    const name = alt ?? title;
+    const c = this.canvas;
+    if (name) {
+      c.setAttribute("role", "img");
+      c.setAttribute("aria-label", name);
+      c.removeAttribute("aria-hidden");
+    } else {
+      c.removeAttribute("role");
+      c.removeAttribute("aria-label");
+      if (alt === "") c.setAttribute("aria-hidden", "true");
+      else c.removeAttribute("aria-hidden");
+    }
+    const description = alt == null && this.meta?.description && this.meta.description !== name ? this.meta.description : "";
+    if (description) c.setAttribute("aria-description", description);
+    else c.removeAttribute("aria-description");
+    if (this.internals && "role" in this.internals) {
+      this.internals.role = name ? "group" : null;
+      this.internals.ariaLabel = name || null;
+    }
+    if (alt != null) {
+      this.wordsNote.textContent = "";
+      this.#unsay();
+    }
+  }
+
+  /** The words a frame drew (drawFrame's `text`), from now. */
+  #heard(text) {
+    if (text === this.words.now) return;
+    this.words.now = text;
+    this.words.since = performance.now();
+  }
+
+  /** Give a screen reader the words shown (at most every TEXT_EVERY_MS),
+   * and announce a change once it has held TEXT_SETTLE_MS: only what
+   * changed (changedWords). The words a movie shows until they first hold
+   * that long are not announced, only read when asked; nor is a change to
+   * no words. Words the widget has already settled on are not announced
+   * again until the page gives it an input (#688): a looping title card
+   * says each line once, while a status the page sets back to "passed"
+   * says it again. Not with `alt`. */
+  #speak(now) {
+    if (this.hasAttribute("alt")) return;
+    const w = this.words;
+    if (w.now !== w.shown && now - w.shownAt >= TEXT_EVERY_MS) {
+      this.wordsNote.textContent = w.now;
+      w.shown = w.now;
+      w.shownAt = now;
+    }
+    if (w.now !== w.said && now - w.since >= TEXT_SETTLE_MS) {
+      const first = w.said == null;
+      const before = w.said;
+      w.said = w.now;
+      if (!w.now) return;
+      const again = w.heard.has(w.now);
+      if (!again) {
+        if (w.heard.size >= TEXT_REMEMBERED) w.heard.delete(w.heard.values().next().value);
+        w.heard.add(w.now);
+      }
+      if (first || again) return;
+      // The same words as the announcement still there would not be
+      // said again (the live region does not change): say them all.
+      const part = changedWords(before, w.now);
+      this.saidNote.textContent = part === this.saidNote.textContent ? w.now : part;
+      clearTimeout(w.timer);
+      w.timer = setTimeout(() => this.#unsay(), TEXT_ANNOUNCED_MS);
+    }
+  }
+
+  /** The page gave an input: words heard before may mean something new. */
+  #inputChanged() {
+    this.words.heard.clear();
+  }
+
+  #unsay() {
+    clearTimeout(this.words.timer);
+    this.saidNote.textContent = "";
+  }
+
+  /** A movie opened: no words heard from it yet, and its first are not
+   * announced. The same program opened again (a new size, a reconnect)
+   * keeps what it has announced, so a resize does not say a loop again. */
+  #wordsAfresh(program) {
+    this.#unsay();
+    const heard = program === this.words.program ? this.words.heard : new Set();
+    this.words = { now: "", since: performance.now(), shown: null, shownAt: -Infinity, said: null, timer: 0, heard, program };
+    this.wordsNote.textContent = "";
   }
 
   // On the host, not the canvas: the canvas is replaced whenever a new
@@ -251,15 +435,37 @@ export class PsAnimWidget extends HTMLElement {
     this.addEventListener("pointerdown", (e) => {
       this.pointer.down = 1;
       at(e);
-      this.event("click");
+      this.#inputChanged();
+      const t = this.#push("click");
+      this.#hit(this.pointer.x, this.pointer.y, t);
       this.#gesture();
     });
     this.addEventListener("pointerup", (e) => { this.pointer.down = 0; at(e); });
     this.addEventListener("keydown", (e) => {
       this.pointer.key = e.keyCode || 0;
-      this.event("keydown");
+      // A key that may change what the movie shows: not Tab moving the
+      // focus through, a modifier, or a screen reader's own command.
+      if (!(e.key === "Tab" || MODIFIERS.has(e.key) || e.ctrlKey || e.altKey || e.metaKey)) this.#inputChanged();
+      this.#push("keydown");
       this.#gesture();
     });
+  }
+
+  /** Ask which named regions (`hitregion`) of the picture shown hold a
+   * press at (`x`, `y`), canvas units, y up, made at movie time `t`; the
+   * engine adds the topmost's `hit.NAME` event at `t` as it answers (a
+   * loop's new round clears those with `clearHits`, in order with the
+   * presses), and the page is told with psanim-hit. The answer is dropped
+   * if another movie opened since. */
+  #hit(x, y, t) {
+    const driver = this.driver;
+    if (!this.meta || !driver) return;
+    const generation = this.generation;
+    driver.hits(x, y, t).then((names) => {
+      if (generation !== this.generation || driver !== this.driver || !names?.length) return;
+      this.dirty = true;
+      this.dispatchEvent(new CustomEvent("psanim-hit", { detail: { name: names[0], x, y } }));
+    }, () => {}); // a closed or stopped engine: no answer to give
   }
 
   /** A click or a key on the widget: the gesture that starts listening. */
@@ -411,6 +617,7 @@ export class PsAnimWidget extends HTMLElement {
     document.removeEventListener("pointermove", this.onPagePointer);
     this.#dropDriver();
     this.meta = null;
+    this.#unsay();
     this.#soundOff();
     this.#holdFeed();
     // A removed widget is not kept alive by its feed's listeners.
@@ -425,6 +632,16 @@ export class PsAnimWidget extends HTMLElement {
       else this.#soundOn();
       return;
     }
+    if (name === "volume") {
+      this.soundOut?.setVolume(parseVolume(value));
+      return;
+    }
+    if (name === "alt") {
+      this.#label();
+      if (value == null) this.words.shown = null;   // the drawn words again, at the next frame
+      return;
+    }
+    if (name === "sounds") return this.#loadSoundMap(value);
     if (name === "audio") {
       // A new source: listen to it at the next gesture (or now, if this
       // widget was listening already, the page having had its gesture).
@@ -499,6 +716,7 @@ export class PsAnimWidget extends HTMLElement {
   setSignal(name, value) {
     if (this.signals.get(name) === value) return;
     this.signals.set(name, value);
+    this.#inputChanged();
     this.dirty = true;
   }
 
@@ -514,18 +732,61 @@ export class PsAnimWidget extends HTMLElement {
       this.texts.set(name, value);
       this.textClears.delete(name);
     }
+    this.#inputChanged();
     this.dirty = true;
   }
 
-  /** The `sounds` map: a sound's name to a sound file's URL. */
+  /** The `sounds` map: a sound's name to a sound file's URL, or to
+   * `{ file: URL, gain }`. */
   get sounds() {
     return { ...this.soundFiles };
   }
 
   set sounds(map) {
     if (map != null && typeof map !== "object") throw new TypeError("sounds is an object of names to URLs");
+    ++this.soundMapRequest;   // a map the attribute is still fetching is superseded
+    this.#setSoundFiles(map);
+  }
+
+  #setSoundFiles(map) {
     this.soundFiles = { ...(map ?? {}) };
     this.soundOut?.setFiles(this.soundFiles);
+  }
+
+  /** The `sounds` attribute: fetch the map it names (relative to the
+   * page), its files resolved relative to the map, and make it the
+   * `sounds` property. Removed: no map. Only the newest request (this
+   * attribute's or the property's) is kept; one that fails is a warning,
+   * and the map before it stays. */
+  async #loadSoundMap(value) {
+    const request = ++this.soundMapRequest;
+    if (!value) {
+      this.#setSoundFiles({});
+      return;
+    }
+    try {
+      const url = new URL(value, globalThis.document?.baseURI).href;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`${r.status}`);
+      const map = await r.json();
+      if (request !== this.soundMapRequest) return;
+      if (map == null || typeof map !== "object" || Array.isArray(map)) {
+        throw new Error("it is not a JSON object of names");
+      }
+      this.#setSoundFiles(soundMapFrom(map, url));
+    } catch (e) {
+      if (request === this.soundMapRequest) console.warn(`psanim-widget: sounds="${value}": ${e?.message ?? e}`);
+    }
+  }
+
+  /** The sounds' volume, 0 to 1: the `volume` attribute (default 0.6). */
+  get volume() {
+    return parseVolume(this.getAttribute("volume"));
+  }
+
+  set volume(v) {
+    if (v == null) this.removeAttribute("volume");
+    else this.setAttribute("volume", String(v));
   }
 
   /** What the sound out has done (sound-out.js `report`), or null while
@@ -545,7 +806,7 @@ export class PsAnimWidget extends HTMLElement {
     awaitGesture(this.soundGesture, true);
     soundOuts().then(({ SoundOut }) => {
       if (want !== this.soundWant || this.soundOut || !this.isConnected || !this.hasAttribute("sound")) return;
-      this.soundOut = new SoundOut();
+      this.soundOut = new SoundOut({ volume: this.volume });
       this.soundOut.setFiles(this.soundFiles);
       this.soundEpoch++;
       this.soundDriver = null;
@@ -561,15 +822,15 @@ export class PsAnimWidget extends HTMLElement {
   }
 
   /** From a gesture (or once the page has had one): let the context run.
-   * A gesture while sound-out.js still loads resumes the page's context
-   * there and then (Safari allows it only within the gesture), and the
-   * sound out starts on it once loaded. */
+   * A gesture while sound-out.js still loads makes or resumes the page's
+   * context there and then (Safari allows it only within the gesture), and
+   * the sound out starts on it once loaded. */
   #startSound() {
     const out = this.soundOut;
     if (!out) {
       if (this.soundWant && this.hasAttribute("sound")) {
         this.gestureEarly = true;
-        try { contextLoaded?.audioContext().resume().catch(() => {}); } catch { /* no Web Audio */ }
+        resumePageContext();
       }
       return;
     }
@@ -578,7 +839,14 @@ export class PsAnimWidget extends HTMLElement {
 
   /** Add an event now to the track the program reads with `/name sinceevent`. */
   event(name) {
-    if (!this.meta || !this.driver) return;
+    this.#inputChanged();
+    this.#push(name);
+  }
+
+  /** `event(name)`, giving the movie time it was added at (undefined when
+   * there is no movie to add it to). */
+  #push(name) {
+    if (!this.meta || !this.driver) return undefined;
     this.eventNames.add(name);
     // Wrap first, so clearing the last time round cannot take this event.
     const elapsed = this.#elapsed();
@@ -586,6 +854,7 @@ export class PsAnimWidget extends HTMLElement {
     this.#rollover(elapsed, t);
     this.driver.event(name, t);
     this.dirty = true;
+    return t;
   }
 
   /** The loop wrapped since the clock was last read, once or many times
@@ -596,6 +865,7 @@ export class PsAnimWidget extends HTMLElement {
     const round = this.#timeMode() === "loop" ? Math.floor(elapsed / this.meta.duration) : 0;
     if (this.lastRound != null && round !== this.lastRound) {
       for (const name of this.eventNames) this.driver.clear(name);
+      this.driver.clearHits();
       // A new round is a new picture even when the frame number is the
       // same (a one-frame loop): the clock signal and the events changed.
       this.dirty = true;
@@ -652,6 +922,7 @@ export class PsAnimWidget extends HTMLElement {
     fresh.setAttribute("part", "canvas");
     this.canvas.replaceWith(fresh);
     this.canvas = fresh;
+    this.#label();
     return fresh;
   }
 
@@ -715,6 +986,8 @@ export class PsAnimWidget extends HTMLElement {
       // The canvas's pixel size is set where it is drawn; its shape here.
       this.canvas.style.aspectRatio = `${this.meta.pixel_width} / ${this.meta.pixel_height}`;
       this.#layout();
+      this.#label();
+      this.#wordsAfresh(JSON.stringify([this._entry ?? null, text, this.params]));
       this.err.textContent = "";
       this.t0 ??= performance.now();   // a reopen keeps the widget's clock
       this.lastFrame = -1;
@@ -882,6 +1155,7 @@ export class PsAnimWidget extends HTMLElement {
   #step() {
     // A frame still being drawn, or the movie being opened: wait, leaving
     // what changed meanwhile for the next frame.
+    this.#speak(performance.now());
     if (this.inflight || this.opening != null) return;
     const meta = this.meta;
     const fps = Math.min(Number(this.getAttribute("fps")) || meta.fps, meta.fps);
@@ -904,7 +1178,7 @@ export class PsAnimWidget extends HTMLElement {
     // A movie with state exists only at its own ticks; a pure one at any time.
     const at = meta.mode === "pure" ? t : Math.floor(t * meta.fps + 1e-9) / meta.fps;
     const signals = [
-      ["clock", secondsSinceMidnight()],
+      ...clockSignals(),
       ["mousex", this.pointer.x],
       ["mousey", this.pointer.y],
       ["mousedown", this.pointer.down],
@@ -937,13 +1211,27 @@ export class PsAnimWidget extends HTMLElement {
       this.soundDriver = driver;
     }
     const epoch = this.soundEpoch;
-    const sound = out?.request(epoch) ?? null;
+    // The movie's cues due before the next frame (#194), on the unwrapped
+    // clock: a loop's rounds end to end, so each round plays them again.
+    let cues = null;
+    let position = at;
+    if (out && meta.cues?.length) {
+      const loop = this.#timeMode() === "loop";
+      const d = meta.duration;
+      if (loop && d > 0) position = Math.floor(elapsed / d) * d + at;
+      cues = out.takeCues(meta.cues, d, position, 1 / fps, loop);
+    }
+    const sound = out?.request(epoch, cues) ?? null;
     this.#guard(driver.frame(at, signals, readings, audio, texts, sound), "a frame")
       .then((r) => {
         // The voices first, whatever became of the frame: the engine counts
         // them as sent.
         if (r.voices && out === this.soundOut && r.voices.epoch === this.soundEpoch) out.addVoices(r.voices);
         if (generation !== this.generation) return;
+        if (typeof r.text === "string") this.#heard(r.text);
+        // The cues it took, each at its own time from now (a frame the
+        // engine slept through still shows its time).
+        if (cues && out === this.soundOut) out.playCues(cues, { position });
         if (r.slept) {
           this.framesSlept++;
           return;
@@ -969,6 +1257,23 @@ export class PsAnimWidget extends HTMLElement {
         if (this.driver === driver) this.inflight = false;
       });
   }
+}
+
+/** A sound map read from `base` (the `sounds` attribute's URL): each
+ * entry's file resolved relative to it, as `psanim render --sounds`
+ * resolves a map's paths from its folder. An entry of another shape is
+ * kept as it is, for `setFiles` to leave out with a warning. */
+export function soundMapFrom(map, base) {
+  const at = (f) => {
+    try { return new URL(f, base).href; } catch { return f; }
+  };
+  const out = {};
+  for (const [name, v] of Object.entries(map)) {
+    if (typeof v === "string") out[name] = at(v);
+    else if (v && typeof v === "object" && typeof v.file === "string") out[name] = { ...v, file: at(v.file) };
+    else out[name] = v;
+  }
+  return out;
 }
 
 customElements.define("psanim-widget", PsAnimWidget);

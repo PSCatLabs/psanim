@@ -38,7 +38,7 @@ A cellular automaton that really runs: the Game of Life or another Life-like rul
 
 ## `/chat`: Chat
 
-A phone conversation of text messages: bubbles in two colours with tails, bouncing dots before each message, timestamps, delivered and read marks, reactions, emoji, and the list scrolling up as messages arrive. Its /Script is a list of [ sender (text) when ]: sender /me or /them, when a pause in seconds or a dictionary (/Typing /At /Time /React ...); the length of the movie follows it.
+A phone conversation of text messages: bubbles in two colours with tails, bouncing dots before each message, timestamps, delivered and read marks, reactions, emoji, and the list scrolling up as messages arrive. Its /Script is a list of [ sender (text) when ]: sender /me or /them, or a name for each person in a group chat; when a pause in seconds or a dictionary (/Typing /At /Time /React /Edit /Delete /Image ...); the length of the movie follows it.
 
 400x800, 16.5 s. `/x /chat component`, then `/x << /Box [..] >> place`.
 
@@ -47,11 +47,13 @@ A phone conversation of text messages: bubbles in two colours with tails, bounci
 | /Clock | `(9:41)` | the status bar's time |
 | /Composer | `true` | show the field at the bottom where what I send is typed |
 | /Contact | `(Sam)` | the name in the header |
+| /Font | `/Helvetica` | the messages' typeface, in the bubbles and in the field they are typed in; the phone's own labels stay Helvetica |
 | /Frame | `true` | true: a phone around it (bezel, status bar, home bar); false: the screen alone |
 | /Header | `true` | show the contact's name bar |
 | /Hold | `2.5` | seconds to rest on the finished conversation |
 | /Lead | `0.8` | seconds before the first message starts |
 | /Pace | `1` | speed of the default typing and pauses: 2 is twice as quick |
+| /People | `null` | null, or a group chat's people: << /ana (Ana) /ben << /Name (Ben) /Color [r g b] >> >>, each key a sender in /Script; a sender not given here is named from its key and coloured in turn |
 | /Receipts | `true` | Delivered, then Read, under my last message |
 | /Script | `[]` | [ sender (text) when ] per message: see the top of this file; empty shows a demo |
 | /Subtitle | `(online)` | under the name; "typing..." takes its place while they type |
@@ -215,6 +217,44 @@ End credits rolling upward at a steady speed: headings, roles beside names, cent
 | /Settle | `0.12` | fraction of the box's height over which the roll slows to its stop (0 for none) |
 | /Theme | `/inherit` | a theme name (/paper /dusk ..), or /inherit for the movie's |
 
+## `/dancers`: Backing dancers
+
+Twiddle's backing dancers: a kitty, a bunny, a puppy, a frog, a bear and a chick dancing in a row to a real beat (a tempo, an event track or the audio feed), in step or in a wave, and asleep with a z when the music stops. They take Twiddle's beat params, so one dictionary drives both.
+
+840x200, 16.0 s, loops. `/x /dancers component`, then `/x << /Box [..] >> place`.
+
+| Param | Default | Meaning |
+|---|---|---|
+| /Accents | `[1 0.5 0.8 0.5]` | loudness of beat after beat, cycled, times /Level |
+| /Beat | `/none` | an event track to dance to instead of the tempo (/beat, via --signals); /audio: the audio feed's beats (pkaudio) |
+| /From | `0` | seconds into their clock when the tempo's music starts (asleep before) |
+| /Level | `0.9` | loudness 0..1, or a signal name to read it from (/level) |
+| /Period | `0.5` | with /Beat: about how long a beat is, in seconds |
+| /Pets | `[/kitty /bunny /puppy /frog /bear /chick]` | who dances, left to right: /kitty /bunny /puppy /frog /bear /chick (a name not among them is left out) |
+| /Ripple | `0` | seconds each pet's step comes after the one on its left (0: all together; 0.07 a wave); to a tempo or the audio feed, not an event track |
+| /Tempo | `120` | beats a minute, from their clock; 0 is no music |
+| /Until | `0` | seconds into their clock when the tempo's music stops (0: it never does) |
+
+## `/dashboard`: Dashboard
+
+A grid of dashboard panels (stat tiles, gauges, counters, lamps, time series, horizon charts, or any component), each instanced at the shape of its cell, under an optional title, on the theme's ground or over your own picture.
+
+960x540, 12.0 s, loops. `/x /dashboard component`, then `/x << /Box [..] >> place`.
+
+| Param | Default | Meaning |
+|---|---|---|
+| /Cols | `3` | panels across |
+| /Duration | `12` | seconds before it loops |
+| /Gap | `12` | units between panels |
+| /Ground | `true` | true paints the theme's background behind it; false lets your picture show |
+| /Height | `540` | its height in units |
+| /Margin | `16` | units round the grid |
+| /Panels | `[...]` | the panels, row by row from the top left: [/entry << params >>] or [/entry << params >> << place opts >>] |
+| /Rows | `0` | panels down (0: as many as the panels need) |
+| /Theme | `null` | a theme name for it and every panel that names none, or null for the movie's own |
+| /Title | `()` | a heading over the grid; () for none |
+| /Width | `960` | its width in units: give it the shape of the box it is placed in |
+
 ## `/dotmatrix`: Dot-matrix printer
 
 A dot-matrix printer on tractor-feed paper: the head sweeps across laying down each character's dot columns as it passes, both ways if you like, the paper steps up a line at a time, the ribbon is faintly uneven, and the page tears off at its perforation. Draft or near-letter quality, green-bar or plain paper, and sideways banners.
@@ -232,6 +272,7 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /Cols | `40` | characters across the paper (longer lines wrap) |
 | /Face | `null` | null: psanim's own 9-pin font (5 dots wide); /Pinpoint-Draft or /Pinpoint-NLQ: PSCat's 9-pin face (7 dots wide, the same pins); /Pinpoint-Sparse: PSCat's 5 dots wide, the same cell as psanim's; /Quality still chooses the passes |
 | /Feed | `0.14` | seconds a line feed takes |
+| /FeedOut | `0` | lines of blank paper fed out after the last tear, so the next page's fresh edge stands above the head in the held picture; 0 leaves only a sliver above the slot |
 | /Hold | `1.2` | seconds to rest at the end |
 | /Ink | `0.4` | 0 to 1: how uneven the ribbon is (dots paler in streaks); 0 is perfectly even |
 | /Page | `0` | the page /Sheet shows, from 0 |
@@ -243,7 +284,7 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /Speed | `60` | characters a second while the head is printing |
 | /Start | `0.4` | seconds before the first movement |
 | /Tear | `/end` | /end (the last page tears off), /each (every page does as it fills) or /none |
-| /Text | `null` | what to print: a string with \n between lines, or an array of strings; a demo report if none and no /Banner |
+| /Text | `null` | what to print: a string with \n between lines, an array of strings, or a terminal session made with sessionplan (the screen as the session ends); a demo report if none and no /Banner |
 | /Top | `3` | blank lines fed before the first printed one |
 | /Window | `[720 640]` | the picture's size: width height |
 
@@ -374,7 +415,7 @@ A grid of round LEDs with a pixel font: a scrolling marquee, a ticker, a news si
 | /Items | `null` | instead of Text: [ [ text effect hold colour ] ... ], shown in turn (text may be /time or /temp) |
 | /Length | `0` | seconds the entry lasts; 0 follows the messages (4 for a pattern with no text) |
 | /Look | `/panel` | /panel (a lit panel), /sign (smoked glass in a housing) or /bare (the lit LEDs only, to lay over a picture) |
-| /Lower | `false` | true: the 5-row font sets lower case as lower case (x-height 3 rows; e s and g j p q y take a row more above it, as the 7-row font's do), not as capitals |
+| /Lower | `false` | true: the 5-row font sets lower case as lower case (x-height 3 rows; a c e o s and g j p q y take a row more above it, as the 7-row font's do), not as capitals |
 | /Overflow | `/clip` | a held message (not /scroll or /marquee) wider than the grid: /clip shows its start, /scroll pans across it at /Speed while it holds (its hold lengthened to fit, with a pause at each end; a /time or /temp item pans by the width of a sample of its text) |
 | /Pitch | `12` | canvas units from one LED to the next |
 | /Raw | `false` | true: the movie is the grid itself, one canvas unit an LED, no glow |
@@ -410,7 +451,7 @@ A number counting up on rolling digit drums: the units wheel spins, each wheel a
 
 ## `/pipeline`: Pipeline
 
-A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal.
+A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal. In a row, or a column for a narrow space.
 
 602x120, 6.2 s. `/x /pipeline component`, then `/x << /Box [..] >> place`.
 
@@ -420,10 +461,11 @@ A pipeline of stages lighting up in turn: each runs with a sweeping ring, then p
 | /Fail | `-1` | the stage that fails (from 0), or -1; the stages after it are skipped |
 | /FailColor | `[1 0.36 0.36]` | a stage that failed |
 | /Idle | `[1 1 1]` | a stage not reached yet |
+| /Layout | `/horizontal` | /horizontal (a row), or /vertical (a column, for a narrow space) |
 | /OkColor | `[0.3 0.85 0.5]` | a stage that passed |
 | /Seconds | `5` | how long the whole run takes when Times is empty |
 | /Signal | `()` | the name of a movie signal, 0 to the number of stages, instead of time |
-| /Stages | `[(build) (test) (deploy)]` | the names, left to right |
+| /Stages | `[(build) (test) (deploy)]` | the names, left to right (top to bottom when vertical) |
 | /Times | `[]` | N+1 times: stage i runs from Times[i] to Times[i+1]; or N [start end] pairs; empty for equal stages over /Seconds |
 | /Value | `-1` | 0 to the number of stages: a still, instead of time (1.5 is build done, test half way) |
 
@@ -608,6 +650,31 @@ A scrolling line chart of up to four series with a legend; the y range follows t
 | /Values | `null` | without signals: one array per line, a recording that loops over the duration (null: a demo) |
 | /Width | `640` | its width in units: give it the shape of the box it is placed in |
 | /Window | `4` | seconds shown |
+
+## `/titlecard`: Title card
+
+A title card for an ending or an opening: a kicker, a headline sized to fit, a rule in the card's tone (accent, good, warn or bad) that draws out under it, and a detail line, arriving one after another and then held; over a picture or on the theme's ground.
+
+1280x720, 4.0 s. `/x /titlecard component`, then `/x << /Box [..] >> place`.
+
+| Param | Default | Meaning |
+|---|---|---|
+| /Align | `/c` | /c centred, /w from the left |
+| /Detail | `(Made with psanim)` | a smaller line under the rule; () for none |
+| /Duration | `4` | seconds: it holds once it has arrived; /Out ends it sooner |
+| /Enter | `/rise` | how each line arrives: an entrance from pkmotion's motionnames (/rise /fade /pop /mask-up ...) |
+| /Flash | `0` | 0..1: a wash of the tone over the card as it arrives, fading over 1.5 s (0: none) |
+| /Ground | `false` | true paints the theme's background behind the card |
+| /Height | `720` | its height in units |
+| /Kicker | `(Thanks for watching)` | a small line over the headline, in the tone; () for none |
+| /Message | `(The End)` | the headline; it shrinks to fit the width |
+| /Out | `0` | seconds into its clock when it leaves by the entrance run backward (0: it stays) |
+| /Size | `0` | the headline's size in units (0: a seventh of the height, less if it must fit) |
+| /Stagger | `0.25` | seconds between one line's arrival and the next |
+| /Start | `0.2` | seconds before the first line arrives |
+| /Theme | `null` | a theme name, or null for the movie's own |
+| /Tone | `/accent` | the rule's and kicker's colour, a theme role: /accent /accent2 /accent3 /good /warn /bad |
+| /Width | `1280` | its width in units: give it the shape of the box it is placed in |
 
 ## `/turing`: Turing machine
 

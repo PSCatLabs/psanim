@@ -30,6 +30,8 @@ pub enum Format {
     Apng,
     /// Animated WebP, with alpha (#24). Needs an ffmpeg built with libwebp.
     WebP,
+    /// FFV1 in a Matroska file: lossless, with alpha (#24).
+    Ffv1,
 }
 
 impl Format {
@@ -48,7 +50,7 @@ impl Format {
             Some("webp") => Ok(Format::WebP),
             None => Ok(Format::PngSequence),
             Some(other) => Err(format!(
-                "cannot tell the output format from '.{other}': use .mp4, .webm, .gif, .apng, .webp, a directory name for a PNG sequence, or --format"
+                "cannot tell the output format from '.{other}': use .mp4, .webm, .gif, .apng, .webp, a directory name for a PNG sequence, or --format (ffv1 for an .mkv)"
             )),
         }
     }
@@ -65,8 +67,9 @@ impl Format {
             "prores4444" => Ok(Format::ProRes4444),
             "apng" => Ok(Format::Apng),
             "webp" => Ok(Format::WebP),
+            "ffv1" => Ok(Format::Ffv1),
             _ => Err(format!(
-                "--format: '{name}' is not a format: use mp4, webm, gif, png (a PNG sequence), webm-alpha, prores, prores4444, apng or webp"
+                "--format: '{name}' is not a format: use mp4, webm, gif, png (a PNG sequence), webm-alpha, prores, prores4444, apng, webp or ffv1"
             )),
         }
     }
@@ -80,6 +83,7 @@ impl Format {
             Format::ProRes | Format::ProRes4444 => "mov",
             Format::Apng => "apng",
             Format::WebP => "webp",
+            Format::Ffv1 => "matroska",
             Format::PngSequence => unreachable!("psanim writes a PNG sequence itself"),
         }
     }
@@ -95,6 +99,7 @@ impl Format {
             Format::ProRes4444 => "mov (ProRes 4444 with alpha, yuva444p10le)",
             Format::Apng => "apng (animated PNG, rgba)",
             Format::WebP => "webp (animated WebP with alpha)",
+            Format::Ffv1 => "mkv (FFV1 lossless, bgra)",
         }
     }
 
@@ -109,6 +114,7 @@ impl Format {
                 | Format::ProRes4444
                 | Format::Apng
                 | Format::WebP
+                | Format::Ffv1
         )
     }
 
@@ -117,6 +123,10 @@ impl Format {
         match self {
             Format::Mp4 => Some("aac"),
             Format::WebM | Format::WebMAlpha => Some("opus"),
+            // QuickTime's usual sound beside ProRes: 16-bit PCM.
+            Format::ProRes | Format::ProRes4444 => Some("pcm_s16le"),
+            // Lossless beside lossless.
+            Format::Ffv1 => Some("flac"),
             _ => None,
         }
     }
@@ -131,6 +141,7 @@ impl Format {
             Format::ProRes | Format::ProRes4444 => Some("prores_ks"),
             Format::Apng => Some("apng"),
             Format::WebP => Some("libwebp_anim"),
+            Format::Ffv1 => Some("ffv1"),
             _ => None,
         }
     }
@@ -140,6 +151,91 @@ impl Format {
     /// ones only with `--format`, as before.
     fn always_named(self) -> bool {
         self.needs_encoder().is_some()
+    }
+}
+
+/// How a GIF's palette is made and its frames dithered onto it
+/// (`--gif-colors`, `--gif-dither`, #24). The default is the filter GIFs
+/// have always had, word for word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GifStyle {
+    /// Colours in the palette, 2 to 256; `None` leaves ffmpeg's 256.
+    pub colors: Option<u32>,
+    /// `None` leaves sierra2_4a.
+    pub dither: Option<Dither>,
+}
+
+/// The fewest and most colours a GIF's palette takes (ffmpeg's palettegen).
+pub const GIF_COLORS: std::ops::RangeInclusive<u32> = 2..=256;
+
+/// A way to dither a GIF's frames onto its palette: ffmpeg's paletteuse
+/// modes but atkinson, which older ffmpegs lack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dither {
+    None,
+    /// An ordered 8x8 pattern; its scale (0 to 5, ffmpeg's default 2) is
+    /// how strong the crosshatch is, 0 the strongest.
+    Bayer(Option<u8>),
+    Heckbert,
+    FloydSteinberg,
+    Sierra2,
+    Sierra2_4a,
+    Sierra3,
+    Burkes,
+}
+
+impl Dither {
+    pub const NAMES: &'static str = "none, bayer, bayer:0 to bayer:5, heckbert, floyd_steinberg, sierra2, sierra2_4a, sierra3 or burkes";
+
+    pub fn from_name(name: &str) -> Result<Dither, String> {
+        let bad = || {
+            format!(
+                "--gif-dither: '{name}' is not a dither: use {}",
+                Self::NAMES
+            )
+        };
+        Ok(match name.to_ascii_lowercase().as_str() {
+            "none" => Dither::None,
+            "bayer" => Dither::Bayer(None),
+            "heckbert" => Dither::Heckbert,
+            "floyd_steinberg" => Dither::FloydSteinberg,
+            "sierra2" => Dither::Sierra2,
+            "sierra2_4a" => Dither::Sierra2_4a,
+            "sierra3" => Dither::Sierra3,
+            "burkes" => Dither::Burkes,
+            other => match other.strip_prefix("bayer:").map(str::parse::<u8>) {
+                Some(Ok(n)) if n <= 5 => Dither::Bayer(Some(n)),
+                _ => return Err(bad()),
+            },
+        })
+    }
+
+    /// paletteuse's options for it.
+    fn options(self) -> String {
+        match self {
+            Dither::None => "dither=none".into(),
+            Dither::Bayer(None) => "dither=bayer".into(),
+            Dither::Bayer(Some(n)) => format!("dither=bayer:bayer_scale={n}"),
+            Dither::Heckbert => "dither=heckbert".into(),
+            Dither::FloydSteinberg => "dither=floyd_steinberg".into(),
+            Dither::Sierra2 => "dither=sierra2".into(),
+            Dither::Sierra2_4a => "dither=sierra2_4a".into(),
+            Dither::Sierra3 => "dither=sierra3".into(),
+            Dither::Burkes => "dither=burkes".into(),
+        }
+    }
+}
+
+impl GifStyle {
+    /// The `-vf` filter: one palette for the whole film from what changes
+    /// between frames, then every frame dithered onto it.
+    fn filter(&self) -> String {
+        let colors = self
+            .colors
+            .map(|n| format!(":max_colors={n}"))
+            .unwrap_or_default();
+        let dither = self.dither.unwrap_or(Dither::Sierra2_4a).options();
+        format!("split[a][b];[a]palettegen=stats_mode=diff{colors}[p];[b][p]paletteuse={dither}")
     }
 }
 
@@ -277,19 +373,15 @@ impl Soundtrack {
 
     /// How many channels the file's first audio stream has, from `ffprobe`.
     fn channels(&self) -> Option<u32> {
-        let out = Command::new("ffprobe")
-            .args(["-v", "error", "-select_streams", "a:0"])
-            .args(["-show_entries", "stream=channels", "-of", "csv=p=0"])
-            .arg(&self.path)
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+        channels_of(&self.path)
     }
 
     /// The soundtrack as it is muxed (lined up, padded, cut and faded as
     /// [`Soundtrack::filter`] has it), decoded to interleaved stereo at
-    /// `rate`: what `render` mixes a movie's sounds over (#475).
-    pub fn decode(&self, rate: u32) -> Result<Vec<f32>, String> {
+    /// `rate`: what `render` mixes a movie's sounds over (#475). Polls
+    /// `stopped` (Ctrl-C) while ffmpeg decodes, and once it is up kills
+    /// ffmpeg and stops (#576): a long soundtrack takes seconds.
+    pub fn decode(&self, rate: u32, stopped: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
         let mut chain = self.filter_on(0);
         if self.channels() == Some(1) {
             // A mono file on both sides at its own level, as a player plays
@@ -298,28 +390,149 @@ impl Soundtrack {
             chain.truncate(chain.len() - "[a]".len());
             chain += ",pan=stereo|c0=c0|c1=c0[a]";
         }
-        let out = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-i"])
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
             .arg(&self.path)
             .args(["-filter_complex", &chain, "-map", "[a]"])
-            .args(["-f", "f32le", "-ac", "2", "-ar", &rate.to_string(), "-"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", self.path.display()))?;
-        if !out.status.success() {
+            .args(["-f", "f32le", "-ac", "2", "-ar", &rate.to_string(), "-"]);
+        let interrupted = || "interrupted while ffmpeg read the soundtrack".to_string();
+        let (status, out, said) = run_stoppable(&mut cmd, stopped)
+            .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", self.path.display()))?
+            .ok_or_else(interrupted)?;
+        // An ffmpeg the terminal's Ctrl-C reached too may have ended early
+        // with what it had: never mixed as the whole soundtrack.
+        if stopped() {
+            return Err(interrupted());
+        }
+        if !status.success() {
             return Err(format!(
                 "ffmpeg could not read the soundtrack {} to mix sounds over it: {}",
                 self.path.display(),
-                String::from_utf8_lossy(&out.stderr).trim()
+                String::from_utf8_lossy(&said).trim()
             ));
         }
         Ok(out
-            .stdout
             .as_chunks::<4>()
             .0
             .iter()
             .map(|b| f32::from_le_bytes(*b))
             .collect())
+    }
+}
+
+/// How many channels a file's first audio stream has, from `ffprobe`.
+fn channels_of(path: &Path) -> Option<u32> {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "a:0"])
+        .args(["-show_entries", "stream=channels", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// Whether ffmpeg can read a sound map's file (#194): ffprobe finds an
+/// audio stream of 1 to 64 channels in it, what [`decode_mono`] needs
+/// first. Checked before a render's first frame for the files only a
+/// step's `sound` may name, which are decoded once the frames are done.
+pub fn probe_mono(path: &Path) -> Result<(), String> {
+    channels_of(path)
+        .filter(|c| (1..=64).contains(c))
+        .map(|_| ())
+        .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))
+}
+
+/// A sound file of a sound map (#194) decoded to mono at `rate`: the mean
+/// of its channels, as the macOS host plays one, at most `max_seconds`
+/// long. Polls `stopped` (Ctrl-C) while ffmpeg decodes.
+pub fn decode_mono(
+    path: &Path,
+    rate: u32,
+    max_seconds: f64,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Vec<f32>, String> {
+    let channels = channels_of(path)
+        .filter(|c| (1..=64).contains(c))
+        .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))?;
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-t", &max_seconds.to_string()])
+        .args(["-f", "f32le", "-ac", &channels.to_string()])
+        .args(["-ar", &rate.to_string(), "-"]);
+    let interrupted = || format!("interrupted while ffmpeg read {}", path.display());
+    let (status, out, said) = run_stoppable(&mut cmd, stopped)
+        .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", path.display()))?
+        .ok_or_else(interrupted)?;
+    if stopped() {
+        return Err(interrupted());
+    }
+    if !status.success() {
+        return Err(format!(
+            "ffmpeg could not read {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&said).trim()
+        ));
+    }
+    let c = channels as usize;
+    Ok(out
+        .as_chunks::<4>()
+        .0
+        .chunks_exact(c)
+        .map(|f| {
+            let sum: f64 = f.iter().map(|b| f64::from(f32::from_le_bytes(*b))).sum();
+            (sum / c as f64) as f32
+        })
+        .collect())
+}
+
+/// How a process ended, and all it wrote to stdout and to stderr.
+type Ran = (std::process::ExitStatus, Vec<u8>, Vec<u8>);
+
+/// Run `cmd` with no stdin, taking all it writes to stdout and stderr,
+/// and poll `stopped` while it runs: once that is up, kill it (on Windows
+/// with what it started, through its Job Object) and return `Ok(None)`.
+fn run_stoppable(cmd: &mut Command, stopped: &dyn Fn() -> bool) -> std::io::Result<Option<Ran>> {
+    #[cfg(windows)]
+    crate::group::prepare_job(cmd);
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    #[cfg(windows)]
+    let job = crate::group::job_or_none(&child);
+    fn drain(
+        pipe: Option<impl std::io::Read + Send + 'static>,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut b);
+            }
+            b
+        })
+    }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let out = out.join().unwrap_or_default();
+            let err = err.join().unwrap_or_default();
+            return Ok(Some((status, out, err)));
+        }
+        if stopped() {
+            #[cfg(windows)]
+            if let Some(job) = &job {
+                job.terminate();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            // The readers end when the pipes close; not waited for, in case
+            // something ffmpeg started still holds one.
+            return Ok(None);
+        }
+        std::thread::sleep(TICK);
     }
 }
 
@@ -387,11 +600,26 @@ struct Shared {
     stopped: Box<dyn Fn() -> bool + Send + Sync>,
     /// Set when the job is finished with: the watcher ends.
     done: AtomicBool,
+    /// The Job Object ffmpeg runs in (Windows), when the system made one:
+    /// what ffmpeg starts is in it too, so a kill reaches the real ffmpeg
+    /// when the one on PATH is a launcher that runs it (#495). Closing it
+    /// kills what is left.
+    #[cfg(windows)]
+    job: Option<crate::group::windows::Job>,
 }
 
 impl Shared {
     fn child(&self) -> std::sync::MutexGuard<'_, Child> {
         self.child.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Kill ffmpeg, and on Windows what it started. Does not reap it.
+    fn kill(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+        let _ = self.child().kill();
     }
 }
 
@@ -418,7 +646,7 @@ fn watch(shared: &Shared) {
         match seen {
             Some((w, since)) if w == write => {
                 if since.elapsed() >= STUCK {
-                    let _ = shared.child().kill();
+                    shared.kill();
                     return;
                 }
             }
@@ -436,6 +664,9 @@ impl FfmpegJob {
         stopped: Box<dyn Fn() -> bool + Send + Sync>,
     ) -> Result<FfmpegJob, String> {
         let (log, log_file) = ffmpeg_log()?;
+        // Created suspended, and let run once it is in its job.
+        #[cfg(windows)]
+        crate::group::prepare_job(cmd);
         let mut child = match cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -448,12 +679,16 @@ impl FfmpegJob {
                 return Err(format!("cannot start ffmpeg: {e}"));
             }
         };
+        #[cfg(windows)]
+        let job = crate::group::job_or_none(&child);
         let stdin = child.stdin.take();
         let shared = Arc::new(Shared {
             child: Mutex::new(child),
             writes: AtomicU64::new(0),
             stopped,
             done: AtomicBool::new(false),
+            #[cfg(windows)]
+            job,
         });
         let mut job = FfmpegJob {
             shared: shared.clone(),
@@ -487,20 +722,20 @@ impl Drop for FfmpegJob {
         self.stop_watching();
         if !self.exited {
             // Closing the pipe ends ffmpeg by itself; kill it only if it
-            // does not (and a launcher that runs the real ffmpeg, as some
-            // Windows installs have, is not left holding the file).
+            // does not. On Windows the kill takes ffmpeg's job, so a
+            // launcher that runs the real ffmpeg, as some installs have,
+            // does not leave it holding the file (#495).
             drop(self.stdin.take());
             // The watcher is gone: nothing else locks the child now.
-            let mut child = self.shared.child();
             let patience = Instant::now();
             while patience.elapsed() < Duration::from_secs(3) {
-                if child.try_wait().map_or(true, |s| s.is_some()) {
+                if self.shared.child().try_wait().map_or(true, |s| s.is_some()) {
                     break;
                 }
                 std::thread::sleep(TICK);
             }
-            let _ = child.kill();
-            let _ = child.wait();
+            self.shared.kill();
+            let _ = self.shared.child().wait();
             let _ = std::fs::remove_file(&self.log);
         }
     }
@@ -512,12 +747,14 @@ impl Encoder {
     /// better and larger; `None` picks a visually lossless default.
     /// `named`: the format was given with `--format`, so ffmpeg is told it
     /// rather than going by the file's name (`/dev/null` has no extension).
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         format: Format,
         named: bool,
         out: &Path,
         shape: FrameShape,
         quality: Option<u32>,
+        gif: &GifStyle,
         looping: bool,
         audio: Option<&Soundtrack>,
     ) -> Result<Encoder, String> {
@@ -566,6 +803,7 @@ impl Encoder {
             named,
             shape,
             quality,
+            gif,
             looping,
             audio,
             staged.path(),
@@ -666,6 +904,10 @@ impl Encoder {
         )?);
         // In pieces, so a long film's mix is not held twice.
         for piece in mix.chunks(1 << 16) {
+            if crate::interrupt::caught() {
+                // The job, dropped, stops ffmpeg and removes its file.
+                return Err("interrupted while ffmpeg added the sounds to the video".into());
+            }
             second.write(&crate::mix::f32le(piece), Vec::new)?;
         }
         second.finish()?;
@@ -708,6 +950,21 @@ impl FfmpegJob {
     }
 }
 
+/// ffmpeg's audio encoder arguments for a format with sound.
+fn audio_encoder(format: Format) -> &'static [&'static str] {
+    match format {
+        // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
+        // new default (nmr) never finishes some sounds (the tests' 192k
+        // mono clicks, cut 0.4 s in, spin forever), so the render would
+        // hang (#2).
+        Format::Mp4 => &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
+        // Uncompressed beside ProRes, lossless beside FFV1 (#24).
+        Format::ProRes | Format::ProRes4444 => &["-c:a", "pcm_s16le"],
+        Format::Ffv1 => &["-c:a", "flac"],
+        _ => &["-c:a", "libopus", "-b:a", "128k"],
+    }
+}
+
 /// ffmpeg's arguments to put the sound `-f f32le` stereo at `rate` on its
 /// stdin beside the pictures of `video`, copied as they are, into `dest`:
 /// the audio codec and container settings [`ffmpeg_args`] gives `format`.
@@ -741,16 +998,10 @@ fn mux_args(
         ],
     );
     add(&mut args, &["-map", "0:v", "-map", "1:a", "-c:v", "copy"]);
-    match format {
-        // As `ffmpeg_args` encodes a soundtrack (twoloop: #2).
-        Format::Mp4 => {
-            add(
-                &mut args,
-                &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
-            );
-            add(&mut args, &["-movflags", "+faststart"]);
-        }
-        _ => add(&mut args, &["-c:a", "libopus", "-b:a", "128k"]),
+    // As `ffmpeg_args` encodes a soundtrack.
+    add(&mut args, audio_encoder(format));
+    if format == Format::Mp4 {
+        add(&mut args, &["-movflags", "+faststart"]);
     }
     if named || format.always_named() {
         add(&mut args, &["-f", format.muxer()]);
@@ -761,12 +1012,16 @@ fn mux_args(
 
 /// ffmpeg's arguments for a video of `format` written to `dest`. The
 /// formats before #24 keep the arguments they had, word for word (a test
-/// holds them), so their files do not change.
+/// holds them), so their files do not change; the MP4's frames have been
+/// tagged BT.709 since (#576), which changes its colour tags, not its
+/// pixels.
+#[allow(clippy::too_many_arguments)]
 fn ffmpeg_args(
     format: Format,
     named: bool,
     shape: FrameShape,
     quality: Option<u32>,
+    gif: &GifStyle,
     looping: bool,
     audio: Option<&Soundtrack>,
     dest: &Path,
@@ -781,24 +1036,14 @@ fn ffmpeg_args(
     add(&mut args, &["-s", &format!("{width}x{height}")]);
     add(&mut args, &["-r", &format!("{fps}")]);
     add(&mut args, &["-i", "-"]);
-    // GIF, ProRes, APNG and WebP carry no sound; the caller has said so already.
+    // GIF, APNG and WebP carry no sound; the caller has said so already.
     match audio.filter(|_| format.audio_codec().is_some()) {
         Some(a) => {
             add(&mut args, &["-i"]);
             args.push(a.path.clone().into());
             add(&mut args, &["-filter_complex", &a.filter()]);
             add(&mut args, &["-map", "0:v", "-map", "[a]"]);
-            match format {
-                // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
-                // new default (nmr) never finishes some sounds (the
-                // tests' 192k mono clicks, cut 0.4 s in, spin forever),
-                // so the render would hang (#2).
-                Format::Mp4 => add(
-                    &mut args,
-                    &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
-                ),
-                _ => add(&mut args, &["-c:a", "libopus", "-b:a", "128k"]),
-            }
+            add(&mut args, audio_encoder(format));
         }
         None => add(&mut args, &["-an"]),
     }
@@ -806,8 +1051,20 @@ fn ffmpeg_args(
     let even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
     // The same, with a clear pad for a format that keeps alpha.
     let even_clear = "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black@0";
-    // RGB to BT.709 YUV, then the pixel format named after it.
+    // RGB to BT.709 YUV, limited range, then the pixel format named after
+    // it: the matrix the MP4 and ProRes are tagged with, said outright
+    // (#631). ffmpeg 9.0.2 converts with it for the encoder's
+    // `-colorspace bt709` unasked (measured: the frames decode the same
+    // with and without this), but an ffmpeg whose own conversion is BT.601
+    // would make BT.601 pixels under a BT.709 tag.
     let to_bt709 = "scale=out_color_matrix=bt709:out_range=tv,format=";
+    // BT.709 primaries and transfer on the frames themselves. ffmpeg
+    // (9.0.2, where it was measured) takes an encoder's primaries and
+    // transfer from its frames, over `-color_primaries` and `-color_trc`,
+    // and frames made from RGB carry none: without this the file says
+    // `unknown` for both, and only the colour space is tagged (#576). A
+    // tag on each frame: no pixel changes.
+    let tag_bt709 = "setparams=color_primaries=bt709:color_trc=bt709";
     // BT.709 tags so players do not guess.
     let bt709 = [
         "-colorspace",
@@ -819,7 +1076,10 @@ fn ffmpeg_args(
     ];
     match format {
         Format::Mp4 => {
-            add(&mut args, &["-vf", even]);
+            add(
+                &mut args,
+                &["-vf", &format!("{even},{to_bt709}yuv420p,{tag_bt709}")],
+            );
             add(&mut args, &["-c:v", "libx264", "-preset", "medium"]);
             add(&mut args, &["-crf", &quality.unwrap_or(16).to_string()]);
             add(&mut args, &["-pix_fmt", "yuv420p"]);
@@ -829,8 +1089,15 @@ fn ffmpeg_args(
             add(&mut args, &["-movflags", "+faststart"]);
         }
         Format::WebM | Format::WebMAlpha => {
+            // The tags say what the pixels are (#629): ffmpeg converts the
+            // RGB frames with the BT.601 matrix here (measured, 9.0.2: red
+            // is Y 81, not BT.709's 63), so the matrix is tagged smpte170m,
+            // with BT.709 primaries and transfer as the MP4's, on the
+            // frames as the MP4's are. The matrix tag leaves the
+            // conversion as it was: decoded frames are identical.
             let alpha = format == Format::WebMAlpha;
-            add(&mut args, &["-vf", if alpha { even_clear } else { even }]);
+            let pad = if alpha { even_clear } else { even };
+            add(&mut args, &["-vf", &format!("{pad},{tag_bt709}")]);
             add(&mut args, &["-c:v", "libvpx-vp9", "-b:v", "0"]);
             add(&mut args, &["-crf", &quality.unwrap_or(28).to_string()]);
             add(
@@ -841,24 +1108,28 @@ fn ffmpeg_args(
                 &mut args,
                 &["-pix_fmt", if alpha { "yuva420p" } else { "yuv420p" }],
             );
-        }
-        Format::Gif => {
             add(
                 &mut args,
                 &[
-                    "-vf",
-                    "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a",
+                    "-colorspace",
+                    "smpte170m",
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
                 ],
             );
+        }
+        Format::Gif => {
+            add(&mut args, &["-vf", &gif.filter()]);
             add(&mut args, &["-loop", if looping { "0" } else { "-1" }]);
         }
         Format::ProRes => {
             // 4:2:2 halves the width's chroma: an odd width is padded. The
-            // matrix is BT.709, as tagged: an older ffmpeg converts with
-            // BT.601 unless told.
+            // matrix is BT.709, as tagged, said outright as the MP4's.
             add(
                 &mut args,
-                &["-vf", &format!("{even},{to_bt709}yuv422p10le")],
+                &["-vf", &format!("{even},{to_bt709}yuv422p10le,{tag_bt709}")],
             );
             add(
                 &mut args,
@@ -868,7 +1139,10 @@ fn ffmpeg_args(
             add(&mut args, &bt709);
         }
         Format::ProRes4444 => {
-            add(&mut args, &["-vf", &format!("{to_bt709}yuva444p10le")]);
+            add(
+                &mut args,
+                &["-vf", &format!("{to_bt709}yuva444p10le,{tag_bt709}")],
+            );
             add(
                 &mut args,
                 &["-c:v", "prores_ks", "-profile:v", "4", "-vendor", "apl0"],
@@ -893,6 +1167,14 @@ fn ffmpeg_args(
             );
             add(&mut args, &["-pix_fmt", "yuva420p"]);
             add(&mut args, &["-loop", if looping { "0" } else { "1" }]);
+        }
+        Format::Ffv1 => {
+            // Level 3, every frame a keyframe: the archival setting. bgra
+            // is the input's bytes reordered, so nothing is lost.
+            add(
+                &mut args,
+                &["-c:v", "ffv1", "-level", "3", "-g", "1", "-pix_fmt", "bgra"],
+            );
         }
         Format::PngSequence => unreachable!("psanim writes a PNG sequence itself"),
     }
@@ -988,6 +1270,33 @@ mod tests {
         Box::new(move || Instant::now() >= at)
     }
 
+    /// A decode that does not end by itself (the soundtrack's ffmpeg) ends
+    /// soon after the stop, and the process is gone (#576); one that ends
+    /// gives back what it wrote.
+    #[test]
+    fn a_decode_ends_on_ctrl_c() {
+        let started = Instant::now();
+        let got = run_stoppable(&mut deaf_encoder(), &*stop_after(300)).unwrap();
+        assert!(got.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        let mut echo = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "echo", "said"]);
+            c
+        } else {
+            let mut c = Command::new("echo");
+            c.arg("said");
+            c
+        };
+        let (status, out, _) = run_stoppable(&mut echo, &|| false).unwrap().unwrap();
+        assert!(status.success());
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "said");
+    }
+
     /// A frame's write that the encoder never takes ends soon after the
     /// stop, and the encoder is killed (#539). Before, the write waited for
     /// ever, and only a second Ctrl-C ended the run.
@@ -1042,6 +1351,58 @@ mod tests {
         assert!(exits(&shared));
     }
 
+    /// An ffmpeg on PATH that is a launcher (#495): cmd.exe stands in for
+    /// it, and the ping.exe it starts for the real ffmpeg, which outlives
+    /// a kill of cmd.exe alone (`group.rs` tests that) and never reads
+    /// its stdin.
+    #[cfg(windows)]
+    fn launcher() -> Command {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd.exe");
+        c.raw_arg("/d /c ping -n 120 127.0.0.1");
+        c
+    }
+
+    /// Wait, a bounded time, for process `pid` to be gone.
+    #[cfg(windows)]
+    fn gone(pid: &str) {
+        let started = Instant::now();
+        while crate::group::tests::running(pid) {
+            assert!(
+                started.elapsed() < Duration::from_secs(15),
+                "ping.exe {pid}, the launcher's child, outlived the kill"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// A job dropped before ffmpeg finished (a frame failed) kills what
+    /// the launcher started, not the launcher alone (#495).
+    #[cfg(windows)]
+    #[test]
+    fn dropping_the_job_kills_what_a_launcher_started() {
+        let job = FfmpegJob::spawn(&mut launcher(), None, Box::new(|| false)).unwrap();
+        let ping = crate::group::tests::ping_of(job.shared.child().id());
+        drop(Encoder::Ffmpeg(job));
+        gone(&ping);
+    }
+
+    /// The watcher's kill of a write that is not taken after Ctrl-C
+    /// reaches what the launcher started too (#495): the write ends, and
+    /// the real ffmpeg is gone before the job is dropped.
+    #[cfg(windows)]
+    #[test]
+    fn the_watchers_kill_reaches_what_a_launcher_started() {
+        let job = FfmpegJob::spawn(&mut launcher(), None, stop_after(2000)).unwrap();
+        let ping = crate::group::tests::ping_of(job.shared.child().id());
+        let mut enc = Encoder::Ffmpeg(job);
+        let frame = vec![0u8; 8 << 20];
+        let err = enc.write(&frame, Vec::new).unwrap_err();
+        assert!(err.contains("ffmpeg stopped accepting frames"), "{err}");
+        gone(&ping);
+        drop(enc);
+    }
+
     #[test]
     fn format_names() {
         assert_eq!(Format::from_name("MP4"), Ok(Format::Mp4));
@@ -1063,7 +1424,9 @@ mod tests {
     /// The arguments the formats before #24 gave ffmpeg, copied from the
     /// log of a shim ffmpeg run by the binary built from main before #24,
     /// with the temporary name as `OUT`: they must not change, or every
-    /// existing film would.
+    /// existing film would (but for the MP4's BT.709 frame tags, #576,
+    /// which change its tags and no pixel, and its BT.709 conversion said
+    /// outright, #631, the one ffmpeg 9.0.2 made unasked: no pixel).
     #[test]
     fn the_older_formats_keep_their_ffmpeg_arguments() {
         let shape = |w, h| FrameShape {
@@ -1079,8 +1442,11 @@ mod tests {
             source_seconds: 1.0,
         };
         let head = "-hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s 64x48 -r 10 -i -";
-        let mp4 = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart";
-        let webm = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2 -c:v libvpx-vp9 -b:v 0 -crf 28 -row-mt 1 -deadline good -cpu-used 2 -pix_fmt yuv420p";
+        // The changes since: the MP4's frames are tagged BT.709 (#576),
+        // which tags the file and changes no pixel, and its conversion to
+        // BT.709 is said outright (#631), which ffmpeg 9.0.2 did unasked.
+        let mp4 = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart";
+        let webm = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,setparams=color_primaries=bt709:color_trc=bt709 -c:v libvpx-vp9 -b:v 0 -crf 28 -row-mt 1 -deadline good -cpu-used 2 -pix_fmt yuv420p -colorspace smpte170m -color_primaries bt709 -color_trc bt709";
         let gif =
             "-vf split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a";
         let a0 = audio(0.0);
@@ -1216,6 +1582,7 @@ mod tests {
                 named,
                 shape,
                 quality,
+                &GifStyle::default(),
                 looping,
                 audio,
                 Path::new("OUT"),
@@ -1232,23 +1599,15 @@ mod tests {
     /// keep alpha ask for a pixel format with alpha.
     #[test]
     fn the_new_formats_name_their_muxer_and_keep_alpha() {
-        let shape = FrameShape {
-            width: 63,
-            height: 47,
-            fps: 30.0,
-        };
         for (format, muxer, pix, alpha) in [
             (Format::WebMAlpha, "webm", "yuva420p", true),
             (Format::ProRes, "mov", "yuv422p10le", false),
             (Format::ProRes4444, "mov", "yuva444p10le", true),
             (Format::Apng, "apng", "rgba", true),
             (Format::WebP, "webp", "yuva420p", true),
+            (Format::Ffv1, "matroska", "bgra", true),
         ] {
-            let got = ffmpeg_args(format, false, shape, None, true, None, Path::new("OUT"))
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let got = args_of(format, None, &GifStyle::default(), None);
             assert!(got.ends_with(&format!(" -f {muxer} OUT")), "{got}");
             assert!(got.contains(&format!(" -pix_fmt {pix} ")), "{got}");
             assert_eq!(format.keeps_alpha(), alpha);
@@ -1256,6 +1615,95 @@ mod tests {
             if got.contains("pad=") {
                 assert_eq!(got.contains("color=black@0"), alpha, "{got}");
             }
+        }
+    }
+
+    /// ffmpeg's arguments as one string, `OUT` for the file.
+    fn args_of(
+        format: Format,
+        quality: Option<u32>,
+        gif: &GifStyle,
+        audio: Option<&Soundtrack>,
+    ) -> String {
+        let shape = FrameShape {
+            width: 64,
+            height: 48,
+            fps: 10.0,
+        };
+        ffmpeg_args(
+            format,
+            false,
+            shape,
+            quality,
+            gif,
+            false,
+            audio,
+            Path::new("OUT"),
+        )
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+
+    /// `--gif-colors` and `--gif-dither` change only the palette's size
+    /// and the dither; with neither, or with sierra2_4a named, the filter
+    /// is the one GIFs have always had (#24).
+    #[test]
+    fn gif_palette_and_dither() {
+        let vf = |colors, dither: Option<&str>| {
+            let style = GifStyle {
+                colors,
+                dither: dither.map(|d| Dither::from_name(d).unwrap()),
+            };
+            let got = args_of(Format::Gif, None, &style, None);
+            let at = got.find("-vf ").unwrap() + 4;
+            got[at..].split(' ').next().unwrap().to_string()
+        };
+        let old = "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a";
+        assert_eq!(vf(None, None), old);
+        assert_eq!(vf(None, Some("sierra2_4a")), old);
+        assert_eq!(
+            vf(Some(64), Some("bayer:3")),
+            "split[a][b];[a]palettegen=stats_mode=diff:max_colors=64[p];[b][p]paletteuse=dither=bayer:bayer_scale=3"
+        );
+        assert_eq!(
+            vf(Some(16), None),
+            "split[a][b];[a]palettegen=stats_mode=diff:max_colors=16[p];[b][p]paletteuse=dither=sierra2_4a"
+        );
+        assert!(vf(None, Some("NONE")).ends_with("paletteuse=dither=none"));
+        assert!(vf(None, Some("bayer")).ends_with("paletteuse=dither=bayer"));
+        for bad in ["bayer:6", "bayer:", "bayer:x", "atkinson", "none:1", ""] {
+            assert!(Dither::from_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// ProRes takes 16-bit PCM, FFV1 FLAC, as a soundtrack and as a
+    /// movie's own sounds (#24).
+    #[test]
+    fn prores_and_ffv1_carry_sound() {
+        let a = Soundtrack {
+            path: PathBuf::from("./tone.wav"),
+            offset: 0.0,
+            start: 0.0,
+            seconds: 0.3,
+            source_seconds: 1.0,
+        };
+        for (format, codec) in [
+            (Format::ProRes, "pcm_s16le"),
+            (Format::ProRes4444, "pcm_s16le"),
+            (Format::Ffv1, "flac"),
+        ] {
+            assert_eq!(format.audio_codec(), Some(codec));
+            let got = args_of(format, None, &GifStyle::default(), Some(&a));
+            assert!(got.contains(&format!(" -map [a] -c:a {codec} ")), "{got}");
+            assert!(!got.contains(" -an "), "{got}");
+            let mux = mux_args(format, false, Path::new("V"), 48000, Path::new("OUT"))
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(mux.contains(&format!(" -c:v copy -c:a {codec} ")), "{mux}");
         }
     }
 

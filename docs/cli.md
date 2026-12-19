@@ -17,15 +17,20 @@ working directory.
 | `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
-| `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs; the sounds a simulation's step makes are mixed in ("Sounds a movie makes"). |
+| `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs; the sounds a simulation's step makes and the declaration's `/Cues` are mixed in, from the built-in voices or a `--sounds` map of files ("Sounds a movie makes"). |
 | `bench` | Times loading and rendering, serial and on all cores. `--from`/`--to` time one stretch. A stateful or persistent movie times the stretch's first `--count` frames in order; given a `--from` past frame 0 it first reaches it (`catch_up_ms`, not counted in the frame times) and skips the pass on all cores (`parallel_fps` is null). |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
 | `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
 | `voice` | Writes a built-in voice, the sound `sound` makes, to a WAV file; with no name, lists the voices ("`psanim voice`", below). |
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
-Every command takes `--json` for a machine-readable result on stdout.
-Errors are JSON too in that mode, with `"ok": false`.
+Every command except `mcp` (and `help`) takes `--json` for a machine-readable result on stdout.
+Errors are JSON too in that mode, with `"ok": false`. The result is
+written as the command ends, so a caller reads stdout as it comes, or
+sends it to a file: one that waits for psanim to exit before it reads a
+pipe can wait forever, since psanim's last write waits for room in the
+pipe (on the Mac where #629 measured it, a pipe nobody reads holds 512
+bytes, and a render's result with `--audio` is longer).
 
 What the program prints (`=`, `==`, `print`, `pstack`) is shown by `frame`
 (on stderr) and `check`, and is `"printed"` in their JSON. At most 64 KB
@@ -69,9 +74,19 @@ not UTF-8. Text that starts with one of those characters is written as a
 string: `--param 'Path=(/tmp/a.png)'`. A literal may be up to 1 MiB, nest
 32 deep and hold 100 000 values.
 `--signals FILE.csv` (repeatable) for `signal`, `sinceevent`,
-`eventcount`. The CSV's first column is time; other columns are signals;
-a header ending in `!` is an event track. `--audio FILE` and
-`--audio-offset S` give `render` a soundtrack ("A soundtrack", below).
+`eventcount` and `textsignal`. The CSV's first column is time; other
+columns are signals; a header ending in `!` is an event track; a header
+ending in `$` is a text signal, each cell's text held from its row's time
+until the next (before the first, `textsignal` gives its default). In a
+file with a text column a cell may be quoted, `"Act one, scene two"`,
+with `""` for a quote inside and `""` alone for the empty text; in a file
+without one, quotes are characters like any other. `--text NAME=VALUE`
+(repeatable) sets a text signal for the whole movie, over a CSV's of the
+same name: `--text 'now.playing=Maple Leaf Rag'`. A text is cut to 256
+bytes of UTF-8. `--audio FILE` and
+`--audio-offset S` give `render` a soundtrack ("A soundtrack", below);
+`--sounds MAP.json` gives `render` (and `check`, for its warnings) a map
+of sound files ("Sounds a movie makes", below).
 
 ## Output
 
@@ -80,8 +95,8 @@ a header ending in `!` is an event track. `--audio FILE` and
 frames. `render --format mp4|webm|gif|png` names it instead, whatever the
 name says, for an output whose name has no extension or a different one;
 `--format` also names the formats that have no extension of their own
-(`webm-alpha`, `prores`, `prores4444`; "Alpha, ProRes, APNG and WebP",
-below). A
+(`webm-alpha`, `prores`, `prores4444`, `ffv1`; "Alpha, ProRes, APNG and
+WebP", below). A
 name with no extension that already exists and is not a directory
 (`/dev/null`, a FIFO, a file) is not made a PNG sequence: the run stops
 (exit 2) and says to pass `--format`; with it, a video is written into
@@ -90,7 +105,9 @@ it (in place, for a device or a FIFO). `render --format gif -o
 it can seek, so it cannot go into a FIFO (ffmpeg says so); GIF and WebM
 can. Run on macOS with ffmpeg 9.0: MP4, WebM and GIF into `/dev/null`,
 GIF and WebM into a FIFO with a reader. `--crf N` sets video
-quality (lower is better; default 16 for MP4, 28 for WebM). `-j N`
+quality (lower is better; default 16 for MP4, 28 for WebM);
+`--gif-colors` and `--gif-dither` set a GIF's palette ("GIF palette and
+dither", below). `-j N`
 threads (default one per core; stateful and persistent movies use one).
 `-q` quiet. `--cols N`, `--thumb PX` for sheets.
 
@@ -125,7 +142,7 @@ psanim render film.ps -o film.mp4 --poster poster.png --poster-at 12 \
 ### A soundtrack
 
 `render --audio FILE` muxes a sound file into the video: AAC in an MP4,
-Opus in a WebM. The input is any file ffmpeg can decode; WAV and Ogg
+Opus in a WebM, 16-bit PCM in ProRes, FLAC in FFV1. The input is any file ffmpeg can decode; WAV and Ogg
 Opus are the ones run. `ffprobe`, which comes with ffmpeg, reads its
 length before the render starts, so a file that holds no audio fails at
 once (exit 2; a missing ffprobe is exit 3, like a missing ffmpeg).
@@ -145,10 +162,11 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
 - A file longer than the render is cut at its end with a 50 ms fade; a
   shorter one is padded with silence. The video and audio streams are
   the same length to within a frame.
-- A GIF or a PNG sequence has no sound: `--audio` prints a warning and
-  the frames are written anyway.
-- With `--json` the result has `"audio"`: the file, `"codec"` (`aac` or
-  `opus`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
+- A GIF, APNG, WebP or a PNG sequence has no sound: `--audio` prints a
+  warning and the frames are written anyway. ProRes takes it as 16-bit
+  PCM, FFV1 as FLAC.
+- With `--json` the result has `"audio"`: the file, `"codec"` (`aac`,
+  `opus`, `pcm_s16le` or `flac`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
   time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
   past the end and was faded). It is `null` without a soundtrack.
 
@@ -163,10 +181,15 @@ passes to the MP4 render; Fresh is the first.
 ### Sounds a movie makes
 
 A simulation's `step` (or a persistent movie's scene) can say `sound`
-(`docs/audio.md`, "Sound out"): a ball lands, a pin is struck. `render`
-mixes those sounds into the film's sound, with no flag: an MP4 or WebM of
-a movie that sounds has a stereo track at 48 kHz (AAC or Opus, as for
+(`docs/audio.md`, "Sound out"): a ball lands, a pin is struck. Any movie
+can declare `/Cues`, sounds at times known before it starts (a card
+lands on a storyboard beat; `docs/audio.md`, "Cues"). `render` mixes
+both into the film's sound, with no flag: an MP4, WebM, ProRes or FFV1
+of a movie that sounds has a stereo track at 48 kHz (the codec as for
 `--audio`). A movie that makes no sound renders exactly as before.
+`--no-sounds` leaves the sounds and the cues out: the film is the one a
+movie that makes none would give, with only the `--audio` soundtrack if
+there is one, and a name nothing makes is then no error.
 
 ```postscript
 %!PS
@@ -187,15 +210,49 @@ a movie that sounds has a stereo track at 48 kHz (AAC or Opus, as for
 ```sh
 psanim render bounce.ps -o bounce.mp4                          # the thuds, mixed in
 psanim render bounce.ps --audio song.wav -o bounce.mp4         # over a soundtrack
+psanim render bounce.ps --no-sounds -o silent.mp4              # the pictures alone
 psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice alone
+psanim render cues.ps --sounds sounds.json -o cues.mp4         # your own files (#194)
 ```
 
-- **The voices.** A sound's name is one of the built-in voices
+- **The voices, and your own files.** A sound's name is looked up first
+  in the `--sounds` map, if there is one, then among the built-in voices
   (`psanim::voice`: `click`, `tick`, `thud`, `knock`, `pluck`, `chime`,
-  `tone`, `glide`, `whoosh`), made with the options the step gave it.
-  A name no voice has stops the render at the frame that made it
-  (exit 1, the error's kind `sound`), and `check` warns about it first.
-  A sound map of samples is #194's.
+  `tone`, `glide`, `whoosh`), made with the options the step or the cue
+  gave it. A step's sound that nothing makes stops the render at the
+  frame that made it, a cue's before the first frame (exit 1, the
+  error's kind `sound`, naming the cue), and `check` warns about either
+  first (`check --sounds MAP.json` knows the map's names).
+- **The sound map** (#194) is a JSON object of names, each a file's path
+  or a file and a gain, 0 to 1 (1 if left out), that multiplies the
+  sound's own `/Gain`:
+
+  ```json
+  { "thud": "samples/thud.wav", "c4": { "file": "piano/c4.wav", "gain": 0.8 } }
+  ```
+
+  A relative path is from the map's folder, `~/` from your home. The
+  macOS host's `"sounds"` and the page's `sounds` take the same shape,
+  so one map serves the film and the widget. Each file named is checked
+  when the render starts (a usage error if one is not there), and the
+  files the cues name are read then too (one ffmpeg cannot read is a
+  usage error before the first frame). The rest, which only a step's
+  `sound` may name, are probed then (for a movie with a step; a pure
+  movie has none), so one ffprobe finds no audio in is a usage error
+  before the first frame as well, even if no step names it; they are read
+  after the last frame, so one that ffprobe passes but ffmpeg cannot
+  decode still stops the render there. A file is read with ffmpeg (any format it reads): its first 10 s,
+  as one channel, the mean of its channels (as the macOS host plays it),
+  and placed and panned as a voice is. A file cut at 10 s fades out over
+  its last 50 ms. Of the sound's options only `/Gain` and `/Pan` apply to
+  a file: `/Pitch` does not retune it, so a piano is one file a note
+  (`c4`, `d4`, ...). Names the map gives a voice's name (`thud`) play
+  the file instead.
+- **Cues play at their own time.** A cue is known before the film, so it
+  plays as the frame showing its time goes up, to the sample, with no
+  frame's lag (a step's sound has one: below). With `--from` and `--to`,
+  the cues in the span play at their offsets in it, and one before it is
+  left out (its tail too, as a step's sound before `--from` is).
 - **When each plays.** A tick's sound plays one frame interval after
   the tick, and never before the frame that first shows what the tick
   did, the rule a live host follows (`docs/audio.md`, "Live"). So a sound
@@ -227,11 +284,14 @@ psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice 
   the video stream as it is, into a new file that then takes the
   target's place: the target is the film with its sound, or untouched.
   A video written in place (a FIFO, `/dev/null`) keeps no sound, with a
-  warning, as does a format with none (GIF, PNG, ProRes, APNG, WebP).
-- With `--json` the result has `"sounds"`: `"count"` (mixed), `"names"`
-  (how many of each), `"catchup"` (left out), `"dropped"` (lost: more
-  than 4096 between two frames), `"mixed"` and `"rate"`. It is `null`
-  for a movie that made none. `"audio"` still describes only `--audio`.
+  warning, as does a format with none (GIF, PNG, APNG, WebP). ProRes
+  takes the mix as 16-bit PCM, FFV1 as FLAC.
+- With `--json` the result has `"sounds"`: `"count"` (mixed, cues
+  included), `"cues"` (of them, the cues), `"names"` (how many of each),
+  `"catchup"` (left out), `"dropped"` (lost: more than 4096 between two
+  frames), `"mixed"` and `"rate"`. It is `null` for a movie that made
+  none and has no cue in the span. With `--no-sounds` the sounds are still
+  counted, and `"mixed"` is `false`. `"audio"` still describes only `--audio`.
 
 Measured on a three-ball version of the example (60 ticks a second,
 one ball sounding per render, the decoded MP4's onsets against the
@@ -257,8 +317,19 @@ and their keys. A name no voice has, or an option out of range, is a
 usage error (exit 2).
 
 Video needs `ffmpeg` on PATH. Formats exercised: MP4 (H.264, yuv420p),
-WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. PNG frames
-keep transparency, as do `webm-alpha`, `prores4444`, APNG and WebP; MP4,
+WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. An MP4 and
+ProRes are tagged BT.709 for the colour space, the primaries and the
+transfer, limited range (`ffprobe` says `bt709` for each; before #576 the
+primaries and transfer said `unknown`: ffmpeg 9.0.2, where this was
+measured, takes them from the frames, which carry none when made from
+RGB, over its `-color_primaries` and `-color_trc`), and their pixels are
+converted from RGB with the BT.709 matrix, as tagged: the filter chain
+says so (#631; red is luma 63), so an ffmpeg whose own conversion would
+be BT.601 does not make BT.601 pixels under a BT.709 tag. A WebM is tagged
+with the same primaries and transfer, limited range, and the colour
+space its pixels are made with, BT.601 (`ffprobe` says `smpte170m`; red
+is luma 81, not BT.709's 63; untagged before #629). PNG frames
+keep transparency, as do `webm-alpha`, `prores4444`, `ffv1`, APNG and WebP; MP4,
 WebM, GIF and `prores` are flattened onto the background colour (black
 when the background is transparent).
 
@@ -272,15 +343,17 @@ These formats keep it, for compositing over other footage:
 | `webm-alpha` | `.webm` | VP9 with alpha (yuva420p) in a WebM; `--crf` as for WebM; `--audio` as Opus |
 | `prores4444` | `.mov` | ProRes 4444 with alpha (prores_ks, yuva444p10le, 16-bit alpha) |
 | `prores` | `.mov` | ProRes 422 HQ (prores_ks, yuv422p10le), opaque: flattened like MP4 |
+| `ffv1` | `.mkv` | FFV1 level 3 in Matroska, lossless (bgra: the frames' own bytes, alpha included); `--audio` as FLAC |
 | `apng` | `.apng` | animated PNG, lossless RGBA; plays once, or for ever for a `/Loop true` movie |
 | `webp` | `.webp` | animated WebP with alpha (libwebp, lossy at quality 90); loops as APNG does |
 
 `.mov` alone is still H.264: ProRes is asked for by name, `--format
 prores -o cut.mov`. `.apng` and `.webp` name their formats. Asked of a
 movie with a background colour, a format with alpha still renders, with a
-note that every frame is opaque. ProRes, APNG and WebP carry no sound
-(`--audio` is ignored, with a warning), and `--crf` does not apply to
-them. VP9's alpha is a second stream that ffmpeg's own VP9 decoder
+note that every frame is opaque. ProRes carries sound as 16-bit PCM and
+FFV1 as FLAC; APNG and WebP carry none (`--audio` is ignored, with a
+warning). `--crf` does not apply to ProRes, FFV1, APNG or WebP. `.mkv`
+names no format: FFV1 is asked for by name, `--format ffv1 -o cut.mkv`. VP9's alpha is a second stream that ffmpeg's own VP9 decoder
 drops: decode a `webm-alpha` file with `-c:v libvpx-vp9` before `-i`
 (browsers and libvpx-based players keep it). WebP needs an ffmpeg built
 with libwebp (encoder `libwebp_anim`); Homebrew's is not, and the run
@@ -298,9 +371,52 @@ Ubuntu (8.0.1) and Windows (9.1 essentials), which have libwebp, not on
 macOS: `render_webp_is_an_animated_webp_with_alpha` reads the file's
 RIFF chunks (alpha and animation flags, loop count, frames carrying
 alpha) and fails rather than skip on Linux CI if the encoder is missing.
+`ffv1` was run on macOS with ffmpeg 9.0.2: every frame decodes to the
+bytes the PNG sequence of the same movie decodes to
+(`render_ffv1_is_lossless`), and ProRes
+and FFV1 with a soundtrack keep it in sync
+(`render_audio_muxes_a_soundtrack_in_sync_with_the_frames`).
 The ffmpeg arguments of MP4, WebM and GIF are unchanged (a unit test
 holds the arguments the binary before these formats gave a logging
-stand-in for ffmpeg). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+stand-in for ffmpeg).
+
+### GIF palette and dither
+
+A GIF has one palette of at most 256 colours for the whole film, made
+from what changes between frames (ffmpeg's `palettegen=stats_mode=diff`),
+and each frame is dithered onto it (`paletteuse`). Two options change
+that, for a GIF only (on another format they are a usage error, exit 2):
+
+- `--gif-colors N`: the palette's size, 2 to 256 (default 256). Fewer
+  colours make coarser gradients, and with error diffusion not always a
+  smaller file (`taiji` below grows): pair a small palette with `bayer`
+  or `none`.
+- `--gif-dither D`: `sierra2_4a` (the default), `none`, `bayer` (an
+  ordered pattern; `bayer:0` to `bayer:5` sets its scale, ffmpeg's
+  default 2, 0 the strongest crosshatch), `floyd_steinberg`, `sierra2`,
+  `sierra3`, `burkes` or `heckbert`. Error diffusion (the default and the
+  others but `bayer` and `none`) moves its noise every frame; `bayer` and
+  `none` keep a still area the same from frame to frame.
+
+With neither option the GIF is the one it has always been, byte for byte
+(checked on `hello-world`, `taiji` and `orrery` against the binary before
+the options). What they save depends on the film: a film whose every
+pixel moves keeps most of its size. Measured with ffmpeg 9.0.2 on macOS,
+480 wide at 20 fps, as the gallery renders its GIFs:
+
+| film | default | `--gif-colors 64` | `--gif-dither none` | `--gif-colors 64 --gif-dither bayer:3` | `--gif-colors 32 --gif-dither bayer` |
+|---|---|---|---|---|---|
+| `orrery` | 30.4 MB | 23.1 MB | 27.1 MB | 19.2 MB | 15.9 MB |
+| `taiji` | 7.3 MB | 8.6 MB | 7.2 MB | 5.4 MB | 4.5 MB |
+
+On these two films the options took a third to a half off at most, not
+a factor of ten. A gallery piece may set its own GIF's options with a
+`% Gif: colors=N dither=NAME` comment (either or both), which
+`scripts/build_gallery.sh` passes to its GIF render as `--gif-colors`
+and `--gif-dither`; a piece without one gets the default GIF, and none
+sets one yet (the published site builds no GIFs: `NOGIF=1`).
+
+A PNG sequence is `frame_00000.png`, `frame_00001.png`,
 ... in the directory; a render into a directory that already holds a
 longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other
@@ -319,8 +435,14 @@ frame by frame once every frame is made, so a render that fails or is
 stopped leaves the old sequence, every frame of it, as it was. The move is
 not one step: a reader in the moment it takes, or a second run finishing
 into the same directory at the same moment, can see frames of both runs.
-Its frames are not flushed to the disk one by one (a full flush costs 4 to
-50 ms a file on macOS). While it renders, the new sequence sits beside the
+That is by design, not left to do (#495): a true swap would need the
+sequence in a directory of psanim's own (a rename cannot replace a
+directory that holds files, and other files in this one are left alone),
+or an exchanging rename that Linux and macOS each spell their own way
+and Windows lacks, and it matters only to two runs rendering into one
+directory at once. Its frames are not flushed to the disk one by one,
+also by design: a full flush costs 4 to 50 ms a file on macOS, and a
+sequence lost to a power cut is rendered again. While it renders, the new sequence sits beside the
 old one, so it needs room for both. Its frames are moved into the
 directory itself: an old frame that is a symlink is followed, but one that
 leads to a regular file on another filesystem fails. A target, or an old
@@ -330,7 +452,9 @@ The directory must be writable (it was enough before that the file was).
 
 Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
 --sheet` runs stops the render (at once while frames are drawn; a video
-ffmpeg is still encoding is given 3 s to exit, then killed, and thrown away), removes its
+ffmpeg is still encoding is given 3 s to exit, then killed, and thrown away; after the
+last frame, the decode of the soundtrack a movie's sounds are mixed over, the mix and its
+limiter, and the second ffmpeg that adds the mix stop too), removes its
 temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
 (a shell sees an interrupted command); a second Ctrl-C ends it at once.
 Ctrl-C while a PNG sequence is being moved into place moves no further
@@ -357,6 +481,16 @@ and on Windows with Ctrl-Break sent to the render's process group
 process group alone, and the same handler takes both). A run killed outright (SIGKILL, a crash, power) can
 leave its `.psanim-*` file or directory behind; the number in its name is
 the process id, and it is safe to delete once that process is gone.
+psanim does not sweep them itself (#495): another run's live temporary
+file sits in the same directory, and telling a dead process from a live
+one by its id is not safe (ids are reused). On Windows, ffmpeg runs in
+a Job Object of its own, so a kill of ffmpeg (Ctrl-C, a failed frame)
+also ends what it started: when the `ffmpeg` on PATH is a launcher that
+runs the real one, the real one dies too and does not hold the
+temporary file open. Tested on Windows with `cmd.exe` running `ping` as
+the stand-in launcher and ffmpeg (`src/encode.rs`), not with a real
+launcher install; when the system will not make the job, ffmpeg runs
+without one and a kill reaches the launcher alone.
 ffmpeg's log is `psanim-ffmpeg-PID-N.log` in the system's
 temporary directory, removed when the render ends.
 
@@ -589,8 +723,9 @@ away, faded out or covered is left alone.
 The box is the glyphs' advances by the face's ascent and descent, not their
 ink, in the coordinates the text was drawn in: the clip is not applied
 (PSCat 0.8.0 does not know it). Text a motion (pkmotion) draws is judged
-where the motion places it: the upright box around its moved box, its em
-scaled with it. Text projected `onplane` is drawn as outlines and not
+where the motion places it: the upright box around its box moved by every
+motion that placed it (nested motions composed, so a turn undone by an
+outer one leaves the box as it was), its em scaled with it. Text projected `onplane` is drawn as outlines and not
 judged. A stateful
 or persistent movie's text is what the frame and the ticks run to reach it
 drew.
@@ -645,3 +780,22 @@ leaks into every later frame. The warning names it (`buf`, `table/name`,
 (`/buf buf dup length string copy def`). Only pure movies are checked:
 stateful and persistent ones keep state on purpose. A literal string in a
 procedure body is not looked at.
+
+**A key that stops a motion dead (#227).** `check` judges every
+`keyframes` and `keyat` track the frames it renders evaluate. The speed
+into a key comes from the arriving easing and the speed out from the
+leaving one; each easing's ends are measured (a slope under 0.2 is at
+rest, 0.5 or more is moving; no easing is linear, `/hold` is skipped). A
+key is a warning when the motion goes on through it the same way (the
+two segments' changes point the same way; numbers, points, boxes), it is
+reached moving and left at rest (`/quad-in` into `/sine-inout`), and the
+arriving speed is at least a quarter of the leaving segment's average,
+so the stop can be seen. A turn back, an arrival at rest (a pause, or a
+snap away with `/back-out`) and a `/bounce-` landing are not reported.
+The warning gives the track as written (frames run no source lines), the
+key, both easings and the movie time nearest the key; each track once,
+by its times and easings, five at most. A stop that is meant, or that
+cannot be seen (an amplitude, a level), is marked `/stop` after the
+key's value or easing: `[0 0  1 100 /quad-in /stop  2 200 /sine-inout]`.
+It changes nothing drawn. A track only frames outside the sample reach
+needs `--all`.

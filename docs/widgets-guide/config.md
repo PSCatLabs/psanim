@@ -82,8 +82,13 @@ larger view a click opens, shows the seconds in amber.
 and no menu-bar item; `"desktop"` would put it below them, on the
 desktop. `Panel 0` draws the digits on nothing, so only the digits show,
 and `Unlit 0.1` draws the segments that are off as a faint hint (0 hides
-them). The other clocks in the catalog take the same parameters:
-`clock-analog`, `clock-ledsign`, `clock-morph`.
+them). The other clocks in the catalog, `clock-analog`, `clock-ledsign`
+and `clock-morph`, take `Signal`, `Theme` and `Panel` too, but not all
+of the rest: `clock-analog` has no `Seconds` or `Unlit` (its `Second`
+picks the second hand: `"tick"`, `"sweep"` or `"none"`), and in
+`clock-morph`, which has no unlit segments, `Unlit` dims the colons
+only with `Blink 1`. `psanim catalog NAME` prints one's source, its
+parameters at the top.
 
 ### A GitHub build light
 
@@ -289,13 +294,14 @@ widget plays them only if you turn sound on:
 | `on` | `true` plays the program's sounds. Default `false`. |
 | `volume` | 0 to 1 (default 0.6), for all of this widget's sounds. |
 | `osc` | Also send every sound to another program, such as SuperCollider, Pure Data or Max, as OSC over the network: `"osc": "127.0.0.1:57120"` (`host:port`). Works with or without `on`. The message is in [Audio signals](../audio.md#osc-out). Default: none. |
-| `sounds` | Your own sound files, by the name the program gives: `{ "thud": "thud.wav" }` plays `thud.wav` (relative to the folder `widgets.json` is in) where the program says `/thud`, at the program's loudness and place left or right (its other options, such as pitch, are for the built-in sounds). Any other name plays psanim's built-in sound of that name (`click`, `tick`, `thud`, `knock`, `pluck`, `chime`, `tone`, `glide`, `whoosh`); a name that is neither is silent, with a message. |
+| `sounds` | Your own sound files, by the name the program gives: `{ "thud": "thud.wav" }` plays `thud.wav` (relative to the folder `widgets.json` is in) where the program says `/thud`, at the program's loudness and place left or right (its other options, such as pitch, are for the built-in sounds, so a piano is one file a note). `{ "c4": { "file": "piano/c4.wav", "gain": 0.8 } }` also sets the file's loudness, 0 to 1, times the program's: the same map `psanim render --sounds` takes, so a film and its widget sound alike. Any other name plays psanim's built-in sound of that name (`click`, `tick`, `thud`, `knock`, `pluck`, `chime`, `tone`, `glide`, `whoosh`); a name that is neither is silent, with a message. |
 
 Only the view you are using sounds: the full-screen view, else the open
 panel, else the desktop window. The menu bar's small picture never does.
 **Mute Sound**, in the widget's menu (right-click it in the menu bar or
-on the desktop), silences it until you quit the app, and stops its OSC
-too. With an `audio`
+on the desktop), silences it, and stops its OSC too. The app remembers
+it: a widget you muted starts muted next time, until you choose Mute
+Sound again. With an `audio`
 feed of `"source": "output"`, the widget does not hear its own sounds.
 A widget only in the menu bar sounds only while its panel is open, and
 a desktop window that is covered makes no sound.
@@ -310,7 +316,7 @@ a desktop window that is covered makes no sound.
 | `cwd` | For `command`: the folder to run it in. |
 | `url` | For `http`: the web address (http or https) to fetch JSON from. |
 | `path` | For `http`: which value in the JSON, such as `runs.0.conclusion` (a number picks from a list, counting from 0). |
-| `every` | Seconds between runs or fetches (default 60; 1 for `system`, which can go down to 0.25). |
+| `every` | Seconds between runs or fetches, or between looks at a `file` feed's file (default 60, at least 1; for `system` 1, at least 0.25; for `file` 0.5, at least 0.1; at most 86400). |
 | `timeout` | Seconds one run or fetch may take before it is stopped (default: `every`, between 1 and 30). |
 | `map` | Words to numbers: `{ "success": 0, "failure": 100 }` (below). |
 | `default` | The number for a word the map does not have. Without it, such a word is an error. |
@@ -322,7 +328,7 @@ a desktop window that is covered makes no sound.
 | `bands` | For `audio`: how many bars of frequencies (default 16, 1 to 64). |
 | `play` | For `audio` with a `file`: `false` keeps it silent (default `true`). |
 | `loop` | For `audio` with a `file`: `false` stops at its end (default `true`: it starts again). |
-| `record` | `true` keeps every reading with its time, so the widget can draw the recent past (a graph); `false` keeps only the latest. Default `true` for `system` and `audio`, `false` for the others. |
+| `record` | `true` keeps every reading with its time, so the widget can draw the recent past (a graph); `false` keeps only the latest. Default `true` for `system` and `audio`, `false` for the others. An `audio` feed is always recorded (`false` is an error); a `clock` or `file` feed never is (`true` is an error). |
 
 ## The feeds
 
@@ -331,7 +337,7 @@ name gets a feed that sets it.
 
 | Feed | What the widget gets | Example |
 |---|---|---|
-| `clock` | The time of day as seconds since midnight, fractions included, before every picture. A signal named `clock` is always set anyway; this sets another name too. | `{ "feed": "clock" }` |
+| `clock` | The time of day as seconds since midnight, fractions included, before every picture. A signal named `clock` is always set anyway (and `weektime`, the time of the week); this sets another name too. | `{ "feed": "clock" }` |
 | `command` | What a shell command prints, every `every` seconds: a number, or a word turned into one by `map`. | `{ "feed": "command", "command": "cat ~/count.txt", "every": 30 }` |
 | `http` | A value from a JSON web address, every `every` seconds. | `{ "feed": "http", "url": "https://example.com/status.json", "path": "builds.0.state", "map": { "ok": 0, "broken": 100 } }` |
 | `system` | One of the Mac's own counters (`metric`, next table), every second. | `{ "feed": "system", "metric": "cpu" }` |
@@ -379,13 +385,17 @@ widget written for sound expect. A widget has at most one.
   [Widgets on your Mac](mac.md#what-has-and-has-not-been-checked).
 - **With `"source": "output"`** (no `file`): what the Mac plays, from
   every app, as your speakers or headphones get it, so the bars follow
-  the music and not the room (macOS 14.2 or later). The first time,
-  macOS is expected to ask whether to allow system audio recording,
-  naming the app you started `psanim-menubar` from. If you say no, the
-  bars are expected to stay still with nothing saying why, since macOS
-  has no public way to tell the app. On an older Mac, a loopback device
+  the music and not the room (macOS 14.2 or later). It needs System
+  Audio Recording permission for the app that started it. Started from a
+  terminal, macOS did not ask: allow the terminal by hand in System
+  Settings > Privacy & Security > Screen & System Audio Recording >
+  System Audio Recording Only, then quit and reopen it. Started as the
+  app bundle `psanim-menubar.app` with `open`, macOS is expected to ask
+  for the app itself (not seen yet). Without the permission the bars stay
+  still, and after 5 s of silence the panel says that nothing is playing
+  or the permission is missing. On an older Mac, a loopback device
   (an audio driver such as BlackHole, chosen as the input) should do the
-  same through the microphone setting (not tried). **This has not been tried yet:** the steps to try it are in
+  same through the microphone setting (not tried). The details are in
   `hosts/macos/README.md`, "System output: what the spike found".
 
 ## Mapping words to numbers
@@ -427,7 +437,10 @@ the widget can draw a graph of the last minute. That only works if the
 widget's clock keeps counting, so such a widget gets `"time": "run"`
 whatever it asks for (the app says so in Terminal when it starts). To
 loop or hold a widget that reads a `system` feed, give each of those
-feeds `"record": false`; it then sees only the latest reading.
+feeds `"record": false`; it then sees only the latest reading. An
+`audio` feed is always recorded, and a `file` feed's events are stamped
+with the widget's clock, so a widget with either gets `"time": "run"`
+too.
 
 ## Settings for the app
 
@@ -436,6 +449,6 @@ These go on the command line, not in the file:
 | Flag | What it does |
 |---|---|
 | `--stats` | Every second, print what each widget drew and skipped. |
-| `--positions FILE` | Remember desktop widgets' places in another file, to try a config without moving your usual widgets. |
+| `--positions FILE` | Remember desktop widgets' places in another file, to try a config without moving your usual widgets (which widgets you muted is kept beside it). |
 | `--render-once DIR` | Open no windows: draw each widget once into PNG files in `DIR`, and exit. Fails (exit status 1) if a widget fails. |
 | `--at S` | With `--render-once`: draw as if the widget had been open `S` seconds (default 1). |

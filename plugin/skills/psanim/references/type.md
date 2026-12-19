@@ -420,7 +420,7 @@ The catalog's devices take a face:
   capitals never lights that row, so a 7-row sign takes Diode7 as it is.
   With psanim's own 5-row font (a grid under 7 rows), `/Lower true` sets
   lower case as lower case, from a table in the entry: x-height 3 rows,
-  e s and g j p q y a row taller. Without it lower case is set as capitals there.
+  a c e o s and g j p q y a row taller. Without it lower case is set as capitals there.
 - `/clock-ledsign` with `/Font /Diode7` shows the time in Diode7's digits.
 
 The face names live in one table at the top of pkpixel, so a rename
@@ -527,6 +527,23 @@ frame times the frame rate divided by the render scale (4 px a frame at
 a pixel, since snapping there would make it hold and hop. `creditsat`
 does not know the speed (you own the clock) and always snaps. `/Snap
 false` turns it off.
+
+**A title card.** For an ending (or an opening) that is one card rather
+than a roll, the catalog's `/titlecard` sets a kicker, a headline that
+shrinks to fit the width, a rule in the card's tone and a detail line,
+arriving one after another by a pkmotion entrance (`/Enter`, `/rise` by
+default) and then held; `/Out` takes them away again. `/Tone` is a theme
+role, `/accent` or `/good /warn /bad` for how a run ended, so the card
+agrees with the rest of the film; `/Flash` washes the card in it as it
+arrives.
+
+```postscript
+%!PS
+<< /Size [1280 720] /Duration 5 /Background [0.02 0.03 0.04] >> animation
+/end /titlecard << /Params << /Kicker (cargo test) /Message (The builds did not pass)
+  /Detail (1 of 24 tests failed: net::retry_limit) /Tone /bad /Flash 0.5 /Duration 5 >> >> instance
+/scene { /end << /After /hold >> place } def
+```
 
 ## Mathematics
 

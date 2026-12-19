@@ -121,21 +121,85 @@
   .compst /n get 0 gt { .companimation } { .animation { quit } if } ifelse
 } bind def
 
+% --- error-safe bodies -------------------------------------------------------
+% An error in a body that a `stopped` around the word catches leaves
+% nothing of the word's open (#37, #692): a time word puts the clock back, a
+% layer word ends its layer, a motion its poses, layers and change of
+% coordinates; the gsaves, transparency groups, layers, soft clips, time
+% scopes and views the body itself left open are ended too. The word then
+% stops again, so the `stopped` sees the same error. An `exit` in the body
+% that leaves the word ends the same things, then leaves the loop around it.
+% Only when a `stopped` is running: an error nothing catches ends the frame,
+% which drops it all, and its report keeps the body's own lines, which
+% catching would lose (PSCat records the backtrace only for an error nothing
+% catches). Without a `stopped`, the body runs bare.
+%
+% The probe reads the execution stack for `stopped`, the operator itself,
+% held literally (`cvlit`) so the scan pushes it to compare. It copies the
+% stack into a kept array (no allocation), or a new one past its size.
+/.stopop systemdict /stopped get cvlit def
+/.xbuf 250 array def
+% - .motiondepth? [depths]|null    the stacks' depths when a `stopped` is
+%                                  running around this, else null
+/.motiondepth? {
+  false countexecstack 250 le { //.xbuf execstack } { countexecstack array execstack } ifelse
+  { //.stopop eq { pop true exit } if } forall
+  { .motiondepth } { null } ifelse
+} bind def
+% The operators the guard's procedure is built from, as the prelude saw
+% them: nothing a movie defines changes them.
+/.mgops { exec loop exit put stopped stop ifelse get } bind def
+% [depths] undo .mgclean -   end what the body left open since depths (its
+%   groups first, while the layer they composite onto is current; then the
+%   layers, poses, soft clips, scopes and views; then the gsaves), and run
+%   undo, the caller's own undoing
+/.mgclean {
+  exch dup .motiongroups { endgroup } repeat
+  dup .motionunwind .motiongsaves { grestore } repeat
+  exec
+} bind def
+% proc [depths]|null undo .mguard -   run proc; with depths, an error in it
+%   unwinds to them, runs undo and stops again, and an `exit` from it
+%   unwinds the same and exits again (a loop inside the `stopped` catches
+%   it, and a flag the body's normal end sets tells the two ends apart).
+%   The body runs with nothing of the guard's on the operand or dictionary
+%   stacks.
+/.mguard {
+  1 index null eq { pop pop exec } {
+    5 dict begin
+      /mg-a exch def /mg-d exch def /mg-p exch def /mg-x [ false ] def /o //.mgops cvlit def
+      % { { [proc] 0 get exec x 0 true put exit } loop } stopped
+      %   { d a .mgclean exec stop } { x 0 get {} { d a .mgclean exec exit } ifelse } ifelse
+      % The body is fetched and `exec`ed, so one that is an operator, a
+      % name or a string runs as `exec` runs it.
+      [
+        [ [ /mg-p load 1 array astore 0 o 7 get o 0 get mg-x 0 true o 3 get o 2 get ] cvx o 1 get ] cvx o 4 get
+        [ mg-d /mg-a load /.mgclean load o 0 get o 5 get ] cvx
+        [ mg-x 0 o 7 get { } [ mg-d /mg-a load /.mgclean load o 0 get o 2 get ] cvx o 6 get ] cvx
+        o 6 get
+      ] cvx
+    end
+    exec                               % the body runs with no dictionary open
+  } ifelse
+} bind def
+
 % --- time scopes -----------------------------------------------------------
 % Time is part of the state a drawing procedure runs in, like the CTM. Each
 % combinator runs `proc` with `now` and `progress` re-based, then puts the
-% clock back.
-/during     { .during     { exec .timepop } if } bind def  % a b proc     live for a <= now < b; inside, now runs 0..b-a
-/after      { .after      { exec .timepop } if } bind def  % a proc       live for now >= a; inside, now starts at 0
-/before     { .before     { exec .timepop } if } bind def  % b proc       live for now < b
-/delayed    { .delayed    exec .timepop } bind def         % d proc       now is d seconds earlier inside
-/timescaled { .timescaled exec .timepop } bind def         % k proc       now runs k times as fast inside
-/looped     { .looped     exec .timepop } bind def         % p proc       now wraps every p seconds
-/pingpong   { .pingpong   exec .timepop } bind def         % p proc       now runs 0..p..0..p
-/attime     { .attime     exec .timepop } bind def         % t proc       now is frozen at t
-/timewindow { .timewindow exec .timepop } bind def         % t dur proc   now is t, in a window dur long
-/reversed   { .reversed   exec .timepop } bind def         % proc         now runs backward through the window
-/globally   { .globally   exec .timepop } bind def         % proc         now is the movie time again, whatever scopes are open
+% clock back: after an error a `stopped` catches too (see above).
+% proc .timed -   run proc in the time scope just opened, and close it
+/.timed { .motiondepth? { .timepop } .mguard .timepop } bind def
+/during     { .during     { .timed } if } bind def  % a b proc     live for a <= now < b; inside, now runs 0..b-a
+/after      { .after      { .timed } if } bind def  % a proc       live for now >= a; inside, now starts at 0
+/before     { .before     { .timed } if } bind def  % b proc       live for now < b
+/delayed    { .delayed    .timed } bind def         % d proc       now is d seconds earlier inside
+/timescaled { .timescaled .timed } bind def         % k proc       now runs k times as fast inside
+/looped     { .looped     .timed } bind def         % p proc       now wraps every p seconds
+/pingpong   { .pingpong   .timed } bind def         % p proc       now runs 0..p..0..p
+/attime     { .attime     .timed } bind def         % t proc       now is frozen at t
+/timewindow { .timewindow .timed } bind def         % t dur proc   now is t, in a window dur long
+/reversed   { .reversed   .timed } bind def         % proc         now runs backward through the window
+/globally   { .globally   .timed } bind def         % proc         now is the movie time again, whatever scopes are open
 /daytime    {                                              % start /sig|null  time of day, 0..86400
   dup type /stringtype eq { cvn } if                  % a --param gives text
   dup null eq { pop parseclock globaltime add } { exch pop signal } ifelse
@@ -144,7 +208,7 @@
 % i gap proc staggered: item i of a row starts gap seconds after item i-1.
 /staggered  { 3 1 roll mul exch delayed } bind def
 % [ dur proc dur proc ... ] sequence: play the procs one after another.
-/sequence   { .sequence   { exec .timepop } if } bind def
+/sequence   { .sequence   { .timed } if } bind def
 
 % --- layers ------------------------------------------------------------------
 % The body of each runs with the caller's operands on top: the opacity,
@@ -197,10 +261,60 @@
   setgstate
   .groupfadedone
 } bind def
-/faded   { exch   .fadebegin  { .groupfaded } { exec .layerend } ifelse } bind def   % alpha proc           draw proc as a group at one opacity
-/blended { 3 1 roll .blendbegin { .groupfaded } { exec .layerend } ifelse } bind def % alpha /mode proc     ... with a blend mode
-/blurred { exch   .clipmask .blurbegin pop exec .layerend } bind def     % radius proc          draw proc out of focus
-/glowing { 3 1 roll .clipmask .glowbegin pop exec .layerend } bind def   % radius strength proc draw proc with a halo
+% Each layer word below takes the stacks' depths first (`.motiondepth?`),
+% so that after an error a `stopped` catches its layer, group or soft clip
+% is ended (see "error-safe bodies" above). With no `stopped` running it
+% runs as it always did, so an error's report shows the same operands.
+% [depths] proc dict .gfguard -   .groupfaded, error-safe: the caller's
+%   alpha and blend mode, which it sets to 1 and /Normal around
+%   `begingroup`, are put back
+/.gfsetab { setblendmode setalpha } bind def
+/.gfguard {
+  3 -1 roll { .groupfaded } exch
+  currentalpha currentblendmode //.gfsetab //.mgops 0 get 4 array astore cvx
+  .mguard
+} bind def
+% [depths] proc .lyguard -   run proc on the layer just begun, and end it
+/.lyguard { exch {} .mguard .layerend } bind def
+/faded {                                                     % alpha proc           draw proc as a group at one opacity
+  .motiondepth? dup null eq { pop exch .fadebegin { .groupfaded } { exec .layerend } ifelse } {
+    3 1 roll exch .fadebegin { .gfguard } { .lyguard } ifelse
+  } ifelse
+} bind def
+/blended {                                                   % alpha /mode proc     ... with a blend mode
+  .motiondepth? dup null eq { pop 3 1 roll .blendbegin { .groupfaded } { exec .layerend } ifelse } {
+    4 1 roll 3 1 roll .blendbegin { .gfguard } { .lyguard } ifelse
+  } ifelse
+} bind def
+/blurred {                                                   % radius proc          draw proc out of focus
+  .motiondepth? dup null eq { pop exch .clipmask .blurbegin pop exec .layerend } {
+    3 1 roll exch .clipmask .blurbegin pop .lyguard
+  } ifelse
+} bind def
+/glowing {                                                   % radius strength proc draw proc with a halo
+  .motiondepth? dup null eq { pop 3 1 roll .clipmask .glowbegin pop exec .layerend } {
+    4 1 roll 3 1 roll .clipmask .glowbegin pop .lyguard
+  } ifelse
+} bind def
+% spec proc softclip            draw proc through the current path (used up,
+%                               as `fill` uses it) with a soft edge: spec is
+%                               a feather in canvas units, or << /Feather f
+%                               /Ragged r /Seed n /Outside bool >>. /Ragged
+%                               moves the edge by up to r, by a noise fixed to
+%                               the canvas; /Outside keeps what lies outside
+%                               the path. The path is painted whatever clip is
+%                               in force; proc is drawn inside that clip (#32).
+/softclip {
+  .motiondepth? dup null eq {
+    pop exch .softbegin
+    gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
+    .softmask exec .softend
+  } {
+    3 1 roll exch .softbegin
+    gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
+    .softmask exch {} .mguard .softend
+  } ifelse
+} bind def
 % - unitscale s                 how many radius units (canvas units, or a placed
 %                               component's own) one unit of the current
 %                               coordinates spans: z under a camera of zoom z.
@@ -267,10 +381,32 @@
 /.cacheplace {
   .cacherect { gsave setmatrix 1 setalpha /Normal setblendmode .cachedraw grestore } if
 } bind def
+% n .cacheundo -   a body that failed: forget its drawing, put rand back
+%   and restore its save (#692). The error's report in $error is kept
+%   across the restore, which would put back an older one.
+/.cacheundo {
+  .cacheabort {
+    exch dup null eq { pop pop } {
+      exch srand
+      mark $error { } forall counttomark 2 add -1 roll restore
+      counttomark 2 idiv { $error 3 1 roll put } repeat pop
+    } ifelse
+  } if
+} bind def
 /cachedlayer {
-  exch [ .cachestate ]
-  matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
-  .cachelook { pop } { .cachemiss } ifelse .cacheplace
+  .motiondepth? dup null eq {
+    pop exch [ .cachestate ]
+    matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
+    .cachelook { pop } { .cachemiss } ifelse
+  } {
+    3 1 roll exch [ .cachestate ]
+    matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
+    .cachelook { pop pop } {
+      exch { .cachemiss } exch
+      dup 10 get //.cacheundo //.mgops 0 get 3 array astore cvx
+      .mguard
+    } ifelse
+  } ifelse .cacheplace
 } bind def
 % procA procB u crossfade: A, with B over it at opacity u.
 /crossfade {
@@ -287,10 +423,70 @@
 } bind def
 % cx cy zoom angle camera: look at (cx, cy), magnified, rotated. Draw the
 % world after it; wrap in gsave/grestore to come back to frame coordinates.
-/camera {
+% It notes what it was given and the matrix before and after in `.camst`, a
+% list of the frame's cameras (the engine's rollback empties it every
+% frame), for `parallax`; that changes nothing drawn.
+/.camst << /n 0 /r 16 array >> def
+/.camxf {                % cx cy zoom angle .camxf -   the camera's transformation
   width 2 div height 2 div translate
   rotate dup scale
   neg exch neg exch translate
+} bind def
+/camera {
+  [ matrix currentmatrix null 6 index 6 index 6 index 6 index ]   % [pre null cx cy z a]
+  5 1 roll .camxf
+  dup 1 matrix currentmatrix put
+  .camst /n get .camst /r get length eq {                     % full: twice the room
+    .camst /r get dup length 2 mul array dup 0 4 -1 roll putinterval
+    .camst exch /r exch put
+  } if
+  .camst /r get .camst /n get 3 -1 roll put
+  .camst /n 2 copy get 1 add put
+} bind def
+% m1 m2 .mateq bool   whether two matrices hold the same six numbers
+/.mateq {
+  true 0 1 5 { dup 4 index exch get exch 3 index exch get eq and } for
+  3 1 roll pop pop
+} bind def
+% - .camfind rec true | false   the newest of this frame's cameras whose
+%   matrix after is the current one. A camera that left the matrix as it
+%   found it (one at rest) cannot be told from the camera it sits under, so
+%   it is taken only when no other matches.
+/.camfind {
+  null
+  .camst /n get 1 sub -1 0 {
+    .camst /r get exch get                                    % fallback rec
+    dup 1 get matrix currentmatrix .mateq {
+      dup dup 0 get exch 1 get .mateq
+      { exch dup null eq { pop } { exch pop } ifelse }
+      { exch pop true exit } ifelse
+    } { pop } ifelse
+  } for
+  dup true eq not { dup null eq { pop false } { true } ifelse } if
+} bind def
+% p proc parallax: run proc as a layer nearer or farther than the world,
+% under the camera in force, which must be the last thing that set the
+% transformation. The layer follows the share p of the camera's travel away
+% from the canvas centre, and its zoom to the power p; the roll is the
+% camera's. 1 is the world itself, below 1 farther (0: fixed to the frame),
+% above 1 nearer. Every layer lines up with the world when the camera looks
+% at the canvas centre at zoom 1. No dictionary is open around proc.
+/parallax {
+  .camfind not {
+    (parallax goes right under a camera (or lookat): nothing may change the transformation between them) .comperror
+  } if                                                        % p proc rec
+  2 index 1 eq { pop exch pop exec } {
+    gsave
+      dup 0 get setmatrix
+      3 -1 roll exch                                          % proc p rec
+      width 2 div  1 index 2 get width 2 div sub 3 index mul add
+      height 2 div 2 index 3 get height 2 div sub 4 index mul add
+      2 index 4 get 4 index exp
+      3 index 5 get                                           % proc p rec cx' cy' z' a
+      .camxf
+      pop pop exec
+    grestore
+  } ifelse
 } bind def
 
 % --- text ------------------------------------------------------------------------
@@ -457,6 +653,40 @@
   6 -1 roll exec
   gsave rectclip exec grestore
 } bind def
+% A B u side .softwipe: A, then B through a feathered edge moving toward
+% side (/right /left /up /down), a tenth of the travel wide (#32). The edge
+% runs from a feather before the canvas to a feather past it. The mask is
+% painted on the canvas only, so while the edge is off it the mask is
+% faded in (k) or raised to whole (t) instead: no jump at either end.
+/.softwipe {
+  exch /smooth ease exch
+  8 dict begin
+    /.d exch def /.e exch def
+    /.l .d /right eq .d /left eq or { width } { height } ifelse def   % the travel
+    /.f .l 0.1 mul def
+    /.s .e .f 2 mul .l add mul .f sub def                             % the edge, from the start
+    /.k .s .f 2 div add .f 2 div 1 add div 0 1 clamp def               % on from a half feather off to 1 on
+    /.t .s .l 1 sub sub .f 2 div 1 add div 0 1 clamp def
+    /.s .s 1 .l 1 sub clamp def
+    .d /right eq { .f neg  .f neg  .s .f add  height .f 2 mul add } if
+    .d /left eq  { width .s sub  .f neg  .s .f add  height .f 2 mul add } if
+    .d /up eq    { .f neg  .f neg  width .f 2 mul add  .s .f add } if
+    .d /down eq  { .f neg  height .s sub  width .f 2 mul add  .s .f add } if
+    .f unitscale mul                                                  % softclip's feather is in canvas units
+    .k .t
+  end                                     % A B x y w h f k t
+  9 -1 roll exec                          % B x y w h f k t
+  exch 7 2 roll                           % B t k x y w h f
+  % softclip's own steps, with the mask painted at alpha k over a floor
+  % of t, so B is put down once whatever its own transparency
+  .softbegin                              % B t k x y w h
+  gsave initclip 1 setgray /Normal setblendmode
+    5 index setalpha clippath fill
+    newpath 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath
+    setalpha fill                         % B t
+  grestore newpath
+  pop .softmask exec .softend
+} bind def
 /transitions 16 dict def
 transitions begin
   /cut      { 0.5 lt { pop exec } { exch pop exec } ifelse } bind def
@@ -472,6 +702,11 @@ transitions begin
   /wipe-left  { /smooth ease width mul  dup width exch sub exch 0 exch height .wipe } bind def
   /wipe-up    { /smooth ease height mul 0 exch 0 exch width exch .wipe } bind def
   /wipe-down  { /smooth ease height mul dup height exch sub exch 0 3 1 roll width exch .wipe } bind def
+  % soft wipes: the same, through a feathered edge (#32).
+  /softwipe-right { /right .softwipe } bind def
+  /softwipe-left  { /left .softwipe } bind def
+  /softwipe-up    { /up .softwipe } bind def
+  /softwipe-down  { /down .softwipe } bind def
   % iris: B opens as a growing circle from the centre.
   /iris {
     /cubic-inout ease
@@ -519,7 +754,7 @@ end
 /reel {
   .reel
   dup 0 eq { pop } {
-    1 eq { exec .timepop } {
+    1 eq { .timed } {
       % kind u tB dB procB tA dA procA
       .clipproc                       % kind u tB dB procB A'
       4 1 roll .clipproc              % kind u A' B'
@@ -581,12 +816,15 @@ end
 %                     box's corner, drawing is clipped to it, and `width`
 %                     and `height` are the box's. A scene written against
 %                     width and height can be placed in any box.
+% ... .viewguard -   run the body of `within` or `fitted`, its view and
+%   gsave open; the depths are taken inside them, so after an error the
+%   unwinding stops there and the undoing closes them
+/.viewguard { .motiondepth? { .viewpop grestore } .mguard .viewpop grestore } bind def
 /within {
   exch aload pop gsave
   4 2 roll translate
   2 copy 0 0 4 2 roll rectclip
-  .viewpush exec .viewpop
-  grestore
+  .viewpush .viewguard
 } bind def
 % box w h proc fitted   run proc, drawn for a canvas w by h, scaled to fit
 %                       the box and centred in it.
@@ -603,7 +841,7 @@ end
     ft-w ft-h .viewpush
     /ft-p load
   end
-  exec .viewpop grestore
+  .viewguard
 } bind def
 
 % --- storyboards: named stretches of the film ------------------------------------------
@@ -1075,6 +1313,8 @@ end
     sc-opts /Days /daily .dget .pldays /sc-days exch def
     sc-opts /From 0 .dget .pltime /sc-from exch def
     sc-opts /To 24 .dget .pltime /sc-to exch def
+    sc-opts /Continue false .dget /sc-cont exch def
+    sc-cont type /booleantype ne { (playlist: /Continue is true or false) .comperror } if
     /sc-kind
       .plwhat type /nametype eq {
         .comps .plwhat known { /comp } {
@@ -1173,6 +1413,14 @@ end
       false pf-r /scenes get { begin sc-days 127 ne sc-from 0 ne or sc-to 86400 ne or end or } forall
     put
     pf-r /cycle 0 pf-r /scenes get { begin sc-hold sc-dout add end add } forall put
+    % A scheduled list whose loop is a whole number of weeks starts its rounds again
+    % each week, and fits the week's last round to the wrap (src/playlist.rs).
+    pf-r /period
+      pf-r /scheduled get {
+        pf-o /Duration 604800 .dget dup 0 gt { 604800 div dup round sub abs 1e-9 lt } { pop false } ifelse
+        { 604800 } { 0 } ifelse
+      } { 0 } ifelse
+    put
     .pls pf-n pf-r put
     pf-n << /Size pf-r /size get
             /Seed pf-o /Seed 1 .dget
@@ -1194,7 +1442,7 @@ end
 /playlistduration {
   4 dict begin
     .pls 1 index known { .pls exch get } { userdict /.pls get exch get } ifelse /pd-r exch def
-    pd-r /sched get pd-r /start get 0 .plsolve pop pop exch pop
+    pd-r /sched get pd-r /start get 0 0 .plsolve pop pop pop pop exch pop
     pd-r /sched get length .plbits
     0 exch { pd-r /sched get exch get 0 get add } forall
   end
@@ -1202,10 +1450,13 @@ end
 % seconds since Monday 00:00 for what is on screen: in a playlist, its /Day and /Time plus its
 % clock; elsewhere the host's `weektime` signal.
 /weektime { .plclock /on get { .plclock /t get } { /weektime signal } ifelse } bind def
-% rec mask prev next .plreel  arr din    the reel for one round, and how far into it the
-%   round starts: the first scene's clock has been running since the last round's hand-over
+% rec mask prev next len wrap .plreel  arr din    the reel for one round, and how far into it
+%   the round starts: the first scene's clock has been running since the last round's
+%   hand-over. A wrap round is fitted to its len (.plfit) and hands over to the week's first
+%   round at the clock that round starts its first scene at.
 /.plreel {
-  16 dict begin
+  24 dict begin
+    /pr-wr exch def /pr-len exch def
     /pr-nx exch def /pr-pv exch def /pr-m exch def
     /pr-sc exch /scenes get def
     /pr-n pr-sc length def
@@ -1215,28 +1466,98 @@ end
     /pr-din
       pr-pva length 0 gt { pr-sc pr-pva dup length 1 sub get get /sc-dout get } { 0 } ifelse
     def
-    /pr-last pr-sc pr-act dup length 1 sub get get /sc-dout get def
+    % each scene's hold and hand-over as this round plays them
+    [ pr-act { pr-sc exch get /sc-hold get } forall ] /pr-h exch def
+    [ pr-act { pr-sc exch get /sc-dout get } forall ] /pr-o exch def
+    pr-wr { .plfit } if
+    /pr-last pr-o dup length 1 sub get def
+    .plcont
     [
       0 1 pr-act length 1 sub {
         /pr-j exch def
         /pr-d pr-sc pr-act pr-j get get def
-        pr-j 0 eq { pr-din } { pr-sc pr-act pr-j 1 sub get get /sc-dout get } ifelse
-        pr-d /sc-hold get add pr-d /sc-dout get add
+        pr-j 0 eq { pr-din } { pr-o pr-j 1 sub get } ifelse
+        pr-h pr-j get add pr-o pr-j get add
         pr-d /sc-clip get
+        pr-off pr-j get dup 0 ne { neg exch /delayed cvx 3 array astore cvx } { pop } ifelse
+        % a fitted first scene keeps the window the round before previewed it in
+        pr-wr pr-j 0 eq and {
+          pr-din pr-d /sc-hold get add pr-d /sc-dout get add /pr-e0 exch def
+          1 index pr-e0 ne { [ /now cvx pr-e0 4 -1 roll /timewindow cvx ] cvx } if
+        } if
         2 array astore
-        pr-d /sc-dout get 0 gt { pr-d /sc-dout get pr-d /sc-kout get 2 array astore } if
+        pr-o pr-j get 0 gt { pr-o pr-j get pr-d /sc-kout get 2 array astore } if
       } for
       % the last scene hands over to the next round's first scene (or to nothing)
       pr-last 0 gt {
         pr-nxa length 0 gt {
           pr-sc pr-nxa 0 get get /pr-nd exch def
           pr-last pr-nd /sc-hold get add pr-nd /sc-dout get add pr-nd /sc-clip get
+          % at the wrap, the week's first round starts its first scene's clock at its
+          % own last hand-over (it has itself before it), whatever this one's was: the
+          % clip runs in that round's window, its clock and the loop `turns` closes over
+          pr-wr {
+            pr-sc pr-nxa dup length 1 sub get get /sc-dout get /pr-d0 exch def
+            pr-last pr-d0 ne {
+              [ /now cvx pr-last pr-d0 sub /sub cvx
+                pr-d0 pr-nd /sc-hold get add pr-nd /sc-dout get add
+                6 -1 roll /timewindow cvx ] cvx
+            } if
+          } if
         } { pr-last 1 add { } } ifelse
         2 array astore
       } if
     ]
     pr-din
   end
+} def
+% -  .plfit  -    in .plreel: fit the wrap round to pr-len. The scenes play as usual up to
+%   the last one whose hand-over still fits with at least half its hold left; its hold
+%   becomes what is left, and the round ends with its hand-over. So no scene flashes past:
+%   the one fitted keeps from half its hold to its hold plus the next scene's hand-over and
+%   half its hold. If none keeps half, the last whose hand-over fits at all is fitted; a
+%   round shorter than its first hand-over is that hand-over, sped up.
+/.plfit {
+  /pr-a 0 def /pr-k -1 def /pr-ak 0 def /pr-k0 -1 def /pr-ak0 0 def
+  0 1 pr-act length 1 sub {
+    /pr-i exch def
+    pr-len pr-a sub pr-o pr-i get sub                  % the hold left if it is fitted
+    dup -1e-9 ge { /pr-k0 pr-i def /pr-ak0 pr-a def } if
+    pr-h pr-i get 2 div 1e-9 sub ge { /pr-k pr-i def /pr-ak pr-a def } if
+    /pr-a pr-a pr-h pr-i get add pr-o pr-i get add def
+  } for
+  pr-k 0 lt { /pr-k pr-k0 def /pr-ak pr-ak0 def } if
+  pr-k 0 lt {
+    /pr-act [ pr-act 0 get ] def /pr-h [ 0 ] def /pr-o [ pr-len ] def
+  } {
+    [ 0 1 pr-k { pr-act exch get } for ] /pr-act exch def
+    [ 0 1 pr-k { pr-h exch get } for ] /pr-h exch def
+    [ 0 1 pr-k { pr-o exch get } for ] /pr-o exch def
+    pr-h pr-k pr-len pr-ak sub pr-o pr-k get sub 0 max put
+  } ifelse
+} def
+% -  .plcont  -    in .plreel: pr-off, each scene's clock at its hand-over in. 0, or with
+%   /Continue true, where the same scene's last entry before it in this round left off.
+/.plcont {
+  [ pr-act { pop 0 } forall ] /pr-off exch def
+  0 1 pr-act length 1 sub {
+    /pr-j exch def
+    pr-sc pr-act pr-j get get dup /sc-cont get {
+      /sc-what get /pr-w exch def
+      pr-j 1 sub -1 0 {
+        /pr-i exch def
+        pr-sc pr-act pr-i get get /sc-what get /pr-w load eq {
+          % that entry's clock at its end: its start plus its whole clip
+          pr-off pr-j
+            pr-off pr-i get
+            pr-i 0 eq { pr-din } { pr-o pr-i 1 sub get } ifelse add
+            pr-h pr-i get add pr-o pr-i get add
+          put
+          exit
+        } if
+      } for
+    } { pop } ifelse
+  } for
 } def
 % box .plguides   the safe area, as a dashed rectangle, for checking a layout
 /.plguides {
@@ -1261,14 +1582,19 @@ end
 } def
 % record .plscene    the playlist's scene: which round is it, and play it
 /.plscene {
-  8 dict begin
+  12 dict begin
     /ps-r exch def
     /ps-t now def
-    ps-r /sched get ps-r /start get ps-t .plsolve
+    /ps-p ps-r /period get def
+    ps-p 0 gt { ps-t ps-p ge { /ps-t ps-t ps-t ps-p div floor ps-p mul sub def } if } if
+    ps-r /sched get ps-r /start get ps-p ps-t .plsolve
+    /ps-wr exch def /ps-len exch def
     /ps-nx exch def /ps-pv exch def /ps-m exch def /ps-r0 exch def
     ps-r
-    ps-m 0 eq { [ ] 0 } { ps-r ps-m ps-pv ps-nx .plreel ps-t ps-r0 sub add } ifelse
-    ps-r /host get { /weektime signal } { ps-r /start get ps-t add } ifelse
+    ps-m 0 eq { [ ] 0 } { ps-r ps-m ps-pv ps-nx ps-len ps-wr .plreel ps-t ps-r0 sub add } ifelse
+    ps-r /host get { /weektime signal } {
+      ps-r /start get ps-t add dup 604800 ge { dup 604800 div floor 604800 mul sub } if
+    } ifelse
   end
   .plrun
   dup /guides get { /box get .plguides } { pop } ifelse
@@ -1343,6 +1669,22 @@ end
 % erase is not moved by a motion that came before it (#447).
 /.syserasepage systemdict /erasepage get def
 /erasepage { .textmovesforget .syserasepage } bind def
+% A new page device clears that text too (#596): forgotten after the
+% device is set, so a dictionary it refuses forgets nothing.
+/.syssetpagedevice systemdict /setpagedevice get def
+/setpagedevice { .syssetpagedevice .textmovesforget } bind def
+
+% --- hit regions: named shapes a host can ask about (#78) --------------------
+% PSCat's `path /name hitregion` keeps the current path in device space as
+% a region, and leaves the path; a host asks which names hold a point
+% (`Movie::hits_at`). The engine forgets them at each frame's start.
+% Wrapped so a region is not tagged where the picture is not (while a
+% motion moves its body, or inside a plane), and so a `cachedlayer` body
+% that tags one is drawn each time, not kept.
+/.syshitregion   systemdict /hitregion   get def
+/.syseohitregion systemdict /eohitregion get def
+/hitregion   { .hittag { .syshitregion }   { pop } ifelse } bind def
+/eohitregion { .hittag { .syseohitregion } { pop } ifelse } bind def
 
 % The prelude's own words, as the libraries' will be when they load: a
 % component sees these whatever names the movie defines (see .mkinst).

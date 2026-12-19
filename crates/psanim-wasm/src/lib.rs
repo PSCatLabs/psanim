@@ -18,7 +18,9 @@ use std::cell::RefCell;
 
 use std::collections::BTreeMap;
 
-use psanim::{Budget, Limits, Movie, Options, Param, Scale};
+use psanim::{Budget, Limits, Mode, Movie, Options, Param, Scale};
+
+mod readable;
 
 #[derive(Default)]
 struct State {
@@ -38,6 +40,9 @@ struct State {
     sounds: String,
     /// The samples of the last [`pa_voice`].
     voice: Vec<f32>,
+    /// The last [`pa_render`] drew (its text is the frame's, for
+    /// [`pa_frame_text`]).
+    drawn: bool,
 }
 
 thread_local! {
@@ -213,8 +218,12 @@ pub unsafe extern "C" fn pa_load(src: *const u8, len: usize, scale: f64, max_ste
     with(|s| {
         s.movie = None;
         s.sounds.clear();
+        s.drawn = false;
         match Movie::load(source, &options) {
-            Ok(movie) => {
+            Ok(mut movie) => {
+                // For pa_frame_text: it costs nothing measurable and changes
+                // no pixels.
+                movie.set_text_check(true);
                 s.meta = movie.meta().to_json().to_string();
                 s.error.clear();
                 s.movie = Some(movie);
@@ -236,6 +245,7 @@ pub unsafe extern "C" fn pa_load(src: *const u8, len: usize, scale: f64, max_ste
 pub extern "C" fn pa_render(time: f64) -> i32 {
     with(|s| {
         s.sounds.clear();
+        s.drawn = false;
         let Some(movie) = s.movie.as_mut() else {
             s.error = r#"{"phase":"load","kind":"nomovie","message":"no movie is loaded"}"#.into();
             s.text = "no movie is loaded".into();
@@ -246,6 +256,7 @@ pub extern "C" fn pa_render(time: f64) -> i32 {
                 s.size = (frame.width, frame.height);
                 s.pixels = frame.to_rgba8();
                 s.error.clear();
+                s.drawn = true;
                 // A failed frame leaves its ticks' sounds in the movie, for
                 // the next frame that draws.
                 let sounds = movie.take_sounds();
@@ -278,6 +289,25 @@ pub extern "C" fn pa_unchanged(time: f64) -> i32 {
     })
 }
 
+/// Put the names of the hit regions of the last frame drawn that hold the
+/// point (`x`, `y`) where [`pa_out_ptr`] reads them, as a JSON array of
+/// strings, topmost first: `["ok"]`. The point is in canvas units, y up
+/// (the `mousex` and `mousey` signals' space). `[]` for none, with no
+/// movie, and after a failed render. Returns the length. It runs no
+/// PostScript. See `psanim::Movie::hits_at`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_hits(x: f64, y: f64) -> i32 {
+    with(|s| {
+        let names = s
+            .movie
+            .as_ref()
+            .map(|m| m.hits_at(x, y))
+            .unwrap_or_default();
+        s.out = serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string());
+        s.out.len() as i32
+    })
+}
+
 /// Drop the loaded movie and free its memory.
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_unload() {
@@ -285,7 +315,32 @@ pub extern "C" fn pa_unload() {
         s.movie = None;
         s.pixels = Vec::new();
         s.sounds.clear();
+        s.drawn = false;
     });
+}
+
+/// Put the words the last frame drawn shows where [`pa_out_ptr`] reads
+/// them, for a screen reader: its strings in drawing order, one space
+/// apart, at most 1024 bytes of UTF-8. Returns the length. Empty when it
+/// drew no text, when what it drew is characters used as graphics (a
+/// split-flap board, an odometer's wheels: overprinted, or more than 160
+/// strings), for a persistent movie (its canvas keeps text that earlier
+/// frames drew, which the frame's record does not have), with no movie,
+/// before the first render and after a failed one. Text a `cachedlayer`
+/// put down from its keep is not in it. It runs no PostScript.
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_frame_text() -> i32 {
+    with(|s| {
+        s.out = match s.movie.as_ref() {
+            Some(m) if s.drawn && m.meta().mode != Mode::Persistent => readable::readable(
+                &m.frame_text(),
+                f64::from(m.meta().width),
+                f64::from(m.meta().height),
+            ),
+            _ => String::new(),
+        };
+        s.out.len() as i32
+    })
 }
 
 /// Set the signal `name` for the frames rendered from now on: the page
@@ -638,6 +693,61 @@ mod tests {
         assert!(string(pa_out_ptr(), pa_out_len()).contains("sample rate"));
         let n = pa_voice_names();
         assert!(string(pa_out_ptr(), n as usize).starts_with("click\ntick\n"));
+    }
+
+    /// The words the last frame drew, for a screen reader.
+    #[test]
+    fn frame_text_is_the_last_frames_words() {
+        let words = || {
+            let n = pa_frame_text();
+            string(pa_out_ptr(), n as usize)
+        };
+        assert_eq!(words(), "", "no movie");
+        let src = "<< /Size [200 100] /Duration 2 /FPS 10 >> animation
+                   /scene { /Helvetica findfont unicodefont 20 scalefont setfont
+                            10 60 moveto (Grüße) show
+                            now 1 ge { 10 20 moveto (from 1 s) show } if
+                            now 1.5 ge { nosuchword } if } def";
+        // SAFETY: `src` is a live string.
+        assert_eq!(unsafe { pa_load(src.as_ptr(), src.len(), 0.5, 1e6) }, 0);
+        assert_eq!(words(), "", "nothing drawn yet");
+        assert_eq!(pa_render(0.0), 0);
+        assert_eq!(words(), "Grüße");
+        assert_eq!(pa_render(1.2), 0);
+        assert_eq!(words(), "Grüße from 1 s");
+        assert_eq!(pa_render(1.6), 1);
+        assert_eq!(words(), "", "a failed frame");
+        // A persistent movie's canvas keeps what earlier frames drew.
+        let kept = "<< /Size [200 100] /Persist true >> animation
+                    /scene { /Helvetica 20 selectfont 10 60 moveto (kept) show } def";
+        // SAFETY: `kept` is a live string.
+        assert_eq!(unsafe { pa_load(kept.as_ptr(), kept.len(), 0.5, 1e6) }, 0);
+        assert_eq!(pa_render(0.5), 0);
+        assert_eq!(words(), "");
+        pa_unload();
+        assert_eq!(words(), "", "unloaded");
+    }
+
+    /// A click asks which named regions of the last frame hold it.
+    #[test]
+    fn hits_name_the_regions_of_the_last_frame() {
+        let hits = |x: f64, y: f64| {
+            let n = pa_hits(x, y);
+            string(pa_out_ptr(), n as usize)
+        };
+        assert_eq!(hits(5.0, 5.0), "[]", "no movie");
+        let src = "<< /Size [32 16] /Duration 2 /FPS 10 >> animation
+                   /scene { 2 2 moveto 12 2 lineto 12 8 lineto 2 8 lineto closepath
+                            /ok hitregion fill } def";
+        // SAFETY: `src` is a live string.
+        assert_eq!(unsafe { pa_load(src.as_ptr(), src.len(), 2.0, 1e6) }, 0);
+        assert_eq!(hits(5.0, 5.0), "[]", "nothing drawn yet");
+        assert_eq!(pa_render(0.0), 0);
+        // Canvas units, y up, whatever the scale.
+        assert_eq!(hits(5.0, 5.0), r#"["ok"]"#);
+        assert_eq!(hits(5.0, 12.0), "[]");
+        pa_unload();
+        assert_eq!(hits(5.0, 5.0), "[]", "unloaded");
     }
 
     /// The same calls the page makes, natively.

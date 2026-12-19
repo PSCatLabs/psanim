@@ -63,6 +63,7 @@ Scene options, all optional:
 | /Background | this scene's ground, `[r g b]` or a procedure (default the playlist's) |
 | /Days, /From, /To | when it is on the list: see Schedules |
 | /Orientation | `/landscape` or `/portrait`: on the list only for a screen of that shape |
+| /Continue true | for a scene listed more than once: this entry goes on from where the same scene's last entry before it in the round left off, instead of starting again |
 
 Playlist options: `/Size [w h]` (the screen; default the movie's),
 `/Safe 0.05`, `/Background` (a colour or a procedure; the ground every
@@ -81,6 +82,28 @@ first scene's clock has been running since the last hand-over began, so
 at the wrap both copies of it are at the same moment of their animation.
 Each scene has its own clock from the moment its hand-over starts; a
 component inside sees `now` run from there.
+
+A scene listed twice in a round starts again each time. To have it pick
+up where it left the screen instead (a story told in parts, a chart
+that keeps filling), give the later entry `/Continue true`:
+
+```postscript
+%!PS
+/story { 0.1 0.1 0.2 setrgbcolor 0 0 width height rectfill
+         1 setgray now 12 div width 100 sub mul 20 add 40 60 60 rectfill } def
+/news  { 0.6 0.2 0.2 setrgbcolor 0 0 width height rectfill 1 setgray
+         /Helvetica-Bold findfont 48 scalefont setfont 40 150 moveto (News) show } def
+/show [ [4 /story] [1 /dissolve] [3 /news] [1 /dissolve]
+        [4 /story << /Continue true >>] [1 /dissolve] ] << >> playlist
+<< /Size [640 360] /Duration /show playlistduration /Loop true /FPS 10 >> animation
+/scene { /show << >> place } def
+```
+
+Its clock then runs on from the end of the earlier entry's hand-over
+out (here 6 seconds: one in, four held, one out). The same scene is the
+same name, file name, dictionary or procedure; only entries on the list
+in that round count, and an entry with none before it starts at 0. Each
+round starts every scene again.
 
 ## A playlist in a file
 
@@ -163,19 +186,27 @@ never the wall clock: the same movie renders the same frames tomorrow.
 For the movie's length, `/name playlistduration` is the length of the
 first round, which is the loop when there is no schedule. A scheduled
 playlist's own loop is a week (`componentduration`; `/Duration` in the
-options changes it), because the sets repeat weekly; at the week's wrap
-the rounds start again from `/Day` and `/Time`, so there can be a cut
-there. For a short film of a scheduled playlist, give the movie
-`/Duration` of the round (or `--duration`) and start it at a moment when
-the set does not change during the film.
+options changes it), because the sets repeat weekly. At the week's wrap
+the rounds start again from `/Day` and `/Time`, and the week's last
+round is fitted to the wrap so that the loop has no cut: its scenes play
+as usual up to the last one whose hand-over still fits with at least
+half its hold left, which is held until that hand-over ends exactly at
+the wrap, and hands over to the week's first scene. That scene keeps
+from half its hold to its hold plus the next scene's hand-over and half
+its hold, so nothing flashes past; a last round shorter than its first
+hand-over is that hand-over, sped up. A
+`/Duration` of whole weeks does the same every week; any other length
+cuts at the wrap. For a short film of a scheduled playlist, give the
+movie `/Duration` of the round (or `--duration`) and start it at a
+moment when the set does not change during the film.
 
 ## Live tiles inside a scene
 
 A scene is a component, so it can read anything a movie can. For the time:
 **`weektime`** is the time the schedule is at, in seconds since Monday
 00:00. Inside a playlist it is `/Day` and `/Time` plus the playlist's
-clock, so it moves on during the loop and a scene needs no clock of its
-own. `weektime 86400 fmod` is the time of day; `weektime 3600 div`, hours.
+clock, wrapping at a week, so it moves on during the loop and a scene
+needs no clock of its own. `weektime 86400 fmod` is the time of day; `weektime 3600 div`, hours.
 The clock words of the rest of psanim read it too: `weektime fmtday` is the
 text `(HH:MM:SS)`, `weektime clockparts` is hours, minutes, seconds and the
 fraction, and `/From` and `/To` above are read by `parseclock`. `weektime`
@@ -248,9 +279,17 @@ movie. That makes, for a screen across a room of about 10 feet:
   screen: the screen-relative size is (1 - 2s) of the number written, so
   with `/Safe 0.05` write 5.5 where 5 is wanted.
 
-`psanim check` does not warn about type size; look at a `psanim frame`
-and squint, or view it from a distance: the rule is a starting point, not a
-measurement, and room, contrast and font weight move it.
+To have `psanim check` hold a movie to the room, declare the body-copy
+size as its type floor, in canvas units: `/TypeFloor 36` in `animation`
+for 5 vmin on a 720-high movie. `check` then lists every string drawn
+smaller (`type too small to read ... An em under 36.0 units (its
+/TypeFloor)`), fine print included: read the list, and keep what is
+meant to be read up close. Without it, `check` warns only under 1.2% of
+the shorter side, type nobody can read at any distance. Measure the floor
+against the screen, not the safe area: `check` sees the size each string
+is drawn at on the canvas. Then look at a `psanim frame` and squint, or
+view it from a distance: the rule is a starting point, not a measurement,
+and room, contrast and font weight move it.
 
 ## Running for ever
 
@@ -276,11 +315,11 @@ measurement, and room, contrast and font weight move it.
     to the present when it starts (`player.seek(secondsSinceMondayMidnight)`:
     the element has a `seek(time)` method). The rounds are then found from
     Monday 00:00 whenever the page opened, and the loop wraps at the week's
-    end, once, with a cut. For the tiles give the playlist `/Clock
-    /signal` and have a page that drives the engine itself set the
-    `weektime` signal before each frame (`engine.setSignal("weektime",
-    secondsSinceMonday)`); the `<psanim-player>` element sets only the
-    mouse signals.
+    end, once, with the usual hand-over. For the tiles give the playlist `/Clock
+    /signal`: `<psanim-player>`, `<psanim-widget>` and the macOS host set
+    the `weektime` signal (local seconds since Monday 00:00) before each
+    frame they draw, and a page that drives the engine itself sets it the same way
+    (`engine.setSignal("weektime", secondsSinceMonday)`).
 - **What does not loop.** Anything that reads the real time of day (a
   clock) shows the same minute each time the file loops: a rendered
   loop is a recording of one moment. Only a live host moves the time on.
@@ -291,7 +330,8 @@ measurement, and room, contrast and font weight move it.
 - A scene's setup runs when `playlist` is called, so define everything it
   needs first: procedures it names, components.
 - The clock restarts for a scene each time its hand-over begins, so a
-  scene that is on the list twice in a round starts twice.
+  scene that is on the list twice in a round starts twice, unless the
+  later entry has `/Continue true`.
 - A scheduled playlist is a week long and its first round is what
   `playlistduration` measures: `check --all` of a movie of that length
   renders every frame of the week.

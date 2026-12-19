@@ -136,7 +136,7 @@ Point the camera at a box: set the transformation so the whole box is in frame, 
 
 `-  visiblebox  box`
 
-The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated): test against it to skip drawing what is off screen.
+The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated; inside `parallax`, the part of that layer): test against it to skip drawing what is off screen.
 
 ### `themes`
 
@@ -188,9 +188,9 @@ Fill the canvas (or the enclosing `within` box) with the theme's background colo
 
 ### `spotlight`
 
-`box-or-boxes amount  spotlight  -`
+`box-or-boxes amount-or-dict  spotlight  -`
 
-Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright.
+Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright. For a soft edge round the boxes give << /Amount a /Feather f >> (canvas units; /Ragged r and /Seed n as for `softclip`); overlapping boxes then join.
 
 ## pkmotion: entrances, exits, emphasis
 
@@ -200,13 +200,13 @@ Load with `/pkmotion use`.
 
 `spec proc  entering  -`
 
-Draw proc arriving by a motion at the start of the current time scope. spec is /name, [/name seconds] or [/name seconds /easing]; motions: /fade /rise /fall /slide-left /slide-right /pop /grow /zoom /drop /focus /spin /flip /unfold /unroll /wipe-right /wipe-left /wipe-up /wipe-down /mask-up /mask-down /mask-right. The motion needs no anchor: the drawing is measured, so /pop scales it about its own centre. proc must contain everything it needs: operands left outside the braces stay on the stack while the thing is absent. Inside a `cascade` body, `def` the item and index first.
+Draw proc arriving by a motion at the start of the current time scope. spec is /name, [/name seconds], [/name seconds /easing] or << /Motion /name /Seconds s /Ease /easing /Box [x y w h] /Vector true >>; with /Box, the drawing's resting box in the current coordinates, the pose is a change of coordinates in that box's own space instead of a moved layer: sharp while it scales, and moving along the drawing's own axes under a rotation (offsets in the box's units). With /Vector true and no /Box, a pose that is only an offset (/fade /rise /fall /slide-left /slide-right /drop /focus /shake /blink /dim) is a change of coordinates along the canvas's axes, sharp and with no layer but for an opacity or a blur; any other is placed as a layer, as without it. An error in the body that a `stopped` around the motion catches leaves no layer, pose, clip, group or change of coordinates of the motion's open. Motions: /fade /rise /fall /slide-left /slide-right /pop /grow /zoom /drop /focus /spin /flip /unfold /unroll /wipe-right /wipe-left /wipe-up /wipe-down /mask-up /mask-down /mask-right. The motion needs no anchor: the drawing is measured, so /pop scales it about its own centre. proc must contain everything it needs: operands left outside the braces stay on the stack while the thing is absent. Inside a `cascade` body, `def` the item and index first.
 
 ### `leaving`
 
 `spec proc  leaving  -`
 
-Draw proc departing by a motion, run backward, over the last seconds of the current time scope (so the scope must have an end: inside `during`, `thenfor`, `inbeat`).
+Draw proc departing by a motion, run backward, over the last seconds of the current time scope (so the scope must have an end: inside `during`, `thenfor`, `inbeat`). A whole shot leaving: inside `inbeat`, wrap everything but `ground` in `[/fade 1] { ... } leaving`.
 
 ### `enters`
 
@@ -254,7 +254,7 @@ A until t, B from t: A leaves by the motion (gone at t) and B enters by it. One 
 
 `-  motions  dict`
 
-Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.
+Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /feather (canvas units over which a wipe's edge fades: `<< /wipe [0 0 u 1] /feather 40 >>` is a soft wipe, gone at 0 and whole at 1) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.
 
 ### `motionnames`
 
@@ -438,7 +438,7 @@ Like `eachglyph`, by words: proc runs once per word with `(word) i` on the stack
 
 `(text) /unit gap spec  kinetic  -`
 
-Show text at the current point with each /glyphs, /words or the /whole entering by a motion, gap seconds apart: `(MOVE) /glyphs 0.05 /mask-up kinetic`. Its clock is the current scope's: wrap it in `after` or `then` to start it later, in `leaving` to take it away.
+Show text at the current point with each /glyphs, /words or the /whole entering by a motion, gap seconds apart: `(MOVE) /glyphs 0.05 /mask-up kinetic`. A spec dictionary with /Vector true gives each unit its own /Box, the ink box of its outline where it is shown, so every unit moves sharp, about its own centre: `(MOVE) /glyphs 0.05 << /Motion /pop /Vector true >> kinetic`. Its clock is the current scope's: wrap it in `after` or `then` to start it later, in `leaving` to take it away.
 
 ### `kineticparagraph`
 
@@ -654,13 +654,13 @@ Draw the axes, ticks, labels and grid of the current plot frame. opts: << /Draw 
 
 `[ v ... ] opts  bars  -`
 
-Columns across the plot frame, one per value, on the frame's y scale. opts: << /Grow u (bars rise one after another as u goes 0..1) /Stagger 0.6 /Role /accent or /Roles [ ... ] /Dim [ i ... ] (draw these muted) /Accent [ i ... ] (draw all but these muted) /Gap 0.3 /Values true /Count false (true: labels count up with the bars; otherwise they show the true value) /Decimals 0 /Prefix () /Suffix () /Size s >>. To move between datasets, interpolate the values: `u A B between`.
+Columns across the plot frame, one per value, on the frame's y scale. opts: << /Grow u (bars rise one after another as u goes 0..1) /Stagger 0.6 /Ease /cubic-out (how each bar rises over its window: any `ease` name; /linear rises evenly, in step with a `barcues` glide; a curve that overshoots overshoots, and while one dips below 0, as /back-in does, the bar is not drawn) /Role /accent or /Roles [ ... ] /Dim [ i ... ] (draw these muted) /Accent [ i ... ] (draw all but these muted) /Gap 0.3 /Values true /Count false (true: labels count up with the bars; otherwise they show the true value) /Decimals 0 /Prefix () /Suffix () /Size s >>. To move between datasets, interpolate the values: `u A B between`.
 
 ### `barcues`
 
 `[ v ... ] opts  barcues  [ [ t /name opts ] ... ]`
 
-The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height, so with eyes shut the highest note is the tallest bar. opts: << /Time [t0 t1] (required: the seconds over which the bars' /Grow goes 0 to 1, evenly, as `/Grow t0 t1 ramp`) /Stagger 0.6 (as given to `bars`, so each cue starts as its bar does) /Range [lo hi] (the values heard; default the plot frame's y range) /Low 220 /Octaves 2 (the pitch at lo, and how far hi is above it: even steps of value are even steps of pitch) /Voice /glide (a glide from /Low up to the bar's pitch while it rises, landing as it lands; any other voice sounds as it lands) /Hold 0.45 (seconds a glide holds the note) /Gain 0.42 >>. Each cue is [t /name << /Pitch ... >>], a time and the operands of `sound`. At most 64 values (`sound`'s limit a tick, were they all to start at once); a glide is at most 10 s, so a longer rise sounds its last 10 s, still landing as the bar lands. A pure scene cannot sound, so a chart that sounds is a simulation whose `step` sounds each cue on the tick it falls in: `/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def`. With the default /Stagger the bars' windows overlap; for one note at a time give n bars a /Stagger of at least (n-1)(1 + /Hold over the rise).
+The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height, so with eyes shut the highest note is the tallest bar. opts: << /Time [t0 t1] (required: the seconds over which the bars' /Grow goes 0 to 1, evenly, as `/Grow t0 t1 ramp`) /Stagger 0.6 (as given to `bars`, so each cue starts as its bar does) /Range [lo hi] (the values heard; default the plot frame's y range) /Low 220 /Octaves 2 (the pitch at lo, and how far hi is above it: even steps of value are even steps of pitch) /Voice /glide (a glide from /Low up to the bar's pitch while it rises, landing as it lands; a rise under 0.02 s, the shortest glide, starts as its bar does and lands up to 0.02 s late; any other voice sounds as it lands) /Hold 0.45 (seconds a glide holds the note) /Gain 0.42 >>. Each cue is [t /name << /Pitch ... >>], a time and the operands of `sound`. Give `bars` /Ease /linear and each bar rises in step with its glide, even in value as the glide is even in pitch (when /Range starts at the bars' base, 0 for a frame whose y range starts at 0); /Count true makes its label count up with it. At most 64 values (`sound`'s limit a tick, were they all to start at once); a glide is at most 10 s, so a longer rise sounds its last 10 s, still landing as the bar lands. The list is what the declaration's `/Cues` takes: build it above `animation` (`/pkchart use` there, with /Range given, since no plot frame is drawn yet) and the chart stays a pure movie, each glide played at its own time; or, in a simulation, sound each cue on the tick it falls in: `/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def`. With the default /Stagger the bars' windows overlap; for one note at a time give n bars a /Stagger of at least (n-1)(1 + /Hold over the rise).
 
 ### `hbars`
 
@@ -832,7 +832,7 @@ A small steady offset within amount either way, fixed by key: the hand-set uneve
 
 `[ stroke ... ]  paintplan  plan`
 
-A stroke scheduler for painting over time, in setup: each stroke a dictionary << /Kind /At t /For d /Paint { u -> } /Seed n ... >>, painted from movie time t for d seconds (or /Until an end time, kept exactly). Kinds: /along (default: /Path { ... } builds its path, the current path when /Paint runs; /Paint draws the stroke as far as u, as `/From 0 /To u` grows a dry medium; with /Reveal w the library reveals it through a band w wide along the path and /Paint gets 1), /sweep (/Across [a b]: the whole of /Paint shown up to a front moving from a to b, across x, or up y with /Axis /y; /Paint gets 1), /soak (/Passes n: n passes laid one over another, evenly over the time, /Paint given (k+1)/n for pass k). /Ease, a name or a procedure, paces an /along or a /sweep. /Seed (default the stroke's index + 1; a soak's pass k uses Seed + k) is given to `srand` immediately before /Path and before /Paint, which pins every paintkit preset; it does not set pkwash's or pkpaper's own /Seed. Keys with a small first letter are the author's, kept (`plan /Strokes get k get`). Errors name the stroke (counting from 0) and the field. Inside a component the plan runs on the component's own clock (a component has no kept canvas, so `paintkept` draws everything reached so far); a component drawn into a persistent movie's scene cannot use it (place it in the overlay). Up to 10,000 strokes and 100,000 units (strokes and passes).
+A stroke scheduler for painting over time, in setup: each stroke a dictionary << /Kind /At t /For d /Paint { u -> } /Seed n ... >>, painted from movie time t for d seconds (or /Until an end time, kept exactly). Kinds: /along (default: /Path { ... } builds its path, the current path when /Paint runs; /Paint draws the stroke as far as u, as `/From 0 /To u` grows a dry medium; with /Reveal w the library reveals it through a band w wide along the path and /Paint gets 1), /sweep (/Across [a b]: the whole of /Paint shown up to a front moving from a to b, across x, or up y with /Axis /y; /Paint gets 1), /soak (/Passes n: n passes laid one over another, evenly over the time, /Paint given (k+1)/n for pass k). /Ease, a name or a procedure, paces an /along or a /sweep. /Seed (default the stroke's index + 1; a soak's pass k uses Seed + k) is given to `srand` immediately before /Path and before /Paint, which pins every paintkit preset; it does not set pkwash's or pkpaper's own /Seed. Keys with a small first letter are the author's, kept (`plan /Strokes get k get`). Errors name the stroke (counting from 0) and the field. Inside a component the plan runs on the component's own clock (a component has no kept canvas, so `paintkept` draws everything reached so far); a component drawn into a persistent movie's scene cannot use it (place it in the overlay). /Cache c (an /along with /Reveal, or a /sweep) keeps the stroke's whole picture as pixels with `cachedlayer`, keyed [c k] (k the stroke's index): drawn once, then only put down through each frame's reveal, kept, live and in `paintall` alike, so the film is faster and the stroke rounds a few levels differently from one drawn directly; c names the plan, rand is put back after the stroke. Up to 10,000 strokes and 100,000 units (strokes and passes).
 
 ### `paintkept`
 
@@ -1018,7 +1018,7 @@ v times g, at most 1, then gated (`gatelevel`): a raw band reading and its gain 
 
 `-  audiobeats  n`
 
-How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass, and none where nothing sounds (no `audio.level` reading above /QuietLevel just before it: the music stopped). While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before (before the first reading is silence, so a sound that starts with the readings is an accent), at least /BeatGap seconds after the last beat (`audiorules`); it counts 30 ms after the onset, once the level there is in. Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).
+How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass, and none where nothing sounds (no `audio.level` reading above /QuietLevel just before it: the music stopped). While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before (before the first reading is silence, so a sound that starts with the readings is an accent), at least /BeatGap seconds after the last beat (`audiorules`); the level is judged up to 30 ms after the onset, and the beat counts from the first reading there that shows the accent (at the onset itself for a loud one), once it is in. A beat the tempo places just after an onset (up to 10 ms) counts at the onset. Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).
 
 ### `sinceaudiobeat`
 

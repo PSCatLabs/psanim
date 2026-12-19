@@ -23,7 +23,15 @@
 % audiopattern`) changes the shape, every ring at once.
 %
 % /Compact 1 (the menu bar): the three nearest rings, thin and white, shaded
-%   by opacity (a beat's ring bright).
+%   by opacity (a beat's ring bright). At 1x (a device pixel a unit, as the
+%   40 by 20 bar is on a 1x screen; tnfine) three things keep the rings from
+%   breaking up after the host's template conversion (#584): the stroke is
+%   1.3 pixels, so a slanted side keeps a lit pixel in each column instead
+%   of a dotted line; a ring fades in only as it stands 1.5 to 3 pixels
+%   inside the ring drawn outside it, so nested rings do not run together
+%   into moire; and the top and bottom two rows of pixels draw a ring
+%   fainter, so a side clipped by the edge is not a bright bar. At 2x the
+%   menu bar, and the panel, draw as before.
 % /Compact 0 (the panel): ice-blue rings on dark, beats in near-white, and a
 %   light at the far end on each beat. The tunnel is full from the first
 %   sound, its rings set going from the rest picture (#432) and coming up
@@ -88,11 +96,15 @@ ifelse
     /rnear 0.9 rz div 1 min def
     /rv 0.1 0.55 rnear mul add 0.7 rlit mul rnear sqrt mul add 1 min tnfade mul def
     compact 1 eq {
-      1 setgray  rv 0.7 mul 0.3 add  rr tnrmin sub 2 div 0 max 1 min mul  tnalpha mul  setalpha 1 setlinewidth
+      /ra rv 0.7 mul 0.3 add  rr tnrmin sub 2 div 0 max 1 min mul  tnalpha mul def
+      % at 1x a ring fades in from 1.5 to 3 pixels inside the last one drawn
+      tnfine { /ra ra  tnprevr rr sub 1.5 sub 1.5 div 0 max 1 min  mul def } if
+      1 setgray ra setalpha  tnfine { 1.3 } { 1 } ifelse setlinewidth
     } {
       0.56 0.62 0.55 rlit mul sub rv sethsbcolor 1 0.9 rlit mul add setlinewidth
     } ifelse
     /tndrawn tndrawn 1 add def
+    /rpath {
     newpath
     tnsides0 0 eq {
       rcx rcy rr 0 360 arc
@@ -105,9 +117,19 @@ ifelse
       } for
       closepath
     } ifelse
-    stroke
+    } def
+    tnfine {
+      % the middle rows at the ring's opacity, the second row in from the
+      % top and the bottom at 0.6 of it, the edge rows at a quarter
+      tnedges {
+        gsave aload pop ra mul setalpha rectclip rpath stroke grestore
+      } forall
+    } { rpath stroke } ifelse
+    /tnprevr rr def
   } if
 } def
+/tnedges [ [0 2 width height 4 sub 1] [0 1 width 1 0.6] [0 height 2 sub width 1 0.6]
+           [0 0 width 1 0.25] [0 height 1 sub width 1 0.25] ] def
 
 /tnalpha 1 def          % the menu bar's rings' opacity, times this
 /tnkick 0 def           % every ring's flash on a beat (tnmoving's), 0 at rest
@@ -136,7 +158,7 @@ ifelse
   % the panel's sway is the quiet's (tnmoving with no bass), so the first
   % sound eases out of this very picture (#471)
   /tnfade 0.5 def  /tnamp compact 1 eq { 0.06 } { 0.04 } ifelse def
-  /tndrawn 0 def
+  /tndrawn 0 def /tnprevr 1.0e9 def
   tnrestrings
 } def
 
@@ -227,7 +249,7 @@ ifelse
     } loop
     rs si sv put
   } for
-  /tndrawn 0 def
+  /tndrawn 0 def /tnprevr 1.0e9 def
   /tnalpha tnfade def                   % the menu bar's rings go out too (#351)
   rs {
     compact 1 eq tndrawn 3 ge and { pop exit } if
@@ -238,6 +260,8 @@ ifelse
 } def
 
 /scene {
+  % the menu bar at 1x: a unit is a device pixel (#584)
+  /tnfine compact 1 eq  1 0 dtransform dup mul exch dup mul add sqrt 1.5 lt  and def
   /tnup 1 def           % tnmoving's rise, 1 where it is not drawn
   /live /audio.level hassignal def
   % The panel's quiet (#384): tnq while audioquiet, tnt the time the moving
@@ -270,7 +294,7 @@ ifelse
     tnheld 0 gt { tnmoving } if
     /tnx now quietsince sub /QuietFor audiorule div 0 max 1 min def
     tnx 0 gt {
-      /tnfade 0.5 tnx mul def  /tnamp 0.06 def  /tnalpha tnx def  /tndrawn 0 def
+      /tnfade 0.5 tnx mul def  /tnamp 0.06 def  /tnalpha tnx def  /tndrawn 0 def /tnprevr 1.0e9 def
       tnrestrings
       /tnalpha 1 def
     } if

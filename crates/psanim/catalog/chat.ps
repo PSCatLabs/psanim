@@ -4,7 +4,10 @@
 %
 % The script is a list of messages, in order: [ sender (text) when ]
 %   sender   /me (a bubble on the right, typed into the field at the bottom)
-%            or /them (on the left, with three bouncing dots before it)
+%            or /them (on the left, with three bouncing dots before it).
+%            A group: any other name, /ana /ben ..., one per person (see /People).
+%            Each is a left bubble, with the person's name over a run of their
+%            messages and their initial beside it.
 %   (text)   wrapped to fit; `:heart:` `:laugh:` ... draw an emoji (`emojinames`)
 %   when     optional. A number: seconds to wait after the last message arrived
 %            (the default follows how long that message was). Or a dictionary:
@@ -15,8 +18,17 @@
 %              /Time (Tue 9:41)   a timestamp above the message
 %              /React /heart    the other person reacts with an emoji
 %                               (or [ /heart /laugh ]), /ReactAt s after it arrived
-%              /Read s      seconds after sending that "Read" shows (a /me message)
+%              /Read s      seconds after sending that "Read" shows (a /me message).
+%                           In a group, << /ana s /ben s >> for each person; the
+%                           default is when they next write, or soon after
+%              /Edit (text) the message is edited to this, /EditAt s after it
+%                           arrived (default 1.5), and marked "Edited"
+%              /Delete s    s seconds after it arrived the message is deleted,
+%                           leaving a "Message deleted" placeholder
+%              /Image true  a photo: a picture card in the bubble, the text its
+%                           caption (or () for none)
 % e.g.  [ [ /them (Dinner?) ] [ /me (Yes! :party:) 1.2 ] [ /them (Eight?) << /Typing 0.5 /React /heart >> ] ]
+% a group:  [ [ /ana (Dinner?) ] [ /ben (in!) ] [ /me (Eight?) << /Read << /ana 1 /ben 3 >> >> ] ]
 %
 % The times need no fonts, so they are worked out before the declaration and
 % give the movie its duration.
@@ -34,7 +46,23 @@
 /Pace 1 param /cpace exch def          % speed of the default typing and pauses: 2 is twice as quick
 /Lead 0.8 param /clead exch def        % seconds before the first message starts
 /Hold 2.5 param /chold exch def        % seconds to rest on the finished conversation
+/People null param dup type /dicttype ne { pop 0 dict } if /cpeople exch def % null, or a group chat's people: << /ana (Ana) /ben << /Name (Ben) /Color [r g b] >> >>, each key a sender in /Script; a sender not given here is named from its key and coloured in turn
 cscript length 0 eq { /cscript chatdemo def } if
+
+% A group chat: /People given, or a sender other than /me and /them. Its people
+% (cmembers) are the senders other than /me, in the order they first write, then
+% any other name in /People.
+/cmembers [
+  cscript { 0 get dup /me eq { pop } if } forall
+  cpeople { pop dup /me eq { pop } if } forall
+] def
+/cmembers [ 4 dict begin
+  /g-seen 32 dict def
+  cmembers { dup g-seen exch known { pop } { dup g-seen exch true put } ifelse } forall
+end ] def
+/cgroup cpeople length 0 gt cmembers { dup /them ne exch /me ne and or } forall def
+% msg cthemq -> bool    from someone other than me: in a group anyone but /me
+/cthemq { /From get cgroup { /me ne } { /them eq } ifelse } bind def
 
 % [ sender (text) when ] -> a dictionary with /From, /Text and whatever when gave
 /cnorm {
@@ -51,7 +79,7 @@ cscript length 0 eq { /cscript chatdemo def } if
 } bind def
 
 % The times. [ entries ] -> [ message dictionaries, with /T0 (typing starts) /T1 (it
-% arrives) /Typ /Reacts /RT (reaction times) /DelT /ReadT /SupT ]  and the film's length.
+% arrives) /Typ /Reacts /RT (reaction times) /DelT /ReadT /SupT /EdT /GoneT ]  and the film's length.
 /cplan {
   24 dict begin
     [ exch { cnorm } forall ] /p-a exch def
@@ -88,6 +116,14 @@ cscript length 0 eq { /cscript chatdemo def } if
         /p-last p-lr 0.8 add p-last max def
       } if
       /p-last p-t1 p-last max def
+      p-m /Edit known {
+        p-m /EdT p-t1 p-m /EditAt known { p-m /EditAt get } { 1.5 } ifelse add put
+        /p-last p-m /EdT get 0.8 add p-last max def
+      } if
+      p-m /Delete known {
+        p-m /GoneT p-t1 p-m /Delete get add put
+        /p-last p-m /GoneT get 0.8 add p-last max def
+      } if
       /p-prevfrom p-m /From get def /p-prevlen p-len def
     } for
     % delivered and read, for what I sent
@@ -96,18 +132,40 @@ cscript length 0 eq { /cscript chatdemo def } if
       p-m /DelT p-m /T1 get 0.7 add put
       p-m /ReadT p-m /T1 get 2.4 add put
       p-m /SupT 1e9 put
-      p-i 1 add 1 p-n 1 sub {
-        p-a exch get dup /From get /them eq {
-          /T0 get p-m /T1 get 1.5 add max p-m exch /ReadT exch put exit
-        } { pop } ifelse
-      } for
-      p-m /Read known { p-m /ReadT p-m /T1 get p-m /Read get add put } if
+      cgroup {
+        % each person reads it when they next write, or one after another soon after;
+        % /Read sets it, for everyone (a number) or each person (a dictionary)
+        p-m /ReadTs [ 0 1 cmembers length 1 sub {
+          /p-k exch def /p-who cmembers p-k get def
+          p-m /T1 get 2.4 add p-k 0.6 mul add
+          p-i 1 add 1 p-n 1 sub {
+            p-a exch get dup /From get p-who eq {
+              /T0 get p-m /T1 get 1.5 add max exch pop exit
+            } { pop } ifelse
+          } for
+          p-m /Read known {
+            p-m /Read get dup type /dicttype eq {
+              dup p-who known { p-who get p-m /T1 get add exch pop } { pop } ifelse
+            } { p-m /T1 get add exch pop } ifelse
+          } if
+        } for ] put
+        p-m /ReadT 1e9 p-m /ReadTs get { min } forall put
+        p-m /ReadT get 1e9 ge { p-m /ReadT p-m /T1 get 2.4 add put } if
+      } {
+        p-i 1 add 1 p-n 1 sub {
+          p-a exch get dup /From get /them eq {
+            /T0 get p-m /T1 get 1.5 add max p-m exch /ReadT exch put exit
+          } { pop } ifelse
+        } for
+        p-m /Read known { p-m /ReadT p-m /T1 get p-m /Read get add put } if
+      } ifelse
       p-i 1 add 1 p-n 1 sub {
         p-a exch get dup /From get /me eq {
           /T1 get p-m exch /SupT exch put exit
         } { pop } ifelse
       } for
       p-m /From get /me eq { /p-last p-m /ReadT get 0.8 add p-last max def } if
+      p-m /From get /me eq cgroup and { p-m /ReadTs get { 0.8 add p-last max /p-last exch def } forall } if
     } for
     p-a p-last chold add
   end
@@ -117,7 +175,7 @@ cscript cplan 100 mul round 100 div /cend exch def /cmsgs exch def
 
 << /Size [400 800] /Duration cend /FPS 30 /Background /transparent
    /Title (Chat)
-   /Description (A phone conversation of text messages: bubbles in two colours with tails, bouncing dots before each message, timestamps, delivered and read marks, reactions, emoji, and the list scrolling up as messages arrive. Its /Script is a list of [ sender (text) when ]: sender /me or /them, when a pause in seconds or a dictionary (/Typing /At /Time /React ...); the length of the movie follows it.)
+   /Description (A phone conversation of text messages: bubbles in two colours with tails, bouncing dots before each message, timestamps, delivered and read marks, reactions, emoji, and the list scrolling up as messages arrive. Its /Script is a list of [ sender (text) when ]: sender /me or /them, or a name for each person in a group chat; when a pause in seconds or a dictionary (/Typing /At /Time /React /Edit /Delete /Image ...); the length of the movie follows it.)
 >> animation
 
 /Theme /light param /ctheme exch def   % /light /dark /mint /sunset, or a dictionary of colours changing one of them: << /me [0.9 0.3 0.5] >>
@@ -128,6 +186,7 @@ cscript cplan 100 mul round 100 div /cend exch def /cmsgs exch def
 /Composer true param /ccomposer exch def % show the field at the bottom where what I send is typed
 /Receipts true param /creceipts exch def % Delivered, then Read, under my last message
 /Clock (9:41) param /cclock exch def    % the status bar's time
+/Font /Helvetica param dup type /stringtype eq { cvn } if /cfontn exch def % the messages' typeface, in the bubbles and in the field they are typed in; the phone's own labels stay Helvetica
 /pktype use
 
 % ---- colours -----------------------------------------------------------------
@@ -161,6 +220,26 @@ ctheme type /dicttype eq { ctheme { cth 3 1 roll put } forall } if
 % /key u cca -   the colour, at alpha u
 /cca { exch cc setalpha } bind def
 
+% a group's people: their names and colours, in the order they first write
+/cpalette [ [0.9 0.36 0.2] [0.1 0.6 0.4] [0.56 0.34 0.86] [0.86 0.52 0.04] [0.1 0.52 0.86] [0.86 0.24 0.55] ] def
+/cpname 32 dict def /cpcol 32 dict def
+0 1 cmembers length 1 sub {
+  /i exch def /k cmembers i get def
+  cpeople k known { cpeople k get } { null } ifelse /v exch def
+  v type /dicttype eq { v /Name known { v /Name get } { null } ifelse } { v } ifelse
+  dup type /stringtype ne {
+    pop k /them eq { ccontact } { k 64 string cvs dup 0 get dup 97 ge exch 122 le and { dup 0 2 copy get 32 sub put } if } ifelse
+  } if cpname exch k exch put
+  v type /dicttype eq { v /Color known } { false } ifelse { v /Color get } { cpalette i cpalette length mod get } ifelse
+  cpcol exch k exch put
+} for
+% the colour of a name written on the background: lighter on a dark theme
+/cdarkbg cth /bg get aload pop 0.114 mul exch 0.587 mul add exch 0.299 mul add 0.5 lt def
+% who cpc -     set that person's colour, for text on the background
+/cpc { cpcol exch get aload pop cdarkbg { 3 { 0.55 mul 0.45 add 3 1 roll } repeat } if setrgbcolor } bind def
+% (name) cinitial -> (N)    its first character
+/cinitial { dup .fontoffsets dup length 1 gt { 1 .charpre } { pop } ifelse } bind def
+
 % ---- sizes, in the component's 400 x 800 units -------------------------------------
 /cfs 17 def /clh 22 def /cpx 14 def /cpy 8 def
 /cbez cframe { 12 } { 0 } ifelse def
@@ -175,6 +254,25 @@ ctheme type /dicttype eq { ctheme { cth 3 1 roll put } forall } if
 /clistl cbez 14 add def /clistr cbez csw add 14 sub def
 /cmaxw clistr clistl sub 0.74 mul def
 /cdw 58 def /cdh clh cpy 2 mul add def               % the typing bubble
+/clname 18 def                                       % a group: the name over a run of someone's messages
+/cthemx cgroup { clistl 32 add } { clistl } ifelse def % the left of their bubbles (a group leaves room for the initial)
+/cedh 15 def                                         % the "Edited" tag under a bubble
+/cimw 230 def /cimh 140 def                          % a photo's card
+% msg cimageq -> bool    a photo
+/cimageq { dup /Image known { /Image get true eq } { pop false } ifelse } bind def
+% box cpicture -    a stand-in photo: sky, sun and hills, with rounded corners
+/cpicture {
+  gsave 4 dict begin
+    dup 12 roundpath clip newpath
+    aload pop /p-h exch def /p-w exch def /p-y exch def /p-x exch def
+    0.62 0.8 0.95 setrgbcolor [ p-x p-y p-w p-h ] boxpath fill
+    1 0.84 0.38 setrgbcolor p-x p-w 0.72 mul add p-y p-h 0.7 mul add 15 disc
+    0.36 0.62 0.46 setrgbcolor
+    newpath p-x 20 sub p-y moveto p-x p-w 0.3 mul add p-y p-h 0.62 mul add lineto p-x p-w 0.68 mul add p-y lineto closepath fill
+    0.24 0.46 0.34 setrgbcolor
+    newpath p-x p-w 0.35 mul add p-y moveto p-x p-w 0.72 mul add p-y p-h 0.45 mul add lineto p-x p-w add 20 add p-y lineto closepath fill
+  end grestore
+} bind def
 
 % (text) cbig -> bool    nothing but one to three emoji: shown big, without a bubble
 /cbig {
@@ -185,7 +283,8 @@ ctheme type /dicttype eq { ctheme { cth 3 1 roll put } forall } if
 % the rest, measured with the font: lines, size, gaps, tails
 % Text a person writes (messages, the contact's name) reads UTF-8: accents, other
 % scripts and colour emoji show as written.
-/cbfont { /Helvetica findfont unicodefont cfs scalefont setfont } bind def
+/cbfont { cfontn findfont unicodefont cfs scalefont setfont } bind def
+/cdelfont { /Helvetica-Oblique findfont 15 scalefont setfont } bind def
 cbfont
 /cn cmsgs length def
 0 1 cn 1 sub {
@@ -194,16 +293,33 @@ cbfont
   m /Lines ls put
   m /W 0 ls { emojitextwidth max } forall cpx 2 mul add 44 max put
   m /H ls length clh mul cpy 2 mul add put
-  m /Dots m /Typ get 0 gt  m /From get /them eq ccomposer not or  and put
+  m /Dots m /Typ get 0 gt  m cthemq ccomposer not or  and put
   /nx i cn 1 sub lt { cmsgs i 1 add get } { null } ifelse def
   m /Tail nx null eq { true } { nx /From get m /From get ne nx /Time known or } ifelse put
-  m /Ex creceipts m /From get /me eq and nx null eq { true } { nx /From get /them eq } ifelse and { 17 } { 0 } ifelse put
+  m /Ex creceipts m /From get /me eq and nx null eq { true } { nx cthemq } ifelse and { 17 } { 0 } ifelse put
+  m /Label cgroup m /From get /me ne and
+    i 0 eq { true } { cmsgs i 1 sub get /From get m /From get ne m /Time known or } ifelse and put
   m /G
     i 0 eq { 12 } { cmsgs i 1 sub get /From get m /From get eq m /Time known not and { 3 } { 11 } ifelse } ifelse
     m /Time known { 30 add } if
     m /Reacts known { 22 add } if
+    m /Label get { clname add } if
   put
-  m /Big m /Text get cbig put
+  m /Big m /Text get cbig m /Edit known not and m /Delete known not and m cimageq not and put
+  % an edit and a deletion are measured too: the bubble grows or shrinks to them
+  m /Edit known {
+    m /Edit get cmaxw cpx 2 mul sub emojilines /ls exch def
+    m /Lines2 ls put
+    m /W2 0 ls { emojitextwidth max } forall cpx 2 mul add 44 max put
+    m /H2 ls length clh mul cpy 2 mul add put
+    m cimageq { m /W2 m /W2 get cimw max put m /H2 m /Edit get length 0 eq { cimh 12 add } { m /H2 get cimh 6 add add } ifelse put } if
+  } if
+  m cimageq { m /W m /W get cimw max put m /H m /Text get length 0 eq { cimh 12 add } { m /H get cimh 6 add add } ifelse put } if
+  m /Delete known {
+    gsave cdelfont (Message deleted) stringwidth pop grestore
+    cpx 2 mul add 22 add /W3 exch m 3 1 roll put
+    m /H3 clh cpy 2 mul add put
+  } if
   m /Big get {
     m /W m /Text get .emosplit length 48 mul 8 add put
     m /H 54 put
@@ -212,25 +328,27 @@ cbfont
 } for
 
 % ---- drawing ------------------------------------------------------------------
-% box tail-side  cbubblepath -    the bubble and, if side is 1 or -1, its tail
+% box tail-side  cbubblepath -    the bubble and, if side is not 0, its tail: on the
+% right if side is above 0, on the left if below, the size of a full one at 1 or -1
 /cbubblepath {
   8 dict begin
     /b-s exch def aload pop /b-h exch def /b-w exch def /b-y exch def /b-x exch def
+    /b-k b-s abs def
     newpath
     [ b-x b-y b-w b-h ] b-h 2 div 18 min roundpath
     b-s 0 ne {
       b-s 0 gt { b-x b-w add } { b-x } ifelse /b-e exch def
       % drawn the way round the bubble goes, so the two shapes add up and do not cancel
       b-s 0 gt {
-        b-e 15 sub b-y 7 add moveto
-        b-e 12 sub b-y 1 add  b-e 5 sub b-y  b-e 2 add b-y 0.5 sub curveto
-        b-e 6 add b-y 1 sub  b-e 8 add b-y 4 sub  b-e 9 add b-y 5 sub curveto
-        b-e 4 add b-y 2.5 add  b-e 0.5 add b-y 8 add  b-e 2 sub b-y 14 add curveto
+        b-e 15 b-k mul sub b-y 7 b-k mul add moveto
+        b-e 12 b-k mul sub b-y 1 b-k mul add  b-e 5 b-k mul sub b-y  b-e 2 b-k mul add b-y 0.5 b-k mul sub curveto
+        b-e 6 b-k mul add b-y 1 b-k mul sub  b-e 8 b-k mul add b-y 4 b-k mul sub  b-e 9 b-k mul add b-y 5 b-k mul sub curveto
+        b-e 4 b-k mul add b-y 2.5 b-k mul add  b-e 0.5 b-k mul add b-y 8 b-k mul add  b-e 2 b-k mul sub b-y 14 b-k mul add curveto
       } {
-        b-e 2 add b-y 14 add moveto
-        b-e 0.5 sub b-y 8 add  b-e 4 sub b-y 2.5 add  b-e 9 sub b-y 5 sub curveto
-        b-e 8 sub b-y 4 sub  b-e 6 sub b-y 1 sub  b-e 2 sub b-y 0.5 sub curveto
-        b-e 5 add b-y  b-e 12 add b-y 1 add  b-e 15 add b-y 7 add curveto
+        b-e 2 b-k mul add b-y 14 b-k mul add moveto
+        b-e 0.5 b-k mul sub b-y 8 b-k mul add  b-e 4 b-k mul sub b-y 2.5 b-k mul add  b-e 9 b-k mul sub b-y 5 b-k mul sub curveto
+        b-e 8 b-k mul sub b-y 4 b-k mul sub  b-e 6 b-k mul sub b-y 1 b-k mul sub  b-e 2 b-k mul sub b-y 0.5 b-k mul sub curveto
+        b-e 5 b-k mul add b-y  b-e 12 b-k mul add b-y 1 b-k mul add  b-e 15 b-k mul add b-y 7 b-k mul add curveto
       } ifelse
       closepath
     } if
@@ -257,29 +375,134 @@ cbfont
     f-f aload pop /f-vh exch def /f-vw exch def /f-a1 exch def /f-a0 exch def /f-p exch def /f-top exch def
     /f-me f-m /From get /me eq def
     cy0 f-top sub /f-y exch def              % top edge of the bubble, in y up
-    f-me { clistr f-vw sub } { clistl } ifelse /f-x exch def
+    f-me { clistr f-vw sub } { cthemx } ifelse /f-x exch def
     [ f-x f-y f-vh sub f-vw f-vh ] /f-box exch def
-    f-m /Tail get { f-me { 1 } { -1 } ifelse } { 0 } ifelse /f-side exch def
+    % growing in, it is faint and its tail small until it is a line of text high
+    /f-gk f-vh cdh div 1 min def
+    f-m /Tail get { f-me { f-gk } { f-gk neg } ifelse } { 0 } ifelse /f-side exch def
+    % with no dots before it, it grows in whole from its tail's corner
+    /f-pop f-m /Dots get not f-m /Big get not and f-a1 1 lt and def
     f-m /Big get { 1 f-a1 3 mul sub 0 max } { 1 } ifelse /f-ba exch def
+    f-m /EdT known f-m /GoneT known or {
+      f-m cdims /f-d exch def /f-e exch def pop /f-cw exch def
+      f-a1 0.35 gt { 1 f-d sub } { f-ba } ifelse /f-ba exch def
+    } { /f-d 0 def /f-e 0 def } ifelse
+    /f-ba f-ba f-gk mul def
+    f-m cimageq { f-y cimh 6 add sub } { f-y } ifelse /f-ty exch def   % the top of the words
     f-ba 0 gt {
       gsave
+        f-pop {
+          % drawn at its full size, scaled by how far it has come, about the corner
+          % under its tail; these names hold until the end below
+          8 dict begin
+            f-me { clistr } { cthemx } ifelse f-y f-vh sub /f-ay exch def /f-ax exch def
+            f-ax f-ay translate f-a1 dup scale f-ax neg f-ay neg translate
+            f-m cdims pop pop /f-vh exch def /f-vw exch def
+            /f-y f-ay f-vh add def
+            f-me { clistr f-vw sub } { cthemx } ifelse /f-x exch def
+            [ f-x f-y f-vh sub f-vw f-vh ] /f-box exch def
+            f-m /Tail get { f-me { 1 } { -1 } ifelse } { 0 } ifelse /f-side exch def
+            f-m cimageq { f-y cimh 6 add sub } { f-y } ifelse /f-ty exch def
+        } if
+        % the words, while a dots bubble widens into the message, shrunk to fit it from
+        % the corner on its tail's side, so they are never cut off at its edge
+        % (a photo's caption: the room under the picture, from the top of the words)
+        f-m cdims pop pop /f-fh exch def /f-fw exch def
+        /f-off f-y f-ty sub def
+        f-vw f-fw 0.001 max div  f-vh f-off sub 0 max f-fh f-off sub 0.001 max div  min 1 min /f-ts exch def
+        /f-tsa f-ts 0.75 sub 0.25 div 0 1 clamp def   % and they show only once nearly full size
+        /f-fit { f-ts 1 lt { f-me { clistr } { cthemx } ifelse f-ty 2 copy translate f-ts dup scale neg exch neg exch translate } if } def
         f-me { /me } { /them } ifelse f-ba cca
         f-box f-side cbubblepath fill
         f-box f-side cbubblepath clip newpath
+        f-m cimageq f-a1 0.35 gt and {
+          gsave
+            f-a1 0.35 sub 0.5 div 1 min 1 f-d 2 mul sub 0 max mul setalpha
+            [ f-x 6 add f-y 6 sub cimh sub f-vw 12 sub cimh ] cpicture
+          grestore
+        } if
         % its dots, until it fills with the words
         f-m /Dots get f-a1 0.35 lt and {
           f-me { /meText } { /themText } ifelse 1 f-a1 0.35 div sub f-a0 mul 0.55 mul cca
           f-x f-vw 2 div add f-y f-vh 2 div sub cdots
         } if
-        f-a1 0.35 gt f-m /Big get not and {
-          cbfont f-me { /meText } { /themText } ifelse f-a1 0.35 sub 0.5 div 1 min cca
-          f-me { clistr f-m /W get sub cpx add } { clistl cpx add } ifelse /f-tx exch def
+        f-a1 0.35 gt f-m /Big get not and f-m /EdT known not and f-m /GoneT known not and {
+          cbfont f-me { /meText } { /themText } ifelse f-a1 0.35 sub 0.5 div 1 min f-tsa mul cca
+          f-me { clistr f-m /W get sub cpx add } { cthemx cpx add } ifelse /f-tx exch def
           /f-k 0 def
+          gsave f-fit
           f-m /Lines get {
-            f-tx f-y cpy sub clh f-k 0.5 add mul sub cfs 0.3 mul sub moveto emojitext
+            f-tx f-ty cpy sub clh f-k 0.5 add mul sub cfs 0.3 mul sub moveto emojitext
             /f-k f-k 1 add def
           } forall
+          grestore
         } if
+        % an edited or deleted message: the old words fade as the new come in
+        f-a1 0.35 gt f-m /EdT known f-m /GoneT known or and {
+          cbfont
+          f-a1 0.35 sub 0.5 div 1 min /f-ta exch def
+          f-me { clistr f-cw sub cpx add } { cthemx cpx add } ifelse /f-tx exch def
+          [ f-m /Lines get  1 f-e 2 mul sub 0 max
+            f-m /EdT known { f-m /Lines2 get  f-e 2 mul 1 sub 0 max } if ] /f-ver exch def
+          0 2 f-ver length 1 sub {
+            /f-v exch def
+            f-ver f-v 1 add get f-ta mul 1 f-d 2 mul sub 0 max mul f-tsa mul /f-va exch def
+            f-va 0 gt {
+              f-me { /meText } { /themText } ifelse f-va cca
+              /f-k 0 def
+              gsave f-fit
+              f-ver f-v get {
+                f-tx f-ty cpy sub clh f-k 0.5 add mul sub cfs 0.3 mul sub moveto emojitext
+                /f-k f-k 1 add def
+              } forall
+              grestore
+            } if
+          } for
+        } if
+        f-pop { end } if
+      grestore
+    } if
+    % deleted: an outline where it was, and a note that says so
+    f-d 0 gt f-a1 0.35 gt and {
+      gsave
+        /muted f-d 0.7 mul cca 1.2 setlinewidth
+        f-box 0 cbubblepath stroke
+        f-d 2 mul 1 sub 0 max /f-va exch def
+        f-va 0 gt {
+          /muted f-va cca 1.4 setlinewidth 1 setlinecap
+          f-x cpx add 7 add f-y f-vh 2 div sub /f-cy exch def /f-cx exch def
+          newpath f-cx f-cy 6 0 360 arc stroke
+          f-cx 4.2 sub f-cy 4.2 sub moveto 8.4 8.4 rlineto stroke
+          cdelfont f-cx 13 add f-cy 5 sub moveto (Message deleted) show
+        } if
+      grestore
+    } if
+    % edited: a tag under the bubble, on its side
+    f-e 0 gt f-d 1 lt and {
+      gsave
+        /Helvetica findfont 12 scalefont setfont
+        /muted f-e 1 f-d sub mul cca
+        (Edited) f-me { dup stringwidth pop clistr 4 sub exch sub } { f-x 4 add } ifelse
+        f-y f-vh sub 12 sub moveto show
+      grestore
+    } if
+    % a group: the person's name over their run of messages, their initial beside its last
+    f-m /Label get f-p 0.5 gt and {
+      gsave
+        /Helvetica-Bold findfont unicodefont 12.5 scalefont setfont
+        f-m /From get cpc f-p 2 mul 1 sub 0 max setalpha
+        cthemx 12 add f-y 5 add f-m /Reacts known { 22 add } if moveto
+        cpname f-m /From get get show
+      grestore
+    } if
+    cgroup f-me not and f-m /Tail get and f-p 0.5 gt and {
+      gsave
+        cpcol f-m /From get get aload pop setrgbcolor f-p 2 mul 1 sub 0 max setalpha
+        clistl 13 add f-y f-vh sub 13 add /f-cy exch def /f-cx exch def
+        f-cx f-cy 13 disc
+        1 1 1 setrgbcolor f-p 2 mul 1 sub 0 max setalpha
+        /Helvetica-Bold findfont unicodefont 13 scalefont setfont
+        cpname f-m /From get get cinitial dup stringwidth pop 2 div f-cx exch sub f-cy 4.6 sub moveto show
       grestore
     } if
     % a few emoji and nothing else: big, no bubble
@@ -288,7 +511,7 @@ cbfont
       0 1 f-m /Text get .emosplit length 1 sub {
         /f-n exch def
         f-m /Text get .emosplit f-n get
-        f-me { clistr f-m /W get sub } { clistl } ifelse f-n 48 mul add 28 add
+        f-me { clistr f-m /W get sub } { cthemx } ifelse f-n 48 mul add 28 add
         f-y f-m /H get 2 div sub f-bs 44 mul emojiat
       } for
     } if
@@ -297,6 +520,7 @@ cbfont
       0 1 f-m /Reacts get length 1 sub {
         /f-j exch def
         f-m /RT get f-j get dup 0.45 add /back-out tween /f-s exch def
+        f-s 1 f-d sub mul /f-s exch def
         f-s 0.05 gt {
           f-me { f-x 10 add f-j 26 mul add } { f-x f-vw add 10 sub f-j 26 mul sub } ifelse f-y 8 add
           gsave translate f-s dup scale
@@ -321,17 +545,66 @@ cbfont
       f-m /ReadT get dup 0.3 add /cubic-out tween /f-ar exch def
       1 f-m /SupT get dup 0.3 add /cubic-out tween sub /f-ao exch def
       /f-sy f-y f-vh sub 14 sub def
+      f-m /EdT known { /f-sy f-sy f-e 1 f-d sub mul cedh mul sub def } if
       f-ad 1 f-ar sub mul f-ao mul 0 gt {
         /muted f-ad 1 f-ar sub mul f-ao mul cca
         (Delivered) dup stringwidth pop clistr 2 sub exch sub f-sy moveto show
       } if
-      f-ar f-ao mul 0 gt {
+      cgroup f-ar f-ao mul 0 gt and {
+        % a group: who has read it, an initial each as they do, in the order they did
+        /f-rts f-m /ReadTs get def
+        /f-nr f-rts length def
+        clistr 2 sub f-nr 20 mul sub /f-hx exch def
+        /accent f-ar f-ao mul cca
+        (Read by) dup stringwidth pop f-hx 3 sub exch sub f-sy moveto show
+        0 1 f-nr 1 sub {
+          /f-j exch def
+          % its rank: how many read it first
+          /f-r 0 def
+          0 1 f-nr 1 sub {
+            /f-q exch def
+            f-rts f-q get f-rts f-j get lt  f-rts f-q get f-rts f-j get eq f-q f-j lt and  or { /f-r f-r 1 add def } if
+          } for
+          f-rts f-j get dup 0.4 add /back-out tween f-ao mul /f-s exch def
+          f-s 0.02 gt {
+            gsave
+              f-hx f-r 20 mul add 10 add f-sy 4 add translate f-s dup scale
+              cpcol cmembers f-j get get aload pop setrgbcolor f-ao setalpha
+              0 0 9 disc
+              1 1 1 setrgbcolor f-ao setalpha
+              /Helvetica-Bold findfont unicodefont 11 scalefont setfont
+              cpname cmembers f-j get get cinitial dup stringwidth pop 2 div neg -3.9 moveto show
+            grestore
+          } if
+        } for
+      } if
+      cgroup not f-ar f-ao mul 0 gt and {
         /accent f-ar f-ao mul cca
         (Read) dup stringwidth pop clistr 2 sub exch sub /f-rx exch def
         f-rx f-sy moveto show
         1.4 setlinewidth 1 setlinecap 1 setlinejoin
         f-rx 18 sub f-sy 4 add ctick f-rx 13 sub f-sy 4 add ctick
       } if
+    } if
+  end
+} bind def
+
+% msg cdims -> W H e d     its size now, and how far it is edited (e) and deleted (d), 0 to 1
+/cdims {
+  4 dict begin
+    /f-m exch def
+    f-m /W get f-m /H get 0 0
+    f-m /EdT known {
+      pop pop pop pop
+      f-m /EdT get dup 0.45 add /cubic-inout tween /f-e exch def
+      f-m /W get f-m /W2 get f-m /W get sub f-e mul add
+      f-m /H get f-m /H2 get f-m /H get sub f-e mul add f-e 0
+    } if
+    f-m /GoneT known {
+      /f-d0 exch def /f-e exch def /f-h exch def /f-w exch def
+      f-m /GoneT get dup 0.45 add /cubic-inout tween /f-d exch def
+      f-w f-m /W3 get f-w sub f-d mul add
+      f-h f-m /H3 get f-h sub f-d mul add f-e f-d
     } if
   end
 } bind def
@@ -345,11 +618,13 @@ cbfont
     f-m /T1 get dup 0.45 add /cubic-inout tween /f-a1 exch def
     f-m /Dots get { f-m /T0 get dup 0.35 add /cubic-inout tween } { f-a1 } ifelse /f-a0 exch def
     f-m /Dots get { cdh cdw } { 0 0 } ifelse /f-dw exch def /f-dh exch def
-    /f-vh f-a0 f-dh mul f-a1 f-m /H get f-dh sub mul add def
-    /f-vw f-m /Dots get { f-a0 f-dw mul f-a1 f-m /W get f-dw sub mul add } { f-m /W get 0.6 0.4 f-a1 mul add mul } ifelse def
+    f-m cdims /f-d exch def /f-e exch def /f-H exch def /f-W exch def
+    /f-vh f-a0 f-dh mul f-a1 f-H f-dh sub mul add def
+    /f-vw f-m /Dots get { f-a0 f-dw mul f-a1 f-W f-dw sub mul add } { f-W 0.6 0.4 f-a1 mul add mul } ifelse def
     /f-p f-a0 f-a1 max def
     [ ccur f-p f-m /G get mul add  f-p  f-a0  f-a1  f-vw  f-vh ]
     /ccur ccur f-p f-m /G get mul add f-vh add f-a1 f-m /Ex get mul add store
+    f-m /EdT known { /ccur ccur f-e 1 f-d sub mul cedh mul add store } if
   end
 } bind def
 
@@ -387,7 +662,13 @@ cbfont
   /themText cc /Helvetica-Bold findfont unicodefont 17 scalefont setfont
   ccontact cbez 91 add h-c 1 add moveto show
   /Helvetica findfont 12 scalefont setfont
-  ctyping { /accent cc (typing...) } { /muted cc csub } ifelse cbez 91 add h-c 15 sub moveto show
+  cgroup ctyping and {
+    % a group: who is typing
+    /accent cc cbez 91 add h-c 15 sub moveto
+    /Helvetica findfont unicodefont 12 scalefont setfont cpname cwho get show ( is typing...) show
+  } {
+    ctyping { /accent cc (typing...) } { /muted cc csub } ifelse cbez 91 add h-c 15 sub moveto show
+  } ifelse
 } bind def
 /ccomposebar {
   /bar cc [ cbez cbez chome add csw ccomp ] boxpath fill
@@ -400,7 +681,7 @@ cbfont
   cmsgs { dup /From get /me eq 1 index /Dots get not and 1 index /Typ get 0 gt and
           1 index /T0 get now le and 1 index /T1 get now gt and { /cp-msg exch def } { pop } ifelse } forall
   gsave [ cbez 14 add 8 add cp-y cp-w 16 sub 38 ] boxpath clip
-    /Helvetica findfont unicodefont 16 scalefont setfont
+    cfontn findfont unicodefont 16 scalefont setfont
     cp-msg null ne {
       cp-msg /Text get now cp-msg /T0 get sub cp-msg /T1 get cp-msg /T0 get sub 0.85 mul div 1 min typed /cp-s exch def
       /themText cc
@@ -439,9 +720,15 @@ cbfont
     /cfr [ cmsgs { cstate } forall ] def
     /coff ccur 16 add clistt clistb sub sub 0 max def
     /cy0 clistt coff add def
+    % someone is typing while their dots show: from when they can be seen (a quarter
+    % grown) until they fade into the message (the first of them, if the next has
+    % already started)
     /ctyping false def
-    cmsgs { dup /From get /them eq 1 index /Dots get and 1 index /T0 get now le and 1 index /T1 get now gt and
-            { /ctyping true def } if pop } forall
+    0 1 cn 1 sub {
+      /i exch def cmsgs i get
+      ctyping not 1 index cthemq and 1 index /Dots get and cfr i get 2 get 0.25 ge and cfr i get 3 get 0.35 lt and
+        { /ctyping true def dup /From get /cwho exch def } if pop
+    } for
 
     gsave
       [ cbez clistb csw clistt clistb sub ] boxpath clip newpath
@@ -451,6 +738,12 @@ cbfont
           cmsgs i get fr cmessage
         } if
       } for
+      % once it scrolls, the top of the list fades into the background, so a bubble
+      % going up under the header goes softly rather than cut off at its edge: boxes
+      % h high hung from the edge, each at alpha 1/h, add up to an even fade
+      coff 0 gt {
+        1 1 18 { /c-fh exch def /bg 1 c-fh div cca [ cbez clistt c-fh sub csw c-fh ] boxpath fill } for
+      } if
     grestore
 
     cheader { cheaderbar } if

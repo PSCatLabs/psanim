@@ -43,9 +43,10 @@ class StandInContext {
 }
 globalThis.AudioContext = StandInContext;
 
-const { playTime, SoundOut, MAX_VOICES, STALE_AFTER, VOLUME } = await import("../sound-out.js");
-const { voicesFor, voiceKey } = await import("../widget-core.js");
-const { PsAnimWidget } = await import("../widget.js");
+const { playTime, SoundOut, MAX_VOICES, STALE_AFTER, VOLUME, FADE, fadeCurve, CueSchedule, cueTime, MAX_CUES_A_FRAME } = await import("../sound-out.js");
+const { voicesFor, voiceKey, drawFrame } = await import("../widget-core.js");
+const { PsAnimWidget, soundMapFrom } = await import("../widget.js");
+const { readFile } = await import("node:fs/promises");
 env.fetches.set(new URL("../psanim.wasm", import.meta.url).href,
   () => ({ ok: true, arrayBuffer: async () => emptyWasm.buffer }));
 
@@ -127,6 +128,118 @@ test("at most 32 sound at once: a new one stops the one that started first", asy
   assert.equal(out.playing.length, MAX_VOICES - 1);
 });
 
+/** A gain whose automation is recorded, as a context that has it. */
+function automated(node) {
+  node.gain.curves = [];
+  node.gain.cancelScheduledValues = () => {};
+  node.gain.setValueCurveAtTime = (c, at, d) => { node.gain.curves.push({ c, at, d }); };
+  return node;
+}
+
+test("a voice that gives way, and stop, fade out over 10 ms rather than cut; one not started stops at once (#637)", async () => {
+  const { ctx, out } = await running();
+  const gain = ctx.createGain.bind(ctx);
+  ctx.createGain = () => automated(gain());
+  automated(out.out);
+  const stops = [];
+  const source = ctx.createBufferSource.bind(ctx);
+  ctx.createBufferSource = () => {
+    const src = source();
+    src.stop = (at) => { src.stopped = true; stops.push(at); };
+    return src;
+  };
+  ctx.currentTime = 5;
+  // 32 sounding, then one more: the first to start fades out from now.
+  const many = Array.from({ length: MAX_VOICES }, (_, i) => tick(0.5 + i / 1000));
+  out.play(many, { frameTime: 1, interval: 0.5, shown: 4 });
+  out.play([tick(1)], { frameTime: 1, interval: 0.5 });
+  const first = ctx.started[0];
+  const fade = first.src.to.gain.curves;
+  assert.equal(fade.length, 1);
+  const at = 5 + 0.005;                  // now, plus the context's lead (baseLatency)
+  assert.equal(fade[0].at, at);
+  assert.equal(fade[0].d, FADE);
+  assert.equal(fade[0].c[0], 1);
+  assert.equal(fade[0].c.at(-1), 0);
+  assert.deepEqual(stops, [at + FADE], "stopped at the fade's end");
+  assert.ok(first.src.to.to, "still connected while it fades");
+  const g = first.src.to;
+  first.src.onended();
+  assert.ok(first.src.to === null && g.to === null, "let go once it ended");
+  // Stop: the mix fades from now; each sounding voice stops at its end,
+  // and the mix lets go once they all ended.
+  stops.length = 0;
+  const mix = out.out;
+  const playing = [...out.playing];
+  const startedNow = playing.filter((v) => v.when < at).length;
+  out.stop();
+  assert.equal(mix.gain.curves.length, 1);
+  assert.equal(mix.gain.curves[0].at, at);
+  assert.equal(stops.filter((t) => t === at + FADE).length, startedNow);
+  assert.equal(stops.filter((t) => t === undefined).length, playing.length - startedNow);
+  assert.ok(mix.to, "the mix is connected while it fades");
+  for (const v of playing) if (v.when < at) v.src.onended();
+  assert.equal(mix.to, null, "and let go once every voice ended");
+  // Stop while a voice that gave way still fades (Codex, PR #640): the
+  // mix stays connected until that one ends too.
+  const burst = await running();
+  burst.ctx.createGain = () => automated(gain());
+  automated(burst.out.out);
+  burst.ctx.currentTime = 5;
+  burst.out.play(Array.from({ length: MAX_VOICES }, (_, i) => tick(0.5 + i / 1000)), { frameTime: 1, interval: 0.5, shown: 4 });
+  burst.out.play([tick(1)], { frameTime: 1, interval: 0.5, shown: 6 });   // later: replaces the first
+  const tail = burst.ctx.started[0];
+  assert.equal(burst.out.fading.size, 1);
+  const bmix = burst.out.out;
+  burst.out.stop();
+  for (const v of burst.ctx.started.slice(1)) if (v.src.onended && v.src.to) v.src.onended();
+  assert.ok(bmix.to, "connected while the voice that gave way still fades");
+  tail.src.onended();
+  assert.equal(bmix.to, null, "let go once it ended");
+  // Stop during a change of volume (Codex, PR #640): the fade starts from
+  // where the glide will be then, not from the gain before it.
+  const glide = await running();
+  automated(glide.out.out);
+  glide.out.out.gain.setTargetAtTime = () => {};
+  glide.ctx.currentTime = 5;
+  glide.out.play([tick(0.9)], { frameTime: 1, interval: 0.5, shown: 4 });
+  glide.out.setVolume(0.2);                                  // from 0.6, tau 10 ms
+  const gmix = glide.out.out;
+  glide.out.stop();
+  const want = 0.2 + 0.4 * Math.exp(-0.005 / 0.01);         // at now + 5 ms
+  assert.ok(Math.abs(gmix.gain.curves[0].c[0] - want) < 1e-6, `${gmix.gain.curves[0].c[0]} is not ${want}`);
+  // A volume set directly (a context not running) ends any glide.
+  const direct = await running();
+  automated(direct.out.out);
+  direct.out.out.gain.setTargetAtTime = () => {};
+  direct.ctx.currentTime = 5;
+  direct.out.play([tick(0.9)], { frameTime: 1, interval: 0.5, shown: 4 });
+  direct.out.setVolume(0.2);
+  direct.ctx.state = "suspended";
+  direct.out.setVolume(0.8);
+  direct.ctx.state = "running";
+  const dmix = direct.out.out;
+  direct.out.stop();
+  assert.equal(dmix.gain.curves[0].c[0], Math.fround(0.8));
+  // One that has not started yet gives way at once: nothing of it is heard.
+  const later = await running();
+  later.ctx.createGain = () => automated(gain());
+  later.out.play(Array.from({ length: MAX_VOICES + 1 }, (_, i) => tick(1 + i / 1000)), { frameTime: 1, interval: 0.5, shown: 6 });
+  const gone = later.ctx.started[0];
+  assert.ok(gone.src.stopped && gone.src.to === null);
+});
+
+test("the fade is a smootherstep from the gain to exactly 0", () => {
+  const c = fadeCurve(0.8);
+  assert.equal(c.length, 129);
+  assert.equal(c[0], Math.fround(0.8));
+  assert.equal(c[128], 0);
+  for (let i = 1; i < c.length; i++) assert.ok(c[i] <= c[i - 1]);
+  // Flat at both ends: the first and last steps are tiny against the middle's.
+  const mid = c[63] - c[64];
+  assert.ok(c[0] - c[1] < mid / 1000 && c[127] - c[128] < mid / 1000);
+});
+
 test("a name the sounds map gives plays its file at the sound's /Gain and /Pan; a name in neither warns once", async () => {
   const warned = [];
   const ctx = new StandInContext({ state: "running" });
@@ -143,6 +256,26 @@ test("a name the sounds map gives plays its file at the sound's /Gain and /Pan; 
   out.addVoices({ epoch: 1, rate: 48000, list: [], warnings: [["boing", "no built-in voice boing"]] });
   out.addVoices({ epoch: 1, rate: 48000, list: [], warnings: [["boing", "no built-in voice boing"]] });
   assert.equal(warned.length, 1);
+});
+
+test("a sounds entry may give a gain, which multiplies the sound's /Gain; another shape is left out with a warning (#194)", async () => {
+  const warned = [];
+  const ctx = new StandInContext({ state: "running" });
+  const out = new SoundOut({ context: ctx, warn: (m) => warned.push(m) });
+  env.fetches.set("https://example.test/c4.wav", () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }));
+  out.setFiles({
+    c4: { file: "https://example.test/c4.wav", gain: 0.5 },
+    loud: { file: "https://example.test/c4.wav", gain: 2 },
+    odd: { file: "https://example.test/c4.wav", Gain: 1 },
+    none: { gain: 1 },
+  });
+  await out.start();
+  await settle();
+  assert.deepEqual(out.request(1).files, ["c4"]);
+  assert.equal(warned.length, 3);
+  out.play([{ t: 1, name: "c4", opts: { Gain: 0.5 }, catchup: false }], { frameTime: 1, interval: 0.1 });
+  assert.equal(ctx.started.length, 1);
+  assert.equal(ctx.started[0].gain, 0.25);
 });
 
 test("a frame carries each voice once for an epoch, keyed without /Pan; files, catch-ups and refusals carry none", () => {
@@ -291,4 +424,165 @@ test("a gesture while sound-out.js still loads resumes the page's context within
   await settle(10);
   assert.ok(w.soundOut?.running, "and the sound out runs on it");
   w.disconnectedCallback();
+});
+
+// /Cues (#194): which cues a frame takes, when each plays, and the widget
+// playing them. The table is shared with the macOS host's tests.
+const cueCases = JSON.parse(await readFile(new URL("./cue-cases.json", import.meta.url), "utf8"));
+
+for (const c of cueCases.cases) {
+  test(`cues: ${c.what}`, () => {
+    const s = new CueSchedule(cueCases.cues, cueCases.duration);
+    for (const [u, want] of c.frames) {
+      const got = s.take(u, c.interval, c.loop).map((x) => `${x.name}@${x.at}`);
+      assert.deepEqual(got, want, `the frame at ${u}`);
+    }
+  });
+}
+
+test("cues: a cue at or after the end is never taken, at most 64 a frame, and each plays at its own time from its frame", () => {
+  const s = new CueSchedule([{ t: 2, name: "late" }, { t: -1, name: "early" }, { t: NaN, name: "nan" }, { t: 0.5, name: "" }], 2);
+  assert.equal(s.size, 0);
+  const many = new CueSchedule(Array.from({ length: 100 }, () => ({ t: 0.5, name: "tick" })), 1);
+  assert.equal(many.take(0.5, 0.1).length, MAX_CUES_A_FRAME);
+  near(cueTime(1.25, 1, 10), 10.25, "a quarter of a second after the frame's time: that much after it is shown");
+  near(cueTime(0.9, 1, 10), 10, "a cue the frame is past: with it, never before it");
+});
+
+test("cues play through the voices and the files at their own times; none while nothing plays, and they start afresh after", async () => {
+  const ctx = new StandInContext({ state: "suspended" });
+  const out = new SoundOut({ context: ctx, warn: () => {} });
+  const cues = [{ t: 0, name: "tick", opts: {} }, { t: 0.5, name: "door", opts: { Gain: 0.5, Pan: -1 } }];
+  assert.equal(out.takeCues(cues, 1, 0, 0.5, true), null, "no context yet: nothing taken");
+  env.fetches.set("https://example.test/door.wav", () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }));
+  out.setFiles({ door: { file: "https://example.test/door.wav", gain: 0.5 } });
+  await out.start();
+  await settle();
+  out.addVoices({ epoch: 1, rate: 48000, list: [[voiceKey("tick", {}), new Float32Array(48)]] });
+  ctx.currentTime = 7;
+  // Sound started at 3.25 s of a 1 s loop: the cues from there on, round 3.
+  const taken = out.takeCues(cues, 1, 3.25, 0.5, true);
+  assert.deepEqual(taken.map((c) => `${c.name}@${c.at}`), ["door@3.5"]);
+  assert.deepEqual(out.request(1, taken).cues, [{ t: 0.5, name: "door", opts: { Gain: 0.5, Pan: -1 } }]);
+  assert.equal("cues" in out.request(1, null), false, "a frame with no cues asks as it always did");
+  assert.deepEqual(out.playCues(taken, { position: 3.25, shown: 7 }), { played: 1, dropped: 0 });
+  near(ctx.started[0].when, 7.25, "a quarter of a second after the frame");
+  assert.equal(ctx.started[0].gain, 0.25, "the file's gain times the cue's /Gain");
+  assert.equal(ctx.started[0].pan, -1);
+  const next = out.takeCues(cues, 1, 3.75, 0.5, true);
+  assert.deepEqual(next.map((c) => `${c.name}@${c.at}`), ["tick@4"], "round 4's first cue");
+  out.playCues(next, { position: 3.75, shown: 7.5 });
+  near(ctx.started[1].when, 7.75, "the next round's cue, a quarter of a second on");
+  const r = out.report();
+  assert.equal(r.played, 2);
+  assert.deepEqual([out.stats.afterSum, out.last], [0, null], "a cue is not a frame's sound: not in the after-picture times nor the jitter");
+  assert.equal(r.afterPictureMeanMs, null, "cues alone give no after-picture time (#680 review)");
+  // Suspended (a phone call): nothing is taken, and on resuming the cues
+  // start afresh from the frame then, none of those passed meanwhile.
+  ctx.state = "suspended";
+  assert.equal(out.takeCues(cues, 1, 4.25, 0.5, true), null);
+  ctx.state = "running";
+  assert.deepEqual(out.takeCues(cues, 1, 4.5, 0.5, true).map((c) => `${c.name}@${c.at}`), ["door@4.5", "tick@5"]);
+});
+
+test("a frame that took cues carries their voices, even when the engine sleeps through it", () => {
+  const made = [];
+  const engine = {
+    unchanged: () => true,
+    voice(name, opts, rate) { made.push([name, opts, rate]); return new Float32Array(4); },
+  };
+  const sound = { rate: 48000, epoch: 9, files: [], cues: [{ t: 0.5, name: "chime", opts: { Pitch: 660, Pan: 1 } }] };
+  const r = drawFrame(engine, {}, 0.25, [], [], null, [], sound);
+  assert.equal(r.slept, true);
+  assert.deepEqual(r.voices.list.map(([k]) => k), [voiceKey("chime", { Pitch: 660 })]);
+  const quiet = drawFrame(engine, {}, 0.25, [], [], null, [], { rate: 48000, epoch: 9, files: [] });
+  assert.equal("voices" in quiet, false, "a slept frame with no cues carries nothing, as before");
+});
+
+test("a looping widget plays its movie's cues at their own times, again each round; a movie without cues asks as before", async () => {
+  env.now = 0;
+  env.meta = { duration: 1, fps: 10, loop: true, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50,
+    cues: [{ t: 0.25, name: "tick", opts: {} }] };
+  const w = new PsAnimWidget();
+  w.connectedCallback();
+  w.setAttribute("sound", "");
+  w.source = "% a loop with a cue";
+  const deadline = Date.now() + 10000;
+  while (!(w.meta && w.soundOut) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  pageEvent("pointerdown");
+  await settle(5);
+  const worker = env.workers.at(-1);
+  worker.sleeps = () => true;   // a still picture: the engine sleeps, the cues still play
+  const ctx = w.soundOut.ctx;
+  w.soundOut.addVoices({ epoch: w.soundEpoch, rate: 48000, list: [[voiceKey("tick", {}), new Float32Array(48)]] });
+  w.soundDriver = w.driver;
+  ctx.started.length = 0;
+  const heard = [];
+  for (let i = 0; i < 25; i++) {
+    env.now += 100;
+    ctx.currentTime = env.now / 1000;
+    const before = ctx.started.length;
+    animationFrame();
+    await settle(5);
+    for (const s of ctx.started.slice(before)) heard.push(Math.round((s.when - 0.005) * 1000));
+  }
+  // Each round's cue at 0.25 s of movie time: 0.25, 1.25 and 2.25 s on the
+  // widget's clock (which began at 0, the context's clock with it).
+  assert.deepEqual(heard, [250, 1250, 2250]);
+  assert.ok(worker.frames.some((f) => f.sound?.cues?.length === 1), "the frame before each cue asks for its voice");
+  w.disconnectedCallback();
+
+  env.meta = { duration: 1, fps: 10, loop: true, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const v = new PsAnimWidget();
+  v.connectedCallback();
+  v.setAttribute("sound", "");
+  v.source = "% a loop without cues";
+  while (!(v.meta && v.soundOut) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  pageEvent("pointerdown");
+  await settle(5);
+  for (let i = 0; i < 3; i++) {
+    env.now += 100;
+    animationFrame();
+    await settle(5);
+  }
+  const asked = env.workers.at(-1).frames.filter((f) => f.sound);
+  assert.ok(asked.length > 0);
+  for (const f of asked) assert.deepEqual(Object.keys(f.sound).sort(), ["epoch", "files", "rate"]);
+  v.disconnectedCallback();
+});
+
+test("the sounds attribute loads a sound map relative to the page, its files relative to the map (#194)", async () => {
+  globalThis.document.baseURI = "https://example.test/page/index.html";
+  const mapAt = "https://example.test/page/sound/map.json";
+  env.fetches.set(mapAt, () => ({ ok: true, json: async () => ({ thud: "thud.wav", c4: { file: "../piano/c4.wav", gain: 0.8 }, far: "https://cdn.test/x.wav" }) }));
+  env.fetches.set("https://example.test/page/slow.json", () => new Promise((r) => setTimeout(() => r({ ok: true, json: async () => ({ slow: "s.wav" }) }), 30)));
+  env.fetches.set("https://example.test/page/list.json", () => ({ ok: true, json: async () => ["thud.wav"] }));
+  const warned = [];
+  const warn = console.warn;
+  console.warn = (m) => warned.push(m);
+  try {
+    const w = new PsAnimWidget();
+    await w.setAttribute("sounds", "sound/map.json");
+    assert.deepEqual(w.sounds, {
+      thud: "https://example.test/page/sound/thud.wav",
+      c4: { file: "https://example.test/page/piano/c4.wav", gain: 0.8 },
+      far: "https://cdn.test/x.wav",
+    });
+    // A map that is not an object: a warning, and the map before it stays.
+    await w.setAttribute("sounds", "list.json");
+    assert.equal(Object.keys(w.sounds).length, 3);
+    assert.equal(warned.length, 1, warned.join(" | "));
+    // The property set while a map is still on its way wins over it.
+    const pending = w.setAttribute("sounds", "slow.json");
+    w.sounds = { mine: "mine.wav" };
+    await pending;
+    assert.deepEqual(w.sounds, { mine: "mine.wav" });
+    w.removeAttribute = (k) => { const old = w.getAttribute(k); w._attrs.delete(k); return w.attributeChangedCallback(k, old, null); };
+    await w.removeAttribute("sounds");
+    assert.deepEqual(w.sounds, {}, "removed: no map");
+    assert.deepEqual(soundMapFrom({ odd: 3 }, mapAt), { odd: 3 }, "another shape is left for setFiles to refuse");
+  } finally {
+    console.warn = warn;
+    delete globalThis.document.baseURI;
+  }
 });

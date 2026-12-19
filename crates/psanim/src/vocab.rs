@@ -130,7 +130,71 @@ fn push_motion(i: &mut Interp, ctx: &Shared, spec: &Spec, linear: f64) -> OpResu
     };
     i.push_real(u);
     i.push_name(&spec.name);
-    Ok(())
+    push_box(i, spec)
+}
+
+/// The spec's `/Box` (#37); `true` for `/Vector true` without one (a pose
+/// that is only an offset is then a change of coordinates); or null: the
+/// motion is placed as a layer.
+fn push_box(i: &mut Interp, spec: &Spec) -> OpResult {
+    i.push_value(&match spec.bbox {
+        Some(b) => Value::Array(b.iter().map(|v| Value::Real(*v)).collect()),
+        None if spec.vector => Value::Bool(true),
+        None => Value::Null,
+    })
+}
+
+/// How many stacks `.motiondepth` measures.
+const DEPTHS: usize = 11;
+
+/// `.motiondepth`'s array, popped.
+fn depths(i: &mut Interp) -> Result<Option<[usize; DEPTHS]>, PsError> {
+    Ok(match i.pop_value()? {
+        Value::Array(a) if a.len() == DEPTHS => {
+            let mut d = [0; DEPTHS];
+            for (k, v) in a.iter().enumerate() {
+                let Some(n) = v.as_f64() else { return Ok(None) };
+                d[k] = n.max(0.0) as usize;
+            }
+            Some(d)
+        }
+        _ => None,
+    })
+}
+
+/// The pose a motion's `.motionbegin` or `.motionpose` was given: a
+/// built-in's name at u, or the dictionary a program's own motion returned.
+fn pose_of(ctx: &Shared, what: &Value, u: f64) -> Result<Pose, PsError> {
+    let unit = {
+        let c = ctx.borrow();
+        c.width.min(c.height) / 100.0
+    };
+    match what {
+        Value::Name(n) => match motion::pose(n, u, unit) {
+            Some(p) => Ok(p),
+            None => fail(
+                ctx,
+                PsError::Rangecheck,
+                format!(
+                    "unknown motion /{n}. Known: {}. Define your own with `motions /{n} {{ ... }} put`.",
+                    motion::MOTIONS
+                        .iter()
+                        .map(|m| format!("/{}", m.name))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+            ),
+        },
+        Value::Dict(entries) => match Pose::from_dict(entries) {
+            Ok(p) => Ok(p),
+            Err(e) => fail(ctx, PsError::Rangecheck, e),
+        },
+        _ => fail(
+            ctx,
+            PsError::Typecheck,
+            "a motion in the `motions` dictionary takes u and returns a dictionary: { 1 exch sub -40 mul /dy exch << 3 1 roll >> }",
+        ),
+    }
 }
 
 fn split_text(bytes: &[u8]) -> String {
@@ -931,51 +995,18 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let t = ctx.borrow().scope().t;
         push_motion(i, ctx, &spec, (t - t0) / spec.dur)
     });
-    // u spec .motionspec -> u /name   u is used as given.
+    // u spec .motionspec -> u /name box|null   u is used as given.
     reg(interp, ctx, ".motionspec", |i, ctx| {
         let spec = spec_from(i, ctx)?;
         i.push_name(&spec.name);
-        Ok(())
+        push_box(i, &spec)
     });
     // u /name|dict .motionbegin -> code    0: draw nothing; 1: draw as it
     // is; 2: a layer is open and `.motionend` will place it.
     reg(interp, ctx, ".motionbegin", |i, ctx| {
         let what = i.pop_value()?;
         let u = i.pop_f64()?;
-        let unit = {
-            let c = ctx.borrow();
-            c.width.min(c.height) / 100.0
-        };
-        let pose = match &what {
-            Value::Name(n) => match motion::pose(n, u, unit) {
-                Some(p) => p,
-                None => {
-                    return fail(
-                        ctx,
-                        PsError::Rangecheck,
-                        format!(
-                            "unknown motion /{n}. Known: {}. Define your own with `motions /{n} {{ ... }} put`.",
-                            motion::MOTIONS
-                                .iter()
-                                .map(|m| format!("/{}", m.name))
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        ),
-                    );
-                }
-            },
-            Value::Dict(entries) => match Pose::from_dict(entries) {
-                Ok(p) => p,
-                Err(e) => return fail(ctx, PsError::Rangecheck, e),
-            },
-            _ => {
-                return fail(
-                    ctx,
-                    PsError::Typecheck,
-                    "a motion in the `motions` dictionary takes u and returns a dictionary: { 1 exch sub -40 mul /dy exch << 3 1 roll >> }",
-                );
-            }
-        };
+        let pose = pose_of(ctx, &what, u)?;
         let code = if pose.absent() {
             0
         } else if pose.at_rest() {
@@ -987,6 +1018,228 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             2
         };
         i.push_int(code);
+        Ok(())
+    });
+    // u /name|dict box unitscale .motionpose -> 0 | 1 |
+    //     matrix mask|null wipe|null feather alpha blur 2
+    // A motion given its resting box (#37): 0 draws nothing, 1 draws it as
+    // it is, 2 moves it by a change of coordinates. `matrix` is the pose in
+    // the box's own space (offsets, pivot and the box-relative ones in its
+    // units, along its axes), `mask` the box to clip to before it, `wipe`
+    // the part of the box shown after it (widened by a feather, given in
+    // canvas units and turned into the box's by `unitscale`). `alpha` and
+    // `blur` are what still needs a layer; at 1 and 0 none is opened.
+    reg(interp, ctx, ".motionpose", |i, ctx| {
+        let us = i.pop_f64()?;
+        let b = match i.pop_value()? {
+            Value::Array(a) if a.len() == 4 => {
+                a.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()
+            }
+            _ => None,
+        };
+        let Some(&[x, y, w, h]) = b.as_deref() else {
+            return fail(ctx, PsError::Typecheck, "a motion's box is [x y w h]");
+        };
+        let what = i.pop_value()?;
+        let u = i.pop_f64()?;
+        let pose = pose_of(ctx, &what, u)?;
+        if pose.absent() {
+            i.push_int(0);
+            return Ok(());
+        }
+        if pose.at_rest() {
+            i.push_int(1);
+            return Ok(());
+        }
+        let bx = [x, y, w, h];
+        let nums = |v: &[f64]| Value::Array(v.iter().map(|n| Value::Real(*n)).collect());
+        // The feather as a layer's wipe takes it, in canvas units; the
+        // widening is in the box's own units.
+        let wiped = pose.wipe != [0.0, 0.0, 1.0, 1.0];
+        let feather = if wiped { pose.feather } else { 0.0 };
+        // The rectangle is drawn under the pose, which scales it; the
+        // feather stays in canvas units, so the padding grows as it shrinks.
+        let pad = |s: f64| {
+            let k = us * s.abs().max(1e-3);
+            if k.is_finite() && k > 1e-9 {
+                feather / k
+            } else {
+                0.0
+            }
+        };
+        let fu = [pad(pose.sx), pad(pose.sy)];
+        i.push_value(&nums(&pose.user_matrix(bx)))?;
+        i.push_value(&if pose.mask { nums(&bx) } else { Value::Null })?;
+        i.push_value(&pose.wipe_rect(bx, fu).map_or(Value::Null, |r| nums(&r)))?;
+        i.push_real(feather);
+        i.push_real(pose.alpha);
+        i.push_real(pose.blur);
+        i.push_int(2);
+        Ok(())
+    });
+    // u /name|dict .motionvector -> 0 | 1 | u /name|dict 3 |
+    //     dx dy alpha blur 2
+    // A `/Vector` motion without a box (#37): 0 draws nothing, 1 draws it
+    // as it is, 3 is a pose that needs the drawing's box (a scale, a turn,
+    // a relative offset, a mask or a wipe), placed as a layer as always;
+    // 2 is an offset only, in device pixels (canvas units along the
+    // canvas's axes, as a placed layer moves), for `idtransform` and a
+    // change of coordinates, with the opacity and blur that still need a
+    // layer at rest.
+    reg(interp, ctx, ".motionvector", |i, ctx| {
+        let what = i.pop_value()?;
+        let u = i.pop_f64()?;
+        let pose = pose_of(ctx, &what, u)?;
+        if pose.absent() {
+            i.push_int(0);
+        } else if pose.at_rest() {
+            i.push_int(1);
+        } else if !pose.offset_only() {
+            i.push_real(u);
+            i.push_value(&what)?;
+            i.push_int(3);
+        } else {
+            let px = ctx.borrow().px_scale;
+            i.push_real(pose.dx * px);
+            i.push_real(-pose.dy * px);
+            i.push_real(pose.alpha);
+            i.push_real(pose.blur);
+            i.push_int(2);
+        }
+        Ok(())
+    });
+    // .motiondepth -> [layers soft pending poses text gsaves groups fades
+    //                 scopes views drawings]   how deep the stacks a body
+    // can leave open are, taken before it begins: `.motionunwind` goes back
+    // to it when the body fails inside a `stopped` (#37), in a motion, a
+    // time word or a layer word (#692). `drawings` (cachedlayer's) is for
+    // `.cacheabort`.
+    reg(interp, ctx, ".motiondepth", |i, ctx| {
+        let d = {
+            let c = ctx.borrow();
+            [
+                c.layers.len(),
+                c.soft.len(),
+                c.pending.len(),
+                c.poses.len(),
+                i.shown_text_count(),
+                i.gsave_depth(),
+                crate::groups::groups_open(i),
+                c.fades.len(),
+                c.scopes_open(),
+                c.views.len(),
+                c.layer_cache.drawing.len(),
+            ]
+        };
+        i.push_value(&Value::Array(
+            d.iter().map(|n| Value::Int(*n as i64)).collect(),
+        ))
+    });
+    // [depths] .motionunwind -> n   end what the failed body and the
+    // motion left open since `.motiondepth`: the poses, the soft clips and
+    // the pending effects with their masks, the time scopes and views,
+    // and the layers, thrown away (the canvas under them is current again,
+    // and the text drawn on them is not on the frame). After
+    // `.motiongroups`, before `.motiongsaves`.
+    reg(interp, ctx, ".motionunwind", |i, ctx| {
+        let Some(
+            [
+                layers,
+                soft,
+                pending,
+                poses,
+                text,
+                _,
+                _,
+                fades,
+                scopes,
+                views,
+                _,
+            ],
+        ) = depths(i)?
+        else {
+            return fail(
+                ctx,
+                PsError::Typecheck,
+                ".motionunwind takes .motiondepth's array",
+            );
+        };
+        {
+            let mut c = ctx.borrow_mut();
+            c.poses.truncate(poses);
+            c.fades.truncate(fades);
+            c.truncate_scopes(scopes);
+            c.views.truncate(views);
+            c.rim = None;
+            while c.soft.len() > soft {
+                if let Some(m) = c.soft.pop().and_then(|s| s.mask) {
+                    c.recycle_mask(m);
+                }
+            }
+            while c.pending.len() > pending {
+                if let Some(m) = c.pending.pop().and_then(|e| e.clip) {
+                    c.recycle_mask(m);
+                }
+            }
+        }
+        let (w, h) = i.canvas_size();
+        let mut dropped = false;
+        while ctx.borrow().layers.len() > layers {
+            let Some(below) = ctx.borrow_mut().layers.pop() else {
+                break;
+            };
+            let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
+            put_spare(ctx, layer, [0, 0, w as usize, h as usize]);
+            dropped = true;
+        }
+        // The text drawn since the outermost layer thrown away began; what
+        // the body drew on the page before it stays.
+        let from = ctx
+            .borrow()
+            .layer_text
+            .get(layers)
+            .copied()
+            .unwrap_or(text)
+            .max(text);
+        let to = i.shown_text_count();
+        if dropped && to > from {
+            let moves = &mut ctx.borrow_mut().text_moves;
+            if moves.len() < MAX_TEXT_MOVES {
+                moves.push(TextMove {
+                    from,
+                    to,
+                    m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                    gone: true,
+                });
+            }
+        }
+        Ok(())
+    });
+    // [depths] .motiongroups -> n   how many transparency groups the body
+    // left open, for `endgroup`: first, while the layer they composite
+    // onto is still current, so their painting goes with it.
+    reg(interp, ctx, ".motiongroups", |i, ctx| {
+        let Some(d) = depths(i)? else {
+            return fail(
+                ctx,
+                PsError::Typecheck,
+                ".motiongroups takes .motiondepth's array",
+            );
+        };
+        i.push_int(crate::groups::groups_open(i).saturating_sub(d[6]) as i64);
+        Ok(())
+    });
+    // [depths] .motiongsaves -> n   how many `grestore`s take the graphics
+    // state back to where the motion began.
+    reg(interp, ctx, ".motiongsaves", |i, ctx| {
+        let Some(d) = depths(i)? else {
+            return fail(
+                ctx,
+                PsError::Typecheck,
+                ".motiongsaves takes .motiondepth's array",
+            );
+        };
+        i.push_int(i.gsave_depth().saturating_sub(d[5]) as i64);
         Ok(())
     });
     // .motionclipbegin -> bool, with the clip as the current path in
@@ -1080,12 +1333,35 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // .textmovesforget: PSCat's text record is about to be erased
-    // (`erasepage` in the prelude): forget where motions moved it.
+    // (`erasepage` in the prelude), or was by a new page device
+    // (`setpagedevice`, #596): forget where motions moved it.
     // An open motion's body draws from the record's start again.
     reg(interp, ctx, ".textmovesforget", |_, ctx| {
         let mut c = ctx.borrow_mut();
         c.text_moves.clear();
         c.poses.iter_mut().for_each(|p| p.2 = 0);
+        Ok(())
+    });
+    // .hittag -> bool: whether `hitregion` (the prelude's, over PSCat's)
+    // may tag the current path now (#78). PSCat keeps a region where the
+    // path is in device space; while a motion moves its body's layer, or a
+    // plane projects the painting, the picture shows elsewhere, so nothing
+    // is tagged (a motion at rest opens no layer, and tags as usual). Nor
+    // in a persistent movie's scene, which runs once a tick, not once a
+    // frame: its regions would pile up over the ticks a frame catches up
+    // on, and be gone from a second frame at the same tick (its overlay,
+    // run each frame, tags). Every try is counted, so a `cachedlayer` body
+    // that tries is not kept.
+    reg(interp, ctx, ".hittag", |i, ctx| {
+        let mut c = ctx.borrow_mut();
+        let placed = c.poses.is_empty()
+            && c.planes.is_empty()
+            && !matches!(c.canvas, crate::ctx::Canvas::Kept);
+        // Counted even when refused: a `cachedlayer` first drawn inside a
+        // moving motion must not be kept, or at rest it would tag nothing.
+        c.hit_tags += 1;
+        drop(c);
+        i.push_bool(placed);
         Ok(())
     });
     reg(interp, ctx, ".motionend", |i, ctx| {
@@ -1127,7 +1403,26 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             // Room for the blur's fringe around the box (#418).
             let reach = raster::motion_reach(pose.blur * px, w, h);
             let wiped = pose.wipe != [0.0, 0.0, 1.0, 1.0];
-            let src = if wiped {
+            // A feathered wipe (#32) spreads its edges over the box widened
+            // by the feather, so the fade is wholly outside the drawing at
+            // 0 and at 1: the drawing is gone at the start and whole at
+            // the end, as at rest.
+            // Canvas units, scaled with a placed component as `softclip`'s.
+            let feather = if wiped {
+                pose.feather * px * ctx.borrow().unit_scale()
+            } else {
+                0.0
+            };
+            let src = if wiped && feather > 0.0 {
+                let g = feather / 2.0;
+                let (fw, fh) = (bw + feather, bh + feather);
+                (
+                    x0 - g + pose.wipe[0] * fw,
+                    y1 + g - pose.wipe[3] * fh,
+                    x0 - g + pose.wipe[2] * fw,
+                    y1 + g - pose.wipe[1] * fh,
+                )
+            } else if wiped {
                 (
                     x0 + pose.wipe[0] * bw,
                     y1 - pose.wipe[3] * bh,
@@ -1170,13 +1465,19 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     opacity: pose.alpha,
                     src,
                     clip,
+                    feather,
                 },
             );
             // The text the body drew is where the layer put it (#447).
             let to = i.shown_text_count();
             let moves = &mut ctx.borrow_mut().text_moves;
             if to > shown && moves.len() < MAX_TEXT_MOVES {
-                moves.push(TextMove { from: shown, to, m });
+                moves.push(TextMove {
+                    from: shown,
+                    to,
+                    m,
+                    gone: false,
+                });
             }
         }
         let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;

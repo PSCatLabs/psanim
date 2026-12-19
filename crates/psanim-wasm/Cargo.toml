@@ -15,3 +15,4 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 psanim.workspace = true
+serde_json = "1"

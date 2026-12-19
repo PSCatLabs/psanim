@@ -105,6 +105,18 @@ export class PsAnim {
   render(time: number): Frame;
   /** Whether rendering `time` now would draw exactly the last render's picture. */
   unchanged(time: number): boolean;
+  /**
+   * The names of the hit regions (`hitregion`) of the last frame rendered
+   * that hold the point, topmost first; canvas units, y up (as `mousex`).
+   */
+  hitsAt(x: number, y: number): string[];
+  /**
+   * The words the last frame rendered shows, for a screen reader: its
+   * strings in drawing order, one space apart. "" when it drew none, when
+   * its characters are a picture (a split-flap board), and for a
+   * persistent movie.
+   */
+  frameText(): string;
   /** Set a signal the program reads with `/name signal`. */
   setSignal(name: string, value: number): void;
   /** Set a text signal the program reads with `/name (default) textsignal`

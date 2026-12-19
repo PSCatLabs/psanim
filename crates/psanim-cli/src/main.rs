@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use args::{Common, number_list};
-use encode::{Encoder, Format, FrameShape, Soundtrack};
+use encode::{Dither, Encoder, Format, FrameShape, GIF_COLORS, GifStyle, Soundtrack};
 use psanim::render::{Rendered, effective_threads, render_frames, render_frames_from};
 use psanim::sheet::{self, Still};
 use psanim::{Error, Meta, Movie, Options, Scale, raster};
@@ -76,7 +76,9 @@ COMMANDS
   sheet    Render several frames onto one labelled contact sheet PNG.
   render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
            --poster and --contact-sheet, write a still and a sheet in the same run.
-           The sounds a simulation's step makes (`sound`) are mixed into the film.
+           The sounds a simulation's step makes (`sound`) and the declaration's
+           /Cues are mixed into the film, from the built-in voices or a --sounds
+           map of files (--no-sounds leaves them out).
   bench    Time loading and rendering, per frame and on all cores.
   api      Print the animation vocabulary. `psanim api tween` shows one word.
   catalog  List the ready-made elements a movie can place as components.
@@ -110,10 +112,18 @@ SIZE AND TIMING
 INPUTS
   --param NAME=VALUE  a value for the program's `param` (repeatable): a number,
                       text, or a literal [1 2 3], /name, << /K v >>, (text)
-  --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable)
-  --audio FILE        a soundtrack to mux into an .mp4 (AAC) or .webm (Opus)  (render)
+  --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable);
+                      a column headed `name$` is text for `textsignal`
+  --text NAME=VALUE   a text signal for `textsignal` (repeatable; wins over a CSV's)
+  --audio FILE        a soundtrack to mux into an .mp4 (AAC), .webm (Opus),
+                      ProRes (PCM) or FFV1 (FLAC)                           (render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays
                       (default 0; negative skips into the file)            (render)
+  --no-sounds         leave out the sounds the movie makes (`sound`, /Cues): the
+                      film has only --audio, if any                         (render)
+  --sounds MAP.json   sound files by name, looked up before the built-in voices:
+                      {\"c4\": \"c4.wav\", \"thud\": {\"file\": \"t.wav\", \"gain\": 0.8}}
+                                                                    (render, check)
 
 OUTPUT
   -o, --output PATH   where to write
@@ -123,7 +133,11 @@ OUTPUT
   --crf N             video quality, lower is better (default 16 for mp4, 28 for webm)
   --format F          mp4, webm, gif or png (a PNG sequence), whatever -o's name says;
                       for an -o with no extension, as /dev/null; also webm-alpha,
-                      prores, prores4444, apng, webp (docs/cli.md)          (render)
+                      prores, prores4444, apng, webp, ffv1 (docs/cli.md)    (render)
+  --gif-colors N      a GIF's palette size, 2 to 256 (default 256)          (render)
+  --gif-dither D      a GIF's dither: sierra2_4a (default), none, bayer, bayer:0
+                      to bayer:5, floyd_steinberg, sierra2, sierra3, burkes,
+                      heckbert                                              (render)
   --cols N            contact sheet columns (default 4)
   --thumb PX          contact sheet thumbnail width (default 320)
   --poster FILE.png   also write one of the render's frames, as `frame` would  (render)
@@ -595,6 +609,18 @@ fn contact_sheet(
     })
 }
 
+/// What a render says of a sound's name that nothing makes.
+const CUE_HINT: &str = "a film's sounds are the files of the --sounds map, then the built-in voices; `psanim voice` lists the voices";
+
+/// `--sounds MAP.json`, read and its files checked (#194); none, an empty
+/// map.
+fn sound_map(c: &Common) -> Result<mix::SoundMap, Fail> {
+    match c.extra.get("sounds") {
+        Some(f) => mix::SoundMap::read(Path::new(f)).map_err(|e| usage(format!("--sounds: {e}"))),
+        None => Ok(mix::SoundMap::default()),
+    }
+}
+
 fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let c = parse(
         rest,
@@ -603,6 +629,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "to",
             "crf",
             "format",
+            "gif-colors",
+            "gif-dither",
             "audio",
             "audio-offset",
             "poster",
@@ -611,10 +639,16 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "count",
             "cols",
             "thumb",
+            "no-sounds",
+            "sounds",
         ],
     )?;
     let (path, source) = program(&c)?;
     let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
+    // The sounds the movie makes are counted, not made or mixed (#576).
+    let no_sounds = c.has("no-sounds");
+    // The sound map (#194): names to files, looked up before the voices.
+    let sound_map = sound_map(&c)?;
     if c.has("poster-at") && !c.has("poster") {
         return Err(usage("--poster-at needs --poster FILE.png"));
     }
@@ -652,6 +686,33 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             ),
         }));
     }
+    let gif = GifStyle {
+        colors: c.extra_num("gif-colors").map_err(usage)?,
+        dither: c
+            .extra
+            .get("gif-dither")
+            .map(|d| Dither::from_name(d))
+            .transpose()
+            .map_err(usage)?,
+    };
+    if let Some(n) = gif.colors.filter(|n| !GIF_COLORS.contains(n)) {
+        return Err(usage(format!(
+            "--gif-colors: {n} is outside {}..={}",
+            GIF_COLORS.start(),
+            GIF_COLORS.end()
+        )));
+    }
+    if gif != GifStyle::default() && format != Format::Gif {
+        let flag = if gif.colors.is_some() {
+            "--gif-colors"
+        } else {
+            "--gif-dither"
+        };
+        return Err(usage(format!(
+            "{flag} is for a GIF, and this render writes {}",
+            format.name()
+        )));
+    }
     let audio_offset: f64 = c.extra_num("audio-offset").map_err(usage)?.unwrap_or(0.0);
     if !audio_offset.is_finite() {
         return Err(usage(format!(
@@ -670,7 +731,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         if !with_sound {
             // GIFs and PNG sequences have no sound; the frames are still worth having.
             eprintln!(
-                "warning: --audio is ignored: a {} has no sound (use .mp4, .webm or --format webm-alpha)",
+                "warning: --audio is ignored: a {} has no sound (use .mp4, .webm, or --format webm-alpha, prores, prores4444 or ffv1)",
                 format.name()
             );
         }
@@ -739,6 +800,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             fps: meta.fps,
         },
         crf,
+        &gif,
         meta.looping,
         soundtrack.as_ref(),
     )
@@ -768,6 +830,34 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // (#475). Only a simulation or a persistent movie sounds; either renders
     // on this thread, in order.
     let mut sounds = mix::Mix::default();
+    sounds.muted = no_sounds;
+    sounds.map = sound_map;
+    // The cues (`/Cues`, #194) in the span, at their own times; a name
+    // nothing makes stops the render before its first frame.
+    sounds
+        .add_cues(
+            &meta.cues,
+            first as f64 / meta.fps,
+            // Never past the movie's end, which `check` calls unheard,
+            // though the last frame may run over it.
+            ((first + total as u64) as f64 / meta.fps).min(meta.duration),
+        )
+        .map_err(|e| {
+            let mut e = Error::new(psanim::Phase::Load, "sound", e);
+            e.hint = Some(CUE_HINT.into());
+            Fail::Program(Box::new(e))
+        })?;
+    // The files the cues name are read now, so one ffmpeg cannot read
+    // fails before the first frame, as a soundtrack does; those a step
+    // names are read once the frames are done, and probed now, so one
+    // ffmpeg cannot read fails before the first frame too. A pure movie
+    // has no step to name them.
+    if with_sound && !no_sounds {
+        sounds.load_files(&interrupt::caught).map_err(usage)?;
+        if meta.mode != psanim::Mode::Pure {
+            sounds.probe_files(&interrupt::caught).map_err(usage)?;
+        }
+    }
     let place = {
         let (start, fps, tick_rate) = (first as f64 / meta.fps, meta.fps, meta.tick_rate);
         let persistent = meta.mode == psanim::Mode::Persistent;
@@ -789,8 +879,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                 time: f.time,
             };
             let mut e = Error::new(phase, "sound", e);
-            e.hint =
-                Some("a film's sounds are the built-in voices; `psanim voice` lists them".into());
+            e.hint = Some(CUE_HINT.into());
             unsounded = Some(e);
             return Err("a sound no voice makes".into());
         }
@@ -844,21 +933,28 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // without, the video is finished as it was started, so a render with
     // no `sound` is the file it always was.
     let mut mixed = false;
-    if sounds.is_empty() || !with_sound {
+    if sounds.is_empty() || !with_sound || no_sounds {
         encoder.finish().map_err(Fail::Output)?;
     } else {
+        // Ctrl-C stops the decode and the mix too (#576).
+        sounds
+            .load_files(&interrupt::caught)
+            .map_err(Fail::Output)?;
         let bed = match &soundtrack {
-            Some(s) => Some(s.decode(mix::RATE).map_err(Fail::Output)?),
+            Some(s) => Some(
+                s.decode(mix::RATE, &interrupt::caught)
+                    .map_err(Fail::Output)?,
+            ),
             None => None,
         };
         let track = sounds
-            .render(total as f64 / meta.fps, bed)
+            .render(total as f64 / meta.fps, bed, &interrupt::caught)
             .map_err(Fail::Output)?;
         mixed = encoder
             .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE)
             .map_err(Fail::Output)?;
     }
-    if !sounds.is_empty() && !mixed && !c.quiet {
+    if !sounds.is_empty() && !mixed && !no_sounds && !c.quiet {
         // Not an error: the pictures are still right.
         eprintln!(
             "warning: the movie made {} sound{} ({}), not in this {}: {}",
@@ -869,11 +965,11 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             if with_sound {
                 "it was written in place, with no file to add them to"
             } else {
-                "it has no sound (use .mp4, .webm or --format webm-alpha)"
+                "it has no sound (use .mp4, .webm, or --format webm-alpha, prores, prores4444 or ffv1)"
             }
         );
     }
-    if sounds.dropped > 0 && !c.quiet {
+    if sounds.dropped > 0 && !no_sounds && !c.quiet {
         eprintln!(
             "warning: {} sounds were lost: the movie's ticks made more than {} between two frames",
             sounds.dropped,
@@ -926,6 +1022,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                 .flatten()
             {
                 Some("aac") => " + AAC audio",
+                Some("pcm_s16le") => " + PCM audio",
+                Some("flac") => " + FLAC audio",
                 Some(_) => " + Opus audio",
                 None => "",
             },
@@ -1210,8 +1308,10 @@ struct Join {
 }
 
 fn cmd_check(rest: &[String]) -> Result<(), Fail> {
-    let c = parse(rest, &["count", "from", "to", "all", "sweep"])?;
+    let c = parse(rest, &["count", "from", "to", "all", "sweep", "sounds"])?;
     let (path, source) = c.source().map_err(usage)?;
+    // The sound map a render would get, so its names are not reported.
+    let sound_map = sound_map(&c)?;
     // Small frames: a check is about whether the movie works, not how it looks.
     let opts = c.options(Scale::Width(320)).map_err(usage)?;
     let load_started = Instant::now();
@@ -1223,6 +1323,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // The text each frame draws, for the text checks: off-canvas, too
     // small, a character with no glyph.
     movie.set_text_check(true);
+    // Keys where a `keyframes` track stops dead (#227).
+    movie.set_key_check(true);
     let meta = movie.meta().clone();
     let (first, end) = range(&c, &meta)?;
     let count = if c.has("all") {
@@ -1798,19 +1900,48 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             if joins_passed == 1 { "its reel" } else { "their reels" }
         ));
     }
+    // The names of the step's sounds and the cues that neither the map
+    // (`--sounds`) nor a built-in voice makes.
     let unknown: Vec<String> = sounds
         .keys()
-        .filter(|n| psanim::voice::info(n).is_none())
+        .chain(meta.cues.iter().map(|c| &c.name))
+        .filter(|n| psanim::voice::info(n).is_none() && !sound_map.entries.contains_key(*n))
         .map(|n| format!("/{n}"))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect();
     if !unknown.is_empty() {
         warnings.push(format!(
-            "the movie sounds {}, which no built-in voice is, so `render` stops there: the voices are {}",
+            "the movie sounds {}, which no built-in voice is{}, so `render` stops there unless its --sounds map names {}: the voices are {}",
             unknown.join(" "),
+            if sound_map.entries.is_empty() {
+                ""
+            } else {
+                " and the --sounds map does not name"
+            },
+            if unknown.len() == 1 { "it" } else { "them" },
             psanim::voice::names()
                 .map(|n| format!("/{n}"))
                 .collect::<Vec<_>>()
                 .join(" ")
+        ));
+    }
+    let late: Vec<String> = meta
+        .cues
+        .iter()
+        .filter(|c| c.t >= meta.duration)
+        .map(|c| format!("/{} at {} s", c.name, c.t))
+        .collect();
+    if !late.is_empty() {
+        warnings.push(format!(
+            "{} at or after the end ({} s), so never heard: {}",
+            if late.len() == 1 {
+                "a cue is"
+            } else {
+                "cues are"
+            },
+            meta.duration,
+            late.join(", ")
         ));
     }
     if sounds_dropped > 0 {
@@ -1917,6 +2048,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // Text the sampled frames drew: a character with no glyph, a string
     // cut off at an edge, type too small to read.
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
+    warnings.extend(movie.key_warnings());
     let printed = movie.take_printed();
     if c.json {
         outln!(
@@ -2011,6 +2143,20 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     }
     for n in &notes {
         outln!("  note: {n}");
+    }
+    if !meta.cues.is_empty() {
+        let mut by_name: BTreeMap<&str, u64> = BTreeMap::new();
+        for c in &meta.cues {
+            *by_name.entry(c.name.as_str()).or_insert(0) += 1;
+        }
+        outln!(
+            "  cues: {}",
+            by_name
+                .iter()
+                .map(|(name, n)| format!("/{name} {n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     if !sounds.is_empty() {
         outln!(

@@ -5,6 +5,8 @@
 # text; images, audio and other binaries are left alone.
 * text=auto eol=lf
 
-# GitHub's PR diffs showed every *.ps change as binary, 0/0 lines (#488).
-# Mark PostScript as diffable text. Checkout is unchanged (the rule above).
-*.ps diff
+# GitHub shows every *.ps change as binary ("Binary file not shown", 0/0
+# lines), whatever the file holds and whatever this file says: its diffs go
+# by the .ps extension and ignore diff, -diff, binary and text here, on the
+# base or the head (#488). Git itself diffs .ps as text. To read a .ps
+# change in a PR, check it out: gh pr checkout <N>; git diff origin/main...

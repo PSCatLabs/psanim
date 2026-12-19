@@ -75,6 +75,37 @@ is soft while it moves; each concurrent motion is a canvas-sized layer
 (a few ms at 720p); and a motion applied to something that covers the
 frame measures the frame.
 
+When the author knows the box, measuring is optional (#37): a motion
+given it (`<< /Motion /pop /Box b >>`) applies its pose as a change of
+coordinates in the box's own space. The drawing stays vector while it
+moves, and under a rotation it moves along its own axes, which a
+measured layer cannot (the painted box of turned text is not its box).
+Only an opacity below 1, a blur or a feathered wipe (drawn with
+`softclip`) still takes a layer. It is opt-in, not
+chosen for the author: it does not match the placed layer pixel for
+pixel, and the box is the author's claim rather than a measurement. The
+spec takes a dictionary for it, as other words take one for what is
+optional, and the dictionary is a plain value like the array forms, so
+`staged`, `onstage` and the rest pass it on unchanged. One box is one
+drawing's: `kinetic` hands its spec to every glyph, so there a spec with
+`/Vector true` makes a box for each unit from the ink of its outline.
+
+Without a box, `/Vector true` is the same change of coordinates for the
+poses that need no box: an offset only, along the canvas's axes, as the
+layer would move. A scale or a turn needs a pivot, and the pivot needs
+the box, which is known only by drawing the thing; drawing it twice, once
+to measure and once to show, would run the body's side effects twice
+(its text, its hit regions, its definitions), so those poses are placed
+as a layer, as without the key. It is opt-in for the same reason as
+`/Box`: a placed layer is resampled and the vector drawing is not.
+
+A motion's body may fail. When a `stopped` around the motion catches the
+error, the motion ends what it opened (its layers, its pose, its clip and
+change of coordinates, and the layers of effects inside the body) and
+stops again, so the `stopped` sees the same error. Only then: catching an
+error loses PSCat's record of where it happened, so an error nothing
+catches is left alone; it ends the frame, which drops it all.
+
 ### 3. Time is scripted or storyboarded, never tabulated
 
 The first gallery's films are full of absolute seconds. Changing one
@@ -216,7 +247,10 @@ libraries are about 2,000 lines of PostScript.
   are instead a chapter of the skill (`storytelling.md`): each intent is
   five to fifteen lines of the existing words, shown and tested.
 - **A separate camera library.** `lookat` plus interpolated boxes covered
-  every camera move the productions needed.
+  every camera move the productions needed. Parallax (#15) is one core
+  word beside `camera`, not a camera object: `camera` notes what it set,
+  and `p { ... } parallax` right under it redraws the view for a nearer
+  or farther layer, so there is still no rig to build or hold.
 - **Auto-layout of graphs.** Explainers want deliberate layouts, and
   grids of boxes give them. A layered-graph layout is on the roadmap for
   data-driven diagrams.
@@ -361,6 +395,32 @@ time.
   costs the same per frame). Rejected: a fixed-length round with a substitute
   scene for each one that is off the list (a scene could then never be left
   out, only replaced).
+- **The week loops without a cut (#83).** Rounds laid end to end from time
+  0 do not divide a week, so the round under way at the wrap used to be cut
+  off. A scheduled list whose loop is whole weeks now starts its rounds again
+  every week and fits the week's last round to the wrap: the last scene
+  whose hand-over fits with at least half its hold left is held until that
+  hand-over ends at the wrap, and hands over to the week's first scene,
+  whose clock is set to where the first round has it. Half a hold keeps a
+  scene from flashing past: fitting whichever scene's hand-over fits last
+  could leave it no hold at all, seen only inside its two transitions. The first round is left exactly as it was
+  (it still has itself before it), so every round before the last of the
+  week, and every film shorter than a week, is unchanged. Rejected:
+  stretching every round of the week by a little (every frame of every
+  scheduled film would move), and making the first round follow the week's
+  last (its first scene's clock would change for every film).
+- **A repeated scene may go on (`/Continue true`).** A scene listed twice in
+  a round restarts by default, as clips in a reel do; the option on the
+  later entry shifts its clock to where the same scene's last entry before
+  it in the round left off. It is per round and per entry, so a schedule that
+  drops the earlier entry leaves the later one starting at 0, and a frame is
+  still a function of its time. "Continue" resumes; it does not run the scene
+  while it is off screen (a clock tile reads `weektime` for that).
+- **Legible type is the existing type floor.** `check` already measures the
+  em of every string it sees held on screen; a room's rule (signage.md, "Text
+  for a room") is a floor in canvas units, so a signage movie declares it as
+  `/TypeFloor` and gets the warning, rather than a new key for viewing
+  distance and screen size.
 - **The list is PostScript data in a file**, read like a component file: no
   parser to write or to disagree with the language, typed `/Params`, comments,
   the same read roots. A line-oriented format would have needed its own quoting.
@@ -543,6 +603,9 @@ in.
   caller's procedure says. The library's own temporaries live in the
   machine or in private dictionaries, never in the movie's, and a hook
   that fails leaves the dictionary stack as the caller had it (tested).
+  A skin slot or a reel's procedure that fails under a `stopped` leaves
+  none of the library's gsaves or clips in force, which holds for every
+  library word that runs a caller's procedure (#700, tested).
 - **It reads the clock and draws,** which the other libraries do not
   (decision 10). A game loop is a `step` movie's whole program: `now`,
   `frame` and `dt` are the game's time, and a machine is not placed under
@@ -561,3 +624,36 @@ receive a dictionary to `begin` (the rule above); a skin as a list of
 draw calls the game orders itself (the order is where the default look
 lives, and a game that needs another can replace a slot); a reel strip
 of any number of reels (three is what the reach logic means).
+
+## Soft and ragged edges (added for #32)
+
+A clip cuts hard, and every reveal built on one (`spotlight`, the wipes,
+a wash shown behind a moving rectangle) read as a scanner. One native
+answers all of them: `spec proc softclip` paints the current path on a
+layer of its own (under `initclip`, so an outer clip is not feathered),
+keeps its coverage as a mask, softens it, and puts the body's layer down
+through it. The body runs as `blurred`'s does: operands taken first, no
+dictionary open, refused inside a PSCat group.
+
+- **Feather** is a blur of the mask (three box passes), so the ramp is
+  centred on the path: a half at the edge.
+- **Ragged** reads the mask at a displaced point rather than
+  thresholding it, so it is pointwise: masks that tile the canvas still
+  tile once each is moved. With no feather a mask of whole pixels stays
+  whole pixels, which is what lets a persistent canvas reveal a wash in
+  slivers (Heron) without a seam. A threshold would erase a thin sliver.
+- **The noise is fixed to the canvas** (integer hashing, plain
+  arithmetic, so native and wasm agree), and separable: the shift
+  across depends on the row only, the shift down on the column only. An
+  upright or level front then keeps its shape as it travels; a 2-D
+  noise made the edge crawl, which a blind review caught.
+- A motion's wipe does not need the mask: `/feather` is an analytic ramp
+  in the placement, over the box widened by the feather, so the wipe is
+  gone at 0 and whole at 1 and the rest pose is drawn directly as
+  before. `spotlight` takes a dictionary instead of a number for its
+  soft form, and the soft wipes are new transitions, so every existing
+  film renders byte for byte as it did.
+
+Rejected: new built-in motions (`motionnames` feeds a catalogue page laid
+out for the current count), and feathering the clip in force (it would
+feather the frame a film is clipped to as well).

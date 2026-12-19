@@ -124,11 +124,13 @@ public enum OSC {
     }
 
     /// The sound's message: `/psanim/sound`, then `name t gain pitch length
-    /// pan from hold`, a string and seven floats. An option not given is
-    /// its default: `/Gain` 1, `/Pan` 0, and 0 for `/Pitch`, `/Length`,
-    /// `/From` and `/Hold`, meaning the voice's own (none of them can be
-    /// 0 when given, except `/Hold`, whose default is 0). Nil for a name
-    /// with a NUL.
+    /// pan from hold seed`, a string, seven floats and an int32. An option
+    /// not given is its default: `/Gain` 1, `/Pan` 0, and 0 for `/Pitch`,
+    /// `/Length`, `/From` and `/Hold`, meaning the voice's own (none of
+    /// them can be 0 when given, except `/Hold`, whose default is 0), and
+    /// `/Seed` 0, the voice's own noise (#625). The seed is an int32, not
+    /// a float: it runs to 2147483647, and a float32 rounds whole numbers
+    /// past 2^24. Nil for a name with a NUL.
     public static func soundMessage(_ s: SoundEvent) -> Data? {
         func f(_ key: String, _ otherwise: Double) -> Argument {
             let v = s.opts[key] ?? otherwise
@@ -137,7 +139,17 @@ public enum OSC {
         return message(soundAddress, [
             .string(s.name), .float(s.t.isFinite ? Float(s.t) : 0),
             f("Gain", 1), f("Pitch", 0), f("Length", 0), f("Pan", 0), f("From", 0), f("Hold", 0),
+            .int(seed(s.opts["Seed"])),
         ])
+    }
+
+    /// `/Seed` as the message's int32: a whole number from 0 to
+    /// 2147483647 as given, 0 for none or anything else (the movie
+    /// refuses any other seed, so this is only a guard: `Int32(_:)` would
+    /// trap on NaN or a value out of range).
+    static func seed(_ v: Double?) -> Int32 {
+        guard let v, v >= 0, let i = Int32(exactly: v) else { return 0 }
+        return i
     }
 
     /// The packets for one frame's sounds to play (`SoundTiming.schedule`'s

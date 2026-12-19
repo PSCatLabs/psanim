@@ -25,7 +25,9 @@
 //!   the bass's weighed three times, lines up best with the period. Each
 //!   beat after is a period after the last, moved by 0.3 of how far the
 //!   strongest flux within 0.15 of a period of the last beat was from it,
-//!   with the tempo found again there. A confidence below 0.05 (speech, a
+//!   with the tempo found again there. A beat placed up to 10 ms (a flux
+//!   step, the tempo's own grain) after an onset counts at the onset: that
+//!   is the beat, heard (#682). A confidence below 0.05 (speech, a
 //!   rubato passage), a last half second whose flux is below a quarter of
 //!   the window's (the music stopped), or four beats in a row with no
 //!   flux near them stop the following until the tempo is found again.
@@ -48,8 +50,12 @@
 //! A beat is decided only from readings at or before the movie's time and
 //! already recorded: a beat while following is placed from the readings
 //! up to 0.15 of a period after the beat before, and counted once the
-//! clock reaches it and a level reading heard it (left out once the level
-//! readings reach it unheard); an onset waits for the level 30 ms after it. A host
+//! clock reaches it (or the onset it counts at) and a level reading heard
+//! it (left out once the level readings reach it unheard); an onset's beat
+//! counts from the first of the readings at it and 10, 20 and 30 ms after
+//! it that shows the accent, so a loud one at once and a slower one up to
+//! 30 ms later (#682). Live, an onset that arrives after the moment its
+//! beat was placed for leaves the beat there, up to 10 ms after it. A host
 //! that records in time order never changes a reading once given, so a
 //! beat once counted stays counted, live as offline. The scan remembers
 //! where it stopped and the beats it found, so each frame costs only what
@@ -136,8 +142,9 @@ const MISSES: u32 = 4;
 /// (#519): the window has only half the attack in it then, so on Maple
 /// Leaf Rag the onsets an accent needs 30 ms to show rise a median 0.038
 /// at the onset itself and 0.059 within the 30 ms, and with no wait the
-/// accents found fall from 115 to 70 (75 to 37 at 24 dB down), for a beat
-/// shown one frame sooner.
+/// accents found fall from 115 to 70 (75 to 37 at 24 dB down). It is the
+/// most an accent waits (#682): one that the reading at its onset already
+/// shows counts there, and the accents found are the same.
 const ACCENT_WITHIN: f64 = 0.03;
 const ACCENT_RISE: f64 = 0.05;
 /// How long an onset waits for a level when there is none at all.
@@ -459,6 +466,9 @@ impl Scan {
     }
 
     fn count(&mut self, t: f64, period: f64, from: f64) {
+        // A beat never counts before the one before it: an accent's wait
+        // varies (#682), and `upto` needs the times it counts from in order.
+        let from = self.beats.last().map_or(from, |b| from.max(b.2));
         self.beats.push((t, period, from));
         if self.beats.len() > MAX_BEATS + MAX_BEATS / 16 {
             let cut = self.beats.len() - MAX_BEATS;
@@ -467,26 +477,35 @@ impl Scan {
         }
     }
 
-    /// Whether the onset at `t` is a beat between following, or `None`
-    /// when the level after it is not in yet.
-    fn accent(&self, level: Option<&Track>, t: f64, g: f64) -> Option<bool> {
+    /// Whether the onset at `t` is a beat between following: `Some(Some(from))`
+    /// for a beat that counts from movie time `from`, `Some(None)` for no
+    /// beat, or `None` when the level after it is not in yet.
+    ///
+    /// The level is looked at the onset and every third of `ACCENT_WITHIN`
+    /// after it, and the beat counts from the first of those times by
+    /// which the readings show the accent (once the newest reading and the
+    /// clock reach it): an accent the onset's own reading shows counts at
+    /// the onset, one that needs the whole wait counts at its end. A look
+    /// between two readings counts from the later reading's time, since it
+    /// reads that reading too. The beats found are those of the whole wait
+    /// either way.
+    fn accent(&self, level: Option<&Track>, t: f64, g: f64) -> Option<Option<f64>> {
         let gap = self.beats.last().is_none_or(|b| t - b.0 >= self.rule.gap);
         let Some(track) = level else {
             // No level at all: a live feed's first readings may still be on
             // their way, so wait a while before saying nothing will come.
-            return (g >= t + NO_LEVEL_WAIT).then_some(gap);
+            let from = t + NO_LEVEL_WAIT;
+            return (g >= from).then_some(gap.then_some(from));
         };
         let first = track.samples[0].0;
         let newest = track.samples[track.samples.len() - 1].0;
         if t < first {
-            return Some(gap);
+            let from = t + ACCENT_WITHIN;
+            return (g >= from).then_some(gap.then_some(from));
         }
-        if newest < t + ACCENT_WITHIN {
-            return None;
+        if !gap {
+            return Some(None);
         }
-        let peak = (0..=3)
-            .map(|k| track.at(t + k as f64 * ACCENT_WITHIN / 3.0))
-            .fold(0.0, f64::max);
         // Before the first reading is silence: a read there would return
         // the first reading, and a sound that starts with it would not rise.
         let before = (1..=100)
@@ -494,7 +513,27 @@ impl Scan {
             .map(|u| if u < first - 1e-9 { 0.0 } else { track.at(u) })
             .sum::<f64>()
             / 100.0;
-        Some(gap && peak >= self.rule.level && peak - before >= ACCENT_RISE)
+        let mut peak = 0.0f64;
+        for k in 0..=3 {
+            let u = t + k as f64 * ACCENT_WITHIN / 3.0;
+            if newest < u {
+                return None;
+            }
+            // A time between two readings reads the one after it too, so
+            // what it shows is known only from that reading's time: the
+            // beat counts from there, not from `u` (#682). (A nanosecond
+            // of slack, so a reading at `u` that sums a hair off is `u`'s.)
+            let r = &track.samples;
+            let from = r[r.partition_point(|x| x.0 < u - 1e-9)].0.max(u);
+            if g < from {
+                return None;
+            }
+            peak = peak.max(track.at(u));
+            if peak >= self.rule.level && peak - before >= ACCENT_RISE {
+                return Some(Some(from));
+            }
+        }
+        Some(None)
     }
 
     /// Scan on to movie time `g`, as far as the readings allow.
@@ -510,23 +549,15 @@ impl Scan {
                     };
                     // The onsets up to the next look, or up to now without bands.
                     let upto = if b.is_some() { to.min(g) } else { g };
-                    let wait = if level.is_some() {
-                        ACCENT_WITHIN
-                    } else {
-                        NO_LEVEL_WAIT
-                    };
                     let mut i = onsets.partition_point(|&t| t <= self.onsets_to);
                     while let Some(&t) = onsets.get(i) {
                         if t > upto {
                             break;
                         }
-                        if t + wait > g {
-                            return;
-                        }
                         match self.accent(level, t, g) {
                             None => return,
-                            Some(true) => self.count(t, 0.0, t + wait),
-                            Some(false) => {}
+                            Some(Some(from)) => self.count(t, 0.0, from),
+                            Some(None) => {}
                         }
                         self.onsets_to = t;
                         i += 1;
@@ -561,12 +592,25 @@ impl Scan {
                     next,
                     misses,
                 } => {
-                    if next > g {
+                    // An onset up to a step before the beat is the beat,
+                    // heard: it counts there.
+                    let near = onsets.partition_point(|&t| t < next - STEP);
+                    let at = onsets
+                        .get(near)
+                        .copied()
+                        .filter(|&t| t <= next && t <= g)
+                        // Only an onset heard there: one the level does not
+                        // hear yet leaves the beat where the tempo placed it.
+                        .filter(|&t| {
+                            heard(level, t, NUDGE_SPAN * period, self.rule.quiet) == Some(true)
+                        })
+                        .unwrap_or(next);
+                    if at > g {
                         return;
                     }
-                    match heard(level, next, NUDGE_SPAN * period, self.rule.quiet) {
+                    match heard(level, at, NUDGE_SPAN * period, self.rule.quiet) {
                         None => return,
-                        Some(true) => self.count(next, period, next),
+                        Some(true) => self.count(at, period, at),
                         // The music stopped: the tempo goes on, uncounted.
                         Some(false) => {}
                     }
@@ -1314,12 +1358,81 @@ mod tests {
         assert_eq!(beats(&live, RULE, 0.6).count, 0);
         live.record(audio::LEVEL, 0.55, 0.8);
         assert_eq!(beats(&live, RULE, 0.6).count, 1);
-        // Nor before the clock is 30 ms past it.
+        // An accent its own reading shows counts at the onset (#682).
         let mut early = Signals::default();
         quiet_with_a_hit(&mut early, 1.0, 2.0);
         early.push_event(audio::ONSET, 1.0);
-        assert_eq!(beats(&early, RULE, 1.02).count, 0);
-        assert_eq!(beats(&early, RULE, 1.03).count, 1);
+        assert_eq!(beats(&early, RULE, 0.99).count, 0);
+        assert_eq!(beats(&early, RULE, 1.0).count, 1);
+        assert_eq!(beats(&early, RULE, 1.0).last, Some(1.0));
+    }
+
+    /// An accent that the reading at its onset does not show yet waits for
+    /// the readings after it, up to 30 ms, and counts from the first that
+    /// shows it; the beats found are the same however the clock asks.
+    #[test]
+    fn an_accent_counts_from_the_first_reading_that_shows_it() {
+        // The level rises 0.02 at the onset, 0.04 by 10 ms and 0.7 by
+        // 20 ms: an accent from 20 ms on.
+        let mut s = Signals::default();
+        for k in 0..=200 {
+            let t = k as f64 * 0.01;
+            let v = match k {
+                ..100 => 0.1,
+                100 => 0.12,
+                101 => 0.14,
+                _ => 0.8,
+            };
+            s.record(audio::LEVEL, t, v);
+        }
+        s.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&s, RULE, 1.015).count, 0);
+        assert_eq!(beats(&s, RULE, 1.02).count, 1);
+        assert_eq!(beats(&s, RULE, 1.02).last, Some(1.0));
+        // Asked only once, late, the same beat counts from the same time.
+        let mut once = s.clone();
+        assert_eq!(beats(&once, RULE, 2.0).count, 1);
+        assert_eq!(beats(&once, RULE, 1.015).count, 0);
+        assert_eq!(beats(&once, RULE, 1.02).count, 1);
+        // One that never rises enough in the 30 ms is no beat.
+        once = Signals::default();
+        for k in 0..=200 {
+            once.record(
+                audio::LEVEL,
+                k as f64 * 0.01,
+                if k < 100 { 0.1 } else { 0.14 },
+            );
+        }
+        once.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&once, RULE, 2.0).count, 0);
+    }
+
+    /// An onset between two readings: the look at it reads the reading
+    /// after it, so its beat counts from that reading's time (#682), live
+    /// and offline alike.
+    #[test]
+    fn an_accent_between_readings_counts_from_the_reading_it_reads() {
+        // Readings every 30 ms: 0.1 up to 0.99, 0.9 from 1.02. The onset
+        // at 1.0 reads 0.37 there, an accent, but only from 1.02.
+        let mut s = Signals::default();
+        for k in 0..=70 {
+            let t = k as f64 * 0.03;
+            s.record(audio::LEVEL, t, if t < 1.0 { 0.1 } else { 0.9 });
+        }
+        s.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&s, RULE, 1.01).count, 0);
+        assert_eq!(beats(&s, RULE, 1.02).count, 1);
+        assert_eq!(beats(&s, RULE, 1.02).last, Some(1.0));
+        let once = s.clone();
+        assert_eq!(beats(&once, RULE, 2.0).count, 1);
+        assert_eq!(beats(&once, RULE, 1.01).count, 0);
+        // Live: the reading at 1.02 not in yet, nothing counts.
+        let mut live = Signals::default();
+        for k in 0..=33 {
+            live.record(audio::LEVEL, k as f64 * 0.03, 0.1);
+        }
+        live.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&live, RULE, 1.01).count, 0);
     }
 
     #[test]
@@ -1414,6 +1527,79 @@ mod tests {
             s.record(audio::LEVEL, t, v);
             k += 1;
         }
+    }
+
+    /// With a gap shorter than the accent's wait, a later accent that shows
+    /// at once still counts no sooner than the one before it, so a scan
+    /// asked ahead answers an earlier time as a fresh one does.
+    #[test]
+    fn close_accents_count_in_order() {
+        let rule = BeatRule { gap: 0.0, ..RULE };
+        let mut s = Signals::default();
+        for k in 0..=150 {
+            s.record(audio::LEVEL, k as f64 * 0.005, 0.1);
+        }
+        s.record(audio::LEVEL, 0.75, 0.1);
+        for (t, v) in [
+            (1.0, 0.1),
+            (1.005, 0.8),
+            (1.01, 0.1),
+            (1.02, 0.8),
+            (1.03, 0.8),
+            (1.1, 0.8),
+        ] {
+            s.record(audio::LEVEL, t, v);
+        }
+        s.push_event(audio::ONSET, 1.0);
+        s.push_event(audio::ONSET, 1.005);
+        let fresh = s.clone();
+        assert_eq!(beats(&s, rule, 1.1).count, 2);
+        for g in [1.0, 1.005, 1.01, 1.02, 1.03] {
+            assert_eq!(beats(&s, rule, g), beats(&fresh.clone(), rule, g), "at {g}");
+        }
+    }
+
+    /// A beat the tempo places up to a step after an onset counts at the
+    /// onset (#682); one further after, or before the onset, at its place.
+    #[test]
+    fn a_followed_beat_just_after_an_onset_is_the_onset() {
+        let follow = |next: f64| {
+            let mut scan = Scan::new(RULE, 16);
+            scan.mode = Mode::Follow {
+                period: 0.5,
+                next,
+                misses: 0,
+            };
+            scan
+        };
+        let mut scan = follow(1.000012);
+        scan.run(None, None, &[1.0], 0.999);
+        assert!(scan.beats.is_empty());
+        scan.run(None, None, &[1.0], 1.0);
+        assert_eq!(scan.beats, vec![(1.0, 0.5, 1.0)]);
+        // The next is placed from where the tempo had the beat.
+        assert!(matches!(scan.mode, Mode::Placing { last, .. } if last == 1.000012));
+        let mut far = follow(1.02);
+        far.run(None, None, &[1.0], 1.01);
+        assert!(far.beats.is_empty());
+        far.run(None, None, &[1.0], 1.02);
+        assert_eq!(far.beats, vec![(1.02, 0.5, 1.02)]);
+        // An onset the level does not hear yet (its attack a few ms on)
+        // leaves the beat at its place, heard there.
+        let mut level = Signals::default();
+        for k in 0..=100 {
+            level.record(audio::LEVEL, k as f64 * 0.01, 0.0);
+        }
+        level.record(audio::LEVEL, 1.005, 0.8);
+        let track = recorded_level(&level);
+        let mut attack = follow(1.006);
+        attack.run(None, track, &[1.0], 1.0);
+        assert!(attack.beats.is_empty());
+        attack.run(None, track, &[1.0], 1.006);
+        assert_eq!(attack.beats, vec![(1.006, 0.5, 1.006)]);
+        let mut before = follow(1.0);
+        before.run(None, None, &[1.005], 1.0);
+        assert_eq!(before.beats, vec![(1.0, 0.5, 1.0)]);
     }
 
     #[test]
@@ -1511,6 +1697,70 @@ mod tests {
         let m = live.scan_memo.0.lock().unwrap();
         let got: Vec<f64> = m.as_ref().unwrap().beats.iter().map(|b| b.0).collect();
         assert_eq!(got, offline);
+    }
+
+    /// Live with onsets that arrive late (#682): a beat placed just after an
+    /// onset that is not in yet stays where the tempo placed it, so live
+    /// and offline beats differ by at most a step, the count never goes
+    /// down, and a scan asked again later agrees with a fresh one.
+    #[test]
+    fn late_onsets_move_a_live_beat_by_at_most_a_step() {
+        let (bpm, from, to, end) = (100.0, 0.3, 14.0, 16.0);
+        let onset_times: Vec<f64> = (0..)
+            .map(|k| from + k as f64 * 60.0 / bpm)
+            .take_while(|&t| t < to)
+            .collect();
+        let mut whole = Signals::default();
+        pulse_bands(&mut whole, bpm, from, to, end);
+        for &t in &onset_times {
+            whole.push_event(audio::ONSET, t);
+        }
+        beats(&whole, RULE, end);
+        let offline: Vec<f64> = {
+            let m = whole.scan_memo.0.lock().unwrap();
+            m.as_ref().unwrap().beats.iter().map(|b| b.0).collect()
+        };
+        let mut live = Signals::default();
+        let (mut f, mut counted, mut sent) = (0, 0, 0);
+        loop {
+            let g = f as f64 / 30.0;
+            if g > end {
+                break;
+            }
+            let mut part = Signals::default();
+            pulse_bands(&mut part, bpm, from, to, (g - 0.05).max(0.0));
+            for (name, track) in part.tracks {
+                for &(t, v) in &track.samples {
+                    if live
+                        .tracks
+                        .get(&name)
+                        .is_none_or(|tr| tr.samples.last().unwrap().0 < t)
+                    {
+                        live.record(&name, t, v);
+                    }
+                }
+            }
+            while sent < onset_times.len() && onset_times[sent] <= g - 0.05 {
+                live.push_event(audio::ONSET, onset_times[sent]);
+                sent += 1;
+            }
+            let n = beats(&live, RULE, g).count;
+            assert!(n >= counted, "the count went down at {g}");
+            counted = n;
+            f += 1;
+        }
+        let got: Vec<f64> = {
+            let m = live.scan_memo.0.lock().unwrap();
+            m.as_ref().unwrap().beats.iter().map(|b| b.0).collect()
+        };
+        assert_eq!(got.len(), offline.len());
+        for (a, b) in got.iter().zip(&offline) {
+            assert!(a >= b && a - b <= STEP + 1e-9, "live {a} offline {b}");
+        }
+        // Everything in, a fresh scan is the offline one.
+        let fresh = live.clone();
+        assert_eq!(beats(&fresh, RULE, end).count, offline.len());
+        assert_eq!(beats(&fresh, RULE, end).last, offline.last().copied());
     }
 
     /// A live feed longer than a recorded bank keeps: once the oldest band

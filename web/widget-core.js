@@ -21,6 +21,57 @@ export function aspectParam(w, h) {
   return Math.round((w / h) * 1e6) / 1e6;
 }
 
+/** Local seconds since midnight, with the fraction: the `clock` signal,
+ * what the catalog clocks read with `/Signal /clock`. */
+export function secondsSinceMidnight(d = new Date()) {
+  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
+}
+
+/** Local seconds since Monday 00:00, with the fraction: the `weektime`
+ * signal, what `weektime` reads outside a playlist and inside one given
+ * `/Clock /signal` (Monday is day 0, as psanim counts). */
+export function secondsSinceMonday(d = new Date()) {
+  return ((d.getDay() + 6) % 7) * 86400 + secondsSinceMidnight(d);
+}
+
+/** What to announce when the words a widget shows go from `before` to
+ * `after` (#688): the words that changed, where that is well defined,
+ * else all of `after`. Words are split at spaces. Kept from the start and
+ * the end alike, the run between is what changed ("CPU 67 %" to "CPU 70 %"
+ * says "70"; a chat's new message between the old ones and the footer
+ * says the message); a list that scrolled on, its end now its start, says
+ * what came in at the end. A change that only took words away, or that
+ * shares no word at either end, says all of `after`. */
+export function changedWords(before, after) {
+  const a = before ? before.split(" ") : [];
+  const b = after ? after.split(" ") : [];
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  if (p + s > 0) {
+    const run = b.slice(p, b.length - s);
+    return run.length ? run.join(" ") : after;
+  }
+  // Scrolled: the longest end of `before` that starts `after`.
+  for (let k = Math.min(a.length, b.length - 1); k > 0; k--) {
+    let same = true;
+    for (let i = 0; i < k && same; i++) same = a[a.length - k + i] === b[i];
+    if (same) return b.slice(k).join(" ");
+  }
+  return after;
+}
+
+/** The wall-clock signals both elements set before every frame:
+ * [["clock", s], ["weektime", s]], read from one `Date`. */
+export function clockSignals(d = new Date()) {
+  return [["clock", secondsSinceMidnight(d)], ["weektime", secondsSinceMonday(d)]];
+}
+
+/** The words (engine.frameText) of the last frame each engine drew, for
+ * drawFrame to send only a change. */
+const shownText = new WeakMap();
+
 /**
  * Open a widget's movie on `engine` and size `canvas` to it.
  * `o`: { text, entry, params, scale, want, wantHeight, box, shape }: the
@@ -71,6 +122,7 @@ export function openMovie(engine, canvas, o) {
     scale = Math.max(0.05, Math.min(o.maxScale > 0 ? Math.min(2, o.maxScale) : 2, fit));
   }
   const meta = engine.open(text, { scale, params });
+  shownText.delete(engine);   // a new movie's first frame says its words
   canvas.width = meta.pixel_width;
   canvas.height = meta.pixel_height;
   return { meta, scale, printed: engine.takePrinted(), shape, aspect };
@@ -109,6 +161,39 @@ export function pointerReadings(rec, at, x, y) {
   return out;
 }
 
+/** The event track a press on the hit region `name` adds to: `hit.NAME`,
+ * which the movie reads with `/hit.NAME sinceevent` (#655). */
+export function hitTrack(name) {
+  return `hit.${name}`;
+}
+
+/**
+ * A press at (`x`, `y`), canvas units with y up: the names of the hit
+ * regions (`hitregion`) of the last frame drawn that hold it, topmost
+ * first, and, when one does and `t` is given, an event at movie time `t`
+ * (the press's) on the topmost's track (`hitTrack`), added to the set
+ * `tracks` for `clearHits`. One call, so no frame can be drawn between the
+ * question and the event.
+ */
+export function pressAt(engine, x, y, t, tracks = null) {
+  const names = engine.hitsAt(x, y);
+  if (names.length && typeof t === "number") {
+    const track = hitTrack(names[0]);
+    engine.event(track, t);
+    tracks?.add(track);
+  }
+  return names;
+}
+
+/** Forget the events of every track in `tracks` (`pressAt`'s): a loop
+ * went round. Done where the presses are, in their order, so it takes
+ * every press made before the loop went round, whenever the page heard
+ * the answer, and none made after. */
+export function clearHits(engine, tracks) {
+  for (const track of tracks) engine.clearEvents(track);
+  tracks.clear();
+}
+
 /**
  * Record `readings` ([[name, t, value], ...]: the pointer, above), set
  * `signals` ([[name, value], ...]) and `texts` ([[name, text], ...]; a null
@@ -117,15 +202,19 @@ export function pointerReadings(rec, at, x, y) {
  * { recordBanks: [[prefix, t, values]], record: [[name, t, value]],
  * events: [[name, t]], setBanks: [[prefix, values]] }: the bands and the
  * level recorded, the onsets added and the waveform banks set, in that
- * order, before everything else. Returns { ms, steps, slept, printed, sounds }, `printed` being what
+ * order, before everything else. Returns { ms, steps, slept, printed, sounds, text }, `printed` being what
  * the frame printed and `sounds` the sounds its ticks made (engine.takeSounds(): a
- * simulation's `step` says them; [] when it slept). When the engine knows the frame
+ * simulation's `step` says them; [] when it slept), and `text` the words it
+ * shows (engine.frameText()) when they differ from the last frame's this
+ * engine drew since the movie opened, else absent (a slept frame shows the
+ * same words). When the engine knows the frame
  * would be the picture already on the canvas (it read no clock, or the
  * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
- * `sound` ({ rate, epoch, files }, from a widget whose sound plays:
+ * `sound` ({ rate, epoch, files, cues }, from a widget whose sound plays:
  * sound-out.js `request`) asks for the samples of the built-in voices its
- * fresh sounds need (`voicesFor`), returned as `voices`.
+ * fresh sounds and the cues it took (`/Cues`, #194) need (`voicesFor`),
+ * returned as `voices`, on a frame slept through too when it took cues.
  */
 export function drawFrame(engine, ctx, at, signals, readings = [], audio = null, texts = [], sound = null) {
   if (audio) {
@@ -137,7 +226,12 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null,
   for (const [name, t, value] of readings) engine.recordSignal(name, t, value);
   for (const [name, value] of signals) engine.setSignal(name, value);
   for (const [name, text] of texts) engine.setText(name, text);
-  if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true, printed: "", sounds: [] };
+  if (engine.unchanged(at)) {
+    const slept = { ms: 0, steps: 0, slept: true, printed: "", sounds: [] };
+    // The page still plays the cues the frame took (#194): their voices.
+    if (sound?.cues?.length) slept.voices = voicesFor(engine, sound.cues, sound);
+    return slept;
+  }
   const started = performance.now();
   let frame;
   try {
@@ -152,7 +246,12 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null,
   ctx.putImageData(new ImageData(frame.data, frame.width, frame.height), 0, 0);
   const sounds = engine.takeSounds();
   const out = { ms, steps: engine.lastSteps, slept: false, printed: engine.takePrinted(), sounds };
-  if (sound) out.voices = voicesFor(engine, sounds, sound);
+  if (sound) out.voices = voicesFor(engine, sound.cues?.length ? [...sounds, ...sound.cues] : sounds, sound);
+  const words = engine.frameText?.() ?? "";
+  if (words !== shownText.get(engine)) {
+    shownText.set(engine, words);
+    out.text = words;
+  }
   return out;
 }
 

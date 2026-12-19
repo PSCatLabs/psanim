@@ -1,9 +1,17 @@
 // Smoke test of <psanim-player> in real browsers: the Worker, printed output,
 // the time budget, an error's text, the main-thread fallback, `src` with
-// autoplay, and removing and re-adding the element; <psanim-widget fill>
+// autoplay, the wall clock's signals (clock, weektime), and removing and
+// re-adding the element; <psanim-widget fill>
 // giving its box's shape as Aspect and opening again when it is resized, and
 // the visualizer page (web/visualizers.html) doing the same with its stage
-// as the window changes (#435; Playwright's browsers only). And, with --playground,
+// as the window changes (#435; Playwright's browsers only); a widget that
+// sounds (#477, #579: Chromium muted, and WebKit with a silent movie, so
+// nothing is heard); a click on a region a widget's movie named sending
+// psanim-hit (#78; Playwright's browsers only); a widget's name, words and
+// announcements for a screen reader (#78; Playwright's browsers, and the
+// accessibility tree itself in Chromium); a movie exported to MP4 and WebM in
+// the page (#7), read back with ffprobe and ffmpeg (in every run, the
+// --playground-only ones included; it needs both on the PATH). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
 // job runs the page checks and the playground in Playwright's headless
 // Chromium, and the playground alone in its WebKit (#462; not Firefox,
@@ -18,6 +26,15 @@
 //   node scripts/browser_smoke.mjs --playground out/playground chromium
 //       adds the playground page's checks to the page checks (Playwright's
 //       browsers only); --playground-only runs just those
+//   --export-expect mp4+aac,webm+opus
+//       the export formats (with their sound; a bare mp4 or webm, with or
+//       without it) every browser of the run must offer, in this order
+//       (exportFormats() lists those that carry the sound first, #696);
+//       without it, one not offered is said as NOT VERIFIED
+//   --export-colour-off webm
+//       formats whose colour this run's browsers are known to change in
+//       their encoder (Playwright's WebKit on Linux, VP9): the check says
+//       so, KNOWN OFF, and does not fail on it
 //
 // The checks run inside the page and are posted back to this script, so any
 // browser that can open a URL can run them. Names:
@@ -34,8 +51,14 @@
 // With no names it runs chromium, firefox and webkit. A browser that cannot
 // start is reported as NOT RUN (SMOKE_DEBUG=1 logs each request); one that starts but sends no report in time
 // counts as a failure. Exits 1 if anything failed, 2 if nothing ran.
+//
+// Each check's start and result are printed as they happen, as lines that
+// start "[browser seconds]" (#661), so a run cut off by CI's time limit
+// shows which check was running; the summary per browser follows at the end,
+// and only it decides the exit status.
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -71,6 +94,11 @@ const PRINTS = `%!PS
 (setup line) =
 /scene { (t=) print now 100 mul round 100 div =
   0.2 0.5 0.9 setrgbcolor 0 0 160 90 rectfill 1 1 1 setrgbcolor 20 20 60 40 rectfill } def`;
+// A movie that prints the wall clock's signals the player sets (#78): `weektime`
+// outside a playlist reads the host's signal.
+const CLOCKS = `%!PS
+<< /Size [16 9] /Duration 4 /FPS 30 >> animation
+/scene { (c=) print /clock signal = (w=) print weektime = } def`;
 
 // The page: it runs every check, then posts { ua, results: [{ name, ok, note }] } to /report.
 const page = `<!doctype html><meta charset="utf-8"><title>psanim browser smoke</title>
@@ -78,7 +106,7 @@ const page = `<!doctype html><meta charset="utf-8"><title>psanim browser smoke</
 <script type="module">
 import "/web/player.js";
 import "/web/widget.js";
-const PROGRAMS = ${JSON.stringify({ SLOW, BROKEN, PRINTS, SHAPED })};
+const PROGRAMS = ${JSON.stringify({ SLOW, BROKEN, PRINTS, SHAPED, CLOCKS })};
 const events = [];
 const gaps = { max: 0, last: 0, n: 0, on: false };
 const raf = (t) => { if (gaps.on) { if (gaps.last) gaps.max = Math.max(gaps.max, t - gaps.last); gaps.last = t; gaps.n++; } requestAnimationFrame(raf); };
@@ -149,9 +177,13 @@ const readable = await (async () => {
 })();
 
 const results = [];
+// Each check's start and result, to the script as they happen (#661); a post that fails changes no check.
+const progress = (body) => fetch("/progress", { method: "POST", body: JSON.stringify({ run: new URLSearchParams(location.search).get("run"), ...body }) }).catch(() => {});
 const check = async (name, fn) => {
+  await progress({ start: name });
   try { results.push({ name, ok: true, note: (await fn()) ?? "" }); }
   catch (e) { results.push({ name, ok: false, note: String(e?.message ?? e).split("\\n")[0] }); }
+  await progress({ result: results.at(-1) });
 };
 
 await check("the engine runs in a Worker and the frame is drawn", async () => {
@@ -225,6 +257,30 @@ await check("src and autoplay: the clock runs and frames print", async () => {
   ok(await until(() => pl.time > 0.3 && events.filter((e) => e.n === "psanim-print").length > 3), "the clock did not run");
   ok(pl.playing, "not playing");
   pl.pause();
+});
+
+await check("the player sets clock and weektime from the page's wall clock (#78, #611)", async () => {
+  fresh();
+  const pl = make({ thread: "worker" }, PROGRAMS.CLOCKS);
+  ok(await until(() => pl.meta), "did not open");
+  // The page's wall clock frozen for the seek (Sunday 23:59:59.5 local, the
+  // last moment of psanim's week), so the check cannot straddle midnight or
+  // a daylight-saving change; Date.now and the waits stay real.
+  const Real = Date;
+  const fixed = new Real(2026, 11, 13, 23, 59, 59, 500).getTime();
+  globalThis.Date = class extends Real {
+    constructor(...a) { if (a.length === 0) super(fixed); else super(...a); }
+  };
+  let drew;
+  try { drew = await pl.seek(1); } finally { globalThis.Date = Real; }
+  ok(drew === true, "seek did not draw");
+  const ev = events.filter((e) => e.n === "psanim-print" && e.phase === "frame").at(-1);
+  const m = /c=([0-9.]+)\\s+w=([0-9.]+)/.exec(ev?.text ?? "");
+  ok(m, "the frame printed " + JSON.stringify(ev?.text));
+  const [c, w] = [Number(m[1]), Number(m[2])];
+  ok(Math.abs(c - 86399.5) < 0.01, "clock " + c + ", frozen at 86399.5");
+  ok(Math.abs(w - (6 * 86400 + 86399.5)) < 0.01, "weektime " + w + ", frozen at " + (6 * 86400 + 86399.5));
+  return "clock " + c + ", weektime " + w;
 });
 
 await check("removing a player stops its Worker; putting it back reopens", async () => {
@@ -321,6 +377,77 @@ await check("a widget's sounds start at their times, to the sample, at their pan
   return "onsets at samples " + hits.map((h) => h[0]).join(", ") + " (" + want.join(", ") + " wanted), left, centre, right";
 });
 
+// /Cues (#194), rendered by an OfflineAudioContext (nothing is heard): a
+// 0.25 s loop with a cue at 0.1 s, drawn at 30 frames a second from context
+// time 0.05: each round's cue starts at its own time, to the sample.
+await check("a movie's cues start at their own times, again each loop, to the sample (#194)", async () => {
+  if (typeof OfflineAudioContext !== "function") return "NOT VERIFIED: no OfflineAudioContext";
+  const { SoundOut } = await import("/web/sound-out.js");
+  const { voiceKey } = await import("/web/widget-core.js");
+  const rate = 48000;
+  const ctx = new OfflineAudioContext(2, rate, rate);
+  const out = new SoundOut({ context: ctx, warn: () => {} });
+  await out.start();
+  const impulse = new Float32Array(64); impulse[0] = 1;
+  out.addVoices({ epoch: 1, rate, list: [[voiceKey("tick", {}), impulse]] });
+  const cues = [{ t: 0.1, name: "tick", opts: {} }];
+  const D = 1 / 30, start = 0.05;
+  for (let i = 0; i < 27; i++) {
+    const u = i * D;   // the loop's unwrapped time, shown at start + u
+    const taken = out.takeCues(cues, 0.25, u, D, true);
+    if (taken) out.playCues(taken, { position: u, shown: start + u });
+  }
+  const buf = await ctx.startRendering();
+  const L = buf.getChannelData(0);
+  const hits = [];
+  for (let i = 0; i < L.length; i++) if (Math.abs(L[i]) > 1e-3) hits.push(i);
+  const want = [0.1, 0.35, 0.6, 0.85].map((t) => Math.round((start + t) * rate));
+  ok(hits.length === want.length, "onsets at " + hits.join(", ") + ", not " + want.join(", "));
+  for (let k = 0; k < want.length; k++) ok(Math.abs(hits[k] - want[k]) <= 1, "onset " + k + " at sample " + hits[k] + ", not " + want[k]);
+  return "onsets at samples " + hits.join(", ") + " (" + want.join(", ") + " wanted)";
+});
+
+// #637: a voice that gives way at 32, and stop, fade out over 10 ms rather
+// than cut, rendered by an OfflineAudioContext (nothing is heard): a 440 Hz
+// sine never steps by more than its own slope, and is exact 0 after.
+await check("a voice that gives way and stop fade out, never cut (#637)", async () => {
+  if (typeof OfflineAudioContext !== "function") return "NOT VERIFIED: no OfflineAudioContext";
+  const { SoundOut, MAX_VOICES, FADE, VOLUME } = await import("/web/sound-out.js");
+  const { voiceKey } = await import("/web/widget-core.js");
+  const rate = 48000, at = 0.1;
+  const sine = new Float32Array(rate);
+  for (let i = 0; i < rate; i++) sine[i] = 0.5 * Math.sin(2 * Math.PI * 440 * i / rate);
+  const D = 1 / 30;
+  const sound = (name, pan) => ({ t: 1 - D, name, opts: pan == null ? {} : { Pan: pan }, catchup: false });
+  async function run(act) {
+    const ctx = new OfflineAudioContext(2, rate * 0.3, rate);
+    const out = new SoundOut({ context: ctx, warn: () => {} });
+    await out.start();
+    out.addVoices({ epoch: 1, rate, list: [[voiceKey("sine", {}), sine], [voiceKey("zero", {}), new Float32Array(rate)]] });
+    // The sine first, so it is the first to give way; 31 silent voices besides.
+    out.play([sound("sine", -1), ...Array.from({ length: MAX_VOICES - 1 }, () => sound("zero", -1))], { frameTime: 1, interval: D, shown: 0 });
+    let when = null;
+    // The fades start at the first time not rendered yet: shownTime().
+    ctx.suspend(at).then(() => { when = out.shownTime(); act(out, ctx); ctx.resume(); });
+    const L = (await ctx.startRendering()).getChannelData(0);
+    const cut = Math.round(when * rate);
+    let step = 0;
+    for (let i = 1; i < L.length; i++) step = Math.max(step, Math.abs(L[i] - L[i - 1]));
+    let after = 0;
+    for (let i = cut + Math.ceil(FADE * rate) + 1; i < L.length; i++) after = Math.max(after, Math.abs(L[i]));
+    return { step, after, before: Math.abs(L[cut - 1]) };
+  }
+  const slope = VOLUME * 0.5 * 2 * Math.PI * 440 / rate;    // the sine's own largest step
+  const steal = await run((out, ctx) => out.play([sound("zero", -1)], { frameTime: 1, interval: D, shown: ctx.currentTime }));
+  const stop = await run((out) => out.stop());
+  for (const [name, r] of [["gave way", steal], ["stop", stop]]) {
+    ok(r.before > 0.05, name + ": the sine was sounding when it went (" + r.before + ")");
+    ok(r.step < 1.2 * slope, name + ": a step of " + r.step.toFixed(4) + ", over the sine's own " + slope.toFixed(4));
+    ok(r.after === 0, name + ": " + r.after + " after the fade, not 0");
+  }
+  return "largest step " + steal.step.toFixed(4) + " (gave way), " + stop.step.toFixed(4) + " (stop), the sine's own " + slope.toFixed(4) + "; exact 0 after";
+});
+
 await check("no uncaught errors in the page", async () => { ok(logs.length === 0, logs.join(" | ")); });
 
 fresh();
@@ -328,6 +455,36 @@ document.getElementById("status").textContent = results.every((r) => r.ok) ? "al
 document.body.append(Object.assign(document.createElement("pre"), { textContent: results.map((r) => (r.ok ? "ok   " : "FAIL ") + r.name + (r.note ? ": " + r.note : "")).join("\\n") }));
 await report(results);
 </script></body>`;
+
+// Progress (#661): each check's start and result as it happens, on stdout,
+// each line written out before the run goes on, so a run that is killed
+// part way shows which check was running.
+const t0 = Date.now();
+let who = "";
+const shown = new WeakSet();
+const say = (line) => new Promise((r) => process.stdout.write(line + "\n", r));
+// A reader that has closed (`| head -1`) stops none of the run, as it does not stop console.log.
+process.stdout.on("error", () => {});
+const stamp = () => `[${who} ${((Date.now() - t0) / 1000).toFixed(1)}s]`;
+const started = (name) => say(`${stamp()} start ${name}`);
+const finished = (c) => {
+  shown.add(c);
+  return say(`${stamp()} ${c.ok ? "ok  " : "FAIL"} ${c.name}${c.note ? `: ${c.note}` : ""}`);
+};
+/** A check list whose push prints each result as it is pushed. */
+function reporting(items = []) {
+  const out = [];
+  out.push = (...cs) => { for (const c of cs) finished(c); return Array.prototype.push.apply(out, cs); };
+  out.push(...items);
+  return out;
+}
+/** Runs a group of checks, `fn`, saying `label` as it starts; the results its list did not print already are printed when it returns. */
+async function group(label, fn) {
+  await started(label);
+  const rs = await fn();
+  for (const c of rs) if (!shown.has(c)) await finished(c);
+  return rs;
+}
 
 // One run at a time: a report is taken only if it carries the current run's id,
 // so a tab that reports late cannot stand in for the next browser.
@@ -341,9 +498,30 @@ function serve() {
       res.writeHead(200, { "content-type": "text/html" });
       return res.end(page);
     }
+    if (url.pathname === "/export.html") {
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(EXPORT_PAGE);
+    }
     if (url.pathname === "/prints.ps") {
       res.writeHead(200, { "content-type": "text/plain" });
       return res.end(PRINTS);
+    }
+    if (url.pathname === "/progress" && req.method === "POST") {
+      // A post the page dropped part way (it closed) is passed over: progress never stops the run.
+      let r = null;
+      try {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        r = JSON.parse(body);
+      } catch {
+        if (req.destroyed || req.aborted) return;
+      }
+      if (r && String(r.run) === String(runId)) {
+        if (typeof r.start === "string") await started(r.start);
+        else if (r.result && typeof r.result.name === "string") await finished(r.result);
+      }
+      res.writeHead(204);
+      return res.end();
     }
     if (url.pathname === "/report" && req.method === "POST") {
       let body = "";
@@ -401,8 +579,9 @@ function reported(ms) {
  */
 async function playgroundChecks(browser, url, name) {
   const titles = JSON.parse(await readFile(join(playground, "library-examples.json"), "utf8"));
-  const out = [{ name: "the playground lists library examples", ok: titles.length > 0, note: `${titles.length} of them` }];
+  const out = reporting([{ name: "the playground lists library examples", ok: titles.length > 0, note: `${titles.length} of them` }]);
   for (const title of titles) {
+    await started(`playground loads: ${title}`);
     const problems = [];
     const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
     page.on("pageerror", (e) => problems.push("page error: " + e.message));
@@ -570,6 +749,152 @@ async function vizPageChecks(browser, url) {
             note: problems.length ? problems.join(" | ") : note }];
 }
 
+/** Wait (in Node, not the page) for one more of the page's console reports
+ * than `count()` gives now, up to 2 s: the state judged before a click is
+ * then one the page reported after whatever ran before (#649). */
+async function nextReport(count) {
+  const n = count();
+  for (let i = 0; i < 40 && count() === n; i++) await new Promise((r) => setTimeout(r, 50));
+}
+
+/**
+ * Poll the widget's sound counts after a click until `done(stats)`, or until
+ * `beats` sounds have been offered (played or dropped) past the counts
+ * `from` (as this returns them), or for `capMs` of wall time in which the
+ * page had animation frames. The bound is in beats, not seconds (#649): on
+ * a loaded machine the movie's beats come as slowly as its frames. And a
+ * loaded machine may give the page no animation frames at all for a while
+ * (Playwright's Chromium, the machine's load average over 100: none for
+ * over 20 s, the page's script running all the while), so no widget can
+ * draw: that time is not counted, up to 120 s in all. Returns the last
+ * counts, whether `done` held, and, if it did not, why.
+ */
+async function untilBeats(page, done, from, beats, capMs) {
+  const t0 = Date.now();
+  let gap = 0;
+  let counted = 0;
+  let last = null;
+  for (;;) {
+    // A page whose script never yields would hold an evaluate for good:
+    // that fails at the cap too.
+    let held;
+    const s = await Promise.race([
+      page.evaluate(() => {
+        const w = document.getElementById("w");
+        const st = w.soundStats;
+        return { played: st?.played ?? 0, dropped: st?.dropped ?? 0, frames: w.framesDrawn, slept: w.framesSlept, at: performance.now(),
+          gap: window.smokeFrameGap(), animationFrames: window.smokeAnimationFrames };
+      }),
+      new Promise((_, reject) => {
+        held = setTimeout(() => reject(new Error(`the page did not answer for ${Math.round((Date.now() - t0) / 1000)} s`)), Math.max(0, 120000 - (Date.now() - t0)) + 1000);
+      }),
+    ]).finally(() => clearTimeout(held));
+    s.gap = gap = Math.max(gap, s.gap);
+    const now = Date.now();
+    // Counted only where animation frames came, and at most a second a
+    // poll: one frame after a long starvation does not count all of it.
+    if (last && s.animationFrames !== last.animationFrames) counted += Math.min(now - last.now, 1000);
+    last = { now, animationFrames: s.animationFrames };
+    const offered = s.played + s.dropped - from.played - from.dropped;
+    if (done(s)) return { stats: s, done: true };
+    if (offered >= beats) return { stats: s, done: false, why: `${offered} beats offered` };
+    if (counted > capMs || now - t0 > 120000) {
+      // What the widget's loop was doing, to tell a page that stopped
+      // drawing from one that drew but offered nothing.
+      const w = await Promise.race([
+        page.evaluate(() => {
+          const w = document.getElementById("w");
+          return { running: w.running, inflight: w.inflight, visible: w.visible, opening: w.opening != null,
+            page: document.visibilityState, skips: w.frameSkips, error: w.err?.textContent || null, errors: window.smokeErrors };
+        }),
+        new Promise((r) => { held = setTimeout(() => r("the page did not answer"), 5000); }),
+      ]).finally(() => clearTimeout(held));
+      const why = counted > capMs ? `in ${capMs / 1000} s with animation frames` : `in 120 s, ${Math.round(counted / 1000)} s of them with animation frames`;
+      return { stats: s, done: false, timedOut: true, why: `only ${offered} beats offered ${why} (${stall(from, s).text}; ${JSON.stringify(w)})` };
+    }
+    await page.waitForTimeout(100);
+  }
+}
+
+/**
+ * In the page, from its start: the longest wait between two frames drawn,
+ * in ms, of those that ended since the last call of window.smokeFrameGap()
+ * (a frame after a wait is where its stale sounds are dropped). Watched on
+ * animation frames, which the widget's own loop also runs on.
+ */
+function watchFrameGaps() {
+  let frames = -1;
+  let at = performance.now();
+  let longest = 0;
+  const look = () => {
+    const n = document.getElementById("w")?.framesDrawn;
+    const now = performance.now();
+    if (n !== frames) {
+      if (frames >= 0) longest = Math.max(longest, now - at);
+      frames = n;
+      at = now;
+    }
+  };
+  window.smokeAnimationFrames = 0;
+  const watch = () => {
+    window.smokeAnimationFrames++;
+    look();
+    requestAnimationFrame(watch);
+  };
+  requestAnimationFrame(watch);
+  window.smokeFrameGap = () => {
+    look();   // a frame drawn since the last animation frame counts here
+    const g = longest;
+    longest = 0;
+    return g;
+  };
+}
+
+/**
+ * What happened between two of untilBeats's counts: played, dropped, and
+ * whether it was a stall: a wait of over 200 ms between two frames. The
+ * frame after one runs the ticks it missed, and sound-out.js drops their
+ * sounds as stale (older than their frame by over 0.25 s), rightly; with
+ * no such wait none is stale. #649: an 8 s freeze of the page's main thread
+ * dropped 15 of the 16 beats in it, on either thread and in a persistent
+ * movie.
+ */
+function stall(from, to) {
+  const ms = to.at - from.at;
+  const d = { played: to.played - from.played, dropped: to.dropped - from.dropped, frames: to.frames - from.frames, slept: (to.slept ?? 0) - (from.slept ?? 0) };
+  // 200, not 250: a frame is seen up to an animation frame late, so a wait
+  // is measured up to that much short (Codex, #649).
+  d.stalled = to.gap > 200;
+  d.text = `${d.played} played and ${d.dropped} dropped of ${d.played + d.dropped} offered in ${Math.round(ms)} ms ` +
+    `(${d.frames} frames, ${((d.frames * 1000) / ms).toFixed(1)} a second, the longest wait ${Math.round(to.gap)} ms, ${d.slept} slept, ` +
+    `${(to.animationFrames ?? 0) - (from.animationFrames ?? 0)} animation frames)`;
+  return d;
+}
+
+/** Stalls are passed over for up to this long, in ms, from the click or
+ * from the first sound played: on a machine whose load average was over
+ * 100 one window after another was a stall (#649). */
+const STALLS_FOR = 120000;
+
+/** untilBeats for the first sound played past `from` (counts as untilBeats
+ * gives them): within 6 beats offered, or 6 more after each stall that
+ * dropped them all, for up to STALLS_FOR. */
+async function untilFirstPlayed(page, from) {
+  const stalls = [];
+  const t0 = Date.now();
+  for (;;) {
+    // Played within the 6 beats: a sound played after 6 dropped is late.
+    const r = await untilBeats(page, (s) => s.played > from.played && s.dropped - from.dropped < 6, from, 6, 20000);
+    if (r.done || r.timedOut) return r;
+    const d = stall(from, r.stats);
+    if (!d.stalled || Date.now() - t0 > STALLS_FOR) {
+      return { ...r, why: r.why + (stalls.length ? `, after ${stalls.length} stalled (${stalls.join("; ")})` : "") + (d.stalled ? `, the last a stall too (${d.text})` : "") };
+    }
+    stalls.push(d.text);
+    from = r.stats;
+  }
+}
+
 /**
  * A widget that sounds (#477), in Playwright's Chromium only: headless, it
  * runs with --mute-audio, so nothing is heard. web/test/sound.html's
@@ -579,45 +904,183 @@ async function vizPageChecks(browser, url) {
  * picture; the main-thread run also records the widget's own sound in the
  * page and gives each click's onset against the frame that flashed with it
  * (the measurement docs/audio.md quotes).
+ *
+ * Nothing of Playwright's runs in the page before the click (#645): its
+ * `evaluate` and `waitForFunction` give the page user activation, as a
+ * click would, so a widget whose sound-out.js loaded after one of them
+ * started its context then, rightly (the page had had its gesture), and
+ * counted a sound "before the click". The page reports itself instead, on
+ * the console, and sound-out.js is held a second so that it loads after the
+ * first frames: the click waits for four beats dropped with it loaded, on a
+ * page with no activation and no context, played 0. After the click the
+ * widget plays no more sounds than the beats since it, and none of a tick
+ * offered before it: the four were not kept to play once the context ran
+ * (sound-out.js drops them).
+ *
+ * After the click the waits count beats, not seconds (#649): on a loaded
+ * machine the frames, and a simulation's beats with them, come slower, and
+ * a wait of 5 or 6 s failed a widget that had played every beat it was
+ * offered. A span of them that was a stall of the machine (`stall`) is
+ * not judged; the next is. A wall-clock cap still fails a page that offers
+ * no beats.
  */
 async function soundChecks(browser, url) {
-  const out = [];
+  const out = reporting();
+  const TAG = "psanim-smoke-sound ";
   for (const [thread, persist] of [["main", false], ["worker", false], ["worker", true]]) {
     const name = `a ${persist ? "persistent " : ""}widget plays its movie's sounds from the page's first click, ${thread} thread (#477)`;
+    await started(name);
     const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
     const problems = [];
     page.on("pageerror", (e) => problems.push("page error: " + e.message));
     try {
+      await page.route(/\/web\/sound-out\.js$/, async (route) => {
+        await new Promise((r) => setTimeout(r, 1000));
+        await route.continue().catch(() => {});   // the page may be closed by then
+      });
+      // The page's state every 50 ms until the click, and the click's own
+      // moment (a window listener in the capture phase runs before the
+      // widget's, on the document).
+      await page.addInitScript(watchFrameGaps);
+      await page.addInitScript((tag) => {
+        const id = setInterval(() => {
+          const w = document.getElementById("w");
+          if (!w) return;
+          if (!window.smokeErrors) {
+            window.smokeErrors = [];
+            w.addEventListener("psanim-error", (e) => window.smokeErrors.push(String(e.detail?.message ?? e.detail)));
+          }
+          if (window.smokeClick) {
+            clearInterval(id);
+            return;
+          }
+          const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : null;
+          // Seen by any report before the click, so that the click records
+          // it too: an evaluate after the last report read here shows (#649).
+          if (active) window.smokeActiveBefore = true;
+          console.log(tag + JSON.stringify({
+            active,
+            context: w.soundOut?.ctx?.state ?? null, frames: w.framesDrawn, stats: w.soundStats,
+          }));
+        }, 50);
+        addEventListener("pointerdown", () => {
+          if (!window.smokeClick) window.smokeFrameGap();   // the waits from the click on
+          window.smokeClick ??= { at: performance.now(), stats: document.getElementById("w")?.soundStats ?? null,
+            frames: document.getElementById("w")?.framesDrawn ?? 0, slept: document.getElementById("w")?.framesSlept ?? 0, activeBefore: !!window.smokeActiveBefore };
+        }, true);
+        // Every frame's sounds as the sound out takes them (the module the
+        // widget loads, by the same URL): the latest tick offered before the
+        // click, and any call after it that played more than its sounds of
+        // later ticks, an earlier beat played late (Codex, PR #648).
+        // And every tick offered after the click, to find a beat missing
+        // (#649: the waits count the beats that came, so one never offered
+        // would not show in the counts).
+        const k = (window.smokeSounds = { lastBefore: -Infinity, replayed: [], after: [] });
+        if (location.pathname.endsWith("/sound.html")) {
+          import(new URL("/web/sound-out.js", location.href).href).then(({ SoundOut }) => {
+            const play = SoundOut.prototype.play;
+            SoundOut.prototype.play = function (sounds, o) {
+              const fresh = (sounds ?? []).filter((x) => !x.catchup);
+              const r = play.call(this, sounds, o);
+              if (!window.smokeClick) {
+                for (const x of fresh) k.lastBefore = Math.max(k.lastBefore, x.t);
+              } else {
+                if (k.after.length < 2000) k.after.push(...fresh.map((x) => x.t));
+                const later = fresh.filter((x) => x.t > k.lastBefore).length;
+                if (r.played > later) k.replayed.push({ played: r.played, later, ticks: fresh.map((x) => x.t), lastBefore: k.lastBefore });
+              }
+              return r;
+            };
+          });
+        }
+      }, TAG);
+      let last = null;
+      let reports = 0;
+      let ready;
+      const readied = new Promise((r) => (ready = r));
+      page.on("console", (m) => {
+        const text = m.text();
+        if (!text.startsWith(TAG)) return;
+        last = JSON.parse(text.slice(TAG.length));
+        reports++;
+        // Ready, or already wrong (checked below).
+        if ((last.frames > 5 && last.stats?.dropped >= 4) || last.active || last.context != null || last.stats?.played > 0) ready();
+      });
       await page.goto(`${url}/web/test/sound.html?measure=1&thread=${thread}${persist ? "&persist=1" : ""}`);
-      await page.waitForFunction(() => document.getElementById("w").framesDrawn > 5, null, { timeout: 20000 });
-      const before = await page.evaluate(() => document.getElementById("w").soundStats);
-      if (!before || before.played !== 0) throw new Error(`before the click: ${JSON.stringify(before)}`);
+      const t = setTimeout(() => ready("timeout"), 20000);
+      const why = await readied;
+      clearTimeout(t);
+      if (why === "timeout") throw new Error(`no four beats with sound-out.js loaded in 20 s: ${JSON.stringify(last)}`);
+      await nextReport(() => reports);
+      const before = last;
+      if (before.active || before.context != null || before.stats.played !== 0) {
+        throw new Error(`before the click: ${JSON.stringify(before)}`);
+      }
       await page.mouse.click(10, 10);
       // Counted from the first click played: the beat whose frame was on
       // its way as the context started has no voice yet, and is dropped.
-      const running = await page.waitForFunction(() => document.getElementById("w").soundStats?.played >= 1, null, { timeout: 5000 })
-        .then(() => true, () => false);
-      if (!running) {
-        const r = await page.evaluate(() => window.soundReport());
+      // Waited for by beats, not wall time (#649): on a loaded machine the
+      // frames come slower, and the movie's beats with them (89 frames and
+      // 5 beats in 6 s, all 5 played), so a wait in seconds failed a widget
+      // that played every beat it was given.
+      const click = await page.evaluate(() => window.smokeClick);
+      const start = await untilFirstPlayed(page, { played: click.stats?.played ?? 0, dropped: click.stats?.dropped ?? 0, frames: click.frames, slept: click.slept, at: click.at });
+      if (!start.done) {
+        const r = await page.evaluate(() => ({ ...window.soundReport(), errors: window.smokeErrors }));
         // A browser with no audio output here: the OfflineAudioContext
         // check above is then the only one of the rule.
         if (!/context running/.test(r.context)) {
           out.push({ name, ok: true, note: `NOT VERIFIED: the AudioContext did not run after the click (${r.context})` });
           continue;
         }
-        throw new Error(`nothing played after the click (${r.context}, ${JSON.stringify(r.stats)})`);
+        throw new Error(`nothing played after the click: ${start.why} (${r.context}, ${JSON.stringify(r.stats)}; ${start.stats.frames} frames drawn, ${start.stats.slept} slept, ${r.flashes} beats printed; errors ${JSON.stringify(r.errors)})`);
       }
-      const first = await page.evaluate(() => document.getElementById("w").soundStats);
-      await page.waitForTimeout(6000);
-      const r = await page.evaluate(() => window.soundReport());
+      const first = start.stats;
+      // Then windows of 12 beats (6 s at the movie's pace), however long
+      // they take: at most 2 dropped in one. A stall of the machine may drop
+      // more, rightly (`stall`; under load, once 69 of 79 in a 40 s window
+      // with 163 frames, #649): a window with more dropped that was a stall
+      // is not judged, the next one is, for up to STALLS_FOR.
+      const windows = [];
+      let from = first;
+      let judged = null;
+      const t0 = Date.now();
+      while (!judged && (windows.length === 0 || Date.now() - t0 < STALLS_FOR)) {
+        const w = await untilBeats(page, () => false, from, 12, 30000);
+        if (w.timedOut) throw new Error(`after the first click played: ${w.why}`);
+        const d = stall(from, w.stats);
+        windows.push(d);
+        if (d.dropped <= 2 || !d.stalled) judged = d;
+        from = w.stats;
+      }
+      if (!judged) {
+        const errors = await page.evaluate(() => window.smokeErrors);
+        throw new Error(`after the first click played: ${windows.length} windows of 12 beats in ${STALLS_FOR / 1000} s, each a stall that dropped more than 2: ${windows.map((d) => d.text).join("; ")}; errors ${JSON.stringify(errors)}`);
+      }
+      const span = (windows.length > 1 ? `after ${windows.length - 1} stalled (${windows.slice(0, -1).map((d) => d.text).join("; ")}), ` : "") + judged.text;
+      if (judged.dropped > 2) throw new Error(`after the first click played: ${span}, more than 2 dropped`);
+      if (judged.played < 8) throw new Error(`after the first click played: ${span}, not 8 or more played`);
+      const r = await page.evaluate(() => ({ ...window.soundReport(), click: window.smokeClick, now: performance.now(), sounds: window.smokeSounds }));
       const s = r.stats;
-      if (!s || s.played - first.played < 8) throw new Error(`played ${s.played - first.played} clicks in 6 s, not 8 or more (${r.context})`);
-      // A stall on a loaded runner may leave a click stale (dropped by the
-      // rule, rightly): a few are allowed, the 8 played are not waived.
-      if (s.dropped - first.dropped > 2) throw new Error(`dropped ${s.dropped - first.dropped} after the first click played`);
+      // None played by the click, and no more since than the beats (two a
+      // second) in that time and the quarter second before it (a sound that
+      // old still plays with its frame): none was kept from before it.
+      if (r.click?.stats?.played !== 0 || r.click.activeBefore) throw new Error(`at the click: ${JSON.stringify(r.click)}`);
+      const beats = Math.floor((r.now - r.click.at + 250) / 500) + 1;
+      if (s.played > beats) throw new Error(`played ${s.played} in the ${Math.round(r.now - r.click.at)} ms since the click, which had ${beats} beats at most`);
+      // And none of a tick offered before the click, by its time.
+      if (!(r.sounds?.lastBefore > -Infinity)) throw new Error(`no sound was seen offered before the click: ${JSON.stringify(r.sounds)}`);
+      if (r.sounds.replayed.length) throw new Error(`a sound from before the click played after it: ${JSON.stringify(r.sounds.replayed[0])}`);
+      // No beat missing since the click: the metronome's ticks offered are
+      // half a second apart (15 ticks at 30 a second), stalls or not.
+      // From the last tick offered before the click, so a beat lost as the
+      // sound started shows too (Codex, round 2).
+      const ticks = [...new Set([r.sounds.lastBefore, ...r.sounds.after])].sort((a, b) => a - b);
+      const missing = ticks.findIndex((t, i) => i > 0 && t - ticks[i - 1] > 0.5 + 0.01);
+      if (ticks.length < 12 || missing > 0) throw new Error(`the beats offered since the click are not every 0.5 s: ${ticks.length} ticks, ${missing > 0 ? `${ticks[missing - 1]} then ${ticks[missing]}` : "too few"}`);
       if (!(s.afterPictureMaxMs <= 1000 / 30 + 0.5)) throw new Error(`a click started ${s.afterPictureMaxMs} ms after its picture`);
       const f = (x) => (x == null ? "-" : x.toFixed(1));
-      let note = `${s.played} played, ${s.dropped - first.dropped} dropped after the first, after its picture mean ${f(s.afterPictureMeanMs)} max ${f(s.afterPictureMaxMs)} ms, ` +
+      let note = `${s.played} played (at most ${beats} beats since the click); after the first, ${span}; after its picture mean ${f(s.afterPictureMeanMs)} max ${f(s.afterPictureMaxMs)} ms, ` +
         `frame jitter mean ${f(s.jitterMeanMs)} max ${f(s.jitterMaxMs)} ms; ${r.context}`;
       // Each sound on the frame that painted its tick, as render places it
       // (#475): a simulation's tick is one tick old when its frame comes, a
@@ -636,6 +1099,485 @@ async function soundChecks(browser, url) {
       out.push({ name, ok: false, note: String(e?.message ?? e).split("\n")[0] });
     } finally {
       await page.close();
+    }
+  }
+  return out;
+}
+
+/**
+ * The page's first click lands while sound-out.js and audio-context.js are
+ * still loading (#579, held here by the test): the widget must make the
+ * page's AudioContext within that click, as Safari wants, and sound from it
+ * with no second click; and the `volume` attribute and property set its
+ * gain. In Chromium (muted) the metronome sounds; in WebKit, which cannot
+ * be muted here, it is silent=1 (no sound word at all), and only the
+ * context and the gain are checked. As in soundChecks, nothing of
+ * Playwright's runs in the page before the click (#649): the page reports
+ * on the console, and the click waits for its frames with no activation,
+ * no sound out and no context.
+ */
+async function soundColdCheck(browser, url, name) {
+  const audible = name === "chromium";
+  const check = `the page's first click makes the AudioContext within it while the sound modules load, and the volume sets the gain (#579)`;
+  const TAG = "psanim-smoke-cold ";
+  const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
+  const problems = [];
+  page.on("pageerror", (e) => problems.push("page error: " + e.message));
+  let release;
+  const held = new Promise((r) => (release = r));
+  try {
+    await page.route(/\/web\/(sound-out|audio-context)\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    // Nothing of Playwright's runs in the page before the click (#645,
+    // #649): an `evaluate` would give the page the activation the click is
+    // there to give. The page reports itself on the console every 50 ms
+    // until the click. What the click left behind is seen after every
+    // listener of the page's (the widget's are on the document, in the
+    // capture phase).
+    await page.addInitScript(watchFrameGaps);
+    await page.addInitScript((tag) => {
+      const id = setInterval(() => {
+        const w = document.getElementById("w");
+        if (!w) return;
+        if (window.inClick) {
+          clearInterval(id);
+          return;
+        }
+        const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : null;
+        if (active) window.smokeActiveBefore = true;   // as in soundChecks
+        console.log(tag + JSON.stringify({
+          active,
+          frames: w.framesDrawn ?? 0, out: !!w.soundOut, ctx: !!globalThis[Symbol.for("psanim.audioContext")],
+        }));
+      }, 50);
+      window.addEventListener("pointerdown", () => {
+        if (!window.inClick) window.smokeFrameGap();   // the waits from the click on
+        const c = globalThis[Symbol.for("psanim.audioContext")];
+        window.inClick ??= { context: c ? c.state : null, soundOut: !!document.getElementById("w")?.soundOut, activeBefore: !!window.smokeActiveBefore };
+      });
+    }, TAG);
+    let last = null;
+    let reports = 0;
+    let ready;
+    const readied = new Promise((r) => (ready = r));
+    page.on("console", (m) => {
+      const text = m.text();
+      if (!text.startsWith(TAG)) return;
+      last = JSON.parse(text.slice(TAG.length));
+      reports++;
+      // Ready, or already wrong (checked below).
+      if (last.frames > 5 || last.active || last.out || last.ctx) ready();
+    });
+    await page.goto(`${url}/web/test/sound.html?volume=0.5${audible ? "" : "&silent=1"}`, { waitUntil: "commit" });
+    const t = setTimeout(() => ready("timeout"), 20000);
+    const why = await readied;
+    clearTimeout(t);
+    if (why === "timeout") throw new Error(`no frames drawn in 20 s: ${JSON.stringify(last)}`);
+    await nextReport(() => reports);
+    // The page's own activation is false where the browser says
+    // (Chromium and WebKit both do), so the click below is its first.
+    if (last.active !== false || last.out || last.ctx) throw new Error(`before the click: ${JSON.stringify(last)} (the modules were held)`);
+    await page.mouse.click(10, 10);
+    const inClick = await page.evaluate(() => window.inClick);
+    if (!inClick || inClick.soundOut) throw new Error(`the click did not land while sound-out.js loaded: ${JSON.stringify(inClick)}`);
+    if (inClick.activeBefore) throw new Error(`the page had activation before the click: ${JSON.stringify(inClick)}`);
+    if (inClick.context == null) throw new Error("no AudioContext when the click's listeners had run");
+    release();
+    await page.waitForFunction(() => document.getElementById("w").soundOut?.out, null, { timeout: 10000 });
+    const gain = () => page.evaluate(() => document.getElementById("w").soundOut.out.gain.value);
+    const near = (a, b) => Math.abs(a - b) < 0.01;
+    const g0 = await gain();
+    if (!near(g0, 0.5)) throw new Error(`volume="0.5": the gain is ${g0}`);
+    const same = await page.evaluate(() => document.getElementById("w").soundOut.ctx === globalThis[Symbol.for("psanim.audioContext")]);
+    if (!same) throw new Error("the sound out took another context than the click made");
+    let note = `context ${inClick.context} at the end of the click`;
+    // resume() settles a little after the click (WebKit reads "suspended"
+    // at its end): give it 2 s to run.
+    await page.waitForFunction(() => document.getElementById("w").soundOut.ctx.state === "running", null, { timeout: 2000 })
+      .catch(() => {});
+    const state = await page.evaluate(() => document.getElementById("w").soundOut.ctx.state);
+    if (audible) {
+      if (state !== "running") throw new Error(`the context is ${state} after the click`);
+      // By beats, not seconds (#649).
+      const played = await untilFirstPlayed(page, await page.evaluate(() => {
+        const w = document.getElementById("w");
+        return { played: w.soundStats?.played ?? 0, dropped: w.soundStats?.dropped ?? 0, frames: w.framesDrawn, slept: w.framesSlept, at: performance.now() };
+      }));
+      if (!played.done) throw new Error(`nothing played after the one click: ${played.why} (${JSON.stringify(played.stats)})`);
+      note += `, ${state} after; played from the one click`;
+    } else {
+      note += state === "running"
+        ? `, running after (silent: no sound word)`
+        : `, ${state} after: NOT VERIFIED that it runs (silent: no sound word)`;
+    }
+    // A new volume (while it plays, in Chromium): the gain glides to it.
+    // Chromium moves the reading of gain.value only while the node has
+    // sound to process, so between two clicks (half a second apart) it can
+    // read part way: polled, for up to 2 s.
+    await page.evaluate(() => { document.getElementById("w").volume = 0.2; });
+    let g1 = await gain();
+    for (let i = 0; i < 20 && !near(g1, 0.2); i++) {
+      await page.waitForTimeout(100);
+      g1 = await gain();
+    }
+    if (!near(g1, 0.2)) throw new Error(`widget.volume = 0.2: the gain is ${g1} after 2 s`);
+    note += "; gain 0.5 from volume=\"0.5\", then 0.2 from widget.volume";
+    if (problems.length) throw new Error(problems.join(" | "));
+    return [{ name: check, ok: true, note }];
+  } catch (e) {
+    return [{ name: check, ok: false, note: String(e?.message ?? e).split("\n")[0] }];
+  } finally {
+    release();
+    await page.close();
+  }
+}
+
+/**
+ * Hit regions (#78), in Playwright's browsers: a widget whose movie names two
+ * buttons with `hitregion` (the right one unpainted) tells the page which one
+ * a real click pressed with `psanim-hit`, on the main thread and in a Worker;
+ * a click on neither sends none. The page is served by a route, so the
+ * server is unchanged.
+ */
+const HIT_SOURCE = `<< /Size [200 100] /Duration 1 >> animation
+/box { 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath } def
+/scene { 0.2 0.4 0.8 setrgbcolor 10 10 80 80 box /left hitregion fill
+         110 10 80 80 box /right hitregion newpath
+         % What the movie heard (#655): each region's own track, and click.
+         (counts) print [/hit.left /hit.right /click] { ( ) print eventcount 9 string cvs print } forall
+         (\n) print } def`;
+async function hitChecks(browser, url) {
+  const out = [];
+  const TAG = "psanim-smoke-hit ";
+  for (const thread of ["main", "worker"]) {
+    const name = `a click on a region the movie named sends psanim-hit with its name and the movie hit.NAME, ${thread} thread (#78, #655)`;
+    const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    const problems = [];
+    const said = [];
+    page.on("pageerror", (e) => problems.push("page error: " + e.message));
+    page.on("console", (m) => { if (m.text().startsWith(TAG)) said.push(m.text().slice(TAG.length)); });
+    try {
+      await page.route(`${url}/hit-smoke.html`, (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+<body style="margin:0"><script type="module">
+import "/web/widget.js";
+const w = document.createElement("psanim-widget");
+w.id = "w";
+w.setAttribute("thread", ${JSON.stringify(thread)});
+w.style.width = "400px";
+const say = (text) => console.log(${JSON.stringify(TAG)} + text);
+w.addEventListener("psanim-hit", (e) => say("psanim-hit " + JSON.stringify(e.detail)));
+w.addEventListener("psanim-load", () => say("psanim-load"));
+w.addEventListener("psanim-error", (e) => say("psanim-error " + e.detail.message));
+w.addEventListener("psanim-print", (e) => { if (e.detail.text.startsWith("counts")) say(e.detail.text.trim()); });
+document.body.append(w);
+w.source = ${JSON.stringify(HIT_SOURCE)};
+</script>` }));
+      await page.goto(`${url}/hit-smoke.html`);
+      const until = async (f, what, ms = 20000) => {
+        const end = Date.now() + ms;
+        while (!f()) {
+          if (Date.now() > end) throw new Error(`no ${what} within ${ms / 1000} s (heard: ${said.join(" | ") || "nothing"})`);
+          await page.waitForTimeout(50);
+        }
+      };
+      await until(() => said.some((s) => s.startsWith("psanim-load")), "psanim-load");
+      await page.waitForFunction(() => document.getElementById("w").framesDrawn > 0, null, { timeout: 20000 });
+      if (said.some((s) => s.startsWith("psanim-error"))) throw new Error(said.join(" | "));
+      // The widget is 400 by 200 pixels: two pixels a canvas unit, y up.
+      const hits = () => said.filter((s) => s.startsWith("psanim-hit ")).map((s) => JSON.parse(s.slice("psanim-hit ".length)));
+      await page.mouse.click(100, 100);      // (50, 50): left
+      await until(() => hits().length >= 1, "psanim-hit for the left button");
+      await page.mouse.click(300, 60);       // (150, 70): right, unpainted
+      await until(() => hits().length >= 2, "psanim-hit for the right button");
+      await page.mouse.click(200, 10);       // (100, 95): neither
+      await page.mouse.click(20, 190);       // (10, 5): neither
+      await page.waitForTimeout(500);
+      const got = hits();
+      const near = (h, n, x, y) => h?.name === n && Math.abs(h.x - x) < 1 && Math.abs(h.y - y) < 1;
+      if (got.length !== 2 || !near(got[0], "left", 50, 50) || !near(got[1], "right", 150, 70)) {
+        throw new Error(`heard ${JSON.stringify(got)}, not left at (50, 50) and right at (150, 70) only`);
+      }
+      // The movie heard each region's press on its own track, and four clicks.
+      const counts = () => said.filter((s) => s.startsWith("counts ")).at(-1);
+      await until(() => counts() === "counts 1 1 4", "the movie's counts 1 1 4 (hit.left, hit.right, click)", 5000);
+      if (problems.length) throw new Error(problems.join(" | "));
+      out.push({ name, ok: true, note: `left at (${got[0].x}, ${got[0].y}), right at (${got[1].x}, ${got[1].y}); none for two clicks on neither; the movie heard ${counts()}` });
+    } catch (e) {
+      out.push({ name, ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    }
+    await page.close();
+  }
+  return out;
+}
+
+/**
+ * Screen readers (#78), in Playwright's browsers: a widget's picture is an
+ * image named by the movie's /Title, its host a group of that name, and the
+ * words its frame draws are read with it; a change to them that holds is
+ * announced in a polite live region. Playwright's own role query runs in
+ * every browser; in Chromium the browser's accessibility tree is read too
+ * (the Chrome DevTools Protocol), which is what a screen reader is given.
+ */
+const WORDS_SOURCE = `<< /Size [200 100] /Duration 1 /Title (Deploy status) /Description (The state of the deploy.) >> animation
+/scene { 0.1 0.1 0.15 setrgbcolor 0 0 200 100 rectfill 1 setgray /Helvetica 16 selectfont
+         10 60 moveto (Deploy) show 10 30 moveto /state (running) textsignal show } def`;
+async function wordsChecks(browser, url, name) {
+  const out = [];
+  for (const thread of ["main", "worker"]) {
+    const check = `a widget is an image named by its /Title, reads the words it draws and announces a change, ${thread} thread (#78)`;
+    const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    const problems = [];
+    page.on("pageerror", (e) => problems.push("page error: " + e.message));
+    try {
+      await page.route(`${url}/words-smoke.html`, (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+<body style="margin:0"><script type="module">
+import "/web/widget.js";
+const w = document.createElement("psanim-widget");
+w.id = "w";
+w.setAttribute("thread", ${JSON.stringify(thread)});
+w.style.width = "400px";
+document.body.append(w);
+w.source = ${JSON.stringify(WORDS_SOURCE)};
+</script>` }));
+      await page.goto(`${url}/words-smoke.html`);
+      const shadow = (sel) => page.evaluate((s) => document.getElementById("w").shadowRoot.querySelector(s).textContent, sel);
+      const img = page.getByRole("img", { name: "Deploy status" });
+      await img.waitFor({ timeout: 20000 });
+      // The words, once the widget has given them (at most once a second).
+      await page.waitForFunction(() => document.getElementById("w").shownText === "Deploy running", null, { timeout: 20000 });
+      await page.waitForFunction(() => document.getElementById("w").shadowRoot.querySelector(".words").textContent === "Deploy running", null, { timeout: 5000 });
+      if (await shadow(".said")) throw new Error(`the first words were announced: ${await shadow(".said")}`);
+      // In Chromium, what the browser tells a screen reader.
+      let tree = "";
+      const ax = async () => {
+        const cdp = await page.context().newCDPSession(page);
+        const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+        await cdp.detach();
+        // Each node with the text of the nodes under it, which is what a
+        // live region reads out.
+        const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+        const below = (n) => [n.name?.value ?? "", ...(n.childIds ?? []).map((c) => byId.get(c)).filter(Boolean).map(below)].join(" ");
+        return nodes.filter((n) => !n.ignored).map((n) => ({
+          role: n.role?.value, name: n.name?.value ?? "", text: below(n).replace(/\s+/g, " ").trim(),
+          live: n.properties?.find((p) => p.name === "live")?.value?.value ?? "",
+        }));
+      };
+      if (name === "chromium") {
+        const nodes = await ax();
+        const has = (role, nm) => nodes.some((n) => n.role === role && n.name === nm);
+        if (!has("image", "Deploy status")) throw new Error(`no image named "Deploy status" in the accessibility tree: ${JSON.stringify(nodes.slice(0, 12))}`);
+        if (!has("group", "Deploy status")) throw new Error("the host is not a group named \"Deploy status\" in the accessibility tree");
+        if (!nodes.some((n) => n.name === "Deploy running")) throw new Error("the drawn words are not in the accessibility tree");
+        tree = "; Chromium's accessibility tree has the image, the group and the words";
+      }
+      // A change that holds is announced: one made once the first words
+      // have held 1.5 s (those, and any change before then, are not).
+      await page.waitForFunction(() => document.getElementById("w").words?.said === "Deploy running", null, { timeout: 10000 });
+      await page.evaluate(() => document.getElementById("w").setText("state", "finished"));
+      await page.waitForFunction(() => document.getElementById("w").shadowRoot.querySelector(".said").textContent === "finished", null, { timeout: 8000 });
+      if (name === "chromium") {
+        const nodes = await ax();
+        if (!nodes.some((n) => n.live === "polite" && n.text.startsWith("finished"))) {
+          throw new Error(`the announcement is not in a polite live region: ${JSON.stringify(nodes.filter((n) => n.live))}`);
+        }
+        tree += ", and the announcement in a polite live region";
+      }
+      if (problems.length) throw new Error(problems.join(" | "));
+      out.push({ name: check, ok: true, note: `image "Deploy status"; read "Deploy running"; announced "finished" (the words that changed)${tree}` });
+    } catch (e) {
+      out.push({ name: check, ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    }
+    await page.close();
+  }
+  return out;
+}
+
+// The export check (#7): a short movie, exported in the page with WebCodecs
+// (player.exportVideo, in its Worker), in each format the browser says it
+// can make, then read back here with ffprobe and ffmpeg: the frame count,
+// size, duration, codec and colour tags, a background pixel's colour, and
+// the sound: a stereo track whose cues (clicks at 0.5 s and, past the second
+// key frame, 2.5 s, centred) and step sound (a thud panned hard left, from tick 35, 7/6 s, heard a frame later)
+// start where `psanim render` places them (measured from its own render of
+// this movie: 0.4998 s and 1.2003 s, the threshold a few samples into each).
+const EXPORTED = `%!PS
+<< /Size [161 91] /Duration 3 /FPS 30 /StepRate 30 /Background [0.2 0.4 0.8]
+   /Cues [ [0.5 /click 0.8] [2.5 /click 0.8] ] >> animation
+/n 0 def
+/step { /n n 1 add def n 36 eq { /thud << /Gain 0.8 /Pan -1 >> sound } if } def
+/scene { 1 1 1 setrgbcolor now 40 mul 10 add 30 20 20 rectfill } def`;
+const EXPORT_PAGE = `<!doctype html><meta charset="utf-8"><title>psanim export smoke</title>
+<body><script type="module">
+import "/web/player.js";
+import { exportFormats } from "/web/export.js";
+const player = document.createElement("psanim-player");
+player.style.width = "320px";
+document.body.append(player);
+window.exportSmoke = async (program) => {
+  player.source = program;
+  const formats = await exportFormats();
+  const out = [];
+  for (const [i, format] of formats.entries()) {
+    const started = performance.now();
+    let progress = 0;
+    // The first without a format: exportVideo's default, which must be the first offered (#696).
+    const r = await player.exportVideo({ format: i === 0 ? undefined : format, onProgress: (done) => { progress = done; } });
+    const bytes = new Uint8Array(await r.blob.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    out.push({ format: r.format, listed: format, asked: i === 0 ? "default" : format, type: r.blob.type, audio: r.audio, video: r.video, frames: r.frames, sounds: r.sounds,
+      progress, ms: Math.round(performance.now() - started), b64: btoa(bin) });
+  }
+  return out;
+};
+</script></body>`;
+
+/** What ffprobe says of `file`'s streams and format. */
+function probe(file) {
+  const out = execFileSync("ffprobe", ["-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", file]);
+  return JSON.parse(out.toString());
+}
+
+/** The first sample at or after `from` seconds louder than `level`, in each
+ * channel of `file`'s sound decoded to 48 kHz stereo: [left, right] seconds, or null. */
+function onsets(file, from, to, level = 0.02) {
+  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-f", "f32le", "-ac", "2", "-ar", "48000", "-"],
+    { maxBuffer: 1 << 28 });
+  const f = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
+  const found = [null, null];
+  for (let i = Math.round(from * 48000); i < Math.min(f.length / 2, Math.round(to * 48000)); i++) {
+    for (const c of [0, 1]) if (found[c] == null && Math.abs(f[2 * i + c]) > level) found[c] = i / 48000;
+  }
+  return found;
+}
+
+/** The background's colour in frame 45 of `file` (162 by 92): the mean
+ * Y, Cb and Cr over a block of it (rows 2 to 19, columns 100 to 149, away
+ * from the square), and that read as BT.709 limited range, in RGB. A mean,
+ * not one pixel, so an encoder's quantizing of a block does not stand in
+ * for the colour matrix. */
+function background(file) {
+  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vf", "select=eq(n\\,45)", "-frames:v", "1",
+    "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], { maxBuffer: 1 << 26 });
+  const [w, h] = [162, 92];
+  let [y, u, v, n, m] = [0, 0, 0, 0, 0];
+  for (let r = 2; r < 20; r++) for (let c = 100; c < 150; c++) { y += raw[r * w + c]; n++; }
+  for (let r = 1; r < 10; r++) for (let c = 50; c < 75; c++) {
+    u += raw[w * h + r * (w / 2) + c];
+    v += raw[w * h + (w * h) / 4 + r * (w / 2) + c];
+    m++;
+  }
+  [y, u, v] = [y / n, u / m, v / m];
+  const yy = (y - 16) * 255 / 219, cb = (u - 128) * 255 / 224, cr = (v - 128) * 255 / 224;
+  const rgb = [yy + 1.5748 * cr, yy - 0.1873 * cb - 0.4681 * cr, yy + 1.8556 * cb].map(Math.round);
+  return { rgb, yuv: [y, u, v].map((x) => x.toFixed(1)).join(" ") };
+}
+
+// --export-expect LIST (mp4+aac,webm+opus): the formats, with their sound
+// (a bare "mp4": with or without it), each browser of the run must offer,
+// in the list's order (exportFormats()'s, those that carry the sound first:
+// #696). A format the list names and the browser does not offer, or offers
+// without the sound, or in another order, fails; without the flag, it is
+// said as NOT VERIFIED. A format offered is always read back. The first is
+// exported with no format named, so it is exportVideo's default.
+async function exportChecks(browser, url, name) {
+  const out = reporting();
+  let ffprobe = true;
+  try { execFileSync("ffprobe", ["-version"], { stdio: "ignore" }); } catch { ffprobe = false; }
+  await started("export: the page encodes the movie in each format it offers");
+  const page = await browser.newPage();
+  const problems = [];
+  page.on("pageerror", (e) => problems.push("page error: " + e.message));
+  let files;
+  try {
+    await page.goto(`${url}/export.html`);
+    files = await page.evaluate((p) => window.exportSmoke(p), EXPORTED);
+  } catch (e) {
+    out.push({ name: "export: the page encodes the movie in each format it offers", ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    await page.close();
+    return out;
+  }
+  await page.close();
+  const offered = files.map((f) => `${f.format}${f.audio ? "+" + (f.audio === "opus" ? "opus" : "aac") : ""}`);
+  // "mp4" asks for the format, with or without its sound; "mp4+aac" for both.
+  const missing = (exportExpect ?? []).filter((e) => !offered.some((o) => o === e || o.startsWith(e + "+")));
+  const unverified = exportExpect ? [] : ["mp4+aac", "webm+opus"].filter((e) => !offered.includes(e));
+  const named = (exportExpect ?? []).map((e) => e.split("+")[0]);
+  const order = offered.map((o) => o.split("+")[0]).filter((f) => named.includes(f));
+  const misordered = missing.length === 0 && order.join() !== named.join();
+  // The default export (the first, asked with no format) is the first format offered.
+  const defaultWrong = files.length > 0 && files[0].asked === "default" && files[0].format !== files[0].listed;
+  out.push({ name: "export: the page encodes the movie in each format it offers", ok: problems.length === 0 && missing.length === 0 && !misordered && !defaultWrong,
+    note: (files.length ? files.map((f) => `${f.format} (${f.video}${f.audio ? ` + ${f.audio}` : ", no sound"}, ${f.ms} ms)`).join(", ")
+      : "no format offered: this browser has no WebCodecs encoder for H.264 or VP9")
+      + (missing.length ? `; expected ${missing.join(", ")} (--export-expect), not offered` : "")
+      + (misordered ? `; offered in the order ${order.join(", ")}, not ${named.join(", ")} (--export-expect)` : "")
+      + (defaultWrong ? `; the default export was ${files[0].format}, not the first offered, ${files[0].listed}` : "")
+      + (unverified.length ? `; ${unverified.join(", ")} NOT VERIFIED (not offered here)` : "")
+      + (problems.length ? " | " + problems.join(" | ") : "") });
+  const dir = await mkdtemp(join(tmpdir(), "psanim-export-"));
+  for (const f of files) {
+    const check = `export: the ${f.format} file reads back as the movie, with its sounds (#7)`;
+    await started(check);
+    try {
+      const file = join(dir, `${name}.${f.format}`);
+      await writeFile(file, Buffer.from(f.b64, "base64"));
+      if (!ffprobe) throw new Error(`ffprobe is not installed, so ${file} was not read back`);
+      const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+      ok(f.progress === 90 && f.frames === 90, `progress said ${f.progress} of ${f.frames} frames, not 90`);
+      ok(f.type === (f.format === "mp4" ? "video/mp4" : "video/webm"), `the blob's type is ${f.type}`);
+      const p = probe(file);
+      const v = p.streams.find((s) => s.codec_type === "video");
+      const a = p.streams.find((s) => s.codec_type === "audio");
+      ok(v, "no video stream");
+      ok(v.codec_name === (f.format === "mp4" ? "h264" : "vp9"), `video codec ${v.codec_name}`);
+      ok(v.width === 162 && v.height === 92, `size ${v.width}x${v.height}, not 162x92 (161x91 padded to even)`);
+      ok(Number(v.nb_read_frames) === 90, `${v.nb_read_frames} frames, not 90`);
+      ok(v.pix_fmt === "yuv420p", `pixel format ${v.pix_fmt}`);
+      for (const k of ["color_space", "color_primaries", "color_transfer"]) ok(v[k] === "bt709", `${k} ${v[k]}, not bt709`);
+      ok(v.color_range === "tv", `color_range ${v.color_range}, not tv`);
+      const duration = Number(p.format.duration);
+      ok(Math.abs(duration - 3) < 0.05, `duration ${duration} s, not 3`);
+      // (51, 102, 204) is Y 101, Cb 178, Cr 101 by BT.709 (by BT.601, as
+      // `render`'s WebM has it, Cr 98: read as BT.709 that is red 46).
+      const bg = background(file);
+      const [r, g, b] = bg.rgb;
+      const right = Math.abs(r - 51) <= 3 && Math.abs(g - 102) <= 3 && Math.abs(b - 204) <= 3;
+      // --export-colour-off: a browser whose encoder is known to change the
+      // colour of that format (Linux WebKit's VP9: no kind of frame tried came back right).
+      const knownOff = exportColourOff.includes(f.format);
+      ok(right || knownOff, `the background reads ${r} ${g} ${b} (YCbCr ${bg.yuv}), not 51 102 204 (within 3)`);
+      const colourNote = right ? (knownOff ? " (right now: drop --export-colour-off)" : "")
+        : ` (KNOWN OFF, --export-colour-off: reads ${r} ${g} ${b}, not 51 102 204)`;
+      const videoNote = `${v.codec_name} ${v.width}x${v.height}, ${v.nb_read_frames} frames, ${duration.toFixed(3)} s, bt709/tv, background YCbCr ${bg.yuv}${colourNote}`;
+      ok(f.sounds === 3, `the movie made ${f.sounds} sounds, not 3`);
+      if (!f.audio) {
+        ok(!a, "an audio stream, though the export said it has no sound");
+        const want = `${f.format}+${f.format === "mp4" ? "aac" : "opus"}`;
+        ok(!exportExpect?.includes(want), `no sound: this browser could not encode it, and --export-expect names ${want}`);
+        out.push({ name: check, ok: true, note: `${videoNote}; no sound (the browser could not encode it): sound NOT VERIFIED` });
+        continue;
+      }
+      ok(a, "no audio stream");
+      ok(a.codec_name === (f.format === "mp4" ? "aac" : "opus"), `audio codec ${a.codec_name}`);
+      ok(Number(a.sample_rate) === 48000 && a.channels === 2, `audio ${a.sample_rate} Hz, ${a.channels} channels`);
+      // The click, centred, at 0.5 s; the thud, hard left: the 36th tick (tick 35, 7/6 s), heard a frame later.
+      const [cl, cr] = onsets(file, 0.3, 0.8);
+      ok(cl != null && cr != null && Math.abs(cl - 0.5) < 0.002 && Math.abs(cr - 0.5) < 0.002,
+        `the click starts at ${cl} s (left) and ${cr} s (right), not 0.5 s`);
+      const [kl, kr] = onsets(file, 2.3, 2.8);
+      ok(kl != null && kr != null && Math.abs(kl - 2.5) < 0.002 && Math.abs(kr - 2.5) < 0.002,
+        `the second click, past the second key frame, starts at ${kl} s (left) and ${kr} s (right), not 2.5 s`);
+      const [tl, tr] = onsets(file, 1.0, 1.6);
+      const want = 35 / 30 + 1 / 30;
+      ok(tl != null && Math.abs(tl - want) < 0.003, `the thud starts at ${tl} s on the left, not ${want.toFixed(4)} s`);
+      ok(tr == null, `the thud, panned hard left, sounds on the right at ${tr} s`);
+      out.push({ name: check, ok: true,
+        note: `${videoNote}; ${a.codec_name} 48 kHz stereo; clicks at ${cl.toFixed(4)} and ${kl.toFixed(4)} s, thud at ${tl.toFixed(4)} s (left only)` });
+    } catch (e) {
+      out.push({ name: check, ok: false, note: String(e?.message ?? e).split("\n")[0] });
     }
   }
   return out;
@@ -676,14 +1618,21 @@ async function run(name, url) {
       const page = await (await browser.newContext({ viewport: { width: 400, height: 400 } })).newPage();
       const wait = reported(120_000);
       wait.catch(() => {});   // handled below, unless goto throws first
+      await started("the page checks (each prints its own start and result)");
       await page.goto(test);
       r = await wait;
-      r.results.push(...(await vizPageChecks(browser, url)));
-      if (name === "chromium") r.results.push(...(await soundChecks(browser, url)));
+      r.results.push(...(await group("the visualizer page (#435)", () => vizPageChecks(browser, url))));
+      r.results.push(...(await group("the hit-region checks, main and worker thread (#78)", () => hitChecks(browser, url))));
+      r.results.push(...(await group("the screen reader checks, main and worker thread (#78)", () => wordsChecks(browser, url, name))));
+      if (name === "chromium") r.results.push(...(await group("the sound checks (#477)", () => soundChecks(browser, url))));
+      if (name === "chromium" || name === "webkit") {
+        r.results.push(...(await group("the cold sound check (#579)", () => soundColdCheck(browser, url, name))));
+      }
     }
     if (playground) {
-      r.results.push(...(await playgroundChecks(browser, url, name)));
+      r.results.push(...(await group("the playground checks (#457)", () => playgroundChecks(browser, url, name))));
     }
+    r.results.push(...(await group("the export checks (#7)", () => exportChecks(browser, url, name))));
     r.version = `${name} ${browser.version()}`;
     return r;
   } finally {
@@ -691,18 +1640,32 @@ async function run(name, url) {
   }
 }
 
+/** Exit with `code` once what was written to stdout and stderr has gone:
+ * `process.exit` drops what a pipe has not taken yet, so the last lines
+ * were lost when piped into grep or tail (#649). A write's callback comes
+ * once the earlier writes are out, or with the error of a reader that has
+ * closed. */
+async function exit(code) {
+  await Promise.all([process.stdout, process.stderr].map((s) => new Promise((r) => s.write("", r))));
+  process.exit(code);
+}
+
 const args = process.argv.slice(2);
 let playground = null;
 let playgroundOnly = false;
+let exportExpect = null;
+let exportColourOff = [];
 const wanted = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--playground") playground = resolve(args[++i] ?? "");
   else if (args[i] === "--playground-only") playgroundOnly = true;
+  else if (args[i] === "--export-expect") exportExpect = (args[++i] ?? "").split(",").filter(Boolean);
+  else if (args[i] === "--export-colour-off") exportColourOff = (args[++i] ?? "").split(",").filter(Boolean);
   else wanted.push(args[i]);
 }
 if (playgroundOnly && !playground) {
   console.error("--playground-only needs --playground DIR (scripts/playground_check.py --site DIR makes it)");
-  process.exit(2);
+  await exit(2);
 }
 const names = wanted.length ? wanted : ["chromium", "firefox", "webkit"];
 const server = await serve();
@@ -711,6 +1674,7 @@ let failed = 0;
 let ran = 0;
 for (const name of names) {
   let r;
+  who = name;
   try {
     r = await run(name, url);
   } catch (e) {
@@ -731,4 +1695,4 @@ for (const name of names) {
   }
 }
 server.close();
-process.exit(failed ? 1 : ran ? 0 : 2);
+await exit(failed ? 1 : ran ? 0 : 2);
