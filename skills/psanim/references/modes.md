@@ -235,7 +235,12 @@ level, a data series, a pointer. An event track is a list of moments.
 `psanim render m.ps --signals beats.csv` loads them from CSV: first column
 time, other columns signals; a header ending in `!` is an event track,
 one ending in `$` a text signal for `textsignal`, each text held until
-the next (quote a text with a comma in it).
+the next (quote a text with a comma in it). For sound, `psanim analyze
+song.ogg` writes `song.csv` in the audio contract's names
+(`audio.level`, `/audio.band 16 signalbank`, `audio.onset`), and
+`--audio song.ogg` on `frame`, `sheet`, `check` and `render` reads it
+(analysing the file if there is none), so a sheet shows the music's
+frames (`docs/cli.md`, "`psanim analyze`").
 
 ```
 t,level,beat!,title$

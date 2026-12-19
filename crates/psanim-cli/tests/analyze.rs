@@ -154,6 +154,7 @@ fn the_sweep_crosses_the_bands_in_order() {
     let text = analyze(&d, "sweep", &fx::sweep(fx::RATE), &[]);
     let s = Signals::from_csv(&text).unwrap();
     let mut last = 0;
+    let mut dwell = [0usize; 16];
     for r in 5..1595 {
         let t = r as f64 / 100.0;
         let b = bands(&s, t, 16);
@@ -162,6 +163,16 @@ fn the_sweep_crosses_the_bands_in_order() {
         assert!(loudest.abs_diff(want) <= 1, "{loudest} at {t}, want {want}");
         assert!(loudest >= last, "went back to {loudest} at {t}");
         last = loudest;
+        dwell[loudest] += 1;
+    }
+    // Each band the loudest for a second (100 rows), within 25%; the first
+    // and the last lose the rows left out at the ends.
+    for (k, &n) in dwell.iter().enumerate() {
+        let want = if k == 0 || k == 15 { 95.0 } else { 100.0 };
+        assert!(
+            (n as f64 - want).abs() <= want * fx::SWEEP_DWELL_TOLERANCE,
+            "band {k} the loudest for {n} rows: {dwell:?}"
+        );
     }
 }
 

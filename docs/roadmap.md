@@ -22,13 +22,13 @@ What psanim does not do today, stated plainly, and what would come next.
 
 **Model**
 
-- Sound goes out but does not come in. `render --audio` muxes a
+- Sound comes in as signals only: a file's analysis or a live feed. `render --audio` muxes a
   soundtrack into MP4 and WebM (`docs/cli.md`, "A soundtrack"); the
-  browser player does not play it yet (#197). Signals can carry an audio
-  analysis made elsewhere, in the names and scales of the audio contract
+  browser player does not play it yet (#197). `psanim analyze` turns a
+  sound file into signals in the names and scales of the audio contract
   (`docs/audio.md`: a level, sixteen bands read with `signalbank`,
-  onsets and beats as event tracks), but the command line does not
-  analyse a sound file itself yet (#192). The live feeds, the macOS
+  onsets as an event track), and `--audio` reads that analysis; it gives
+  no beat track yet (#193). The live feeds, the macOS
   host's (#176) and a browser widget's (#198), are held to the contract's
   fixture; neither has been run with a real microphone yet.
 - Stateful and persistent movies render on one thread, in order, and

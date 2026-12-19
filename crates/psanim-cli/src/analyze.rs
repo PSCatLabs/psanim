@@ -341,6 +341,36 @@ fn band_amplitudes(bins: &[Vec<(usize, f64)>], re: &[f64], im: &[f64], norm: f64
         .collect()
 }
 
+/// `f(i, re, im)` for each `i` in `0..n`, in order, on every core, `re`
+/// and `im` scratch of `size` for an FFT. Each item is computed alone from
+/// the samples, so the result is the same on any number of threads.
+fn par_map<T: Send>(
+    n: usize,
+    size: usize,
+    f: impl Fn(usize, &mut [f64], &mut [f64]) -> T + Sync,
+) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+    let chunk = n.div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = (0..n)
+            .step_by(chunk)
+            .map(|from| {
+                let f = &f;
+                s.spawn(move || {
+                    let (mut re, mut im) = (vec![0.0; size], vec![0.0; size]);
+                    (from..(from + chunk).min(n))
+                        .map(|i| f(i, &mut re, &mut im))
+                        .collect::<Vec<T>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|p| p.join().expect("an analysis thread panicked"))
+            .collect()
+    })
+}
+
 /// One row of signals, at the centre of its window.
 pub struct Row {
     pub t: f64,
@@ -380,9 +410,7 @@ fn rows(samples: &[f32], rate: u32, o: Options) -> Vec<Row> {
     };
     let seconds = samples.len() as f64 / f64::from(rate);
     let n_rows = (seconds * f64::from(o.rows)).floor() as usize + 1;
-    let (mut re, mut im) = (vec![0.0; size], vec![0.0; size]);
-    let mut out = Vec::with_capacity(n_rows);
-    for r in 0..n_rows {
+    par_map(n_rows, size, |r, re, im| {
         let t = r as f64 / f64::from(o.rows);
         let first = (t * f64::from(rate)).round() as i64 - size as i64 / 2;
         let mut sum2 = 0.0;
@@ -393,14 +421,13 @@ fn rows(samples: &[f32], rate: u32, o: Options) -> Vec<Row> {
             im[i] = 0.0;
         }
         let level = audio::scale((2.0 * sum2 / size as f64).sqrt());
-        fft.forward(&mut re, &mut im);
-        let bands = band_amplitudes(&bins, &re, &im, size as f64 * sum_w2)
+        fft.forward(re, im);
+        let bands = band_amplitudes(&bins, re, im, size as f64 * sum_w2)
             .into_iter()
             .map(audio::scale)
             .collect();
-        out.push(Row { t, level, bands });
-    }
-    out
+        Row { t, level, bands }
+    })
 }
 
 /// The onset rule's bands for each frame of `hop` samples: the amplitude
@@ -417,9 +444,7 @@ fn onset_bands(samples: &[f32], rate: u32, hop: usize) -> Vec<Vec<f64>> {
     );
     let fft = Fft::new(size);
     let frames = samples.len().div_ceil(hop);
-    let (mut re, mut im) = (vec![0.0; size], vec![0.0; size]);
-    let mut out = Vec::with_capacity(frames);
-    for i in 0..frames {
+    par_map(frames, size, |i, re, im| {
         let end = ((i + 1) * hop) as i64;
         for j in 0..size {
             let k = end - size as i64 + j as i64;
@@ -431,18 +456,17 @@ fn onset_bands(samples: &[f32], rate: u32, hop: usize) -> Vec<Vec<f64>> {
             re[j] = x * w[j];
             im[j] = 0.0;
         }
-        fft.forward(&mut re, &mut im);
-        out.push(band_amplitudes(&bins, &re, &im, size as f64 * sum_w2));
-    }
-    out
+        fft.forward(re, im);
+        band_amplitudes(&bins, re, im, size as f64 * sum_w2)
+    })
 }
 
 /// How much frame `j` of `bands` rose since the frame before (silence
 /// before the first): the mean over the bands of each one's rise, a fall
 /// counting 0, each amplitude divided by `by` before [`audio::scale`].
 fn rise(bands: &[Vec<f64>], j: usize, by: f64) -> f64 {
-    let quiet = vec![0.0; audio::ONSET_BANDS];
-    let before = if j == 0 { &quiet } else { &bands[j - 1] };
+    const QUIET: [f64; audio::ONSET_BANDS] = [0.0; audio::ONSET_BANDS];
+    let before: &[f64] = if j == 0 { &QUIET } else { &bands[j - 1] };
     bands[j]
         .iter()
         .zip(before)
