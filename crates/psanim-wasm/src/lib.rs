@@ -18,7 +18,7 @@ use std::cell::RefCell;
 
 use std::collections::BTreeMap;
 
-use psanim::{Budget, Limits, Mode, Movie, Options, Param, Scale};
+use psanim::{Budget, Limits, Mode, Movie, Options, Param, Scale, Signals};
 
 mod readable;
 
@@ -33,6 +33,8 @@ struct State {
     text: String,
     /// Parameters for the next [`pa_load`], from [`pa_param`].
     params: BTreeMap<String, Param>,
+    /// Signals for the next [`pa_load`], from [`pa_load_signals`].
+    signals: Option<Signals>,
     /// The result of [`pa_catalog`] or [`pa_catalog_names`].
     out: String,
     /// The sounds the last frame drawn made, as a JSON array; empty for
@@ -128,11 +130,44 @@ pub unsafe extern "C" fn pa_param_json(
         }
         Err(e) => {
             s.params.clear();
+            s.signals = None;
             let e = psanim::Error::new(
                 psanim::Phase::Load,
                 "param",
                 format!("parameter {name}: {e}"),
             );
+            s.error = e.to_json().to_string();
+            s.text = e.to_string();
+            1
+        }
+    })
+}
+
+/// Give the next [`pa_load`] the signals and events of a signals CSV
+/// (what `psanim render --signals` reads, and `psanim analyze` writes: a
+/// `t` column, then a column per signal, `name!` an event track, `name$` a
+/// text track), read at movie time by `signal`, `sinceevent` and the
+/// rest, in setup too. They apply to one load and are then cleared, as the
+/// parameters are; a second call before the load replaces the first.
+/// Signals the page sets later ([`pa_set_signal`]) take a name's place.
+/// Returns 0, or 1 with the error in [`pa_error_ptr`] (kind `signals`);
+/// a failure also drops the parameters and signals given so far.
+///
+/// # Safety
+/// `csv` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_load_signals(csv: *const u8, len: usize) -> i32 {
+    // SAFETY: the caller's contract.
+    let csv = unsafe { text(csv, len) };
+    with(|s| match Signals::from_csv(csv) {
+        Ok(signals) => {
+            s.signals = Some(signals);
+            0
+        }
+        Err(e) => {
+            s.params.clear();
+            s.signals = None;
+            let e = psanim::Error::new(psanim::Phase::Load, "signals", format!("signals: {e}"));
             s.error = e.to_json().to_string();
             s.text = e.to_string();
             1
@@ -203,9 +238,10 @@ pub unsafe extern "C" fn pa_load(src: *const u8, len: usize, scale: f64, max_ste
     } else {
         Limits::none()
     };
-    let params = with(|s| std::mem::take(&mut s.params));
+    let (params, signals) = with(|s| (std::mem::take(&mut s.params), s.signals.take()));
     let options = Options {
         params,
+        signals: signals.unwrap_or_default(),
         scale: Scale::Factor(if scale > 0.0 { scale } else { 1.0 }),
         budget: Budget {
             setup: limits,
@@ -693,6 +729,55 @@ mod tests {
         assert!(string(pa_out_ptr(), pa_out_len()).contains("sample rate"));
         let n = pa_voice_names();
         assert!(string(pa_out_ptr(), n as usize).starts_with("click\ntick\n"));
+    }
+
+    /// A signals CSV (`psanim analyze`'s format) reaches the next load at
+    /// movie time, setup included, and that load only.
+    #[test]
+    fn signals_from_csv_reach_the_next_load() {
+        let red = || {
+            // SAFETY: a 4x4 frame's pixels.
+            unsafe { std::slice::from_raw_parts(pa_pixels_ptr(), 4)[0] }
+        };
+        let load = |src: &str| {
+            // SAFETY: a live string.
+            unsafe { pa_load(src.as_ptr(), src.len(), 1.0, 1e6) }
+        };
+        let csv = "t,audio.level,audio.beat!\n0,0,\n1,1,x\n2,0.5,\n";
+        // SAFETY: a live string.
+        assert_eq!(unsafe { pa_load_signals(csv.as_ptr(), csv.len()) }, 0);
+        // Setup reads the level at 0 (none: -1 when missing); frames read it
+        // at their time, and the beat at 1 s.
+        let src = "/audio.level hassignal { 0 } { 1 } ifelse /missing exch def
+                   << /Size [4 4] /Duration 2 >> animation
+                   /scene { /audio.level signal missing add
+                            /audio.beat eventcount 0 setrgbcolor 0 0 4 4 rectfill } def";
+        assert_eq!(load(src), 0);
+        assert_eq!(pa_render(0.5), 0);
+        assert!((127..=128).contains(&red()), "{}", red());
+        assert_eq!(pa_render(1.5), 0);
+        assert_eq!(red(), 191, "interpolated between 1 and 0.5");
+        // SAFETY: a 4x4 frame's pixels.
+        assert_eq!(unsafe { *pa_pixels_ptr().add(1) }, 255, "the beat at 1 s");
+        // One load only: the next has none (and setup sees none).
+        assert_eq!(load(src), 0);
+        assert_eq!(pa_render(0.5), 0);
+        assert_eq!(red(), 255, "no signal: 0 plus the setup's 1");
+        // A CSV that does not read is an error, and drops the parameters
+        // given so far as well.
+        let (k, v) = ("Level", "0.5");
+        // SAFETY: live strings.
+        unsafe { pa_param(k.as_ptr(), k.len(), v.as_ptr(), v.len()) };
+        let bad = "t,level\n0,loud\n";
+        // SAFETY: a live string.
+        assert_eq!(unsafe { pa_load_signals(bad.as_ptr(), bad.len()) }, 1);
+        let err = string(pa_error_ptr(), pa_error_len());
+        assert!(
+            err.contains("\"kind\":\"signals\"") && err.contains("loud"),
+            "{err}"
+        );
+        assert!(with(|s| s.params.is_empty() && s.signals.is_none()));
+        pa_unload();
     }
 
     /// The words the last frame drew, for a screen reader.
