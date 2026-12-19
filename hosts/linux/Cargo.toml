@@ -1,0 +1,20 @@
+[package]
+name = "psanim-linux-widget"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "A native Linux window for a live psanim clock widget"
+
+[[bin]]
+name = "psanim-linux-widget"
+path = "src/main.rs"
+
+[dependencies]
+psanim.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+minifb = { version = "0.28", default-features = false, features = ["x11"] }

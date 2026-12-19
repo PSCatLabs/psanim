@@ -104,6 +104,9 @@ when it arrives and by what motion.
   in Swift over that library, fed by the clock, shell commands and HTTP
   JSON endpoints from a config file ([README](hosts/macos/README.md)),
   and, as a preview, on the desktop or floating above other windows.
+- **A Linux clock window** (`hosts/linux/`): a small native host for the
+  catalog's live digital clock, including ChromeOS's Linux environment
+  ([build and run](hosts/linux/README.md)).
 - **Audio visualizers** (`widgets/visualizers/`): widgets that follow
   sound, outside any host, on the shared words of `/pkaudio use`
   ([writing one](docs/widgets-guide/writing.md#writing-a-visualizer));
