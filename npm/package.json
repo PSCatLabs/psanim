@@ -1,6 +1,6 @@
 {
   "name": "psanim",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "psanim, the PostScript animation engine, in WebAssembly: <psanim-player> and <psanim-widget> for the browser, headless rendering in Node, and the catalog of clocks, charts and widgets",
   "keywords": [
     "postscript",
