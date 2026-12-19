@@ -207,6 +207,14 @@ for name in "${names[@]}"; do
   # A piece with a soundtrack names it: "% Audio: FILE" (beside it). Only the MP4 carries it.
   aud=()
   for f in $(sed -n 's/^% *Audio: *\([^ ]*\).*/\1/p' "$src"); do aud+=(--audio "gallery/$name/$f"); done
+  # Its credit (#195): "% Audio-Title:", "-Artist:", "-Licence:" and "-Source:" lines, which
+  # the film carries as metadata. Every piece with a soundtrack has a licence line (D7).
+  if [ ${#aud[@]} -gt 0 ]; then
+    for k in Title Artist Licence Source; do
+      v=$(sed -n "s/^% *Audio-$k: *//p" "$src" | head -1)
+      [ -z "$v" ] || aud+=(--audio-$(echo "$k" | tr '[:upper:]' '[:lower:]') "$v")
+    done
+  fi
   # The MP4, with the poster and the contact sheet made in the same run (#403): the
   # poster is one of the video's own frames, so a film that cannot seek is not played
   # again for it, and the sheet renders at its own size on a thread beside the video.
