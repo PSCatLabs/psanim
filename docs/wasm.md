@@ -239,11 +239,11 @@ headless Chromium 159 and WebKit 27.2 on a Mac. The frame drawn trailed
 the sound by about 2 ms on the page's thread and 31 ms in a Worker
 (Chromium; in WebKit only on the page's thread, since it gives the page
 no pixels of a Worker's canvas), and Playwright's WebKit played on at
-its own rate whatever `playbackRate` said. In one of six WebKit runs in
-a Worker its `<audio>` element, after its third loop, said the sound
-was 0.0003 s long and stopped (not seen on the page's thread or in
-Chromium, nor in that run's next five tries); the player then went on
-with the frame clock, silent, as past any sound's end. CI runs it in Chromium (its
+its own rate whatever `playbackRate` said. In two of seven WebKit runs in
+a Worker its `<audio>` element, a few loops in, said the sound was
+0.0003 s long and stopped (not seen on the page's thread or in
+Chromium); the player then went on with the frame clock, silent, as
+past any sound's end. CI runs it in Chromium (its
 WebKit step runs the playground only); it was not run in Firefox or
 Safari. Headless browsers play nothing aloud, so whether the picture and
 the sound are together to the ear is a person's check, not yet made.
