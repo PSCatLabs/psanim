@@ -75,7 +75,7 @@ impl Format {
     }
 
     /// The name ffmpeg's `-f` takes for it.
-    fn muxer(self) -> &'static str {
+    pub(crate) fn muxer(self) -> &'static str {
         match self {
             Format::Mp4 => "mp4",
             Format::WebM | Format::WebMAlpha => "webm",
@@ -284,6 +284,11 @@ pub struct Soundtrack {
     pub seconds: f64,
     /// The file's own length, from `ffprobe`.
     pub source_seconds: f64,
+    /// Its level in the film, in dB (`--audio-gain`, #195): 0 leaves it
+    /// as it is.
+    pub gain_db: f64,
+    /// What it is and whose (#195), written into the film's container.
+    pub credit: crate::credit::Credit,
 }
 
 /// How long a cut soundtrack takes to fade out.
@@ -362,6 +367,9 @@ impl Soundtrack {
             format!("[{input}:a]asetpts=PTS-STARTPTS,atrim=start={skip:.6},asetpts=PTS-STARTPTS");
         if delay_ms > 0.0 {
             f += &format!(",adelay=delays={delay_ms:.3}:all=1");
+        }
+        if self.gain_db != 0.0 {
+            f += &format!(",volume={:.4}dB", self.gain_db);
         }
         f += &format!(",apad,atrim=end={:.6}", self.seconds);
         if self.is_cut() {
@@ -487,12 +495,15 @@ pub fn decode_mono(
 }
 
 /// How a process ended, and all it wrote to stdout and to stderr.
-type Ran = (std::process::ExitStatus, Vec<u8>, Vec<u8>);
+pub(crate) type Ran = (std::process::ExitStatus, Vec<u8>, Vec<u8>);
 
 /// Run `cmd` with no stdin, taking all it writes to stdout and stderr,
 /// and poll `stopped` while it runs: once that is up, kill it (on Windows
 /// with what it started, through its Job Object) and return `Ok(None)`.
-fn run_stoppable(cmd: &mut Command, stopped: &dyn Fn() -> bool) -> std::io::Result<Option<Ran>> {
+pub(crate) fn run_stoppable(
+    cmd: &mut Command,
+    stopped: &dyn Fn() -> bool,
+) -> std::io::Result<Option<Ran>> {
     #[cfg(windows)]
     crate::group::prepare_job(cmd);
     let mut child = cmd
@@ -880,6 +891,7 @@ impl Encoder {
         out: &Path,
         mix: &[f32],
         rate: u32,
+        credit: &crate::credit::Credit,
     ) -> Result<bool, String> {
         let Encoder::Ffmpeg(job) = self else {
             self.finish()?;
@@ -896,7 +908,14 @@ impl Encoder {
         let staged =
             Staged::create(out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
         let mut cmd = Command::new("ffmpeg");
-        cmd.args(mux_args(format, named, video.path(), rate, staged.path()));
+        cmd.args(mux_args(
+            format,
+            named,
+            video.path(),
+            rate,
+            credit,
+            staged.path(),
+        ));
         let mut second = Encoder::Ffmpeg(FfmpegJob::spawn(
             &mut cmd,
             Some(staged),
@@ -973,6 +992,7 @@ fn mux_args(
     named: bool,
     video: &Path,
     rate: u32,
+    credit: &crate::credit::Credit,
     dest: &Path,
 ) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = Vec::new();
@@ -1000,8 +1020,13 @@ fn mux_args(
     add(&mut args, &["-map", "0:v", "-map", "1:a", "-c:v", "copy"]);
     // As `ffmpeg_args` encodes a soundtrack.
     add(&mut args, audio_encoder(format));
-    if format == Format::Mp4 {
-        add(&mut args, &["-movflags", "+faststart"]);
+    if !credit.is_empty() {
+        // The credit as given, not the first file's tags over again.
+        add(&mut args, &["-map_metadata", "-1"]);
+    }
+    args.extend(credit.metadata_args(format).into_iter().map(Into::into));
+    if format == Format::Mp4 || credit.needs_metadata_tags(format) {
+        add(&mut args, &["-movflags", movflags(format, credit)]);
     }
     if named || format.always_named() {
         add(&mut args, &["-f", format.muxer()]);
@@ -1031,6 +1056,11 @@ fn ffmpeg_args(
         args.extend(words.iter().map(Into::into));
     }
     let FrameShape { width, height, fps } = shape;
+    // The soundtrack's credit (#195), for a film that has its sound.
+    let none = crate::credit::Credit::default();
+    let credit = audio
+        .filter(|_| format.audio_codec().is_some())
+        .map_or(&none, |a| &a.credit);
     add(&mut args, &["-hide_banner", "-loglevel", "error", "-y"]);
     add(&mut args, &["-f", "rawvideo", "-pix_fmt", "rgba"]);
     add(&mut args, &["-s", &format!("{width}x{height}")]);
@@ -1086,7 +1116,7 @@ fn ffmpeg_args(
             add(&mut args, &bt709);
             // faststart so a browser can begin playing before the whole
             // file arrives.
-            add(&mut args, &["-movflags", "+faststart"]);
+            add(&mut args, &["-movflags", movflags(format, credit)]);
         }
         Format::WebM | Format::WebMAlpha => {
             // The tags say what the pixels are (#629): ffmpeg converts the
@@ -1178,11 +1208,26 @@ fn ffmpeg_args(
         }
         Format::PngSequence => unreachable!("psanim writes a PNG sequence itself"),
     }
+    args.extend(credit.metadata_args(format).into_iter().map(Into::into));
+    if format != Format::Mp4 && credit.needs_metadata_tags(format) {
+        add(&mut args, &["-movflags", movflags(format, credit)]);
+    }
     if named || format.always_named() {
         add(&mut args, &["-f", format.muxer()]);
     }
     args.push(dest.into());
     args
+}
+
+/// The `-movflags` of an MP4 (faststart, so a browser can begin playing
+/// before the whole file arrives) or of a QuickTime film, with
+/// `use_metadata_tags` when the soundtrack's credit needs it (#195).
+fn movflags(format: Format, credit: &crate::credit::Credit) -> &'static str {
+    match (format == Format::Mp4, credit.needs_metadata_tags(format)) {
+        (true, true) => "+faststart+use_metadata_tags",
+        (true, false) => "+faststart",
+        _ => "+use_metadata_tags",
+    }
 }
 
 /// A new file in the system's temporary directory for what ffmpeg says,
@@ -1440,6 +1485,8 @@ mod tests {
             start: 0.0,
             seconds: 0.3,
             source_seconds: 1.0,
+            gain_db: 0.0,
+            credit: Default::default(),
         };
         let head = "-hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s 64x48 -r 10 -i -";
         // The changes since: the MP4's frames are tagged BT.709 (#576),
@@ -1688,6 +1735,8 @@ mod tests {
             start: 0.0,
             seconds: 0.3,
             source_seconds: 1.0,
+            gain_db: 0.0,
+            credit: Default::default(),
         };
         for (format, codec) in [
             (Format::ProRes, "pcm_s16le"),
@@ -1698,13 +1747,62 @@ mod tests {
             let got = args_of(format, None, &GifStyle::default(), Some(&a));
             assert!(got.contains(&format!(" -map [a] -c:a {codec} ")), "{got}");
             assert!(!got.contains(" -an "), "{got}");
-            let mux = mux_args(format, false, Path::new("V"), 48000, Path::new("OUT"))
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let mux = mux_args(
+                format,
+                false,
+                Path::new("V"),
+                48000,
+                &Default::default(),
+                Path::new("OUT"),
+            )
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
             assert!(mux.contains(&format!(" -c:v copy -c:a {codec} ")), "{mux}");
         }
+    }
+
+    /// A soundtrack's level (#195) is a `volume` in its own chain, before
+    /// the padding, which keeps ending `[a]`; its credit goes in as
+    /// metadata, an MP4's with `use_metadata_tags` beside faststart.
+    #[test]
+    fn a_soundtracks_level_and_credit() {
+        let mut a = Soundtrack {
+            path: PathBuf::from("./tone.wav"),
+            offset: 0.0,
+            start: 0.0,
+            seconds: 0.3,
+            source_seconds: 1.0,
+            gain_db: -6.0,
+            credit: crate::credit::Credit {
+                licence: Some("CC0 1.0".into()),
+                ..Default::default()
+            },
+        };
+        let f = a.filter();
+        assert!(f.contains(",volume=-6.0000dB,apad,"), "{f}");
+        assert!(f.ends_with("[a]"), "{f}");
+        let got = args_of(Format::Mp4, None, &GifStyle::default(), Some(&a));
+        assert!(
+            got.contains(" -movflags +faststart+use_metadata_tags "),
+            "{got}"
+        );
+        assert!(
+            got.contains(" -metadata soundtrack_licence=CC0 1.0 "),
+            "{got}"
+        );
+        let got = args_of(Format::ProRes, None, &GifStyle::default(), Some(&a));
+        assert!(got.contains(" -movflags +use_metadata_tags "), "{got}");
+        // No credit, no level: the arguments as they were.
+        a.gain_db = 0.0;
+        a.credit = Default::default();
+        assert!(!a.filter().contains("volume"));
+        let got = args_of(Format::Mp4, None, &GifStyle::default(), Some(&a));
+        assert!(!got.contains("metadata"), "{got}");
+        // A GIF has no sound, so no credit either.
+        let got = args_of(Format::Gif, None, &GifStyle::default(), Some(&a));
+        assert!(!got.contains("metadata"), "{got}");
     }
 
     #[test]

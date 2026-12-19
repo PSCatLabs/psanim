@@ -84,7 +84,11 @@ without one, quotes are characters like any other. `--text NAME=VALUE`
 (repeatable) sets a text signal for the whole movie, over a CSV's of the
 same name: `--text 'now.playing=Maple Leaf Rag'`. A text is cut to 256
 bytes of UTF-8. `--audio FILE` and
-`--audio-offset S` give `render` a soundtrack ("A soundtrack", below);
+`--audio-offset S` give `render` a soundtrack ("A soundtrack", below),
+and `--audio-gain`, `--loudness` and the `--audio-title`,
+`--audio-artist`, `--audio-licence` and `--audio-source` credit set its
+level, the film's loudness and whose the music is ("Loudness, level and
+credit", below);
 `--sounds MAP.json` gives `render` (and `check`, for its warnings) a map
 of sound files ("Sounds a movie makes", below).
 
@@ -177,6 +181,59 @@ clicks land on the flash frames, within a frame, in MP4 and WebM, for a
 whole render and for `--from 0.4 --to 2.5`. A gallery piece names its
 soundtrack with a `% Audio: FILE` comment, which `scripts/build_gallery.sh`
 passes to the MP4 render; Fresh is the first.
+
+### Loudness, level and credit
+
+```sh
+psanim render film.ps --audio song.ogg --loudness -14 -o film.mp4      # the film at -14 LUFS
+psanim render film.ps --audio song.ogg --audio-gain -6 -o film.mp4     # the song 6 dB down under the cues
+psanim render film.ps --audio song.ogg --audio-licence 'CC0 1.0' -o film.mp4
+psanim info film.ps --audio song.ogg                                   # prints the song's credit
+```
+
+- `--loudness LUFS` (-70 to -5) brings the film's whole sound, the
+  soundtrack with the sounds and cues mixed over it, to that integrated
+  loudness, with ffmpeg's `loudnorm`: once to measure, once to change. It
+  changes the level alone when that keeps the true peak under -1 dBTP;
+  otherwise `loudnorm` limits the peaks as it goes, which reaches less
+  than asked on a track of loud transients, so the result is measured
+  and, while it is more than 0.5 LU off, normalized again from the
+  original with the aim moved by the miss (at most three times). It is
+  off unless asked for (D6 in #189): `-14` is the usual figure for
+  streaming. A silent film is left as it is.
+- `--audio-gain DB` (-60 to 60) sets the soundtrack's level before the
+  sounds are mixed over it: `-6` puts a song 6 dB under the cues. It
+  needs `--audio`.
+- Either flag sends the soundtrack through the mix (as the sounds a
+  movie makes go, below), so it is limited to -1 dBFS like them. A mono
+  file goes out on both sides at its own level, which a loudness meter
+  counts 3 LU louder than the same file muxed as mono.
+- With `--json`, `"loudness"` says how loud the written film is,
+  measured by ffmpeg's `ebur128` over its sound: `"integrated_lufs"`,
+  `"true_peak_dbtp"` and `"range_lu"`, with `"target_lufs"` (`null`
+  without `--loudness`) and, when it normalized, the mix `"before"`,
+  `loudnorm`'s last `"mode"` (`linear` or `dynamic`) and how many
+  `"passes"`. It is `null` for a film with no sound, or one written in
+  place (a FIFO). The encoders move the peak a little: Fresh, asked for
+  -14, measured -14.1 LUFS with a true peak of -0.1 dBTP in its MP4.
+- **The credit**: `--audio-title`, `--audio-artist`, `--audio-licence`
+  and `--audio-source` say what the soundtrack is and whose; each one
+  left out is taken from the file's own tag (`title`; `artist`;
+  `license` or `licence`; `source`, `url` or `purl`). The film carries
+  them as container metadata under `soundtrack_title`,
+  `soundtrack_artist`, `soundtrack_licence` and `soundtrack_source`
+  (an MP4 or a QuickTime file with `+use_metadata_tags`, without which
+  its muxer drops keys of its own), with a `comment` that says the
+  whole credit, which players show. `render --json` has it as
+  `"audio"`'s `"credit"`; `info --audio FILE` prints it (and `info
+  --json` has it as `"soundtrack"`).
+- **In the gallery**, a piece's soundtrack carries a licence line (D7):
+  `% Audio-Licence: CC0 1.0` beside its `% Audio: FILE`, with
+  `% Audio-Title:`, `% Audio-Artist:` and `% Audio-Source:` lines if it
+  has them. `scripts/build_gallery.sh` passes them to the render, and
+  `scripts/build_site.py` shows the credit under the film. A test
+  (`every_gallery_sound_has_a_licence_line`) fails for a sound file in
+  `gallery/` that no piece names, or a soundtrack with no licence line.
 
 ### Sounds a movie makes
 

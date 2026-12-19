@@ -6,9 +6,11 @@
 
 mod args;
 mod atomic;
+mod credit;
 mod encode;
 mod group;
 mod interrupt;
+mod loudness;
 mod mcp;
 mod mix;
 mod scan;
@@ -66,7 +68,8 @@ USAGE
   (the program `-` is read from stdin)
 
 COMMANDS
-  info     Show what the program declares: size, duration, frames, mode, parameters.
+  info     Show what the program declares: size, duration, frames, mode, parameters;
+           with --audio FILE, the soundtrack's credit.
   check    Load the program and render a sample of frames small. Reports errors,
            blank frames (around each storyboard beat start and reel clip start
            too), a movie that never moves, abrupt jumps, text cut off, too small
@@ -119,6 +122,12 @@ INPUTS
                       ProRes (PCM) or FFV1 (FLAC)                           (render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays
                       (default 0; negative skips into the file)            (render)
+  --audio-gain DB     the soundtrack's level under the movie's sounds       (render)
+  --audio-title T, --audio-artist A, --audio-licence L, --audio-source S
+                      the soundtrack's credit, written into the film; each one
+                      left out comes from the file's tags          (render, info)
+  --loudness LUFS     bring the film's sound to this loudness (e.g. -14) with
+                      ffmpeg's loudnorm; --json measures it either way    (render)
   --no-sounds         leave out the sounds the movie makes (`sound`, /Cues): the
                       film has only --audio, if any                         (render)
   --sounds MAP.json   sound files by name, looked up before the built-in voices:
@@ -380,15 +389,27 @@ fn program(c: &Common) -> Result<(PathBuf, String), Fail> {
 }
 
 fn cmd_info(rest: &[String]) -> Result<(), Fail> {
-    let c = parse(rest, &[])?;
+    let mut known = vec!["audio"];
+    known.extend(credit::FLAGS);
+    let c = parse(rest, &known)?;
+    // The soundtrack's credit (#195): the flags over the file's own tags.
+    let flags = credit_flags(&c)?;
+    let soundtrack = match c.extra.get("audio").map(PathBuf::from) {
+        Some(f) if !f.is_file() => {
+            return Err(usage(format!("--audio: no such file {}", f.display())));
+        }
+        Some(f) => Some((flags.over(credit::Credit::from_tags(&f)), f)),
+        None => None,
+    };
     let (path, source) = c.source().map_err(usage)?;
     let movie = Movie::load(&source, &c.options(Scale::Factor(1.0)).map_err(usage)?)?;
     let m = movie.meta();
     if c.json {
-        outln!(
-            "{}",
-            json!({"ok": true, "file": path, "movie": m.to_json()})
-        );
+        let mut j = json!({"ok": true, "file": path, "movie": m.to_json()});
+        if let Some((credit, f)) = &soundtrack {
+            j["soundtrack"] = json!({"file": f, "credit": credit.json()});
+        }
+        outln!("{j}");
         return Ok(());
     }
     outln!("{}", m.title.as_deref().unwrap_or(&name_of(&path)));
@@ -434,6 +455,18 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
     }
     for (k, v) in &m.params {
         outln!("  param       {k} (default {v})");
+    }
+    if let Some((credit, f)) = &soundtrack {
+        outln!("  soundtrack  {}", f.display());
+        outln!(
+            "  credit      {}",
+            if credit.is_empty() {
+                "none: no title, artist, licence or source in the file's tags or the flags"
+                    .to_string()
+            } else {
+                credit.line()
+            }
+        );
     }
     Ok(())
 }
@@ -621,6 +654,31 @@ fn sound_map(c: &Common) -> Result<mix::SoundMap, Fail> {
     }
 }
 
+/// The soundtrack's credit the `--audio-title`, `--audio-artist`,
+/// `--audio-licence` and `--audio-source` flags give (#195); each needs
+/// `--audio`.
+fn credit_flags(c: &Common) -> Result<credit::Credit, Fail> {
+    let mut got = credit::FLAGS.iter().map(|f| {
+        c.extra
+            .get(*f)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    });
+    let mut next = || got.next().flatten();
+    let credit = credit::Credit {
+        title: next(),
+        artist: next(),
+        licence: next(),
+        source: next(),
+    };
+    if let Some(f) = credit::FLAGS.iter().find(|f| c.has(f))
+        && !c.has("audio")
+    {
+        return Err(usage(format!("--{f} needs --audio FILE")));
+    }
+    Ok(credit)
+}
+
 fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let c = parse(
         rest,
@@ -633,6 +691,12 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "gif-dither",
             "audio",
             "audio-offset",
+            "audio-gain",
+            "audio-title",
+            "audio-artist",
+            "audio-licence",
+            "audio-source",
+            "loudness",
             "poster",
             "poster-at",
             "contact-sheet",
@@ -722,8 +786,36 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     if c.has("audio-offset") && !c.has("audio") {
         return Err(usage("--audio-offset needs --audio FILE"));
     }
+    // The soundtrack's level under the sounds, and the final mix's
+    // loudness (#195).
+    let audio_gain: Option<f64> = c.extra_num("audio-gain").map_err(usage)?;
+    if let Some(g) = audio_gain {
+        if !g.is_finite() || g.abs() > 60.0 {
+            return Err(usage(format!(
+                "--audio-gain: '{g}' is not a level in dB from -60 to 60"
+            )));
+        }
+        if !c.has("audio") {
+            return Err(usage("--audio-gain needs --audio FILE"));
+        }
+    }
+    let loudness: Option<f64> = c.extra_num("loudness").map_err(usage)?;
+    if let Some(l) = loudness.filter(|l| !loudness::TARGETS.contains(l)) {
+        return Err(usage(format!(
+            "--loudness: '{l}' is not a loudness in LUFS from {} to {}",
+            loudness::TARGETS.start(),
+            loudness::TARGETS.end()
+        )));
+    }
+    let credit_flags = credit_flags(&c)?;
     let audio_file = c.extra.get("audio").map(std::path::PathBuf::from);
     let with_sound = format.audio_codec().is_some();
+    if loudness.is_some() && !with_sound {
+        eprintln!(
+            "warning: --loudness is ignored: a {} has no sound",
+            format.name()
+        );
+    }
     if let Some(f) = &audio_file {
         if !f.is_file() {
             return Err(usage(format!("--audio: no such file {}", f.display())));
@@ -784,11 +876,13 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let soundtrack = audio_file
         .zip(source_seconds)
         .map(|(path, source_seconds)| Soundtrack {
+            credit: credit_flags.clone().over(credit::Credit::from_tags(&path)),
             path,
             offset: audio_offset,
             start: first as f64 / meta.fps,
             seconds: frames.len() as f64 / meta.fps,
             source_seconds,
+            gain_db: audio_gain.unwrap_or(0.0),
         });
     let mut encoder = Encoder::start(
         format,
@@ -931,15 +1025,27 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     }
     // With sounds, the film's sound is their mix over the soundtrack;
     // without, the video is finished as it was started, so a render with
-    // no `sound` is the file it always was.
+    // no `sound` is the file it always was. A soundtrack given a level or
+    // a loudness (#195) goes through the mix too, so it is limited as the
+    // sounds are and normalized as a whole.
+    let with_sounds = !sounds.is_empty() && !no_sounds;
+    let adjusted = soundtrack.is_some() && (loudness.is_some() || audio_gain.is_some());
     let mut mixed = false;
-    if sounds.is_empty() || !with_sound || no_sounds {
+    let mut normalized: Option<loudness::Normalized> = None;
+    if !with_sound || !(with_sounds || adjusted) {
+        if loudness.is_some() && with_sound && soundtrack.is_none() && !c.quiet {
+            eprintln!("warning: --loudness is ignored: the film has no sound to normalize");
+        }
         encoder.finish().map_err(Fail::Output)?;
     } else {
         // Ctrl-C stops the decode and the mix too (#576).
-        sounds
-            .load_files(&interrupt::caught)
-            .map_err(Fail::Output)?;
+        if with_sounds {
+            sounds
+                .load_files(&interrupt::caught)
+                .map_err(Fail::Output)?;
+        }
+        let none = mix::Mix::default();
+        let heard = if with_sounds { &sounds } else { &none };
         let bed = match &soundtrack {
             Some(s) => Some(
                 s.decode(mix::RATE, &interrupt::caught)
@@ -947,13 +1053,41 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             ),
             None => None,
         };
-        let track = sounds
+        let mut track = heard
             .render(total as f64 / meta.fps, bed, &interrupt::caught)
             .map_err(Fail::Output)?;
+        if let Some(target) = loudness {
+            let (t, n) =
+                loudness::normalize(&track, target, &interrupt::caught).map_err(Fail::Output)?;
+            track = t;
+            normalized = Some(n);
+        }
+        let none = credit::Credit::default();
+        let credit = soundtrack.as_ref().map_or(&none, |s| &s.credit);
         mixed = encoder
-            .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE)
+            .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE, credit)
             .map_err(Fail::Output)?;
+        if !mixed && (adjusted || loudness.is_some()) && !c.quiet {
+            eprintln!(
+                "warning: the film was written in place, with no file to add its sound to: it has {}",
+                if soundtrack.is_some() {
+                    "the soundtrack as it is, with no --audio-gain or --loudness"
+                } else {
+                    "no sound"
+                }
+            );
+        }
     }
+    // How loud the film is, measured from the file written (#195).
+    let has_sound = with_sound && (mixed || (soundtrack.is_some() && !adjusted));
+    let measured = if has_sound
+        && (c.json || loudness.is_some())
+        && std::fs::metadata(&out).is_ok_and(|m| m.is_file())
+    {
+        Some(loudness::measure_file(&out, &interrupt::caught).map_err(Fail::Output)?)
+    } else {
+        None
+    };
     if !sounds.is_empty() && !mixed && !no_sounds && !c.quiet {
         // Not an error: the pictures are still right.
         eprintln!(
@@ -998,13 +1132,25 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let audio_json = soundtrack.as_ref().map(|a| {
         json!({"file": a.path, "codec": format.audio_codec(),
                "offset": a.offset, "start": a.start, "seconds": a.seconds,
-               "source_seconds": a.source_seconds, "cut": a.is_cut()})
+               "source_seconds": a.source_seconds, "cut": a.is_cut(),
+               "gain_db": a.gain_db, "credit": a.credit.json()})
+    });
+    let loudness_json = measured.map(|m| {
+        let mut j = m.json();
+        j["target_lufs"] = json!(loudness);
+        if let Some(n) = &normalized {
+            j["before"] = n.before.json();
+            j["mode"] = json!(n.mode);
+            j["passes"] = json!(n.passes);
+        }
+        j
     });
     if c.json {
         outln!(
             "{}",
             json!({"ok": true, "output": out, "format": format.name(), "frames": total, "audio": audio_json,
-                   "sounds": (!sounds.is_empty() || sounds.dropped > 0).then(|| sounds.json(mixed)),
+                   "loudness": loudness_json,
+                   "sounds": (!sounds.is_empty() || sounds.dropped > 0).then(|| sounds.json(mixed && with_sounds)),
                    "width": meta.pixel_width, "height": meta.pixel_height, "fps": meta.fps,
                    "seconds_of_video": total as f64 / meta.fps, "threads": threads,
                    "render_seconds": render_secs, "total_seconds": total_secs,
@@ -1038,11 +1184,23 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                 String::new()
             }
         );
-        if mixed {
+        if mixed && with_sounds {
             eprintln!(
                 "  with {} sounds mixed in: {}",
                 sounds.len(),
                 sounds.names()
+            );
+        }
+        if let (Some(m), Some(target)) = (&measured, loudness) {
+            let db = |v: Option<f64>| v.map_or("-inf".to_string(), |v| format!("{v:.1}"));
+            eprintln!(
+                "  loudness {} LUFS (asked for {target}), true peak {} dBTP{}",
+                db(m.integrated),
+                db(m.true_peak),
+                match normalized.as_ref().and_then(|n| n.mode.as_deref()) {
+                    Some(mode) => format!(", loudnorm {mode}"),
+                    None => ", silent: left as it was".to_string(),
+                }
             );
         }
         if let Some(p) = &poster_json {
