@@ -168,6 +168,7 @@ export class PsAnimPlayer extends HTMLElement {
     this.audioWarned = false;
     this.round = 0;          // the loops played since the movie opened: the cues' unwrapped clock
     this.lastU = null;       // the unwrapped time of the last frame asked for while playing
+    this.playFrom = null;    // where play or a seek started, on the unwrapped clock: the first cues are taken from there
     this.cueGeneration = 0;  // moves on when the cues start afresh: a frame's cues from before are dropped
     this.signalsLoad = null; // the `signals` fetch: a promise of { text } or { error }
     this.signalsRequest = 0;
@@ -333,6 +334,7 @@ export class PsAnimPlayer extends HTMLElement {
     this.opening = generation;
     this.playing = false;
     this.audio?.pause();   // the soundtrack waits for the film (play() after the open starts both)
+    this.#silence();       // and the old movie's cues already scheduled stop (Codex, PR #718)
     if (this.inflight) this.#dropDriver();
     let opening = null;
     let driver = null;
@@ -487,11 +489,18 @@ export class PsAnimPlayer extends HTMLElement {
       this.soundDriver = driver;
     }
     let cues = null;
-    if (out && this.playing && meta.cues?.length) {
+    if (out?.running && this.playing && meta.cues?.length) {
       const u = this.round * meta.duration + at;
-      const step = this.lastU != null && u > this.lastU ? u - this.lastU : 0;
+      let from = u;
+      let step = this.lastU != null && u > this.lastU ? u - this.lastU : 0;
+      // The first frame since play or a seek takes from where it started.
+      if (this.lastU == null && this.playFrom != null && u >= this.playFrom && u - this.playFrom < 0.5) {
+        from = this.playFrom;
+        step = u - from + 1 / meta.fps;
+      }
+      this.playFrom = null;
       this.lastU = u;
-      cues = out.takeCues(meta.cues, meta.duration, u, Math.max(1 / meta.fps, Math.min(step, 0.5)), this.#loops());
+      cues = out.takeCues(meta.cues, meta.duration, from, Math.max(1 / meta.fps, Math.min(step, 0.5)), this.#loops());
     }
     const sound = out?.request(this.soundEpoch, cues) ?? null;
     const cueGeneration = this.cueGeneration;
@@ -557,6 +566,7 @@ export class PsAnimPlayer extends HTMLElement {
       // Nor those already scheduled from where it was (Codex, PR #718).
       this.#silence();
       this.#gesture();
+      this.playFrom = this.round * (this.meta?.duration ?? 0) + this.time;
     }
     if (this.audio && this.#audioTo(this.time) && this.playing) this.#audioPlay();
     if (this.stopped) this.#open();   // the request waits for the open
@@ -643,6 +653,10 @@ export class PsAnimPlayer extends HTMLElement {
     this.#forgetCues();
     if (this.audio && this.#audioTo(this.time)) this.#audioPlay();
     this.lastTick = performance.now();
+    // The cues are taken from where it starts, so one at that very time
+    // plays (Codex, PR #718: a cue at 0 was skipped, the first frame
+    // coming an animation frame later).
+    this.playFrom = this.round * this.meta.duration + this.time;
     const loop = (this.loop = (this.loop ?? 0) + 1);
     const tick = (now) => {
       if (!this.playing || loop !== this.loop) return;
@@ -715,8 +729,11 @@ export class PsAnimPlayer extends HTMLElement {
 
   #setAudio(value) {
     const old = this.audio;
+    // A soundtrack added, changed or taken away while playing: pause, and
+    // the play button starts the film and the new sound together (Codex,
+    // PR #718: one added to a playing film froze it at the sound's 0).
+    if (this.playing) this.pause();
     if (old) {
-      if (this.playing) this.pause();
       old.pause();
       old.removeAttribute("src");
       try { old.load(); } catch { /* nothing to drop */ }
