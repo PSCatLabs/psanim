@@ -1230,7 +1230,7 @@ fn render_audio_warns_for_png_frames_and_rejects_bad_flags() {
     ]);
     assert_eq!(code, 0, "{r}");
     assert!(r["audio"].is_null(), "{r}");
-    assert!(stderr.contains("--audio is ignored"), "{stderr}");
+    assert!(stderr.contains("--audio is not muxed"), "{stderr}");
 }
 
 /// Every command that prints to stdout stops quietly when its reader has

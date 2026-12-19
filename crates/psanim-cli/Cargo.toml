@@ -22,6 +22,8 @@ path = "src/main.rs"
 psanim.workspace = true
 pscat.workspace = true
 serde_json = "1"
+# The analysis cache's key (#192): already in the build through PSCat.
+sha2 = "0.11"
 
 # Unix only: Ctrl-C stops a render cleanly (interrupt.rs). Already in the
 # build through PSCat; no other crate comes with it.
