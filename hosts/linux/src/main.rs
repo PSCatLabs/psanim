@@ -66,19 +66,23 @@ mod linux {
         Movie::load(source, &options).map_err(|e| e.to_string())
     }
 
+    /// Seconds since local midnight, with the fraction of the second: the
+    /// clock's colons blink on the half second.
     fn local_seconds() -> Result<f64, String> {
-        let now = unsafe { libc::time(std::ptr::null_mut()) };
-        if now == -1 {
-            return Err("could not read the system clock".to_string());
-        }
+        let since_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "the system clock is before 1970".to_string())?;
+        let now = libc::time_t::try_from(since_epoch.as_secs())
+            .map_err(|_| "the system clock is out of range".to_string())?;
         let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
         if unsafe { libc::localtime_r(&now, local.as_mut_ptr()) }.is_null() {
             return Err("could not convert the system clock to local time".to_string());
         }
         let local = unsafe { local.assume_init() };
-        Ok(f64::from(
-            local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec,
-        ))
+        Ok(
+            f64::from(local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec)
+                + f64::from(since_epoch.subsec_nanos()) / 1e9,
+        )
     }
 
     fn opaque_rgb(rgba: &[u8], output: &mut [u32]) {
