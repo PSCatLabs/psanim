@@ -345,9 +345,11 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
 - **Decoding.** A WAV file of integer PCM (8, 16, 24 or 32 bits) or
   floats (32 or 64) is read by psanim itself, with or without ffmpeg.
   Anything else is decoded by ffmpeg, at the file's own sample rate, to
-  32-bit floats on a pipe (`ffprobe` and `ffmpeg` on PATH). Several
-  channels are analysed as one, their mean. A broken WAV file (data cut
-  short, no data) is a usage error (exit 2).
+  32-bit floats on a pipe (`ffprobe` and `ffmpeg` on PATH; without them
+  such a file is exit 3, as for `render`). So is a WAV file whose data
+  is cut short; one written to a pipe, its data's size unknown, is read
+  to its end. Several channels are analysed as one, their mean. A WAV
+  file with no data, or a file with no audio, is a usage error (exit 2).
 - **The same bytes.** The same file and options give the same CSV, byte
   for byte, on every run (tested; on any number of cores, as the rows are
   computed apart). A file ffmpeg decodes is only as repeatable as that
@@ -375,8 +377,13 @@ of the contract's names (then nothing is analysed). It reads, in order:
    one made with other `--bands` or `--rate` is read as it is.
 
 `--audio-offset S` moves the signals with the soundtrack: its first
-sample, and the analysis's time 0, are at movie time `S`. A GIF or PNG
-sequence has no sound, but the analysis is still read.
+sample, and the analysis's time 0, are at movie time `S`. Before the
+soundtrack plays and after it ends the levels and bands read 0 (a row of
+silence half a window outside the sound is added as the file is read,
+not written into it). A GIF or PNG sequence has no sound, but the
+analysis is still read. An analysis that cannot be made stops the
+command: a usage error for the file's fault (exit 2), exit 3 for the
+machine's (no ffmpeg).
 
 ### `psanim voice`
 
