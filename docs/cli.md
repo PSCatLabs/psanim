@@ -198,7 +198,11 @@ psanim info film.ps --audio song.ogg                                   # prints 
   otherwise `loudnorm` limits the peaks as it goes, which reaches less
   than asked on a track of loud transients, so the result is measured
   and, while it is more than 0.5 LU off, normalized again from the
-  original with the aim moved by the miss (at most three times). It is
+  original with the aim moved by the miss (at most three times). A
+  target the peaks leave no room for is missed rather than met by
+  clipping, with a warning: Fresh, a beat with 0 dBTP kicks, asked for
+  -9, reached -12.0 LUFS after three passes (and its MP4's true peak
+  went to +1.0 dBTP, which is warned about too). It is
   off unless asked for (D6 in #189): `-14` is the usual figure for
   streaming. A silent film is left as it is.
 - `--audio-gain DB` (-60 to 60) sets the soundtrack's level before the
@@ -206,16 +210,17 @@ psanim info film.ps --audio song.ogg                                   # prints 
   needs `--audio`.
 - Either flag sends the soundtrack through the mix (as the sounds a
   movie makes go, below), so it is limited to -1 dBFS like them. A mono
-  file goes out on both sides at its own level, which a loudness meter
-  counts 3 LU louder than the same file muxed as mono.
+  file goes out on both sides at its own level.
 - With `--json`, `"loudness"` says how loud the written film is,
-  measured by ffmpeg's `ebur128` over its sound: `"integrated_lufs"`,
+  measured by ffmpeg's `ebur128` over its sound (a mono track counted
+  as the same sound on both sides, as it plays): `"integrated_lufs"`,
   `"true_peak_dbtp"` and `"range_lu"`, with `"target_lufs"` (`null`
   without `--loudness`) and, when it normalized, the mix `"before"`,
   `loudnorm`'s last `"mode"` (`linear` or `dynamic`) and how many
   `"passes"`. It is `null` for a film with no sound, or one written in
-  place (a FIFO). The encoders move the peak a little: Fresh, asked for
-  -14, measured -14.1 LUFS with a true peak of -0.1 dBTP in its MP4.
+  place (a FIFO). The lossy encoders move the peak: Fresh, asked for
+  -14, measured -14.1 LUFS with a true peak of -0.9 dBTP in FFV1 (FLAC,
+  lossless) and -0.1 dBTP in its MP4 (AAC).
 - **The credit**: `--audio-title`, `--audio-artist`, `--audio-licence`
   and `--audio-source` say what the soundtrack is and whose; each one
   left out is taken from the file's own tag (`title`; `artist`;
@@ -224,7 +229,7 @@ psanim info film.ps --audio song.ogg                                   # prints 
   `soundtrack_artist`, `soundtrack_licence` and `soundtrack_source`
   (an MP4 or a QuickTime file with `+use_metadata_tags`, without which
   its muxer drops keys of its own), with a `comment` that says the
-  whole credit, which players show. `render --json` has it as
+  whole credit in one line. `render --json` has it as
   `"audio"`'s `"credit"`; `info --audio FILE` prints it (and `info
   --json` has it as `"soundtrack"`).
 - **In the gallery**, a piece's soundtrack carries a licence line (D7):

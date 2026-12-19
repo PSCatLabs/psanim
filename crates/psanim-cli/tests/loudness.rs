@@ -196,12 +196,12 @@ fn audio_gain_sets_the_soundtrack_level_and_json_measures_it() {
     assert!(plain["loudness"]["mode"].is_null(), "{plain}");
     let down = render("gain_down.mp4", &["--audio-gain", "-6"]);
     assert_eq!(down["audio"]["gain_db"], -6.0);
-    // The mono file goes out as stereo through the mix (both sides at its
-    // own level), which measures 3 LU louder than the mono track muxed
-    // as it is: so the step is -6 + 3.
+    // The mono file goes out as stereo through the mix, the plain render
+    // muxes it as mono; the measure counts a mono track as the same sound
+    // on both sides (dual mono), so the two compare and the step is -6.
     let step = down["loudness"]["integrated_lufs"].as_f64().unwrap()
         - plain["loudness"]["integrated_lufs"].as_f64().unwrap();
-    assert!((step + 3.0).abs() < 0.5, "{step}");
+    assert!((step + 6.0).abs() < 0.3, "{step}");
 }
 
 #[test]
@@ -338,4 +338,125 @@ fn the_credit_goes_into_every_container_with_sound_and_info_prints_it() {
         text.contains("credit      \u{201c}Their Title\u{201d} by Someone, licence CC BY 4.0"),
         "{text}"
     );
+}
+
+/// A mono 48 kHz 16-bit WAV, `seconds` long, with a 10 ms 1 kHz click at
+/// the start of every second.
+fn click_wav(path: &Path, seconds: f64) {
+    let rate = 48_000u32;
+    let n = (seconds * f64::from(rate)).round() as u32;
+    let mut b = Vec::with_capacity(44 + 2 * n as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + 2 * n).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(2 * rate).to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(2 * n).to_le_bytes());
+    for i in 0..n {
+        let in_second = i % rate;
+        let v = if in_second < rate / 100 {
+            let t = f64::from(in_second) / f64::from(rate);
+            (20_000.0 * (2.0 * std::f64::consts::PI * 1000.0 * t).sin()) as i16
+        } else {
+            0
+        };
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+/// The times, in seconds, at which the file's sound goes from silence to
+/// a click, and how long the sound is.
+fn clicks(file: &Path) -> (Vec<f64>, f64) {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(file)
+        .args([
+            "-map", "0:a", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let samples = out.stdout.as_chunks::<2>().0;
+    let mut onsets = Vec::new();
+    let mut last: Option<usize> = None;
+    for (i, s) in samples.iter().enumerate() {
+        if i16::from_le_bytes(*s).unsigned_abs() > 3000 {
+            if last.is_none_or(|l| i - l > 24_000) {
+                onsets.push(i as f64 / 48_000.0);
+            }
+            last = Some(i);
+        }
+    }
+    (onsets, samples.len() as f64 / 48_000.0)
+}
+
+/// Normalizing moves no sound against the frames: the clicks of a track
+/// that clicks every second land where they land without --loudness, for
+/// the whole film and for spans of it, the short ones included (shorter
+/// than loudnorm's 3 s window, and than the 0.4 s a loudness is measured
+/// over).
+#[test]
+fn loudness_keeps_the_sound_in_sync() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let ps = movie("loudness_sync");
+    let track = dir().join("clicks_sync.wav");
+    click_wav(&track, 6.0);
+    let frame = 0.1;
+    for (name, span, want) in [
+        (
+            "sync_all.webm",
+            &[][..],
+            &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0][..],
+        ),
+        (
+            "sync_part.webm",
+            &["--from", "0.4", "--to", "2.5"][..],
+            &[0.6, 1.6][..],
+        ),
+        (
+            "sync_short.webm",
+            &["--from", "0.9", "--to", "2.0"][..],
+            &[0.1][..],
+        ),
+        (
+            "sync_tiny.webm",
+            &["--from", "0.9", "--to", "1.2"][..],
+            &[0.1][..],
+        ),
+    ] {
+        let out = dir().join(name);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--audio".as_ref(),
+            track.as_os_str(),
+            "--loudness".as_ref(),
+            "-14".as_ref(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        args.extend(span.iter().map(std::ffi::OsStr::new));
+        let (code, r, _) = run(&args);
+        assert_eq!(code, 0, "{name}: {r}");
+        let seconds = r["seconds_of_video"].as_f64().unwrap();
+        let (got, length) = clicks(&out);
+        assert!(
+            (length - seconds).abs() < frame,
+            "{name}: {length} s of sound for {seconds}"
+        );
+        assert_eq!(got.len(), want.len(), "{name}: clicks at {got:?}: {r}");
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 0.01, "{name}: a click at {g}, not {w}");
+        }
+    }
 }

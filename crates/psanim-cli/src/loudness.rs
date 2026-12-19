@@ -12,6 +12,11 @@
 //! for -14, came out at -15.4). So the result is measured and, while it
 //! is more than [`TOLERANCE`] off, the mix is normalized again from the
 //! original with the aim moved by the miss, at most [`PASSES`] times.
+//! That closes a small miss; a large one stays (the same beat, asked
+//! for -9, reached -12.0: aiming higher gains little once the peaks are
+//! held), and `render` warns about it. The true peak is at most
+//! [`TRUE_PEAK`] here; a lossy encoder adds to it (measured: -0.9 dBTP
+//! in FLAC, -0.1 in AAC, for the same mix).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -242,7 +247,16 @@ pub fn normalize(
             .iter()
             .map(|b| f32::from_le_bytes(*b))
             .collect();
-        // Resampled from loudnorm's 192 kHz: a few samples either way.
+        // Resampled from loudnorm's 192 kHz: a few samples either way,
+        // never more than a millisecond's worth, or the sound has moved.
+        let slack = 2 * (RATE as usize / 1000);
+        if out.len().abs_diff(track.len()) > slack {
+            return Err(format!(
+                "ffmpeg's loudnorm gave {} samples for {}: the sound would move against the frames",
+                out.len() / 2,
+                track.len() / 2
+            ));
+        }
         out.resize(track.len(), 0.0);
         if best.as_ref().is_none_or(|(b, _, _)| miss.abs() < b.abs()) {
             best = Some((miss, out, mode));
@@ -262,7 +276,10 @@ pub fn normalize(
 }
 
 /// How loud the sound of the film at `path` is, by ffmpeg's `ebur128`
-/// (true peak on). Polls `stopped` (Ctrl-C).
+/// (true peak on). A mono track counts as the same sound on both sides,
+/// as it plays and as the mix makes it (`dualmono`): without that it
+/// measures 3 LU under the stereo mix of the same file. Polls `stopped`
+/// (Ctrl-C).
 pub fn measure_file(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Measured, String> {
     let file = path.to_string_lossy().into_owned();
     let (_, said) = ffmpeg(
@@ -273,7 +290,7 @@ pub fn measure_file(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Measured,
             "-map",
             "0:a:0",
             "-af",
-            "ebur128=peak=true:framelog=quiet",
+            "ebur128=peak=true:dualmono=true:framelog=quiet",
             "-f",
             "null",
             "-",

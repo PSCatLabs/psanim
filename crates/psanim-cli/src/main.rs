@@ -1071,7 +1071,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             eprintln!(
                 "warning: the film was written in place, with no file to add its sound to: it has {}",
                 if soundtrack.is_some() {
-                    "the soundtrack as it is, with no --audio-gain or --loudness"
+                    "the soundtrack, not normalized (--loudness) and not limited"
                 } else {
                     "no sound"
                 }
@@ -1084,10 +1084,37 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         && (c.json || loudness.is_some())
         && std::fs::metadata(&out).is_ok_and(|m| m.is_file())
     {
-        Some(loudness::measure_file(&out, &interrupt::caught).map_err(Fail::Output)?)
+        match loudness::measure_file(&out, &interrupt::caught) {
+            Ok(m) => Some(m),
+            // Asked for: a film whose loudness cannot be told is a failure.
+            Err(e) if loudness.is_some() || interrupt::caught() => return Err(Fail::Output(e)),
+            // Only `--json`'s report: the film is still right.
+            Err(e) => {
+                if !c.quiet {
+                    eprintln!("warning: the film's loudness was not measured: {e}");
+                }
+                None
+            }
+        }
     } else {
         None
     };
+    // A target the peaks do not allow is missed, not met by clipping:
+    // said, as is a peak the encoder pushed over full scale.
+    if let (Some(m), Some(target)) = (&measured, loudness)
+        && !c.quiet
+    {
+        if let Some(i) = m.integrated.filter(|i| (i - target).abs() > 1.0) {
+            eprintln!(
+                "warning: --loudness {target}: the film measures {i:.1} LUFS; its peaks leave loudnorm no more room"
+            );
+        }
+        if let Some(p) = m.true_peak.filter(|p| *p > 0.0) {
+            eprintln!(
+                "warning: --loudness {target}: the film's true peak is {p:.1} dBTP, over full scale after encoding; a lower target leaves room"
+            );
+        }
+    }
     if !sounds.is_empty() && !mixed && !no_sounds && !c.quiet {
         // Not an error: the pictures are still right.
         eprintln!(
