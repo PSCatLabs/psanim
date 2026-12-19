@@ -45,8 +45,13 @@ fn os(s: &str) -> &std::ffi::OsStr {
 /// Analyse `samples` (written as a 16-bit WAV file) with `extra` options;
 /// the CSV's text.
 fn analyze(d: &Path, name: &str, samples: &[f32], extra: &[&str]) -> String {
+    analyze_at(d, name, samples, fx::RATE, extra)
+}
+
+/// [`analyze`], the sound at `rate`.
+fn analyze_at(d: &Path, name: &str, samples: &[f32], rate: u32, extra: &[&str]) -> String {
     let wav = d.join(format!("{name}.wav"));
-    std::fs::write(&wav, fx::wav(samples, fx::RATE)).unwrap();
+    std::fs::write(&wav, fx::wav(samples, rate)).unwrap();
     let csv = d.join(format!("{name}.csv"));
     let mut args = vec![os("analyze"), wav.as_os_str(), os("-o"), csv.as_os_str()];
     args.extend(extra.iter().map(|a| os(a)));
@@ -102,6 +107,38 @@ fn the_click_lands_its_onsets_within_one_hop_and_agrees_with_the_reference() {
         for (a, b) in bands(&s, row.t, 16).iter().zip(bands(&r, row.t, 16)) {
             assert!((a - b).abs() <= 0.0002, "{a} {b} at {}", row.t);
         }
+    }
+}
+
+/// At 44.1 kHz and at 22.05 kHz, whose 10 ms is no whole number of
+/// samples (frames of 220, as the live producers cut them), the click's
+/// onsets still land within a hop and a tone in its band.
+#[test]
+fn other_sample_rates_keep_the_onsets_and_the_bands() {
+    let d = dir("rates");
+    for rate in [44_100, 22_050] {
+        let text = analyze_at(&d, &format!("clicks{rate}"), &fx::clicks(rate), rate, &[]);
+        assert!(
+            text.lines()
+                .next()
+                .unwrap()
+                .contains(&format!("sample_rate={rate} "))
+        );
+        let got = onsets(&Signals::from_csv(&text).unwrap());
+        let want = fx::click_times();
+        assert_eq!(got.len(), want.len(), "{rate}: {got:?}");
+        for (g, w) in got.iter().zip(&want) {
+            assert!(
+                (g - w).abs() <= 0.01 + 1e-9,
+                "{rate}: onset {g} for a click at {w}"
+            );
+        }
+        let tone = fx::tone(rate, 1000.0, fx::AMPLITUDE, 1.0);
+        let s =
+            Signals::from_csv(&analyze_at(&d, &format!("tone{rate}"), &tone, rate, &[])).unwrap();
+        let b = bands(&s, 0.5, 16);
+        let loudest = (0..16).max_by(|&i, &j| b[i].total_cmp(&b[j])).unwrap();
+        assert_eq!(Some(loudest), audio::band_of(1000.0, 16), "{rate}: {b:?}");
     }
 }
 
@@ -224,12 +261,13 @@ fn bad_options_are_usage_errors() {
     }
     let (code, _, err) = run(&cache, &[os("analyze"), d.join("none.wav").as_os_str()]);
     assert_eq!(code, 2, "{err}");
+    // A WAV file with no data chunk.
     let broken = d.join("broken.wav");
     let bytes = fx::wav(&[0.5; 4800], fx::RATE);
-    std::fs::write(&broken, &bytes[..bytes.len() - 100]).unwrap();
+    std::fs::write(&broken, &bytes[..36]).unwrap();
     let (code, _, err) = run(&cache, &[os("analyze"), broken.as_os_str()]);
     assert_eq!(code, 2);
-    assert!(err.contains("cut short"), "{err}");
+    assert!(err.contains("no data chunk"), "{err}");
     // No -o: the sidecar beside the sound.
     let (code, out, err) = run(&cache, &[os("analyze"), wav.as_os_str(), os("--json")]);
     assert_eq!(code, 0, "{err}");
@@ -335,6 +373,42 @@ fn audio_loads_the_sidecar_or_the_cache_and_follows_the_offset() {
     );
     assert_eq!(code, 2);
     assert!(err.contains("needs --audio"), "{err}");
+}
+
+/// A soundtrack that starts late or ends early is silent where it does
+/// not play: the movie does not read its first or last row held.
+#[test]
+fn audio_is_silent_before_and_after_the_soundtrack() {
+    let d = dir("silence");
+    let cache = d.join("cache");
+    let wav = d.join("tone.wav");
+    std::fs::write(
+        &wav,
+        fx::wav(&fx::tone(fx::RATE, 1000.0, fx::AMPLITUDE, 2.0), fx::RATE),
+    )
+    .unwrap();
+    let movie = d.join("m.ps");
+    std::fs::write(
+        &movie,
+        "<< /Size [8 8] /Duration 5 /FPS 10 >> animation\n\
+         /scene { 0 = /audio.level signal = } def",
+    )
+    .unwrap();
+    let args = [
+        os("--audio"),
+        wav.as_os_str(),
+        os("--audio-offset"),
+        os("1"),
+    ];
+    let want = audio::scale(fx::AMPLITUDE);
+    for (at, playing) in [("0.5", false), ("2", true), ("3.5", false)] {
+        let level = read_at(&cache, &movie, at, &args).1;
+        if playing {
+            assert!((level - want).abs() <= fx::LEVEL_TOLERANCE, "{at}: {level}");
+        } else {
+            assert_eq!(level, 0.0, "{at}");
+        }
+    }
 }
 
 /// A file only ffmpeg reads is decoded at its own rate: a FLAC of the

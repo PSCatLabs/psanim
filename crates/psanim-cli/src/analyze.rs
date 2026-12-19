@@ -13,7 +13,7 @@
 //!
 //! **Decoding** (decision D2). A WAV file of integer PCM (8, 16, 24 or 32
 //! bits) or floats (32 or 64 bits) is read here, with or without ffmpeg,
-//! so its analysis is the same on every machine. Anything else is decoded
+//! so its analysis does not depend on ffmpeg. Anything else is decoded
 //! by ffmpeg, to 32-bit floats on a pipe at the file's own rate. Several
 //! channels are analysed as one, their mean.
 //!
@@ -91,6 +91,25 @@ impl Options {
     }
 }
 
+/// Why there is no analysis: the file's fault (a usage error, exit 2) or
+/// the machine's (no ffmpeg, Ctrl-C: exit 3, as `render` reports them).
+#[derive(Debug)]
+pub enum Failure {
+    File(String),
+    Machine(String),
+}
+
+impl Failure {
+    fn map(self, f: impl FnOnce(String) -> String) -> Failure {
+        match self {
+            Failure::File(m) => Failure::File(f(m)),
+            Failure::Machine(m) => Failure::Machine(f(m)),
+        }
+    }
+}
+
+const INTERRUPTED: &str = "interrupted while the sound was analysed";
+
 /// A decoded sound, one channel (the mean of the file's).
 #[derive(Debug)]
 pub struct Sound {
@@ -167,18 +186,21 @@ pub fn read_wav(bytes: &[u8]) -> Result<Option<Sound>, String> {
                     "the WAV file's rate, {rate} Hz, is not {MIN_RATE} to {MAX_RATE}"
                 ));
             }
-            // A size past the end (a file still being written, or 0xFFFFFFFF
-            // from a stream) is cut short: an error, not a guess.
-            if body + size > bytes.len() {
-                return Err(format!(
-                    "the WAV file's data is cut short: {} of {size} bytes",
-                    bytes.len() - body
-                ));
-            }
+            // A WAV written to a pipe cannot go back to give its data's
+            // size: 0xFFFFFFFF (ffmpeg's) or 0 with data after it means
+            // "to the end". Any other size past the end (a file cut short)
+            // is ffmpeg's to read as well as it can.
+            let end = if size == 0xFFFF_FFFF || (size == 0 && body < bytes.len()) {
+                bytes.len()
+            } else if body + size > bytes.len() {
+                return Ok(None);
+            } else {
+                body + size
+            };
             let width = usize::from(bits / 8);
             let frame = width * channels as usize;
             let c = channels as usize;
-            let samples = bytes[body..body + size]
+            let samples = bytes[body..end]
                 .chunks_exact(frame)
                 .map(|f| {
                     let sum: f64 = f.chunks_exact(width).map(read).sum();
@@ -198,41 +220,57 @@ pub fn read_wav(bytes: &[u8]) -> Result<Option<Sound>, String> {
     Err("the WAV file has no data chunk".into())
 }
 
-/// The sample rate of a file's first audio stream, from ffprobe.
-fn probe_rate(path: &Path) -> Result<u32, String> {
+/// The sample rate and channels of a file's first audio stream, from
+/// ffprobe.
+fn probe(path: &Path) -> Result<(u32, u32), Failure> {
     let out = Command::new("ffprobe")
         .args(["-v", "error", "-select_streams", "a:0"])
-        .args(["-show_entries", "stream=sample_rate", "-of", "csv=p=0"])
+        .args(["-show_entries", "stream=sample_rate,channels", "-of", "csv=p=0"])
         .arg(path)
         .output()
         .map_err(|e| {
-            format!(
-                "{} is not a WAV file this reads, and ffprobe (installed with ffmpeg) cannot run: {e}",
+            Failure::Machine(format!(
+                "{} is not a WAV file psanim reads itself, and ffprobe (installed with ffmpeg) cannot run: {e}",
                 path.display()
-            )
+            ))
         })?;
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse()
-        .ok()
-        .filter(|r| (MIN_RATE..=MAX_RATE).contains(r))
-        .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut it = text.trim().split(',').map(|v| v.trim().parse::<u32>().ok());
+    match (it.next().flatten(), it.next().flatten()) {
+        (Some(rate), Some(channels))
+            if (MIN_RATE..=MAX_RATE).contains(&rate) && (1..=64).contains(&channels) =>
+        {
+            Ok((rate, channels))
+        }
+        _ => Err(Failure::File(format!(
+            "{} holds no audio ffmpeg can read",
+            path.display()
+        ))),
+    }
 }
 
 /// The sound of the file at `path`, whose bytes are `bytes`: read here if
 /// it is a WAV file of PCM or floats, else by ffmpeg at the file's own
 /// rate. Polls `stopped` (Ctrl-C) while ffmpeg decodes.
-pub fn decode(path: &Path, bytes: &[u8], stopped: &dyn Fn() -> bool) -> Result<Sound, String> {
-    if let Some(s) = read_wav(bytes).map_err(|e| format!("{}: {e}", path.display()))? {
+pub fn decode(path: &Path, bytes: &[u8], stopped: &dyn Fn() -> bool) -> Result<Sound, Failure> {
+    if let Some(s) =
+        read_wav(bytes).map_err(|e| Failure::File(format!("{}: {e}", path.display())))?
+    {
         return Ok(s);
     }
-    let rate = probe_rate(path)?;
+    let (rate, channels) = probe(path)?;
     // No cut: 10 million seconds is longer than any file.
-    let samples = crate::encode::decode_mono(path, rate, 1e7, stopped)?;
+    let samples = crate::encode::decode_mono(path, rate, 1e7, stopped).map_err(|m| {
+        if m.starts_with("cannot start") || m.starts_with("interrupted") {
+            Failure::Machine(m)
+        } else {
+            Failure::File(m)
+        }
+    })?;
     Ok(Sound {
         samples,
         rate,
-        channels: 0,
+        channels,
         decoder: "ffmpeg",
     })
 }
@@ -344,9 +382,11 @@ fn band_amplitudes(bins: &[Vec<(usize, f64)>], re: &[f64], im: &[f64], norm: f64
 /// `f(i, re, im)` for each `i` in `0..n`, in order, on every core, `re`
 /// and `im` scratch of `size` for an FFT. Each item is computed alone from
 /// the samples, so the result is the same on any number of threads.
+/// Stops early, leaving the result short, once `stopped` (Ctrl-C) is up.
 fn par_map<T: Send>(
     n: usize,
     size: usize,
+    stopped: &(dyn Fn() -> bool + Sync),
     f: impl Fn(usize, &mut [f64], &mut [f64]) -> T + Sync,
 ) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
@@ -359,6 +399,7 @@ fn par_map<T: Send>(
                 s.spawn(move || {
                     let (mut re, mut im) = (vec![0.0; size], vec![0.0; size]);
                     (from..(from + chunk).min(n))
+                        .take_while(|i| i % 256 != 0 || !stopped())
                         .map(|i| f(i, &mut re, &mut im))
                         .collect::<Vec<T>>()
                 })
@@ -391,7 +432,7 @@ pub struct Analysis {
 /// The rows: level and bands every `1 / rows` seconds, each from a Hann
 /// window of [`window_size`] samples centred on the row's time (zeros
 /// outside the sound).
-fn rows(samples: &[f32], rate: u32, o: Options) -> Vec<Row> {
+fn rows(samples: &[f32], rate: u32, o: Options, stopped: &(dyn Fn() -> bool + Sync)) -> Vec<Row> {
     let size = window_size(rate);
     let w = hann(size);
     let sum_w2: f64 = w.iter().map(|x| x * x).sum();
@@ -410,7 +451,7 @@ fn rows(samples: &[f32], rate: u32, o: Options) -> Vec<Row> {
     };
     let seconds = samples.len() as f64 / f64::from(rate);
     let n_rows = (seconds * f64::from(o.rows)).floor() as usize + 1;
-    par_map(n_rows, size, |r, re, im| {
+    par_map(n_rows, size, stopped, |r, re, im| {
         let t = r as f64 / f64::from(o.rows);
         let first = (t * f64::from(rate)).round() as i64 - size as i64 / 2;
         let mut sum2 = 0.0;
@@ -433,7 +474,12 @@ fn rows(samples: &[f32], rate: u32, o: Options) -> Vec<Row> {
 /// The onset rule's bands for each frame of `hop` samples: the amplitude
 /// of each of [`audio::ONSET_BANDS`] bands from a Hann window of
 /// [`audio::onset_window`] samples ending at the frame's end.
-fn onset_bands(samples: &[f32], rate: u32, hop: usize) -> Vec<Vec<f64>> {
+fn onset_bands(
+    samples: &[f32],
+    rate: u32,
+    hop: usize,
+    stopped: &(dyn Fn() -> bool + Sync),
+) -> Vec<Vec<f64>> {
     let size = audio::onset_window(f64::from(rate));
     let w = hann(size);
     let sum_w2: f64 = w.iter().map(|x| x * x).sum();
@@ -444,7 +490,7 @@ fn onset_bands(samples: &[f32], rate: u32, hop: usize) -> Vec<Vec<f64>> {
     );
     let fft = Fft::new(size);
     let frames = samples.len().div_ceil(hop);
-    par_map(frames, size, |i, re, im| {
+    par_map(frames, size, stopped, |i, re, im| {
         let end = ((i + 1) * hop) as i64;
         for j in 0..size {
             let k = end - size as i64 + j as i64;
@@ -479,9 +525,9 @@ fn rise(bands: &[Vec<f64>], j: usize, by: f64) -> f64 {
 /// an adaptive threshold, frames of `rate / 100` samples (rounded down, as
 /// the live producers cut them), each onset at the start of its frame or
 /// of the frame before (#682).
-fn onsets(samples: &[f32], rate: u32) -> Vec<f64> {
+fn onsets(samples: &[f32], rate: u32, stopped: &(dyn Fn() -> bool + Sync)) -> Vec<f64> {
     let hop = ((rate as usize) / audio::ROWS_PER_SECOND as usize).max(1);
-    let bands = onset_bands(samples, rate, hop);
+    let bands = onset_bands(samples, rate, hop, stopped);
     let flux: Vec<f64> = (0..bands.len()).map(|j| rise(&bands, j, 1.0)).collect();
     let time = |i: usize| (i * hop) as f64 / f64::from(rate);
     let mut last_frame: Option<f64> = None;
@@ -517,11 +563,18 @@ fn onsets(samples: &[f32], rate: u32) -> Vec<f64> {
 }
 
 /// The analysis of one channel of sound at `rate`.
-pub fn analyze(samples: &[f32], rate: u32, o: Options) -> Analysis {
-    Analysis {
-        rows: rows(samples, rate, o),
-        events: vec![(audio::ONSET, onsets(samples, rate))],
-    }
+/// `None` when `stopped` (Ctrl-C) came up before it was done.
+pub fn analyze(
+    samples: &[f32],
+    rate: u32,
+    o: Options,
+    stopped: &(dyn Fn() -> bool + Sync),
+) -> Option<Analysis> {
+    let a = Analysis {
+        rows: rows(samples, rate, o, stopped),
+        events: vec![(audio::ONSET, onsets(samples, rate, stopped))],
+    };
+    (!stopped()).then_some(a)
 }
 
 // --- The file ---
@@ -692,10 +745,11 @@ pub fn analyze_file(
     path: &Path,
     bytes: &[u8],
     o: Options,
-    stopped: &dyn Fn() -> bool,
-) -> Result<Made, String> {
+    stopped: &(dyn Fn() -> bool + Sync),
+) -> Result<Made, Failure> {
     let sound = decode(path, bytes, stopped)?;
-    let a = analyze(&sound.samples, sound.rate, o);
+    let a = analyze(&sound.samples, sound.rate, o, stopped)
+        .ok_or_else(|| Failure::Machine(INTERRUPTED.into()))?;
     let header = Header {
         version: VERSION,
         options: o,
@@ -760,9 +814,9 @@ fn current(text: &str, sha: &str) -> Option<Header> {
 /// the sidecar when it is current, else the cache's, else made now (and
 /// kept in the cache). `note` tells the user what was done when it was
 /// not the sidecar.
-pub fn for_audio(audio: &Path, note: &dyn Fn(&str)) -> Result<String, String> {
+pub fn for_audio(audio: &Path, note: &dyn Fn(&str)) -> Result<String, Failure> {
     let bytes = std::fs::read(audio)
-        .map_err(|e| format!("--audio: cannot read {}: {e}", audio.display()))?;
+        .map_err(|e| Failure::File(format!("--audio: cannot read {}: {e}", audio.display())))?;
     let sha = sha256(&bytes);
     let side = sidecar(audio);
     let mut options = Options::default();
@@ -795,7 +849,7 @@ pub fn for_audio(audio: &Path, note: &dyn Fn(&str)) -> Result<String, String> {
     }
     note(&format!("analysing {}", audio.display()));
     let made = analyze_file(audio, &bytes, options, &crate::interrupt::caught)
-        .map_err(|e| format!("--audio: {e}"))?;
+        .map_err(|e| e.map(|m| format!("--audio: {m}")))?;
     if let Some(dir) = &dir {
         let file = cache_file(dir, &sha, options);
         let kept = file
@@ -837,6 +891,38 @@ pub fn shifted(csv: &str, offset: f64) -> String {
     out
 }
 
+/// `csv` (an analysis) with a row of silence (every level and band 0) half
+/// a window before the sound and half a window after it, where the
+/// analysis would read 0: so a movie reads silence before a soundtrack
+/// that starts late (`--audio-offset`) and after one that ends, not the
+/// first or the last row held. Not in the file, which stays the
+/// producers' contract; added as `--audio` reads it.
+pub fn with_silence(csv: &str) -> String {
+    let (Some(h), Some(columns)) = (Header::parse(csv), csv.lines().nth(1)) else {
+        return csv.to_string();
+    };
+    if h.sample_rate == 0 {
+        return csv.to_string();
+    }
+    let rate = f64::from(h.sample_rate);
+    let half = window_size(h.sample_rate) as f64 / 2.0 / rate;
+    let mut out = csv.to_string();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    for t in [-half, h.samples as f64 / rate + half] {
+        out.push_str(&time_text(t));
+        for name in columns.split(',').skip(1) {
+            out.push(',');
+            if name == audio::LEVEL || name.starts_with("audio.band.") {
+                out.push('0');
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Whether `signals` already has any of the contract's names, from
 /// `--signals`: then `--audio` leaves them alone and analyses nothing.
 pub fn has_audio(signals: &Signals) -> bool {
@@ -850,22 +936,28 @@ pub fn has_audio(signals: &Signals) -> bool {
 
 /// `--audio FILE` and `--audio-offset S` on a command that loads a movie:
 /// put the file's analysis into `signals` unless they have `audio.*`.
-pub fn attach(c: &crate::args::Common, signals: &mut Signals) -> Result<(), String> {
-    let offset: f64 = c.extra_num("audio-offset")?.unwrap_or(0.0);
+pub fn attach(c: &crate::args::Common, signals: &mut Signals) -> Result<(), Failure> {
+    let offset: f64 = c
+        .extra_num("audio-offset")
+        .map_err(Failure::File)?
+        .unwrap_or(0.0);
     if !offset.is_finite() {
-        return Err(format!(
+        return Err(Failure::File(format!(
             "--audio-offset: '{offset}' is not a number of seconds"
-        ));
+        )));
     }
     let Some(file) = c.extra.get("audio") else {
         if c.has("audio-offset") {
-            return Err("--audio-offset needs --audio FILE".into());
+            return Err(Failure::File("--audio-offset needs --audio FILE".into()));
         }
         return Ok(());
     };
     let file = Path::new(file);
     if !file.is_file() {
-        return Err(format!("--audio: no such file {}", file.display()));
+        return Err(Failure::File(format!(
+            "--audio: no such file {}",
+            file.display()
+        )));
     }
     if has_audio(signals) {
         return Ok(());
@@ -876,9 +968,9 @@ pub fn attach(c: &crate::args::Common, signals: &mut Signals) -> Result<(), Stri
             eprintln!("note: --audio: {m}");
         }
     };
-    let csv = shifted(&for_audio(file, &note)?, offset);
+    let csv = shifted(&with_silence(&for_audio(file, &note)?), offset);
     let s = Signals::from_csv(&csv)
-        .map_err(|e| format!("--audio: the analysis of {}: {e}", file.display()))?;
+        .map_err(|e| Failure::File(format!("--audio: the analysis of {}: {e}", file.display())))?;
     signals.extend(s);
     Ok(())
 }
@@ -921,12 +1013,14 @@ mod tests {
     #[test]
     fn a_broken_wav_file_is_an_error_and_another_file_is_ffmpegs() {
         let b = wav16(&[0.5; 100], 8000, 1);
-        // Cut short: the data chunk says more than there is.
-        assert!(
-            read_wav(&b[..b.len() - 10])
-                .unwrap_err()
-                .contains("cut short")
-        );
+        // Cut short: the data chunk says more than there is, so ffmpeg's.
+        assert!(read_wav(&b[..b.len() - 10]).unwrap().is_none());
+        // Written to a pipe: the size unknown, the data to the end.
+        for unknown in [0xFFFF_FFFFu32, 0] {
+            let mut p = b.clone();
+            p[40..44].copy_from_slice(&unknown.to_le_bytes());
+            assert_eq!(read_wav(&p).unwrap().unwrap().samples.len(), 100);
+        }
         // No data chunk.
         assert!(read_wav(&b[..36]).unwrap_err().contains("no data"));
         // A fmt chunk cut short.

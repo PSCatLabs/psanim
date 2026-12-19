@@ -388,8 +388,17 @@ fn range(c: &Common, meta: &Meta) -> Result<(u64, u64), Fail> {
 /// among the signals when `--signals` gives no `audio.*` (#192).
 fn movie_options(c: &Common, default_scale: Scale) -> Result<Options, Fail> {
     let mut opts = c.options(default_scale).map_err(usage)?;
-    analyze::attach(c, &mut opts.signals).map_err(usage)?;
+    analyze::attach(c, &mut opts.signals).map_err(analysis_failure)?;
     Ok(opts)
+}
+
+/// An analysis that could not be made: the file's fault is a usage error
+/// (exit 2), the machine's (no ffmpeg) an output one (exit 3).
+fn analysis_failure(f: analyze::Failure) -> Fail {
+    match f {
+        analyze::Failure::File(m) => usage(m),
+        analyze::Failure::Machine(m) => Fail::Output(m),
+    }
 }
 
 fn program(c: &Common) -> Result<(PathBuf, String), Fail> {
@@ -1127,7 +1136,8 @@ fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
     }
     interrupt::install();
     let started = Instant::now();
-    let made = analyze::analyze_file(&file, &bytes, o, &interrupt::caught).map_err(usage)?;
+    let made =
+        analyze::analyze_file(&file, &bytes, o, &interrupt::caught).map_err(analysis_failure)?;
     let elapsed = started.elapsed().as_secs_f64();
     write_file(&out, made.csv.as_bytes())?;
     let h = &made.header;
