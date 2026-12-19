@@ -7,8 +7,9 @@ the picture has changed before rendering another frame.
 
 ## Build and run
 
-Rust 1.88 or newer and an X11 display are required. On ChromeOS, the Linux
-environment's XWayland display (`DISPLAY`) provides one. The window backend is
+Rust 1.88 or newer, a C compiler (the window library builds one small C file;
+Debian's `build-essential` has one) and an X11 display are required. On ChromeOS,
+the Linux environment's XWayland display (`DISPLAY`) is the X11 display. The window backend is
 X11, including XWayland; direct Wayland, a tray icon, and desktop placement are
 tracked by [the full Linux host issue](https://github.com/PSCatLabs/psanim/issues/178).
 
