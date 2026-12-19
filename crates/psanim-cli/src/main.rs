@@ -1128,7 +1128,7 @@ fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
     let bytes =
         std::fs::read(&file).map_err(|e| usage(format!("cannot read {}: {e}", file.display())))?;
     let out = c.output.clone().unwrap_or_else(|| analyze::sidecar(&file));
-    if out == file {
+    if analyze::same_file(&file, &out) {
         return Err(usage(format!(
             "-o {} would write over the sound file",
             out.display()

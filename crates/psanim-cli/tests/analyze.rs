@@ -246,12 +246,22 @@ fn bad_options_are_usage_errors() {
     let wav = d.join("x.wav");
     std::fs::write(&wav, fx::wav(&[0.0; 4800], fx::RATE)).unwrap();
     let cache = d.join("cache");
+    // The sound file by another name: through `..`, and a link to it.
+    let alias = d.join("sub").join("..").join("x.wav");
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    let link = d.join("link.csv");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&wav, &link).unwrap();
+    #[cfg(not(unix))]
+    let link = wav.clone();
     for (args, says) in [
         (&["--bands", "0"][..], "--bands"),
         (&["--bands", "65"][..], "--bands"),
         (&["--rate", "0"][..], "--rate"),
         (&["--rate", "1001"][..], "--rate"),
         (&["-o", wav.to_str().unwrap()][..], "write over"),
+        (&["-o", alias.to_str().unwrap()][..], "write over"),
+        (&["-o", link.to_str().unwrap()][..], "write over"),
     ] {
         let mut a = vec![os("analyze"), wav.as_os_str()];
         a.extend(args.iter().map(|x| os(x)));
@@ -351,6 +361,16 @@ fn audio_loads_the_sidecar_or_the_cache_and_follows_the_offset() {
     assert_eq!(n, 2.0);
     assert_ne!(level, 0.5);
     assert!(err.contains("another version"), "{err}");
+    // --signals that give any audio.* win, a band past the first too:
+    // nothing is analysed or read.
+    let band1 = d.join("band1.csv");
+    std::fs::write(&band1, "t,audio.band.1\n0,0.125\n").unwrap();
+    let none = d.join("none-cache");
+    let mut with = audio.to_vec();
+    with.extend([os("--signals"), band1.as_os_str()]);
+    let (_, level, _) = read_at(&none, &movie, "1.1", &with);
+    assert_eq!(level, -1.0, "no audio.level: the analysis was not read");
+    assert!(!none.exists());
     // --signals that give audio.* win: nothing is analysed or read.
     let given = d.join("given.csv");
     std::fs::write(&given, "t,audio.level\n0,0.25\n").unwrap();

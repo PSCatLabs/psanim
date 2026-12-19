@@ -769,6 +769,22 @@ pub fn analyze_file(
 
 // --- `--audio`: the cached analysis ---
 
+/// Whether `a` and `b` name the same file, through links and `..` too:
+/// `b` need not exist yet (then its folder is resolved).
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    let resolve = |p: &Path| -> Option<PathBuf> {
+        if let Ok(r) = std::fs::canonicalize(p) {
+            return Some(r);
+        }
+        let parent = p
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        Some(std::fs::canonicalize(parent).ok()?.join(p.file_name()?))
+    };
+    a == b || matches!((resolve(a), resolve(b)), (Some(x), Some(y)) if x == y)
+}
+
 /// The committed sidecar `--audio` looks for, and `analyze` writes by
 /// default: the sound file's name with `.csv` for its extension.
 pub fn sidecar(audio: &Path) -> PathBuf {
@@ -926,9 +942,12 @@ pub fn with_silence(csv: &str) -> String {
 /// Whether `signals` already has any of the contract's names, from
 /// `--signals`: then `--audio` leaves them alone and analyses nothing.
 pub fn has_audio(signals: &Signals) -> bool {
-    [audio::LEVEL, audio::BANDS, "audio.band.0"]
+    [audio::LEVEL, audio::BANDS]
         .iter()
         .any(|n| signals.value(n, 0.0).is_some())
+        // Any member of the bank, not only the first: a bank has at most
+        // `Signals::bank_cap` members.
+        || (0..1024).any(|k| signals.value(&psanim::signals::bank_name(audio::BAND, k), 0.0).is_some())
         || [audio::ONSET, audio::BEAT]
             .iter()
             .any(|n| signals.last_event(n, f64::MAX).1 > 0)
