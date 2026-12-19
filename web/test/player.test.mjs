@@ -520,3 +520,24 @@ test("the signals file: the movie opens with it, again when it changes, and a mi
   await until(() => events(p, "psanim-error").length > 0, "an error");
   assert.match(events(p, "psanim-error")[0].message, /cannot fetch the signals missing\.csv: 404/);
 });
+
+test("signals changed while the open waits: it opens with the newest, once (#197)", async () => {
+  env.now = 0;
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  let answerA;
+  env.fetches.set("slow.csv", () => new Promise((r) => { answerA = r; }));
+  env.fetches.set("fast.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,9\n" }));
+  const p = new PsAnimPlayer();
+  p.setAttribute("signals", "slow.csv");
+  const before = env.workers.length;
+  p.source = "% a movie";
+  await settle();
+  p.setAttribute("signals", "fast.csv");
+  await settle();
+  answerA({ ok: true, status: 200, text: async () => "t,level\n0,1\n" });
+  await until(() => p.meta, "opened");
+  await settle();
+  const worker = env.workers.at(-1);
+  assert.equal(env.workers.length, before + 1);
+  assert.deepEqual(worker.opens.map((o) => o.signals), ["t,level\n0,9\n"]);
+});

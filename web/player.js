@@ -338,13 +338,19 @@ export class PsAnimPlayer extends HTMLElement {
     try {
       // The `signals` file first: the movie opens with them (its setup may
       // read them), or not at all.
+      // A newer `signals` while it waited is waited for in its place.
       let signals = null;
-      const pending = this.signalsLoad;
-      if (pending) {
+      let pending = this.signalsLoad;
+      while (pending) {
         const r = await pending;
         if (generation !== this.generation) return;
+        if (this.signalsLoad !== pending) {
+          pending = this.signalsLoad;
+          continue;
+        }
         if (r.error) throw r.error;
         signals = r.text;
+        break;
       }
       if (!this.driver) {
         const url = this.getAttribute("wasm") ?? new URL("psanim.wasm", import.meta.url).href;
@@ -659,6 +665,13 @@ export class PsAnimPlayer extends HTMLElement {
     this.playAfterOpen = false;
     this.audio?.pause();
     this.#forgetCues();
+    // The cues already scheduled stop with it (the sound out fades out and
+    // lets the context go); play starts it again, and the engine sends the
+    // voices again for the new epoch.
+    if (this.soundOut?.running) {
+      this.soundOut.stop();
+      this.soundEpoch++;
+    }
     this.#icon();
   }
 

@@ -9,7 +9,9 @@
 // nothing is heard); a click on a region a widget's movie named sending
 // psanim-hit (#78; Playwright's browsers only); a widget's name, words and
 // announcements for a screen reader (#78; Playwright's browsers, and the
-// accessibility tree itself in Chromium); a movie exported to MP4 and WebM in
+// accessibility tree itself in Chromium); a player whose soundtrack's clock
+// drives the film, with a signals CSV and cues (#197; Playwright's browsers
+// only, main and worker thread); a movie exported to MP4 and WebM in
 // the page (#7), read back with ffprobe and ffmpeg (in every run, the
 // --playground-only ones included; it needs both on the PATH). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
@@ -1584,25 +1586,31 @@ async function exportChecks(browser, url, name) {
 }
 
 /**
- * <psanim-player audio signals> (#197), in Playwright's browsers: the page
+ * <psanim-player audio signals sounds> (#197), in Playwright's browsers,
+ * on the page's thread and in a Worker: the page
  * web/test/player-audio.html, a two-second film whose soundtrack (a click
- * each half second) and signals CSV are made in the page. With `autoplay`
- * set the soundtrack waits for the play button; a trusted click on it
- * starts both, and from then on the film's time is the sound's
- * currentTime (sampled together, every 40 ms, within 0.06 s, and a sound
- * played at double speed takes the film with it); the scrubber pauses both
- * and moves the sound; play goes on from there, and two loops later both
- * are still together; the signals reach the frames (the picture's grey is
- * audio.level, from the CSV, at the time sought); the movie's cue plays
- * each loop (soundStats). Headless, nothing is heard: the by-ear check is
- * a person's (docs/wasm.md).
+ * each half second), signals CSV and sound map (a cue's file) are made in
+ * the page. With `autoplay` set the soundtrack waits for the play button;
+ * a trusted click on it starts both, and from then on the film's time is
+ * the sound's currentTime, and so is the frame drawn (its bar, read off
+ * the canvas, against the sound's time as it is read); the scrubber
+ * pauses both and moves the sound; play goes on from there, and two loops
+ * later both are still together, each cue (a built-in voice, and a file
+ * from the `sounds` map) played each loop and none dropped; the signals
+ * reach the frames (the picture's grey is audio.level, from the CSV, at
+ * the time sought); the film follows the sound at another rate and stops
+ * when the sound element is paused under it; pause stops both. The
+ * pixels are read where the page can read them (the page's thread, and
+ * Chromium's Worker canvas). Headless, nothing is heard: the by-ear check
+ * is a person's (docs/wasm.md).
  */
-async function playerAudioChecks(browser, url) {
+async function playerAudioChecks(browser, url, browserName, thread) {
   const out = reporting();
   const page = await (await browser.newContext({ viewport: { width: 700, height: 500 } })).newPage();
   const problems = [];
   page.on("pageerror", (e) => problems.push("page error: " + e.message));
-  const name = (what) => `player with a soundtrack: ${what} (#197)`;
+  const pixels = thread === "main" || browserName === "chromium";
+  const name = (what) => `player with a soundtrack, ${thread} thread: ${what} (#197)`;
   const step = async (what, fn) => {
     await started(name(what));
     try {
@@ -1619,26 +1627,56 @@ async function playerAudioChecks(browser, url) {
       round: player.round, error: a.error?.message ?? null, stats: player.soundStats };
   });
   // Film and sound read together every 40 ms for `ms`: the worst gap
-  // between them (while the sound has not ended), and the loops seen.
-  const together = (ms) => page.evaluate(async (ms) => {
+  // between the film's clock and the sound's (while the sound plays), and,
+  // with `pixels`, between the time the canvas shows (its bar's left edge,
+  // at x = 10 + 150 t in a 320-wide picture) and the sound's, as the frame
+  // drawn lags it (readings across a loop's return passed over).
+  const together = (ms, pixels) => page.evaluate(async ({ ms, pixels }) => {
     const { player } = window.playerAudio;
     const a = player.audioElement;
+    const c = document.createElement("canvas");
+    const drawn = () => {
+      const w = player.canvas.width;
+      const h = player.canvas.height;
+      c.width = w; c.height = h;
+      const g = c.getContext("2d");
+      g.drawImage(player.canvas, 0, 0);
+      const row = Math.round(h * (1 - 30 / 180));
+      const d = g.getImageData(0, row, w, 1).data;
+      for (let x = 0; x < w; x++) {
+        if (d[x * 4] > 200 && d[x * 4 + 1] < 120 && d[x * 4 + 2] < 100) return ((x * 320) / w - 10) / 150;
+      }
+      return null;
+    };
     let worst = 0;
+    let lagWorst = 0;
+    let lagSum = 0;
     let n = 0;
+    let lags = 0;
     const end = performance.now() + ms;
     while (performance.now() < end) {
       await new Promise((r) => requestAnimationFrame(r));
       if (!a.ended && !a.paused && player.playing) {
-        // player.time is set from the sound in the animation frame; read both now.
         worst = Math.max(worst, Math.abs(player.time - a.currentTime));
         n++;
+        if (pixels) {
+          const t = drawn();
+          const lag = t == null ? null : a.currentTime - t;
+          if (lag != null && Math.abs(lag) < 1) {
+            lagWorst = Math.max(lagWorst, Math.abs(lag));
+            lagSum += Math.abs(lag);
+            lags++;
+          }
+        }
       }
       await new Promise((r) => setTimeout(r, 40));
     }
-    return { worst, n, round: player.round };
-  }, ms);
+    return { worst, n, lagWorst, lagMean: lags ? lagSum / lags : null, lags, round: player.round };
+  }, { ms, pixels });
+  const drawnNote = (r) => (pixels ? `; the frame drawn ${(r.lagMean * 1000).toFixed(0)} ms behind the sound on average, ${(r.lagWorst * 1000).toFixed(0)} ms at most (${r.lags} readings)` : "; the frames drawn NOT VERIFIED (this browser gives the page no pixels of a Worker's canvas)");
+  const drawnOk = (r) => !pixels || (r.lags >= 5 && r.lagWorst < 0.15);
   try {
-    await page.goto(`${url}/web/test/player-audio.html?thread=main&autoplay=1`);
+    await page.goto(`${url}/web/test/player-audio.html?thread=${thread}&autoplay=1`);
     await page.waitForFunction(() => window.playerAudio?.player.meta, null, { timeout: 15000 });
     await step("autoplay waits for the play button", async () => {
       await page.waitForTimeout(400);
@@ -1646,32 +1684,36 @@ async function playerAudioChecks(browser, url) {
       ok(!s.playing && s.paused && s.sound === 0 && s.time === 0, `before the click: ${JSON.stringify(s)}`);
       return "film and sound still at 0 after 0.4 s with `autoplay`";
     });
-    await step("the signals CSV reaches the frames at the time sought", async () => {
-      const grey = await page.evaluate(async () => {
-        const { player } = window.playerAudio;
-        const at = async (t) => {
-          await player.seek(t);
-          const c = document.createElement("canvas");
-          c.width = player.canvas.width; c.height = player.canvas.height;
-          const g = c.getContext("2d");
-          g.drawImage(player.canvas, 0, 0);
-          return g.getImageData(c.width - 2, 2, 1, 1).data[0];
-        };
-        return [await at(0.5), await at(0.6), await at(0.75)];
+    if (pixels) {
+      await step("the signals CSV reaches the frames at the time sought", async () => {
+        const grey = await page.evaluate(async () => {
+          const { player } = window.playerAudio;
+          const at = async (t) => {
+            await player.seek(t);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const c = document.createElement("canvas");
+            c.width = player.canvas.width; c.height = player.canvas.height;
+            const g = c.getContext("2d");
+            g.drawImage(player.canvas, 0, 0);
+            return g.getImageData(c.width - 2, 2, 1, 1).data[0];
+          };
+          return [await at(0.5), await at(0.6), await at(0.75)];
+        });
+        // audio.level: 1 on the click at 0.5 s, exp(-0.1/0.08) at 0.6, exp(-0.25/0.08) at 0.75.
+        ok(grey[0] >= 250 && Math.abs(grey[1] - 73) <= 3 && grey[2] <= 14, `grey ${grey.join(", ")}, not about 255, 73, 11`);
+        await page.evaluate(() => window.playerAudio.player.seek(0));
+        return `grey ${grey.join(", ")} at 0.5, 0.6, 0.75 s`;
       });
-      // audio.level: 1 on the click at 0.5 s, exp(-0.1/0.08) at 0.6, exp(-0.25/0.08) at 0.75.
-      ok(grey[0] >= 250 && Math.abs(grey[1] - 73) <= 3 && grey[2] <= 14, `grey ${grey.join(", ")}, not about 255, 73, 11`);
-      await page.evaluate(() => window.playerAudio.player.seek(0));
-      return `grey ${grey.join(", ")} at 0.5, 0.6, 0.75 s`;
-    });
+    }
     await step("the play button starts both, and the film's time is the sound's", async () => {
       await page.click("psanim-player .play");
       await page.waitForFunction(() => window.playerAudio.player.audioElement.currentTime > 0.1, null, { timeout: 5000 });
-      const r = await together(700);
+      const r = await together(700, pixels);
       const s = await state();
       ok(s.playing && !s.paused, `after the click: ${JSON.stringify(s)}`);
       ok(r.n >= 5 && r.worst < 0.06, `film and sound apart by up to ${r.worst.toFixed(3)} s over ${r.n} readings`);
-      return `${r.n} readings, apart by at most ${(r.worst * 1000).toFixed(1)} ms`;
+      ok(drawnOk(r), `the frame drawn up to ${r.lagWorst.toFixed(3)} s from the sound (${r.lags} readings)`);
+      return `${r.n} readings, apart by at most ${(r.worst * 1000).toFixed(1)} ms${drawnNote(r)}`;
     });
     await step("the scrubber pauses both and moves the sound to the middle", async () => {
       await page.evaluate(() => {
@@ -1685,39 +1727,49 @@ async function playerAudioChecks(browser, url) {
       ok(Math.abs(s.time - 1) < 1e-6 && Math.abs(s.sound - 1) < 0.01, `film at ${s.time}, sound at ${s.sound}, not 1 s`);
       return `film ${s.time.toFixed(3)} s, sound ${s.sound.toFixed(3)} s`;
     });
-    await step("play from the middle, then two loops: still together, and the cue plays each loop", async () => {
-      const before = (await state()).stats;
+    await step("play from the middle, then two loops: still together, and both cues (a voice, a file) play each loop", async () => {
+      const before = (await state()).stats ?? { played: 0, dropped: 0 };
       await page.click("psanim-player .play");
       await page.waitForFunction(() => window.playerAudio.player.audioElement.currentTime > 1.05, null, { timeout: 5000 });
-      const r = await together(4600);
+      const r = await together(4600, pixels);
       const s = await state();
       ok(s.round >= 2, `${s.round} loops in 4.6 s, not 2`);
       ok(r.n >= 30 && r.worst < 0.06, `film and sound apart by up to ${r.worst.toFixed(3)} s over ${r.n} readings`);
-      const played = (s.stats?.played ?? 0) - (before?.played ?? 0);
-      ok(played >= 2, `the cue played ${played} times over ${s.round} loops (${JSON.stringify(s.stats)})`);
-      return `${s.round} loops, ${r.n} readings apart by at most ${(r.worst * 1000).toFixed(1)} ms; the cue played ${played} times`;
+      ok(drawnOk(r), `the frame drawn up to ${r.lagWorst.toFixed(3)} s from the sound (${r.lags} readings)`);
+      const played = (s.stats?.played ?? 0) - before.played;
+      const dropped = (s.stats?.dropped ?? 0) - before.dropped;
+      ok(played >= 4 && dropped === 0, `${played} cues played and ${dropped} dropped over ${s.round} loops, not 4 and 0 (${JSON.stringify(s.stats)})`);
+      return `${s.round} loops, ${r.n} readings apart by at most ${(r.worst * 1000).toFixed(1)} ms${drawnNote(r)}; ${played} cues played, none dropped`;
     });
-    await step("a sound played at double speed takes the film with it; pause stops both", async () => {
+    await step("the film follows the sound at another rate, and waits when the sound is paused under it; pause stops both", async () => {
       const r = await page.evaluate(async () => {
         const { player } = window.playerAudio;
         const a = player.audioElement;
         await player.seek(0.1);
+        await new Promise((r) => setTimeout(r, 200));
         a.playbackRate = 2;
-        const t0 = player.time;
-        const w0 = performance.now();
+        const [t0, s0, w0] = [player.time, a.currentTime, performance.now()];
         await new Promise((r) => setTimeout(r, 500));
-        const moved = player.time - t0;
-        const wall = (performance.now() - w0) / 1000;
+        const rate = { film: player.time - t0, sound: a.currentTime - s0, wall: (performance.now() - w0) / 1000 };
         a.playbackRate = 1;
-        return { moved, wall };
+        a.pause();   // not the player's pause: the film must wait for the sound
+        await new Promise((r) => setTimeout(r, 100));
+        const p0 = player.time;
+        await new Promise((r) => setTimeout(r, 400));
+        const held = { playing: player.playing, moved: player.time - p0 };
+        await a.play();
+        return { rate, held };
       });
-      ok(r.moved > 1.6 * r.wall, `the film moved ${r.moved.toFixed(3)} s in ${r.wall.toFixed(3)} s of a double-speed sound`);
+      ok(Math.abs(r.rate.film - r.rate.sound) < 0.06 && Math.abs(r.rate.sound - r.rate.wall) > 0.2,
+        `film moved ${r.rate.film.toFixed(3)} s, sound ${r.rate.sound.toFixed(3)} s, in ${r.rate.wall.toFixed(3)} s at double speed`);
+      ok(r.held.playing && Math.abs(r.held.moved) < 0.01, `with the sound paused under it the film moved ${r.held.moved.toFixed(3)} s`);
       await page.click("psanim-player .play");   // now the pause button
       const a = await state();
       await page.waitForTimeout(300);
       const b = await state();
       ok(!b.playing && b.paused && b.time === a.time && Math.abs(b.sound - a.sound) < 0.01, `after pause: ${JSON.stringify(a)} then ${JSON.stringify(b)}`);
-      return `${r.moved.toFixed(2)} s of film in ${r.wall.toFixed(2)} s; paused at ${b.time.toFixed(3)} s`;
+      return `at double speed ${r.rate.film.toFixed(2)} s of film and ${r.rate.sound.toFixed(2)} s of sound in ${r.rate.wall.toFixed(2)} s; ` +
+        `the sound paused under it, the film held; paused at ${b.time.toFixed(3)} s`;
     });
     if (problems.length) out.push({ name: name("no errors in the page"), ok: false, note: problems.join(" | ") });
   } catch (e) {
@@ -1773,7 +1825,9 @@ async function run(name, url) {
       if (name === "chromium" || name === "webkit") {
         r.results.push(...(await group("the cold sound check (#579)", () => soundColdCheck(browser, url, name))));
       }
-      r.results.push(...(await group("the player's soundtrack checks (#197)", () => playerAudioChecks(browser, url))));
+      for (const thread of ["main", "worker"]) {
+        r.results.push(...(await group(`the player's soundtrack checks, ${thread} thread (#197)`, () => playerAudioChecks(browser, url, name, thread))));
+      }
     }
     if (playground) {
       r.results.push(...(await group("the playground checks (#457)", () => playgroundChecks(browser, url, name))));
