@@ -36,10 +36,15 @@ Object.defineProperty(globalThis, "performance", {
 globalThis.devicePixelRatio = 1;
 globalThis.requestAnimationFrame = (f) => env.frames.push(f) - 1;
 globalThis.cancelAnimationFrame = (id) => { env.frames[id] = null; };
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, { signal } = {}) => {
+  signal?.throwIfAborted();
   const respond = env.fetches.get(String(url));
   if (!respond) return { ok: false, status: 404 };
-  return respond();
+  if (!signal) return respond();
+  return new Promise((resolve, reject) => {   // a fetch still waiting ends when it is aborted
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    Promise.resolve(respond()).then(resolve, reject);
+  });
 };
 
 class Stub {

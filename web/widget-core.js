@@ -326,6 +326,16 @@ export function soundMapFrom(map, base) {
   return out;
 }
 
+/** One entry of a `sounds` map: `v` a file's URL or { file: URL, gain: 0
+ * to 1 }, as { url, gain }; null for any other shape. */
+export function soundEntry(name, v) {
+  const url = typeof v === "string" ? v : v?.file;
+  const gain = typeof v === "string" || v?.gain == null ? 1 : v.gain;
+  const ok = name && typeof url === "string" && url && typeof gain === "number" && gain >= 0 && gain <= 1
+    && (typeof v === "string" || Object.keys(v).every((k) => k === "file" || k === "gain"));
+  return ok ? { url, gain } : null;
+}
+
 /** The page's AudioContext, made or resumed now, within a gesture, even
  * while sound-out.js still loads: Safari starts a context only within one.
  * It is kept where audio-context.js keeps it (its CONTEXT_SLOT, with the

@@ -703,6 +703,8 @@ sounds, with no one-frame lag: one rule in both (`CueSchedule`, in
   soundtrack (`audio`), from the same `sounds` map (#197; `docs/wasm.md`,
   "A soundtrack"): on the film's clock, which is the soundtrack's, so a
   cue lands where the soundtrack is. Paused or scrubbing, none plays.
+  Its `exportVideo` mixes them, files included, into the saved film
+  (#722; `docs/wasm.md`, "Saving a video").
 
 Not built yet: cue pitch for a file, and ducking.
 
