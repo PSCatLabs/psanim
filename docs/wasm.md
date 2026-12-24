@@ -297,7 +297,9 @@ makes it:
 - The export takes what the player has when it is called and leaves the
   player as it is: it may play on, or go on to another film. A `signals` or
   `sounds` file still being fetched is waited for; replaced before it is
-  here, the export is an error, not a mixture. It covers the whole film once from its start,
+  here, the export is an error, not a mixture. The sound files are fetched
+  again for it, so keep an object URL (`URL.createObjectURL`) until the
+  export's promise settles. It covers the whole film once from its start,
   wherever the player is.
 - The soundtrack's first sample is at the film's start. Longer than the
   film, it is cut at the end with a 50 ms fade; shorter, silence follows.
