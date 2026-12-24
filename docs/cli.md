@@ -621,7 +621,7 @@ Warnings: every frame blank; blank frames in the middle; a slow start or
 early end; nothing moves (no sampled frame differs from the next, nor
 from the sample before, and no pair the scan for pops looked at changes:
 typing that changes in steps between samples moves); a cut (a change that fills the frame); a write
-into a string made in setup; for a `/Loop true` movie, a join whose step
+into a string made in setup; operands setup left on the stack; for a `/Loop true` movie, a join whose step
 is larger than the steps beside it and than the film's other big steps;
 code before `animation` that prints or takes more than 50 ms; a blank
 frame where a storyboard beat or a reel's clip starts; text with a character the font has
@@ -655,6 +655,13 @@ again, file reads included. A movie looks into at most four different
 `stackleft`s, and the same one again (the same frame or step, message
 and values, with no signal or event changed since) gets the same answer
 without another pass.
+
+**Setup that leaves operands** is a warning, not an error: they are
+dropped before the first frame, so nothing drawn changes. The warning
+gives how many and the top six values, not the procedure that left them;
+`count =` between the lines of setup, read with `psanim frame`, finds the
+line. A `clear` or `cleartomark` anywhere discards what is there on
+purpose, and is not reported.
 
 **Code before `animation` runs twice.** The declaration is found by a
 first pass that runs the program in a throwaway interpreter until

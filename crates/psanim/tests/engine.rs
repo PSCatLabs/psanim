@@ -260,6 +260,18 @@ fn a_stackleft_names_the_procedure_that_returned_it() {
         m,
         "`scene` left 1 operand on the stack; `label` returned with 1 more operand than it was called with (called from `drawall`)"
     );
+    // `arc` handed the six operands of artkit's `ellipsearc` (#721): one is
+    // left by every pass, and the scene that drew it fails.
+    let m = stackleft(
+        &format!(
+            "{head}/gs {{ 3 {{ newpath 58 52 24 24 60 200 arc stroke }} repeat }} def /scene {{ gs }} def"
+        ),
+        0,
+    );
+    assert_eq!(
+        m,
+        "`scene` left 3 operands on the stack; `gs` returned with 3 more operands than it was called with"
+    );
     // A helper whose values its caller took is not blamed for what the
     // caller left in their place.
     let m = stackleft(
