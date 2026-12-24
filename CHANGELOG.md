@@ -6,6 +6,135 @@ change the language, the CLI or the library API, and a patch release does
 not. Release candidates (`-rc.N`) have no section of their own: a release's
 section covers its candidates.
 
+## [0.3.0] - 2026-12-16
+
+The 0.3 release is about sound, live visualizers and widgets. A movie can
+now make sound and listen to it, the engine ships a set of music
+visualizers, and the macOS host and the browser player run widgets for
+real. Everything below is a summary: each item names the pull request
+or issue to read for the detail.
+
+### Breaking
+
+- **`--param` reads a literal when the value starts with `[`, `/`, `(` or
+  `<<`** (#75, #249). In 0.2.0 these were plain text. Now
+  `--param 'Caption=[SALE] today'` and `--param Path=/tmp/a.png` exit 2
+  with an error naming the fix, `--param Palette=/dusk` is the name
+  `/dusk`, and `--param 'Caption=(Preview)'` loses its parentheses. To pass such
+  text, give it as a PostScript string, `--param 'Caption=([SALE] today)'`,
+  or start it with another character. `docs/cli.md` ("Inputs") has the
+  rule. Before 1.0 a minor release may change the CLI; this is the one
+  intended break.
+
+### Sound
+
+- **Sound out.** A `sound` word lets a simulation's step make sounds;
+  `psanim voice` and the built-in voices are one deterministic synth for
+  render and every host. `render` mixes them into MP4, WebM, ProRes and
+  FFV1 (`--no-sounds` to leave them out), and `/Cues` in the declaration
+  plus `render --sounds map.json` places sounds by a map file (#473-#479,
+  #561, #573-#581, #194).
+- **Sound in** (the audio contract): signals, bands and waveform banks, onsets
+  by spectral flux, tempo-following beats, `pkaudio` words for phase,
+  tempo and quiet. The macOS host listens to a microphone, a file or what
+  the Mac plays (a Core Audio process tap, `psanim-menubar.app`); the
+  browser listens to the microphone, a file or a page's element (#176,
+  #190, #198, #199, #315, #343, #469, #679).
+- `render --audio` muxes a soundtrack into MP4 and WebM (#191).
+- Text signals: `--text NAME=VALUE`, `name$` columns in `--signals` CSVs,
+  `textsignal`, `psanim_set_text` and `setText` (#427, #564, #638, #643).
+
+### Visualizers
+
+- A showcase of live, music-driven visualizers that fill any screen
+  shape: scope, goniometer, spectrum, waterfall, ridgelines, harmonograph,
+  synthwave, tunnel, lasers, starfield, murmuration, orrery, fire, neon,
+  ink, pets, Twiddle, fractal, and an agent visualizer for Claude Code
+  hooks (#287, #290-#307, #423). Run them full screen on the Mac or in
+  the browser page with a picker (#309, #344, #350).
+- **Pachinko.** `pkphysics` (balls, pins, walls, pockets, a native step) and
+  `pkpachinko`, a skinnable toolkit with two games, Starfall and Abyss
+  (#311, #354, #359, #363, #379, #391, #699).
+
+### Libraries and the language
+
+- `pkmotion`: motions given their box, `/Vector` motions without one,
+  error-safe motion bodies, `softclip`, `/feather` and soft wipes, a
+  moving layer stays inside its clip, parallax, `morphpath` for shapes
+  with several contours (#15, #17, #32, #37, #233).
+- `cachedlayer` keeps a stroke's raster across frames (Chalk Proof about
+  8x faster, Heron and Evening Harbour 10-16x), and the engine sleeps when
+  a settled step or a still component repeats frames (#171, #358, #394).
+- `pktype` displayed formulas, `unitscale`, `signalat`, `odometer` motion
+  blur along the wheel, playlists that loop without a cut (#31, #77, #83,
+  #340).
+- New catalog entries and options: `/titlecard`, `/dancers`, `/dashboard`,
+  chat with group chats and read receipts, `pipeline`, `ledmatrix` lower
+  case, `dotmatrix`, `fire`, `terminal`, `crawl` (#81, #82).
+- Library words leave no `gsave` or clip open when a caller's procedure
+  fails (#700). Files loaded with `run` bind none of psanim's operators
+  (#283).
+
+### Widgets and hosts
+
+- The macOS host: a full-screen window for any widget, a free-resize window
+  that passes its shape to the movie, hit regions, and sound out, with
+  about 10x less CPU for a menu-bar frame in a layer (#273, #344, #388,
+  #476, #655).
+- An Eyes widget whose pupils follow the pointer anywhere, with
+  `pointerx`, `pointery` and `steadyfor` (#215, #250).
+- The browser: `<psanim-player>` and `<psanim-widget>` run a movie in a
+  Worker with a time budget, play its sounds with Web Audio, report hits
+  and give a screen reader the picture's words. A page can **export a movie
+  to MP4 or WebM with WebCodecs, sound included**, listing the formats
+  that carry sound first (#6, #7, #78, #263, #575, #691, #697).
+- `psanim mcp` and a plugin for Claude Code and Codex (#370, #375).
+- The browser engine is an npm package, `psanim`, and the CLI and
+  library are crates, `psanim` and `psanim-cli`, both built on PSCat
+  0.8.0 from crates.io (#4, #205, #374).
+
+### Command line
+
+- `render --format` gains `webm-alpha`, `prores4444`, `prores`, `apng`
+  and `webp`; GIF palette and dither options; lossless FFV1; BT.709
+  colour tags (#24, #554, #602, #623).
+- Outputs are written atomically (a temporary file beside the target,
+  then a rename), Ctrl-C stops a render cleanly and a closed stdout ends
+  the run quietly with exit 141 (#256, #441, #449, #497).
+- `check` finds more: no-glyph text, text cut off, small type, blank
+  frames at beat starts, where a keyframes key stops a motion dead,
+  and the procedure that left operands on the stack (#18, #227, #442).
+  `bench --from/--to` times one stretch of a movie (#260). `render
+  --poster` and `--contact-sheet` write a poster and a contact sheet in
+  the same run as the video (#403, #412).
+- `--param` also takes arrays, names and dictionaries, and JSON params
+  (#75, #249). `api NAME --json` prints only what the name picks (#259).
+
+### Fixes
+
+- A frame stopped by its budget no longer breaks the frames after it
+  (#276); PNGs carry no text chunks (#374).
+- A sleeping ball in `pkphysics` falls when the ball under it goes
+  (#699); the beat and onset rules count from the first reading that
+  shows them (#682, #687, #693). The rest of #699 is for 0.4.0.
+
+### Gallery, site and documentation
+
+- The docs site has a widgets user guide (the Mac, configuration, the web,
+  writing your own), a Visualizers page, a playable pachinko page and a
+  gallery that renders films side by side with per-film times (#151,
+  #204, #353, #367).
+- The browser player was run in Safari 27.2 and Firefox 162.0 (#6, #593).
+
+### Build, CI and release
+
+- One required check, `ci-ok`; clippy and tests on macOS and Windows; a
+  `msrv` job; a wasm smoke test; render comparisons between two binaries
+  (#244, #252, #381, #397, #437).
+- Releases follow `docs/RELEASING.md`: release candidates, `STABILITY.md`,
+  and publication to crates.io and npm from the tag workflow (#4, #376,
+  #402).
+
 ## [0.2.0] - 2026-12-04
 
 ### Fixes
