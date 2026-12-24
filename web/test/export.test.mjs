@@ -429,5 +429,9 @@ test("a soundtrack that cannot be fetched or decoded says why (#722)", async () 
   const refused = async () => { throw new TypeError("Failed to fetch"); };
   await assert.rejects(load(refused), (e) => /Failed to fetch$/.test(e.message));
   await assert.rejects(load(refused, "https://there.test/song.ogg"), /another origin, whose server must allow .* CORS/);
-  await assert.rejects(load(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) })), /cannot decode the soundtrack .*Unable to decode/);
+  const bytes = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) });
+  await assert.rejects(load(bytes), /cannot decode the soundtrack .*Unable to decode/);
+  // 7.1: Web Audio would drop its centre and surrounds without a word.
+  context.prototype.decodeAudioData = async () => ({ numberOfChannels: 8 });
+  await assert.rejects(load(bytes), /has 8 channels, which the browser cannot mix down/);
 });

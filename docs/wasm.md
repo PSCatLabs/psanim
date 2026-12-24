@@ -294,16 +294,18 @@ result's `audio` is `null`.
 film the page shows, as `render --audio FILE --signals CSV --sounds MAP`
 makes it:
 
-- The export takes what the player has when it is called (a `signals` or
-  `sounds` file still being fetched is waited for) and leaves the player as
-  it is: it may play on. It covers the whole film once from its start,
+- The export takes what the player has when it is called and leaves the
+  player as it is: it may play on, or go on to another film. A `signals` or
+  `sounds` file still being fetched is waited for; replaced before it is
+  here, the export is an error, not a mixture. It covers the whole film once from its start,
   wherever the player is.
 - The soundtrack's first sample is at the film's start. Longer than the
   film, it is cut at the end with a 50 ms fade; shorter, silence follows.
   The cues and a step's sounds are added over it and the sum limited to -1
   dBFS; with none, it goes in as it is. A mono file sounds on both sides at
-  its own level; one of more than two channels is mixed down as Web Audio
-  does it (a 5.1 file's low-frequency channel is left out).
+  its own level; one of four or six channels is mixed down as Web Audio
+  does it (a 5.1 file's low-frequency channel is left out), and any other
+  number is an error.
 - The page decodes the files (`decodeAudioData`, at 48 kHz: a Worker cannot),
   so the soundtrack is whatever the browser decodes, held in memory whole
   while the export runs.

@@ -256,14 +256,18 @@ const channelsOf = (buffer) => Array.from({ length: buffer.numberOfChannels }, (
 
 /**
  * The file at `url` as exportVideo's `soundtrack`: one or two channels at
- * RATE. More are mixed down to two as Web Audio mixes them for a stereo
- * output (which leaves out a 5.1 file's low-frequency channel). On the page
+ * RATE. Four (quad) and six (5.1) are mixed down to two as Web Audio mixes
+ * them for a stereo output (which leaves out the low-frequency channel); of
+ * any other number it would drop all but two, so that is an error. On the page
  * only: a Worker has no OfflineAudioContext. Rejects when it cannot be
  * fetched or decoded.
  */
 export async function loadSoundtrack(url, { signal } = {}) {
   let buffer = await decodeSound(url, "the soundtrack", signal);
   if (buffer.numberOfChannels > 2) {
+    if (![4, 6].includes(buffer.numberOfChannels)) {
+      throw fail(`the soundtrack ${url} has ${buffer.numberOfChannels} channels, which the browser cannot mix down: give it one or two`);
+    }
     const down = new OfflineAudioContext(2, buffer.length, RATE);
     const source = down.createBufferSource();
     source.buffer = buffer;

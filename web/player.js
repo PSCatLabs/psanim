@@ -104,6 +104,18 @@ import { PsAnim, PsAnimError } from "./psanim.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 import { clockSignals, resumePageContext, soundEntry, soundMapFrom } from "./widget-core.js";
 
+/** `work`, or `signal`'s reason once it is aborted. Its listener goes when
+ * the work is done: a signal kept for many exports holds none of them. */
+function orStopped(work, signal) {
+  if (!signal) return work;
+  let stop;
+  const stopped = new Promise((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+  return Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", stop));
+}
+
 /** sound-out.js, loaded when a player gets `sound` or `audio`. */
 let soundModule = null;
 function soundOuts() {
@@ -233,8 +245,9 @@ export class PsAnimPlayer extends HTMLElement {
     if (name === "sound") return this.#soundCheck();
     if (name === "sounds") {
       // An export meanwhile waits for the map.
-      const load = this.#loadSoundMap(value).then(() => {
+      const load = this.#loadSoundMap(value).then((files) => {
         if (this.soundMapLoad === load) this.soundMapLoad = null;
+        return files;
       });
       this.soundMapLoad = load;
       return load;
@@ -603,21 +616,17 @@ export class PsAnimPlayer extends HTMLElement {
    * `thread="main"`), with no timeout: a frame takes what it takes. The
    * player goes on as it was. A promise of exportVideo's result, `blob` the
    * file; it rejects before the first frame when the signals or the
-   * soundtrack cannot be read.
+   * soundtrack cannot be read, or when the `signals` or `sounds` it waits
+   * for are replaced before they are here (never a film of two halves).
    */
   async exportVideo({ format, sound = true, onProgress, signal } = {}) {
     const text = this._source;
     if (!text) throw new Error("the player has no program to export");
     signal?.throwIfAborted();
     const url = this.getAttribute("wasm") ?? new URL("psanim.wasm", import.meta.url).href;
-    const given = Promise.all([
-      compiled(url), this.#signalsText(() => signal?.aborted), this.#exportSounds({ sound, signal }),
-    ]);
-    // A stop is heard whatever is being waited for.
-    const [module, { text: signals }, { soundtrack, sounds }] = await (!signal ? given : new Promise((resolve, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      given.then(resolve, reject);
-    }));
+    const [module, signals, { soundtrack, sounds }] = await orStopped(Promise.all([
+      compiled(url), this.#exportSignals(), this.#exportSounds({ sound, signal }),
+    ]), signal);
     signal?.throwIfAborted();
     const options = { format, sound, signals, soundtrack, sounds };
     const r = await this.#exportIn(module, text, options, { onProgress, signal });
@@ -627,16 +636,27 @@ export class PsAnimPlayer extends HTMLElement {
     return r;
   }
 
+  /** The `signals` text of the load the player has now, for an export. */
+  async #exportSignals() {
+    const load = this.signalsLoad;
+    if (!load) return null;
+    const r = await load;
+    if (r.error?.name === "AbortError") throw new Error("the player's signals changed while the export waited for them");
+    if (r.error) throw r.error;
+    return r.text;
+  }
+
   /** The export's sound files, decoded on the page (a Worker cannot): the
    * soundtrack, and with `sound` the `sounds` map's, one that cannot be read
    * as its Error (the export's only if the movie plays it: here it is a
    * warning, and the cue silent). */
   async #exportSounds({ sound, signal }) {
     const track = this.audio && (this.audio.src || this.getAttribute("audio"));
+    const given = sound ? this.soundMapLoad ?? this.soundFiles : {};
     const entries = async () => {
-      if (!sound) return [];
-      while (this.soundMapLoad) await this.soundMapLoad;
-      return Object.entries(this.soundFiles).map(([name, v]) => [name, soundEntry(name, v)]).filter(([, entry]) => entry);
+      const files = await given;
+      if (!files) throw new Error("the player's sounds changed while the export waited for them");
+      return Object.entries(files).map(([name, v]) => [name, soundEntry(name, v)]).filter(([, entry]) => entry);
     };
     if (!track && !(await entries()).length) return { soundtrack: null, sounds: {} };
     const { loadSoundtrack, loadSoundFile } = await import("./export.js");
@@ -676,8 +696,7 @@ export class PsAnimPlayer extends HTMLElement {
     if (!worker) return onPage();
     let started = false;
     try {
-      const r = await new Promise((resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      const r = await orStopped(new Promise((resolve, reject) => {
         worker.onerror = (e) => {
           e.preventDefault?.();
           // A Worker that never ran its script (a policy that blocks it, a
@@ -695,7 +714,7 @@ export class PsAnimPlayer extends HTMLElement {
         // The samples are copied, not transferred: the page's thread needs
         // them if this Worker never starts.
         worker.postMessage({ module, text, ...options });
-      });
+      }), signal);
       if (!r.fallback) return r.value;
     } finally {
       worker.terminate();
@@ -982,28 +1001,31 @@ export class PsAnimPlayer extends HTMLElement {
 
   /** The `sounds` attribute, as <psanim-widget>'s: only the newest
    * request is kept (it stops the one before it); one that fails is a
-   * warning, and the map before it stays. */
+   * warning, and the map before it stays. A promise of the files the player
+   * then has, null when a newer request took its place. */
   async #loadSoundMap(value) {
     const request = ++this.soundMapRequest;
     this.soundMapAbort?.abort();
     const { signal } = (this.soundMapAbort = new AbortController());
     if (!value) {
       this.#setSoundFiles({});
-      return;
+      return this.soundFiles;
     }
     try {
       const url = new URL(value, globalThis.document?.baseURI).href;
       const r = await fetch(url, { signal });
       if (!r.ok) throw new Error(`${r.status}`);
       const map = await r.json();
-      if (request !== this.soundMapRequest) return;
+      if (request !== this.soundMapRequest) return null;
       if (map == null || typeof map !== "object" || Array.isArray(map)) {
         throw new Error("it is not a JSON object of names");
       }
       this.#setSoundFiles(soundMapFrom(map, url));
     } catch (e) {
-      if (request === this.soundMapRequest) console.warn(`psanim-player: sounds="${value}": ${e?.message ?? e}`);
+      if (request !== this.soundMapRequest) return null;
+      console.warn(`psanim-player: sounds="${value}": ${e?.message ?? e}`);
     }
+    return this.soundFiles;
   }
 
   /** What the cues' sound out has done (sound-out.js `report`), or null

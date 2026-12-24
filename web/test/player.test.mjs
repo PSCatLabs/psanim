@@ -686,6 +686,7 @@ test("exportVideo takes the player's signals, soundtrack and sound files, and le
   const posts = [];
   const Fake = globalThis.Worker;
   const Context = globalThis.OfflineAudioContext;
+  const fetchBefore = globalThis.fetch;
   globalThis.Worker = class extends Fake {
     postMessage(d) {
       if (d.type != null) return super.postMessage(d);
@@ -693,7 +694,7 @@ test("exportVideo takes the player's signals, soundtrack and sound files, and le
       queueMicrotask(() => this.onmessage?.({ data: { ok: true, value: { format: "webm", audio: "opus" } } }));
     }
   };
-  // A "file" is its samples; five or more decode as one channel.
+  // A "file" is its samples, one channel.
   globalThis.OfflineAudioContext = class {
     async decodeAudioData(bytes) {
       const f = new Float32Array(bytes);
@@ -725,20 +726,33 @@ test("exportVideo takes the player's signals, soundtrack and sound files, and le
     assert.match(d.sounds.gone.message, /cannot fetch the sound file gone\.wav: 404/);
     assert.ok(!("odd" in d.sounds));
 
-    // A map still being fetched is waited for; one that stalled and was
-    // replaced, or taken away, is not (Codex, PR #726).
+    // What the player is given after the call is another film's (PR #726).
+    const later = p.exportVideo();
+    p.setAttribute("signals", "other.csv");
+    p.sounds = {};
+    p.setAttribute("audio", "boop.wav");
+    await later;
+    assert.equal(posts.at(-1).signals, "t,level\n0,3\n");
+    assert.deepEqual([...posts.at(-1).sounds.boop], [0.5, 0.5]);
+    assert.deepEqual([...posts.at(-1).soundtrack[0]], [0.5, 0.25]);
+    p.setAttribute("audio", "tune.wav");
+
+    // Files still being fetched are waited for; replaced or taken away
+    // before they are here, the export says so and does not hang.
     env.fetches.set("https://here.test/stalled.json", () => new Promise(() => {}));
-    for (const [replace, want] of [[() => { p.sounds = { boop: "boop.wav" }; }, ["boop"]],
-      [() => { p._attrs.delete("sounds"); p.attributeChangedCallback("sounds", "stalled.json", null); }, []]]) {
-      p.setAttribute("sounds", "https://here.test/stalled.json");
+    env.fetches.set("stalled.csv", () => new Promise(() => {}));
+    const take = (name) => () => { p._attrs.delete(name); p.attributeChangedCallback(name, "stalled", null); };
+    for (const [name, value, replace] of [["sounds", "https://here.test/stalled.json", () => { p.sounds = { boop: "boop.wav" }; }],
+      ["sounds", "https://here.test/stalled.json", take("sounds")], ["signals", "stalled.csv", () => p.setAttribute("signals", "tune.csv")]]) {
+      p.setAttribute("signals", "tune.csv");
+      await settle();
+      p.setAttribute(name, value);
       const k = posts.length;
       const waiting = p.exportVideo();
       await settle();
-      assert.equal(posts.length, k, "the map is waited for");
       replace();
-      await until(() => posts.length > k, "the export went on");
-      await waiting;
-      assert.deepEqual(Object.keys(posts.at(-1).sounds), want);
+      await assert.rejects(waiting, new RegExp(`the player's ${name} changed while the export waited`));
+      assert.equal(posts.length, k);
     }
 
     // Without the movie's sounds their files are not read; the soundtrack stays.
@@ -764,8 +778,20 @@ test("exportVideo takes the player's signals, soundtrack and sound files, and le
     stop.abort(new Error("stopped by the page"));
     await assert.rejects(stopped, /stopped by the page/);
     assert.equal(posts.length, n, "no export was started");
+
+    // A signal that outlives the export keeps no listener of it.
+    p.setAttribute("audio", "tune.wav");
+    const kept = new AbortController();
+    let listening = 0;
+    const { addEventListener: add, removeEventListener: remove } = kept.signal;
+    kept.signal.addEventListener = function (type, f, o) { listening++; add.call(this, type, f, o); };
+    kept.signal.removeEventListener = function (type, f) { listening--; remove.call(this, type, f); };
+    globalThis.fetch = ((fetch) => (url) => fetch(url))(globalThis.fetch);   // the stand-in's own listener is not the player's
+    await p.exportVideo({ signal: kept.signal });
+    assert.equal(listening, 0);
   } finally {
     globalThis.Worker = Fake;
     globalThis.OfflineAudioContext = Context;
+    globalThis.fetch = fetchBefore;
   }
 }));
