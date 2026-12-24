@@ -13,13 +13,38 @@ movie) and the psanim MCP server, whose tools are the skill's loop:
 | `start_render`, `render_status`, `render_result`, `cancel_render` | A render to `.mp4`, `.webm`, `.gif`, `.apng` or `.webp` (or, with `format`, alpha WebM, ProRes or lossless FFV1; `gif_colors` and `gif_dither` for a GIF; `no_sounds` leaves out the sounds the movie makes; `sounds` names a sound map inside the read roots, whose files must be inside them too) as a background job, for films longer than one tool call. Needs `ffmpeg` on `PATH`. |
 
 Every movie tool takes the program as `source` (its text) or `path` (a
-file), with optional `params`, `seed`, `signals` (CSV files) and `texts`
+file), with optional `params`, `seed`, `signals` (CSV files), `audio`
+with `audio_offset` ("Films with a soundtrack", below) and `texts`
 (text signals for `textsignal` by name, as the command line's `--text
 NAME=VALUE`: `{"now.playing": "Maple Leaf Rag"}`).
 
 The server is `psanim mcp`, a command of the psanim binary itself (see
 "Design" below). Registered by hand it is
 `claude mcp add psanim -- psanim mcp` or `codex mcp add psanim -- psanim mcp`.
+
+## Films with a soundtrack
+
+`audio` names the film's sound file, and `audio_offset` the movie time its
+first sample plays at. `check`, `sheet`, `frame` and `start_render` all
+take them, as the command line's `--audio` and `--audio-offset`: the movie
+reads the sound's analysis as the `audio.*` signals (unless `signals`
+gives them), so a still is a frame of the film the render makes.
+`start_render` also muxes the file.
+
+- **The first call analyses the sound**, inside that call's time limit; a
+  cancel or the limit stops the ffmpeg that decodes it too. The analysis
+  is kept, so later calls read it: in the user's cache folder, as the
+  command line keeps it (`docs/cli.md`, "`psanim analyze`", has the
+  folders). With no home folder nothing is kept, and each call analyses
+  again (twice for all but `check`, which need the movie's size first). A
+  10-minute stereo file took 1.3 s as a WAV and 1.6 s as Opus the first
+  time, 0.1 s from the cache (Apple M4, one run each). For a sound too long
+  for one call, run `psanim analyze FILE` in a shell once: the CSV it
+  writes beside the sound is read first.
+- **A WAV file needs no ffmpeg**; anything else needs `ffmpeg` and
+  `ffprobe` on the server's `PATH`. Without them, or when the file holds
+  no audio, the call fails and says so: it does not return a still drawn
+  in silence.
 
 ## Install in Claude Code
 
@@ -93,6 +118,9 @@ the download has nothing to fetch, so build psanim from source.
 
 The tools write a file only when a call names an `out_path`, and only
 inside one directory, the **output root**, fixed when the server starts.
+(The one exception is the analysis of an `audio` file: numbers made from
+the sound, named by its hash, kept in `analysis/` in psanim's cache folder
+so the next call need not make them again. It is safe to delete.)
 The launcher picks the first of these that is an existing directory, not
 `/`, and not inside the installed plugin:
 
@@ -118,7 +146,9 @@ one exception kept from the command line: a movie given as `path` finds
 the components it loads by a relative name beside its own file. Symlinks out are refused. A soundtrack (`audio`) must also be a
 self-contained file (WAV, AIFF, FLAC, Ogg, MP3, AAC, MP4/M4A or WebM, known
 by its first bytes): ffmpeg picks its reader by content, and a playlist
-would read files the server never checked. Cancelling a call or a job,
+would read files the server never checked. The analysis beside it
+(`song.csv` for `song.ogg`), read when it is current, may not be a symlink
+out either. Cancelling a call or a job,
 or reaching its time limit, kills its process group: psanim and the
 ffprobe and ffmpeg it started.
 

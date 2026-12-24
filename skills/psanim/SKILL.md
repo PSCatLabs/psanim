@@ -93,7 +93,9 @@ install psanim@psanim`; `plugin/README.md` in the repository). The
 plugin adds the psanim MCP server, whose tools are the loop above:
 `check`, `sheet` (a PNG you can look at), `frame`, `start_render` with
 `render_status` / `render_result` / `cancel_render`, and `api`. Pass
-the movie as `source` or `path`. When the tools are there, use them; the
+the movie as `source` or `path`, and a film's soundtrack as `audio` (with
+`audio_offset`) to `check`, `sheet` and `frame` as well as the render:
+without it their `audio.*` signals are silent and you judge another film. When the tools are there, use them; the
 command line works the same and is what the commands above show. Without
 the plugin, build psanim from the repository and put it on `PATH`.
 - A persistent movie (`/Persist true`) repaints from frame 0 for every

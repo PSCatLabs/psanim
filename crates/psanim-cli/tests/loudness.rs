@@ -336,6 +336,7 @@ fn the_credit_goes_into_every_container_with_sound_and_info_prints_it() {
     let text = Command::new(env!("CARGO_BIN_EXE_psanim"))
         .args(["info".as_ref(), ps.as_os_str(), "--audio".as_ref()])
         .arg(&tagged)
+        .env("PSANIM_CACHE_DIR", dir().join("cache"))
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&text.stdout);
@@ -343,6 +344,47 @@ fn the_credit_goes_into_every_container_with_sound_and_info_prints_it() {
         text.contains("credit      \u{201c}Their Title\u{201d} by Someone, licence CC BY 4.0"),
         "{text}"
     );
+}
+
+/// `info --audio` describes the movie the other commands load with that
+/// sound (#723): setup may read it. A sound that cannot be analysed is a
+/// warning here, for the credit does not need it.
+#[test]
+fn info_describes_the_movie_with_its_soundtrack() {
+    let ps = dir().join("info-audio.ps");
+    std::fs::write(
+        &ps,
+        "<< /Size [64 48] /Duration /audio.level 0.5 signalat 0.5 gt { 3 } { 1 } ifelse /FPS 10 >>
+animation /scene { } def",
+    )
+    .unwrap();
+    let wav = dir().join("info-audio.wav");
+    tone_wav(&wav, 0.5, 1.0);
+    let broken = dir().join("info-audio-broken.wav");
+    std::fs::write(&broken, b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+    let info = |more: &[&std::ffi::OsStr]| {
+        let mut args = vec!["info".as_ref(), ps.as_os_str()];
+        args.extend(more);
+        run(&args)
+    };
+    let audio = std::ffi::OsStr::new("--audio");
+    let (code, r, _) = info(&[]);
+    assert_eq!((code, r["movie"]["frames"].as_u64()), (0, Some(10)), "{r}");
+    let (code, r, err) = info(&[audio, wav.as_os_str()]);
+    assert_eq!((code, r["movie"]["frames"].as_u64()), (0, Some(30)), "{r}");
+    assert!(!err.contains("warning"), "{err}");
+    let late = "--audio-offset=2".as_ref();
+    let (code, r, _) = info(&[audio, wav.as_os_str(), late]);
+    assert_eq!((code, r["movie"]["frames"].as_u64()), (0, Some(10)), "{r}");
+    let (code, r, err) = info(&[audio, broken.as_os_str()]);
+    assert_eq!((code, r["movie"]["frames"].as_u64()), (0, Some(10)), "{r}");
+    assert!(r["soundtrack"].is_object(), "{r}");
+    assert!(
+        err.contains("no data chunk") && err.contains("without its sound"),
+        "{err}"
+    );
+    let (code, r, _) = info(&[late]);
+    assert_eq!(code, 2, "--audio-offset needs --audio: {r}");
 }
 
 /// A mono 48 kHz 16-bit WAV, `seconds` long, with a 10 ms 1 kHz click at
