@@ -104,10 +104,14 @@ impl Signals {
     /// negative `k`, and for an event a live track let go, long past (the
     /// latest of those is still known).
     pub fn event_time(&self, name: &str, k: i64) -> f64 {
-        let dropped = self.dropped.get(name);
-        let Ok(k) = usize::try_from(k) else {
+        if k < 0 {
             return -NEVER;
+        }
+        // Past what a 32-bit browser can index is past the end too.
+        let Ok(k) = usize::try_from(k) else {
+            return NEVER;
         };
+        let dropped = self.dropped.get(name);
         let gone = dropped.map_or(0, |d| d.count);
         if k < gone {
             return match dropped {
@@ -152,7 +156,10 @@ impl Signals {
                 let long = next.map_or(near, |n| n - e);
                 let long = if long > GAP * near { near } else { long };
                 let left = 1.0 - ((g - e) / long).clamp(0.0, 1.0);
-                left.powi(4)
+                // Two squares, as the prelude has it: `powi` may differ
+                // between platforms.
+                let square = left * left;
+                square * square
             }
             (_, None) => (g - times[0]) / near,
             (_, Some(e)) => {

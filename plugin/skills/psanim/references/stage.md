@@ -534,7 +534,8 @@ no track nothing kicks and `countnow` stays 0.
 
 - `n counts` is one length, the track's usual beat, for how long things
   last. Music drifts: for *when* a beat falls ask `eventtime`, in setup
-  too (`[ /intro /audio.beat 16 eventtime /drop 32 counts ] storyboard`).
+  too (`[ /intro /audio.beat 16 eventtime /drop 32 counts ] storyboard`),
+  for a track from a file: a live host has sent nothing when setup runs.
 - `eventtime` is on the movie's clock. Inside a scope wrap it:
   `{ /audio.beat 17 eventtime 0.4 sub { ... } after } globally`.
 - An event that is not there is at a million: what waits for it never

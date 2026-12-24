@@ -239,17 +239,16 @@ known grid, and the two real tracks here):
 | Sound | Found |
 |---|---|
 | clicks at 60 to 160 bpm; 90 then 140, 140 then 90, 100 then 130 then 80 | every click, none other, within 5 ms |
-| a kick on each beat with louder hats between; swing; sixteenths; waltzes at 90 and 150; a beat slowing by 40%; a player 12 ms unsteady | every beat, none other, within 10 ms |
+| a kick on each beat with louder hats between; swing; sixteenths; waltzes at 90 and 150; a beat slowing from 126 to 90; a player 12 ms unsteady | every beat, none other, within 10 ms |
 | a syncopated bass drum at 110 | every beat, within 20 ms where nothing sounds on it |
-| random clicks, 0.15 to 0.9 s apart | a beat that is not there, in 12 of 30 tries |
+| random clicks, 0.15 to 0.9 s apart | a beat that is not there, in 15 of 30 tries |
 | `gallery/fresh/fresh.ogg` (120 bpm) | its 68 beats exactly, from 0.00 s |
-| Maple Leaf Rag (a 1916 piano roll, 130 s) | 258 beats at 121 (librosa: 123), following the roll between about 114 and 128 |
+| Maple Leaf Rag (a 1916 piano roll, 130 s) | 258 beats at 121 (librosa's are a median 0.49 s apart, 123 a minute), following the roll between about 114 and 128 |
 
 Nobody has marked Maple Leaf Rag's beats, so what is known of it is
 indirect: the bass rises 4.4 dB at the beats against 3.0 half way between
 them, but in 4 of 16 stretches of 16 beats it rises more half way, so in
-some of them the beats may be the off-beats. The first few are uncertain
-by an eighth.
+some of them the beats may be the off-beats.
 
 **Bars** are not given. A trial (the phase, in threes and fours, whose
 beats have the strongest bass and the largest change of spectrum) was
@@ -291,7 +290,10 @@ the median over the track of the mean of eight beats in a row
 for how long a thing lasts. Music drifts, so when a given beat falls is
 `eventtime`'s to say. With a sidecar the words are pure: the same at any
 time, in any order, with `--from` and on any number of threads, and
-`--audio-offset` moves the beats with the sound.
+`--audio-offset` moves the beats with the sound. The track is there before
+the program runs, so setup reads it too; a live host has sent nothing
+yet when setup runs, so there `counts` is the bpm's and `eventtime` a
+million.
 
 ## Waveforms
 

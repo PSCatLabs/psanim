@@ -811,3 +811,30 @@ fn the_beats_follow_the_offset_and_a_part_draws_what_the_whole_does() {
     assert!(part[..] == whole[15..25], "a part draws other frames");
     assert!(whole[15] != whole[16], "the film moves");
 }
+
+/// The sound is analysed before the program runs, so a movie's setup reads
+/// the track: a storyboard can be cut on it. Without one, the bpm before
+/// the track's name stands.
+#[test]
+fn setup_reads_the_beats() {
+    let d = dir("setup");
+    let cache = d.join("cache");
+    let wav = d.join("clicks.wav");
+    std::fs::write(&wav, fx::wav(&click_track(&[(140.0, 8.0)]).0, fx::RATE)).unwrap();
+    let movie = d.join("m.ps");
+    std::fs::write(
+        &movie,
+        "<< /Size [16 16] /Duration 2 /FPS 10 >> animation 90 tempo /audio.beat tempo\n\
+         /B 1 counts def /T /audio.beat 4 eventtime def /scene { B = T = } def",
+    )
+    .unwrap();
+    let (beat, fifth, _) = read_at(&cache, &movie, "0", &[os("--audio"), wav.as_os_str()]);
+    assert!((60.0 / beat - 140.0).abs() < 1.0, "{beat}");
+    assert!(
+        (fifth - (0.25 + 4.0 * 60.0 / 140.0)).abs() < 0.011,
+        "{fifth}"
+    );
+    let (beat, fifth, _) = read_at(&cache, &movie, "0", &[]);
+    assert!((60.0 / beat - 90.0).abs() < 1e-3, "{beat}");
+    assert!(fifth >= 1e6, "{fifth}");
+}
