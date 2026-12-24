@@ -1374,3 +1374,44 @@ fn a_stop_mark_goes_after_the_easing() {
     assert!(!out.status.success(), "{text}");
     assert!(text.contains("/easing? /stop? time value"), "{text}");
 }
+
+/// The warnings about operands setup left.
+fn setup_left(name: &str, setup: &str) -> Vec<String> {
+    let source = format!(
+        "<< /Size [64 48] /Duration 1 /FPS 10 >> animation\n{setup}\n/scene {{ 1 setgray now 30 mul 10 10 10 rectfill }} def"
+    );
+    check(name, &source, &[])
+        .into_iter()
+        .filter(|w| w.starts_with("setup left"))
+        .collect()
+}
+
+/// #721: `arc` handed `ellipsearc`'s six operands leaves one. In setup
+/// nothing fails, so `check` says so, with the count and the top values.
+#[test]
+fn operands_left_by_setup_are_warned_about() {
+    let arc = "/gs { newpath 58 52 24 24 60 200 arc } def";
+    let hit = setup_left("setup_arc", &format!("{arc} gs"));
+    assert_eq!(hit.len(), 1, "{hit:?}");
+    assert!(
+        hit[0].starts_with("setup left 1 operand on the stack (top last: 58), "),
+        "{}",
+        hit[0]
+    );
+    let hit = setup_left("setup_arcs", &format!("{arc} (a) 7 {{ gs }} repeat"));
+    assert_eq!(hit.len(), 1, "{hit:?}");
+    assert!(
+        hit[0]
+            .starts_with("setup left 8 operands on the stack (top last: ... 58 58 58 58 58 58), "),
+        "{}",
+        hit[0]
+    );
+    // Balanced setup, libraries included, and one that discards on purpose.
+    for (name, setup) in [
+        ("setup_clean", "/gs { newpath 58 52 24 60 200 arc } def gs"),
+        ("setup_libs", "/pkstage use /pkink use (lib/artkit.ps) run"),
+        ("setup_clear", "1 2 3 clear"),
+    ] {
+        assert!(setup_left(name, setup).is_empty(), "{name}");
+    }
+}

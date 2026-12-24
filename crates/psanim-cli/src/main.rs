@@ -2233,6 +2233,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // cut off at an edge, type too small to read.
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
     warnings.extend(movie.key_warnings());
+    warnings.extend(movie.setup_warnings());
     let printed = movie.take_printed();
     if c.json {
         outln!(
