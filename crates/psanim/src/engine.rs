@@ -505,6 +505,9 @@ pub struct Movie {
     /// failing frame over and over loads the movie again once, not every
     /// time.
     culprits: Vec<Looked>,
+    /// What the program's setup left on the operand stack, for
+    /// [`Movie::setup_warnings`]: how many, and the top few, topmost last.
+    setup_left: (usize, Vec<String>),
     /// Counts the host's changes to signals and events, so that a failure
     /// after one is looked into again.
     inputs: u64,
@@ -692,6 +695,16 @@ pub(crate) fn short_repr(v: &Value) -> String {
     } else {
         s
     }
+}
+
+/// The top operands, at most six, topmost last, taken off the stack.
+fn top_operands(interp: &mut Interp) -> Vec<String> {
+    let mut top: Vec<String> = std::iter::from_fn(|| interp.pop_value().ok())
+        .take(6)
+        .map(|v| short_repr(&v))
+        .collect();
+    top.reverse();
+    top
 }
 
 /// A `stackleft` [`Movie::culprit`] looked into: where, after how many
@@ -921,6 +934,9 @@ impl Movie {
         )?;
         load_prelude(&mut interp, &ctx)?;
         load_movie(&mut interp, &ctx, source)?;
+        // Dropped below, before the first frame: noted here for `check`,
+        // while only the program's own operands can be on the stack.
+        let setup_left = (interp.operand_count(), top_operands(&mut interp));
         if trace {
             let roots: String = std::iter::once(decl.scene.as_str())
                 .chain(decl.step.as_deref())
@@ -1107,6 +1123,7 @@ impl Movie {
             retrace: (!trace).then(|| Box::new((source.to_string(), options.clone()))),
             tracing: trace,
             culprits: Vec::new(),
+            setup_left,
             inputs: 0,
         };
         if mode == Mode::Persistent {
@@ -1982,6 +1999,32 @@ impl Movie {
             ));
         }
         out
+    }
+
+    /// What went wrong in setup without failing, one line each, for `check`
+    /// to report: operands the program's top level left on the stack (#721).
+    /// A scene or step that leaves one is a `stackleft` error, but what
+    /// setup leaves is dropped before the first frame. Empty when all is
+    /// well.
+    pub fn setup_warnings(&self) -> Vec<String> {
+        let (left, top) = &self.setup_left;
+        if *left == 0 {
+            return Vec::new();
+        }
+        let (s, them) = if *left == 1 {
+            ("", "it")
+        } else {
+            ("s", "them")
+        };
+        let shown = if top.is_empty() {
+            String::new()
+        } else {
+            let more = if *left > top.len() { "... " } else { "" };
+            format!(" (top last: {more}{})", top.join(" "))
+        };
+        vec![format!(
+            "setup left {left} operand{s} on the stack{shown}, and nothing used {them}: a value pushed by mistake, or an operator given one operand too many (`arc` takes 5, artkit's `ellipsearc` 6). The frames do not see {them}. To find the line, put `count =` between the lines of setup and run `psanim frame`"
+        )]
     }
 
     /// The film times, in seconds, at which a reel drawn by the frames
