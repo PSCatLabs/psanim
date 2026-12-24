@@ -21,7 +21,7 @@ working directory.
 | `bench` | Times loading and rendering, serial and on all cores. `--from`/`--to` time one stretch. A stateful or persistent movie times the stretch's first `--count` frames in order; given a `--from` past frame 0 it first reaches it (`catch_up_ms`, not counted in the frame times) and skips the pass on all cores (`parallel_fps` is null). |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
 | `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
-| `analyze` | Analyses a sound file into the audio signals a movie reads (`audio.level`, the `audio.band` bank, `audio.onset`) as a `--signals` CSV ("`psanim analyze`", below). |
+| `analyze` | Analyses a sound file into the audio signals a movie reads (`audio.level`, the `audio.band` bank, `audio.onset`, `audio.beat`) as a `--signals` CSV ("`psanim analyze`", below). |
 | `voice` | Writes a built-in voice, the sound `sound` makes, to a WAV file; with no name, lists the voices ("`psanim voice`", below). |
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
@@ -388,23 +388,32 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
 
 - **What it gives.** `audio.level`, the bands `audio.band.0` ...
   `audio.band.N-1` (`--bands N`, 1 to 64, default 16), `audio.bands`
-  (N, on the first row) and the event track `audio.onset`. The rows come
+  (N, on the first row) and the event tracks `audio.onset` and
+  `audio.beat`. The rows come
   `--rate` times a second (1 to 1000, default 100, the contract's), each
   from a window centred on its time; `signal` reads straight lines
   between them. The rules are the contract's reference producer's
   (`docs/audio.md`, "Bands" and "Onsets"), the ones the macOS host and the
-  browser follow. It does not give `audio.beat` yet (#193), nor the
-  waveform banks.
+  browser follow. It does not give the waveform banks.
+- **The beat** (#193). `audio.beat` has an event on each beat of the
+  music, through changes of tempo, and none where there is no clear beat;
+  `/audio.beat tempo` has a movie's tempo words follow it. The command
+  prints how many, the tempo and the first one's time (`68 beats at 120.0
+  bpm, the first at 0.00 s`, or `no beat found`). The tempo is the median
+  over the piece, and is found between 60 and 200 with 120 favoured, so
+  slow music may be counted twice as fast and very fast music half as
+  fast; how it is found and how well, in `docs/audio.md`, "Beats".
 - **The file.** Its first line is a `#` line, which a `--signals` reader
   skips: the analyzer's version, the options, the SHA-256 of the sound
   file's bytes, the sample rate, channels and samples decoded, and the
   decoder. Then the columns, which a reader finds by name, in this order:
   `t`, `audio.level`, `audio.bands`, the bands, then the event tracks,
-  `audio.onset!` (a later analyzer appends more, `audio.beat!` first).
+  `audio.onset!` and `audio.beat!` (a later analyzer appends more).
   Times are written to the microsecond. An event on a row's time marks
   that row; one between rows has a row of its own, its other cells
   empty. The analyzer's version goes up only when the numbers for the
-  same sound and options would change, not with each release.
+  same sound and options would change, not with each release: 1 had no
+  `audio.beat!`, 2 has it, so a file by version 1 is made again.
 - **Decoding.** A WAV file of integer PCM (8, 16, 24 or 32 bits) or
   floats (32 or 64) is read by psanim itself, with or without ffmpeg.
   Anything else is decoded by ffmpeg, at the file's own sample rate, to
@@ -420,8 +429,10 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
 - **How long.** A 3-minute stereo WAV at 44.1 kHz took 0.30 to 0.37 s,
   and the same as a 160 kb/s AAC M4A 0.66 to 0.69 s with ffmpeg 9.0.2's
   decoding (an Apple M4, 10 cores, release build, three and two runs).
+  The beats add about 0.06 s to that WAV's length of sound (0.24 to
+  0.26 s without them, 0.31 to 0.32 s with, five runs of each).
 - With `--json`: `output`, `version`, `bands`, `rate`, `rows`, `onsets`,
-  `seconds`, `sample_rate`, `decoder`, `sha256` and `elapsed` (seconds).
+  `beats` (how many), `bpm` and `first_beat` (null with no beat), `seconds`, `sample_rate`, `decoder`, `sha256` and `elapsed` (seconds).
 
 **`--audio FILE`** on `frame`, `sheet`, `check` and `render` puts the
 file's analysis among the signals, unless `--signals` already gives one

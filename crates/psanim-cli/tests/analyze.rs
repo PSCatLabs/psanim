@@ -223,12 +223,12 @@ fn the_output_is_the_same_bytes_every_run_and_says_what_made_it() {
     let b = analyze(&d, "b", &sound, &[]);
     assert_eq!(a, b);
     let header = a.lines().next().unwrap();
-    assert!(header.starts_with("# psanim analyze 1: bands=16 rate=100 sha256="));
+    assert!(header.starts_with("# psanim analyze 2: bands=16 rate=100 sha256="));
     assert!(header.ends_with("sample_rate=48000 channels=1 samples=396000 decoder=wav"));
     // Other options: other columns, other rows; an onset between two rows
     // has a row of its own.
     let c = analyze(&d, "c", &sound, &["--bands", "32", "--rate", "30"]);
-    assert!(c.starts_with("# psanim analyze 1: bands=32 rate=30 "));
+    assert!(c.starts_with("# psanim analyze 2: bands=32 rate=30 "));
     let s = Signals::from_csv(&c).unwrap();
     assert_eq!(s.value(audio::BANDS, 0.0), Some(32.0));
     assert!(s.value("audio.band.31", 1.0).is_some());
@@ -526,4 +526,288 @@ fn ffmpeg_decodes_other_files_to_the_same_numbers() {
         head.contains(&format!("sample_rate={} channels=1 ", fx::RATE)),
         "{head}"
     );
+}
+
+// --- The beat track (#193) ---
+
+fn beats(s: &Signals) -> &[f64] {
+    s.events.get(audio::BEAT).map_or(&[], Vec::as_slice)
+}
+
+/// Clicks at each tempo in turn, for about so many seconds, from 0.25 s;
+/// and when they start.
+fn click_track(parts: &[(f64, f64)]) -> (Vec<f32>, Vec<f64>) {
+    let (mut t, mut end, mut times) = (0.25, 0.25, Vec::new());
+    for (bpm, seconds) in parts {
+        end += seconds;
+        while t < end - 1e-6 {
+            times.push(t);
+            t += 60.0 / bpm;
+        }
+    }
+    let mut out = vec![0.0; ((end + 0.5) * f64::from(fx::RATE)) as usize];
+    for &t in &times {
+        strike(&mut out, t, |s| {
+            0.5 * (TAU * 1000.0 * s).sin() * 10f64.powf(-3.0 * s / 0.03)
+        });
+    }
+    (out, times)
+}
+
+const TAU: f64 = std::f64::consts::TAU;
+
+/// Add a sound of up to 0.3 s, `voice(seconds since)`, at `t`.
+fn strike(out: &mut [f32], t: f64, mut voice: impl FnMut(f64) -> f64) {
+    let from = (t * f64::from(fx::RATE)).round() as usize;
+    for (i, x) in out.iter_mut().skip(from).take(14_400).enumerate() {
+        *x += voice(i as f64 / f64::from(fx::RATE)) as f32;
+    }
+}
+
+/// Every beat wanted has one within `near` seconds, and there is no other.
+fn on_the_beat(got: &[f64], want: &[f64], near: f64) {
+    assert_eq!(got.len(), want.len(), "{got:?}\nwant {want:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() <= near, "a beat at {g} for {w}: {got:?}");
+    }
+}
+
+/// A click track is followed click for click, and its tempo printed within
+/// 2% (the issue's bar; it is within 0.2%).
+#[test]
+fn a_click_track_is_followed_and_its_tempo_printed() {
+    let d = dir("beats");
+    for bpm in [90.0, 140.0] {
+        let (sound, clicks) = click_track(&[(bpm, 20.0)]);
+        let wav = d.join(format!("{bpm}.wav"));
+        std::fs::write(&wav, fx::wav(&sound, fx::RATE)).unwrap();
+        let out = d.join(format!("{bpm}.csv"));
+        let args = [os("analyze"), wav.as_os_str(), os("-o"), out.as_os_str()];
+        let (code, text, err) = run(&d.join("cache"), &args);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            text.contains(&format!("{} beats at {bpm:.0}.", clicks.len()))
+                || text.contains(&format!("{} beats at {:.0}.", clicks.len(), bpm - 1.0)),
+            "{text}"
+        );
+        assert!(text.contains("the first at 0.25 s"), "{text}");
+        let s = Signals::from_csv(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        on_the_beat(beats(&s), &clicks, 0.011);
+        let json: Vec<_> = args.into_iter().chain([os("--json")]).collect();
+        let v: serde_json::Value =
+            serde_json::from_str(run(&d.join("cache"), &json).1.trim()).unwrap();
+        let got = v["bpm"].as_f64().unwrap();
+        assert!((got / bpm - 1.0).abs() < 0.002, "{got} for {bpm}");
+        assert_eq!(v["beats"], clicks.len());
+        assert_eq!(v["first_beat"], 0.25);
+        // What the engine makes of the track is what was printed.
+        let d = psanim::signals::beat_length(beats(&s)).unwrap();
+        assert!((60.0 / d - got).abs() < 0.01);
+    }
+}
+
+/// The tempo changes half way; `kick` stays on the clicks: near 0 just
+/// before each, near 1 just after.
+#[test]
+fn kick_stays_on_the_clicks_through_a_change_of_tempo() {
+    let d = dir("change");
+    for (name, parts) in [
+        ("up", &[(90.0, 12.0), (140.0, 12.0)][..]),
+        ("down", &[(140.0, 12.0), (90.0, 12.0)][..]),
+        ("twice", &[(100.0, 12.0), (130.0, 12.0), (80.0, 12.0)][..]),
+    ] {
+        let (sound, clicks) = click_track(parts);
+        let s = Signals::from_csv(&analyze(&d, name, &sound, &[])).unwrap();
+        on_the_beat(beats(&s), &clicks, 0.011);
+        let options = psanim::Options {
+            signals: s,
+            ..Default::default()
+        };
+        let mut m = psanim::Movie::load(
+            "<< /Size [8 8] /Duration 40 /FPS 30 >> animation /audio.beat tempo
+             /scene { kick = countnow = } def",
+            &options,
+        )
+        .unwrap();
+        let mut read = |t: f64| -> (f64, f64) {
+            m.take_output();
+            m.render_at(t).unwrap();
+            let out = m.take_output();
+            let v: Vec<f64> = out.split_whitespace().map(|w| w.parse().unwrap()).collect();
+            (v[0], v[1])
+        };
+        for (k, t) in clicks.iter().enumerate() {
+            let (before, after) = (read(t - 0.015), read(t + 0.015));
+            assert!(
+                before.0 < 0.01,
+                "{name}: {before:?} before click {k} at {t}"
+            );
+            assert!(after.0 > 0.75, "{name}: {after:?} after click {k} at {t}");
+            assert!(
+                (after.1 - k as f64).abs() < 0.07,
+                "{name}: {after:?} at click {k}"
+            );
+        }
+    }
+}
+
+/// Nothing with a beat in it: none is found, the column is there all the
+/// same, and the track is absent, so pkaudio's own beats still apply.
+#[test]
+fn silence_a_tone_and_noise_have_no_beat() {
+    let d = dir("nobeat");
+    let long = |f: &dyn Fn(f64) -> f64| -> Vec<f32> {
+        (0..fx::RATE * 12)
+            .map(|i| f(f64::from(i) / f64::from(fx::RATE)) as f32)
+            .collect()
+    };
+    let mut seed = 1u32;
+    let noise: Vec<f32> = (0..fx::RATE * 12)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (f64::from(seed >> 8) / f64::from(1u32 << 24) * 0.6 - 0.3) as f32
+        })
+        .collect();
+    for (name, sound) in [
+        ("silence", long(&|_| 0.0)),
+        ("tone", long(&|t| 0.5 * (TAU * 440.0 * t).sin())),
+        (
+            "chord",
+            long(&|t| {
+                [220.0, 277.0, 330.0]
+                    .iter()
+                    .map(|f| 0.1 * (TAU * f * t).sin())
+                    .sum()
+            }),
+        ),
+        (
+            "swell",
+            long(&|t| 0.3 * (TAU * 330.0 * t).sin() * (0.5 + 0.5 * (TAU * 0.23 * t).sin())),
+        ),
+        ("noise", noise),
+        // Too short for a tempo: two clicks.
+        ("short", click_track(&[(120.0, 1.0)]).0),
+    ] {
+        let text = analyze(&d, name, &sound, &[]);
+        assert!(
+            text.lines()
+                .nth(1)
+                .unwrap()
+                .ends_with(",audio.onset!,audio.beat!"),
+            "{name}"
+        );
+        let s = Signals::from_csv(&text).unwrap();
+        assert!(
+            !s.events.contains_key(audio::BEAT),
+            "{name}: {:?}",
+            beats(&s)
+        );
+    }
+    let wav = d.join("silence.wav");
+    let out = d.join("again.csv");
+    let args = [os("analyze"), wav.as_os_str(), os("-o"), out.as_os_str()];
+    let (_, text, _) = run(&d.join("cache"), &args);
+    assert!(text.contains("no beat found"), "{text}");
+    let json: Vec<_> = args.into_iter().chain([os("--json")]).collect();
+    let v: serde_json::Value = serde_json::from_str(run(&d.join("cache"), &json).1.trim()).unwrap();
+    assert_eq!(v["beats"], 0);
+    assert!(v["bpm"].is_null() && v["first_beat"].is_null(), "{v}");
+}
+
+/// The visualizers' music: a kick on every beat and a louder hat on every
+/// off-beat. The beats are the kicks, 24 dB down too; the silence has none.
+#[test]
+fn the_beats_are_the_kicks_not_the_hats_between_them() {
+    let d = dir("music");
+    let s = Signals::from_csv(&analyze(&d, "music", &fx::music(fx::RATE), &[])).unwrap();
+    let kicks: Vec<f64> = (1..76)
+        .map(|k| f64::from(k) * 0.5)
+        .filter(|t| !(28.0..34.0).contains(t))
+        .collect();
+    on_the_beat(beats(&s), &kicks, 0.011);
+    // Lower rates, whose frames are no whole number of samples.
+    for rate in [44_100, 22_050] {
+        let text = analyze_at(&d, &format!("music{rate}"), &fx::music(rate), rate, &[]);
+        on_the_beat(beats(&Signals::from_csv(&text).unwrap()), &kicks, 0.021);
+    }
+}
+
+/// Off the beat as much as on it: a bass drum on 1, the half after 2 and
+/// the half after 3, a snare on 2 and 4.
+#[test]
+fn a_syncopated_pattern_keeps_its_beat() {
+    let d = dir("synco");
+    let beat = 60.0 / 110.0;
+    let mut out = vec![0.0; (27.0 * f64::from(fx::RATE)) as usize];
+    let mut seed = 7u32;
+    for bar in 0..12 {
+        let at = |b: f64| 0.4 + (f64::from(bar) * 4.0 + b) * beat;
+        for b in [0.0, 1.5, 2.5] {
+            strike(&mut out, at(b), |s| {
+                let turns = 50.0 * s + 4.0 * (1.0 - (-s / 0.04).exp());
+                0.8 * (TAU * turns).sin() * (-s / 0.12).exp()
+            });
+        }
+        for b in [1.0, 3.0] {
+            strike(&mut out, at(b), |s| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = f64::from(seed >> 8) / f64::from(1u32 << 23) - 1.0;
+                0.35 * noise * (-s / 0.06).exp()
+            });
+        }
+    }
+    let s = Signals::from_csv(&analyze(&d, "synco", &out, &[])).unwrap();
+    let want: Vec<f64> = (0..48).map(|k| 0.4 + f64::from(k) * beat).collect();
+    on_the_beat(beats(&s), &want, 0.031);
+    let bpm = 60.0 / psanim::signals::beat_length(beats(&s)).unwrap();
+    assert!((bpm / 110.0 - 1.0).abs() < 0.01, "{bpm}");
+}
+
+/// `--audio-offset` moves the beats with the sound, and `--from` changes
+/// nothing: the same moment draws the same frame.
+#[test]
+fn the_beats_follow_the_offset_and_a_part_draws_what_the_whole_does() {
+    let d = dir("offset");
+    let cache = d.join("cache");
+    let wav = d.join("clicks.wav");
+    std::fs::write(&wav, fx::wav(&click_track(&[(120.0, 8.0)]).0, fx::RATE)).unwrap();
+    let movie = d.join("m.ps");
+    std::fs::write(
+        &movie,
+        "<< /Size [16 16] /Duration 4 /FPS 10 >> animation /audio.beat tempo\n\
+         /scene { /audio.beat 3 eventtime = countnow =
+                  kick setgray 0 0 8 16 rectfill
+                  /audio.beat 3 eventtime 0.5 sub { 1 0 0 setrgbcolor 8 0 now 16 mul 16 rectfill } after } def",
+    )
+    .unwrap();
+    // The clicks are at 0.25, 0.75, ...: the fourth at 1.75.
+    let args = [os("--audio"), wav.as_os_str(), os("--audio-offset")];
+    for (offset, time, count) in [("0", 1.75, 1.5), ("0.5", 2.25, 0.5), ("-1", 0.75, 3.5)] {
+        let mut a = args.to_vec();
+        a.push(os(offset));
+        let (t, n, _) = read_at(&cache, &movie, "1", &a);
+        assert!((t - time).abs() < 0.011, "{offset}: {t}");
+        assert!((n - count).abs() < 0.03, "{offset}: {n}");
+    }
+    let frames = |name: &str, more: &[&str]| -> Vec<Vec<u8>> {
+        let out = d.join(name);
+        let mut a = vec![os("render"), movie.as_os_str(), os("-o"), out.as_os_str()];
+        a.extend_from_slice(&args);
+        a.push(os("0.5"));
+        a.extend(more.iter().map(|x| os(x)));
+        let (code, _, err) = run(&cache, &a);
+        assert_eq!(code, 0, "{err}");
+        let mut files: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "png"))
+            .collect();
+        files.sort();
+        files.iter().map(|f| std::fs::read(f).unwrap()).collect()
+    };
+    let whole = frames("whole", &[]);
+    let part = frames("part", &["--from", "1.5", "--to", "2.5"]);
+    assert_eq!((whole.len(), part.len()), (40, 10));
+    assert!(part[..] == whole[15..25], "a part draws other frames");
+    assert!(whole[15] != whole[16], "the film moves");
 }

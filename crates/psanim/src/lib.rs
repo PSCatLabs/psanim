@@ -67,6 +67,7 @@ mod layercache;
 mod listen;
 pub mod motion;
 mod ops;
+mod pace;
 mod paint;
 mod param;
 mod particles;

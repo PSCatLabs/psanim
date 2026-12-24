@@ -192,7 +192,7 @@ the mode).
 
 A **signal** is a number that varies with time and is not computed by the
 movie; an **event track** is a list of moments. Programs read them with
-`signal`, `sinceevent`, `eventcount`. Offline they come from a CSV file,
+`signal`, `sinceevent`, `eventcount`, `eventtime`. Offline they come from a CSV file,
 so a render is reproducible; a live host overwrites them before each
 frame (`Movie::set_signal`), which is what the browser player does with
 the pointer. The program cannot tell which host it has. Nothing in the

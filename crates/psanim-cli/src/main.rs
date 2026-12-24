@@ -7,6 +7,7 @@
 mod analyze;
 mod args;
 mod atomic;
+mod beats;
 mod credit;
 mod encode;
 mod group;
@@ -89,7 +90,7 @@ COMMANDS
            `psanim catalog spinner` prints one's source; --sheet -o a.png
            draws them all on one contact sheet.
   analyze  Analyse a sound file into the audio signals a movie reads (level, bands,
-           onsets) as a --signals CSV:  psanim analyze song.ogg -o song.csv
+           onsets, beats) as a --signals CSV:  psanim analyze song.ogg -o song.csv
            [--bands N] [--rate ROWS]. --audio FILE on frame, sheet, check and
            render loads it (docs/cli.md, \"Analysing a sound file\").
   voice    Write a built-in voice, the sound `sound` makes, to a WAV file:
@@ -1326,18 +1327,29 @@ fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
     write_file(&out, made.csv.as_bytes())?;
     let h = &made.header;
     let seconds = h.samples as f64 / f64::from(h.sample_rate);
+    // The tempo as `counts` reads it from the track, to a hundredth.
+    let bpm = psanim::signals::beat_length(&made.beats).map(|d| (6000.0 / d).round() / 100.0);
+    let first = made.beats.first();
     if c.json {
         outln!(
             "{}",
             json!({"ok": true, "output": out, "version": h.version, "bands": o.bands,
                    "rate": o.rows, "rows": made.rows, "onsets": made.onsets,
+                   "beats": made.beats.len(), "bpm": bpm, "first_beat": first,
                    "seconds": seconds, "sample_rate": h.sample_rate,
                    "decoder": h.decoder, "sha256": h.sha256,
                    "elapsed": (elapsed * 1000.0).round() / 1000.0})
         );
     } else {
+        let beats = match (bpm, first) {
+            (Some(bpm), Some(first)) => format!(
+                "{} beats at {bpm:.1} bpm, the first at {first:.2} s",
+                made.beats.len()
+            ),
+            _ => "no beat found".to_string(),
+        };
         outln!(
-            "wrote {} ({} rows at {} a second, {} bands, {} onsets; {seconds:.2} s at {} Hz, read by {}, in {elapsed:.2} s)",
+            "wrote {} ({} rows at {} a second, {} bands, {} onsets; {beats}; {seconds:.2} s at {} Hz, read by {}, in {elapsed:.2} s)",
             out.display(),
             made.rows,
             o.rows,

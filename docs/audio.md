@@ -44,6 +44,8 @@ A movie reads them so:
 /audio.band 16 signalbank            % [b0 ... b15], each 0 to 1
 /audio.onset sinceevent              % seconds since a sound started
 /audio.beat eventcount               % beats so far (from an analyzed file)
+/audio.beat tempo                    % countnow, kick and counts follow it
+/audio.beat 16 eventtime             % when beat 16 falls (from 0), come or not
 /audio.level hassignal               % is anything feeding this movie?
 /audio.wave.l 128 signalbank         % [l0 ... l127], each -1 to 1
 /audio.wave.l.0 hassignal            % does this producer give waveforms?
@@ -141,9 +143,10 @@ over time belongs to the movie: `signalago` and `signalseries`.
   (`audio::MIN_ONSET_GAP`), so an onset track grows by at most 20 events a
   second. Every producer finds them by one rule, below.
 - **Beats.** `audio.beat` has an event on each beat of the music's tempo,
-  whether or not anything sounds on it. Only the analyzer gives it. A
-  live movie that wants a pulse uses pkaudio's beats, which follow the
-  tempo of the recorded bands (`audiobeats`).
+  whether or not anything sounds on it. Only the analyzer gives it
+  ([Beats](#beats), below). A live movie that wants a pulse uses
+  pkaudio's beats, which follow the tempo of the recorded bands
+  (`audiobeats`), and are the analyzer's where a file has them.
 - **Silence.** Below the floor, a level or band reads 0 and no onset is
   reported. Digital silence reads exactly 0.
 
@@ -196,6 +199,99 @@ minute against about 270 that librosa finds. This rule finds 352 a
 minute in the reference producer at 48 kHz, and 670 in the first 120 s
 in the macOS host from the M4A at 44.1 kHz (18 before). On the
 fixture's sustained notes (below) it finds every note, against one.
+
+## Beats
+
+`psanim analyze` finds the beats (#193, `crates/psanim-cli/src/beats.rs`)
+from the onset rule's 10 ms frames, with the whole file to look at:
+
+- **How much the sound rose** in each frame: the flux above its mean over
+  the second around it, plus the bass's rise in amplitude (the bands
+  below 180 Hz), each against its own mean over 8 s, so a quiet passage
+  counts as a loud one does. The bass tells the beat from the off-beat: a
+  hat rises in more bands than a kick, and without the bass the beats of
+  the fixture's music fell on its hats.
+- **The tempo**, four times a second: the autocorrelation of the 6 s
+  around, at 60 to 200 beats a minute, and the path through the piece
+  that scores best in all, where a small change of tempo costs a little
+  and a jump more. "No beat" is one of the choices.
+- **The beats** along it: the ones that fall best on the rises, each about
+  a period after the last (dynamic programming). A beat a frame from an
+  onset is given the onset's time.
+
+**Twice or half the tempo** fits a piece as well, so the rule has a
+favourite: 120 beats a minute, less the further away, and nothing under 60
+or over 200. It is the live rule's range and favourite too, so a film and
+a widget agree. In practice a piece comes out between about 70 and 160:
+music counted at 66 with eighths in it reads 132, drum and bass at 174
+reads 87, and clicks alone at 180 read 90. Every beat is still on the
+music's beat or half way between two.
+
+**No beat.** A tone, a chord, noise, speech (16 s of the Mac's `say`) and
+silence give no event: the column is there and empty. Fewer than four beats
+are none. Two seconds of silence or more hold no beats, nor does the
+silence before the first sound and after the last; a shorter rest keeps
+them, and so does a quiet passage in which the tempo goes on.
+
+**How well.** Measured with the program (tests and synthetic pieces with a
+known grid, and the two real tracks here):
+
+| Sound | Found |
+|---|---|
+| clicks at 60 to 160 bpm; 90 then 140, 140 then 90, 100 then 130 then 80 | every click, none other, within 5 ms |
+| a kick on each beat with louder hats between; swing; sixteenths; waltzes at 90 and 150; a beat slowing by 40%; a player 12 ms unsteady | every beat, none other, within 10 ms |
+| a syncopated bass drum at 110 | every beat, within 20 ms where nothing sounds on it |
+| random clicks, 0.15 to 0.9 s apart | a beat that is not there, in 12 of 30 tries |
+| `gallery/fresh/fresh.ogg` (120 bpm) | its 68 beats exactly, from 0.00 s |
+| Maple Leaf Rag (a 1916 piano roll, 130 s) | 258 beats at 121 (librosa: 123), following the roll between about 114 and 128 |
+
+Nobody has marked Maple Leaf Rag's beats, so what is known of it is
+indirect: the bass rises 4.4 dB at the beats against 3.0 half way between
+them, but in 4 of 16 stretches of 16 beats it rises more half way, so in
+some of them the beats may be the off-beats. The first few are uncertain
+by an eighth.
+
+**Bars** are not given. A trial (the phase, in threes and fours, whose
+beats have the strongest bass and the largest change of spectrum) was
+right on ten synthetic pieces and wrong on Fresh, where it put the bar on
+the fourth beat with more confidence than it had in one of the right
+ones. A film that knows its music counts from the beat it knows:
+`countnow 3 sub 4 mod`.
+
+**In a movie.** `/audio.beat tempo`, in setup, has the tempo words follow
+the track; `eventtime` gives the time of a beat still to come:
+
+```postscript
+%!PS
+<< /Size [640 360] /Duration 12 /FPS 30 /Background [0.05 0.05 0.08] >> animation
+/pkmotion use
+/audio.beat tempo
+/scene {
+  1 0.5 0.2 setrgbcolor
+  320 120 40 1 kick 0.4 mul add mul 0 360 arc fill      % swells on every beat
+  /audio.beat 8 eventtime 0.4 sub [/pop 0.4] {          % there on beat 8, not starting then
+    1 setgray 220 240 200 60 rectfill
+  } enters
+} def
+```
+
+| | `countnow` | `kick` | `counts` |
+|---|---|---|---|
+| on beat k (from 0) | k | 1 | |
+| between two | evenly from one to the next | falling, as with a bpm | |
+| before the first | below 0, at the tempo of the first beats | 0 | |
+| after the last | goes on, at the tempo of the last beats | falls over one beat, then 0 | |
+| in a silence between two | evenly, one count for all of it | falls over one beat, then 0 | |
+| one event | through it, at the last bpm given (120) | as above | 60 / that bpm |
+| no events | 0 | 0 | 60 / that bpm |
+
+`n counts` is one length for the whole film: n times the track's beat,
+the median over the track of the mean of eight beats in a row
+(`psanim::signals::beat_length`, the tempo `analyze` prints). It is right
+for how long a thing lasts. Music drifts, so when a given beat falls is
+`eventtime`'s to say. With a sidecar the words are pure: the same at any
+time, in any order, with `--from` and on any number of threads, and
+`--audio-offset` moves the beats with the sound.
 
 ## Waveforms
 

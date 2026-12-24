@@ -779,6 +779,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "eventtime",
+        "/name k  eventtime  t",
+        "When event k of track name falls, in seconds on the movie's clock, whether it has come or not: `sinceevent` looks back, this looks ahead, for an entrance that must have arrived on beat 16 (`/audio.beat 16 eventtime 0.4 sub /pop { ... } enters`). k counts from 0, as `countnow` does on a track, so `/audio.beat dup eventcount eventtime` is the next event to come. The answer does not depend on the time or the scope it is asked in, so it can be asked in setup (a storyboard cut on the music's beats). It is on the clock signals are read at (`signaltime`), as `signalat` takes: in a scene that is `now`; inside a time scope use `globally`, or `signaltime sub now add` for the time on the scope's own clock. A million when there is no event k: past the end of a file's track, or one a live host has not sent yet, so what waits for it does not start. A million before 0 for a negative k, and for an event a live track has let go (it keeps its newest 100,000).",
+    ),
+    e(
+        "input",
         "hitregion",
         "/name  hitregion  -",
         "Name the current path as a region a live host can ask about, the other way from an event: a click on it tells the page which shape was pressed (`<psanim-widget>` dispatches `psanim-hit`), and the movie itself as an event on the track `hit.NAME` for the topmost region, at the `click`'s time (`/hit.dial sinceevent`; `<psanim-widget>` and the macOS host add it). PSCat's operator, which keeps the path in device space as it is now (the CTM applied) and leaves it for the `fill` that usually follows: `50 50 20 0 360 arc /dial hitregion fill`. It paints nothing, so a larger, unpainted path can be a finger-sized target. The regions are the frame's own: the engine forgets them at the start of each frame drawn, so tag them in every frame that shows them (a persistent movie, in its overlay: its scene, run once a tick, tags nothing), and a host that slept through frames asks the picture it shows. Where shapes overlap the one tagged last is on top. A region is the whole path, whatever the clip, and follows the CTM (a camera, a placed component, a reel's push); it ignores opacity. While a motion moves its body (an entrance or exit under way), or inside `onplane`, it tags nothing, since the picture shows elsewhere; a motion at rest tags as usual. A `cachedlayer` body that tags one is drawn each frame, not kept. Under /MotionBlur the regions are the last sample's. Changes nothing a render draws. The host asks with `Movie::hits_at` (C `psanim_hits`, the browser's `hitsAt`).",
@@ -997,26 +1003,26 @@ pub const API: &[ApiEntry] = &[
     e(
         "story",
         "tempo",
-        "bpm  tempo  -",
-        "Set the tempo in beats a minute (in setup; 120 if never set), for films cut to a pulse.",
+        "bpm  tempo  -   or   /track  tempo  -",
+        "Set the tempo in beats a minute (in setup; 120 if never set), for films cut to a pulse; or, given a name, follow the beats of that event track: `/audio.beat tempo` for the beats `psanim analyze` found in a sound file. `countnow` and `kick` then stay on the track's beats through every change of tempo, and `counts` is the length of its usual beat. A component's tempo is its own. Where the track has fewer than two events (no beat found, no `--audio` given), a beat is as long as the last number given says: `90 tempo /audio.beat tempo`.",
     ),
     e(
         "story",
         "counts",
         "n  counts  seconds",
-        "n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`).",
+        "n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`). On a track (`/audio.beat tempo`) a beat is one length for the whole film, the same wherever it is asked: the median over the track of the mean of eight beats in a row, the tempo `psanim analyze` prints. So it is right for how long something lasts; for when a given beat falls in music that drifts, ask the track: `/audio.beat 16 eventtime`.",
     ),
     e(
         "story",
         "countnow",
         "-  countnow  n",
-        "The beat the film is on, as a number that grows by 1 every beat (movie clock): its whole part is the beat's index, `countnow 4 mod` the place in a bar of four.",
+        "The beat the film is on, as a number that grows by 1 every beat (movie clock): its whole part is the beat's index, `countnow 4 mod` the place in a bar of four. On a track (`/audio.beat tempo`) it is k at event k, counted from 0, and goes evenly from each to the next; before the first it is below 0 and after the last it goes on, at the tempo of the beats there, so test `countnow 0 ge` before using it as an index. It is 0 throughout when the track has no events. A track is read on the movie's own clock, inside a component too.",
     ),
     e(
         "story",
         "kick",
         "-  kick  u",
-        "1 on every beat, falling quickly to 0 before the next: multiply a size, a brightness or a blur by it and the picture keeps time.",
+        "1 on every beat, falling quickly to 0 before the next: multiply a size, a brightness or a blur by it and the picture keeps time. On a track (`/audio.beat tempo`) it is 1 on each event and 0 where there is no beat: before the first, once the last beat is over, and through a silence between two (it falls in one beat's length), so nothing moves to a beat that is not there.",
     ),
     e(
         "story",

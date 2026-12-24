@@ -507,6 +507,41 @@ instant, when it is still absent: sample a little after (`--at 0.7,1.9`).
 Hard cuts on the beat are reported by `check` as abrupt changes; that
 warning is the cut, and is fine.
 
+### The beat of a real track
+
+`psanim analyze song.ogg` finds the music's beats, `--audio song.ogg`
+loads them, and `/audio.beat tempo` has the same words follow them,
+through every change of tempo. `countnow` is 0 on the first beat; `kick`
+is 0 where there is no beat. Render, check and sheet with `--audio`: with
+no track nothing kicks and `countnow` stays 0.
+
+"On the beat" means *arrived* then, so an entrance starts early:
+`/name k eventtime` is when event k falls (from 0), come or not.
+
+```postscript
+%!PS
+<< /Size [640 360] /Duration 10 /FPS 30 >> animation
+/pktype use
+/audio.beat tempo
+/scene {
+  ground
+  /accent ink 320 90 30 kick 12 mul add 0 360 arc fill
+  /display 60 face /fg ink
+  /audio.beat 4 eventtime 0.3 sub [/pop 0.3]                   % settled on beat 4
+    { (ONE) canvasbox /c placetext (ONE) show } enters
+} def
+```
+
+- `n counts` is one length, the track's usual beat, for how long things
+  last. Music drifts: for *when* a beat falls ask `eventtime`, in setup
+  too (`[ /intro /audio.beat 16 eventtime /drop 32 counts ] storyboard`).
+- `eventtime` is on the movie's clock. Inside a scope wrap it:
+  `{ /audio.beat 17 eventtime 0.4 sub { ... } after } globally`.
+- An event that is not there is at a million: what waits for it never
+  starts. Look at a sheet with `--audio` before trusting a film's end.
+- The analyzer prints the tempo and the first beat's time. Slow music may
+  come out at twice its tempo: use every other beat (`countnow 2 div`).
+
 ## Any aspect ratio
 
 A film composed in boxes and `vmin` is a function of `/Size`. Take the

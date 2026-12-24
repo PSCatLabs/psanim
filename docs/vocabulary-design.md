@@ -657,3 +657,37 @@ dictionary open, refused inside a PSCat group.
 Rejected: new built-in motions (`motionnames` feeds a catalogue page laid
 out for the current count), and feathering the clip in force (it would
 feather the frame a film is clipped to as well).
+
+## Beats of a real track (added for #193)
+
+Decision D4 of the audio epic (#189): no second family of tempo words.
+`tempo` takes an event track's name where it takes a bpm, and `countnow`,
+`kick` and `counts` answer from it. One word is new, `eventtime`.
+
+- **A number is what it always was.** The prelude's arithmetic for
+  `120 tempo` is the same tokens in the same order; the track is a branch
+  beside it, and native, since it searches and interpolates.
+- **`eventtime` counts from 0,** so its k is `countnow`'s whole part and
+  `eventcount` is the next event's number. "Never" is a million, as
+  `sinceevent`'s "never yet" is: a wait for a beat that does not come
+  never ends, with no case to write. A negative k is long ago, not an
+  error, because `countnow floor cvi 1 sub` is one before the second
+  beat.
+- **It answers in the movie's time, not the scope's.** An answer that
+  followed the scope would read the clock, could not be asked in setup,
+  and would not be what `signalat` takes. `globally` runs a body on the
+  clock it is on.
+- **The count runs past the ends, the kick does not.** A count is a
+  position (a scroll, a turn), and one that stopped would jam what it
+  drives. A kick says a beat happened, and none did.
+- **`counts` is one length.** A storyboard adds and subtracts lengths, so
+  a `4 counts` that depended on where it was asked would not add up. The
+  rule that lands on the music is `eventtime`.
+- **No events is no beat,** not a silent return to 120 in `countnow` and
+  `kick`: a film rendered without its `--audio` stands still, which is
+  seen, where one dancing to a beat that is not the music's is not.
+
+Rejected: a tempo map as an array (the event track is one, and has a
+file format); an offset for `tempo` (a track with an offset is
+`--audio-offset`; a bpm with one is `delayed`); the time of the next
+event as a word of its own (`/x dup eventcount eventtime`).

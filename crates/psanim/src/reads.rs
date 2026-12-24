@@ -17,6 +17,7 @@
 //!   scene keep only whether their window is open: a probe.
 //! - **The inputs.** Each `signal`, `signalfloor`, `signalago`, `signalat`, `signalseries`,
 //!   `signalbetween`, `signalbank`, `sinceevent`, `eventcount`,
+//!   `eventtime`, the tempo words on an event track,
 //!   `hassignal` and `textsignal` is kept as
 //!   a probe with the answer it gave. Asking again later, against the
 //!   signals and events as they are then and at the new time, says whether
@@ -64,6 +65,7 @@ use crate::audio;
 use crate::ctx::last_step_at;
 use crate::engine::{Meta, Mode};
 use crate::listen::{self, BeatRule, PeakRule, PhaseRule};
+use crate::pace::BeatOf;
 use crate::signals::Signals;
 
 /// The most input reads one frame keeps. A frame past it is never called
@@ -101,6 +103,11 @@ pub(crate) enum Probe {
     Since(String),
     /// `/name eventcount`.
     Count(String),
+    /// `/name k eventtime`: a fixed event, so only the track matters.
+    EventTime(String, i64),
+    /// `countnow`, `kick` or one `counts` on an event track (`/name tempo`),
+    /// and the seconds a beat lasts where the track does not say.
+    Tempo(String, f64, BeatOf),
     /// `/name hassignal`.
     Has(String),
     /// `/prefix n signalbank`: `prefix.0` to `prefix.(n-1)` at the moment.
@@ -303,6 +310,8 @@ impl Probe {
             // "Long ago" when there has been none, so decay formulas need no case.
             Probe::Since(name) => Answer::Real(signals.last_event(name, g).0.unwrap_or(1.0e6)),
             Probe::Count(name) => Answer::Int(signals.last_event(name, g).1 as i64),
+            Probe::EventTime(name, k) => Answer::Real(signals.event_time(name, *k)),
+            Probe::Tempo(name, beat, read) => Answer::Real(signals.beat_of(name, *beat, g, *read)),
             Probe::Has(name) => Answer::Bool(signals.tracks.contains_key(name)),
             Probe::Bank(prefix, n) => Answer::Reals(signals.bank(prefix, g, *n)),
             Probe::Text(name) => Answer::Text(signals.text(name, g).map(str::to_string)),
@@ -378,6 +387,15 @@ impl Probe {
                 n.hash(h);
                 k.hash(h);
             }
+            Probe::EventTime(n, k) => {
+                n.hash(h);
+                k.hash(h);
+            }
+            Probe::Tempo(n, beat, read) => {
+                n.hash(h);
+                bits(h, beat);
+                std::mem::discriminant(read).hash(h);
+            }
             Probe::Window(a, b) => {
                 a.hash(h);
                 b.hash(h);
@@ -416,7 +434,9 @@ impl Probe {
             | Probe::Has(n)
             | Probe::Bank(n, _)
             | Probe::Phase(n, _, _) => vec![(n, false)],
-            Probe::Since(n) | Probe::Count(n) => vec![(n, true)],
+            Probe::Since(n) | Probe::Count(n) | Probe::EventTime(n, _) | Probe::Tempo(n, ..) => {
+                vec![(n, true)]
+            }
             Probe::Beat(..) => vec![
                 (audio::ONSET, true),
                 (audio::BEAT, true),
@@ -441,7 +461,7 @@ struct Entry {
     /// blur): the movie's clock read `time + offset` when it was asked.
     offset: f64,
     answer: Answer,
-    /// For `sinceevent`: the last event's time (its bits) and how many
+    /// For `sinceevent` and the tempo words: the last event's time (its bits) and how many
     /// events had landed by then, so that inside a promised steady window
     /// (`steadyfor`) the read counts as the same while that is still the
     /// last event, though its seconds have moved on.
@@ -547,7 +567,7 @@ impl Reads {
         self.seen.set(self.seen.get() + 1);
         let answer = probe.ask(signals, g);
         let count = match &probe {
-            Probe::Since(name) => {
+            Probe::Since(name) | Probe::Tempo(name, ..) => {
                 let (at, n) = signals.last_event_at(name, g);
                 Some((at.map(f64::to_bits), n))
             }
@@ -669,7 +689,7 @@ impl Log {
         self.entries.iter().all(|e| {
             let g = time + e.offset;
             match (&e.probe, e.count) {
-                (Probe::Since(name), Some((at, n))) if steady => {
+                (Probe::Since(name) | Probe::Tempo(name, ..), Some((at, n))) if steady => {
                     let (now_at, now_n) = signals.last_event_at(name, g);
                     now_n == n && now_at.map(f64::to_bits) == at
                 }
@@ -765,7 +785,8 @@ pub struct FrameReads {
     /// `signalbetween`, `hassignal`), by name, sorted; a bank read with
     /// `signalbank` is listed by its prefix (`audio.band`).
     pub signals: Vec<String>,
-    /// The event tracks it read (`sinceevent`, `eventcount`), sorted.
+    /// The event tracks it read (`sinceevent`, `eventcount`, `eventtime`, the
+    /// tempo words on a track), sorted.
     pub events: Vec<String>,
     /// The text signals it read (`textsignal`), sorted.
     pub texts: Vec<String>,

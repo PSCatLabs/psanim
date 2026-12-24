@@ -856,6 +856,12 @@ Seconds since the most recent of the times that has passed, in the current scope
 
 How many events on track name have happened so far.
 
+### `eventtime`
+
+`/name k  eventtime  t`
+
+When event k of track name falls, in seconds on the movie's clock, whether it has come or not: `sinceevent` looks back, this looks ahead, for an entrance that must have arrived on beat 16 (`/audio.beat 16 eventtime 0.4 sub /pop { ... } enters`). k counts from 0, as `countnow` does on a track, so `/audio.beat dup eventcount eventtime` is the next event to come. The answer does not depend on the time or the scope it is asked in, so it can be asked in setup (a storyboard cut on the music's beats). It is on the clock signals are read at (`signaltime`), as `signalat` takes: in a scene that is `now`; inside a time scope use `globally`, or `signaltime sub now add` for the time on the scope's own clock. A million when there is no event k: past the end of a file's track, or one a live host has not sent yet, so what waits for it does not start. A million before 0 for a negative k, and for an event a live track has let go (it keeps its newest 100,000).
+
 ### `hitregion`
 
 `/name  hitregion  -`
@@ -1082,27 +1088,27 @@ The script cursor: the time, in the current scope, at which the next `then` will
 
 ### `tempo`
 
-`bpm  tempo  -`
+`bpm  tempo  -   or   /track  tempo  -`
 
-Set the tempo in beats a minute (in setup; 120 if never set), for films cut to a pulse.
+Set the tempo in beats a minute (in setup; 120 if never set), for films cut to a pulse; or, given a name, follow the beats of that event track: `/audio.beat tempo` for the beats `psanim analyze` found in a sound file. `countnow` and `kick` then stay on the track's beats through every change of tempo, and `counts` is the length of its usual beat. A component's tempo is its own. Where the track has fewer than two events (no beat found, no `--audio` given), a beat is as long as the last number given says: `90 tempo /audio.beat tempo`.
 
 ### `counts`
 
 `n  counts  seconds`
 
-n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`).
+n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`). On a track (`/audio.beat tempo`) a beat is one length for the whole film, the same wherever it is asked: the median over the track of the mean of eight beats in a row, the tempo `psanim analyze` prints. So it is right for how long something lasts; for when a given beat falls in music that drifts, ask the track: `/audio.beat 16 eventtime`.
 
 ### `countnow`
 
 `-  countnow  n`
 
-The beat the film is on, as a number that grows by 1 every beat (movie clock): its whole part is the beat's index, `countnow 4 mod` the place in a bar of four.
+The beat the film is on, as a number that grows by 1 every beat (movie clock): its whole part is the beat's index, `countnow 4 mod` the place in a bar of four. On a track (`/audio.beat tempo`) it is k at event k, counted from 0, and goes evenly from each to the next; before the first it is below 0 and after the last it goes on, at the tempo of the beats there, so test `countnow 0 ge` before using it as an index. It is 0 throughout when the track has no events. A track is read on the movie's own clock, inside a component too.
 
 ### `kick`
 
 `-  kick  u`
 
-1 on every beat, falling quickly to 0 before the next: multiply a size, a brightness or a blur by it and the picture keeps time.
+1 on every beat, falling quickly to 0 before the next: multiply a size, a brightness or a blur by it and the picture keeps time. On a track (`/audio.beat tempo`) it is 1 on each event and 0 where there is no beat: before the first, once the last beat is over, and through a silence between two (it falls in one beat's length), so nothing moves to a beat that is not there.
 
 ### `cascade`
 
