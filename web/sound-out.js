@@ -348,11 +348,25 @@ export class SoundOut {
       this.cueKey = { cues, duration };
     }
     if (!this.running) {
-      this.cueSchedule.reset();
+      this.dropCues();
       return null;
     }
     const list = this.cueSchedule.take(u, interval, loop);
     return list.length ? list : null;
+  }
+
+  /** The context stopped (suspended) while the movie runs on: the cues
+   * scheduled on it and not started yet are taken back, and the schedule
+   * starts afresh, so when it runs again each plays once, at its time, or,
+   * passed by then, not at all (#722). */
+  dropCues() {
+    this.cueSchedule?.reset();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const ahead = this.playing.filter((v) => v.cue && v.when > now);
+    if (!ahead.length) return;
+    this.playing = this.playing.filter((v) => !ahead.includes(v));
+    for (const v of ahead) this.#end(v, true);
   }
 
   /** Play the cues a frame took (`takeCues`), the frame at unwrapped time
@@ -368,7 +382,7 @@ export class SoundOut {
       return { played, dropped: cues.length };
     }
     for (const c of cues) {
-      if (this.#playOne(c, cueTime(c.at, position, shown, rate))) played++;
+      if (this.#playOne(c, cueTime(c.at, position, shown, rate), true)) played++;
       else dropped++;
     }
     if (played) this.#logOn();
@@ -459,9 +473,9 @@ export class SoundOut {
   }
 
   /** Play one sound (or cue) `s` at context time `when` (null: stale):
-   * its file, else its voice. False when it is not played: stale, no
+   * its file, else its voice, `cue` for a cue. False when it is not played: stale, no
    * buffer yet, or the context could not start it (a warning). */
-  #playOne(s, when) {
+  #playOne(s, when, cue = false) {
     const opts = s.opts ?? {};
     let buffer = null;
     let gain = 1;
@@ -476,7 +490,7 @@ export class SoundOut {
     }
     if (when == null || !buffer) return false;
     try {
-      return this.#start(buffer, when, gain || 0, clamp(Number(opts.Pan ?? 0) || 0, -1, 1));
+      return this.#start(buffer, when, gain || 0, clamp(Number(opts.Pan ?? 0) || 0, -1, 1), cue);
     } catch (e) {
       this.#warnOnce("start", `psanim-widget: cannot start a sound: ${e?.message ?? e}`);
       return false;
@@ -495,7 +509,7 @@ export class SoundOut {
 
   /** Start `buffer` at `when`; false when 32 are sounding then that all
    * start sooner (it would be the first to go). */
-  #start(buffer, when, gain, pan) {
+  #start(buffer, when, gain, pan, cue) {
     const ctx = this.ctx;
     // Kept in order of when they start: the first to go is the one that
     // starts first, which may be this one.
@@ -515,7 +529,7 @@ export class SoundOut {
     src.connect(g);
     g.connect(p);
     p.connect(this.out);
-    const voice = { src, gain: g.gain, nodes: [src, g, p], when };
+    const voice = { src, gain: g.gain, nodes: [src, g, p], when, cue };
     src.onended = () => {
       const k = this.playing.indexOf(voice);
       if (k >= 0) this.playing.splice(k, 1);

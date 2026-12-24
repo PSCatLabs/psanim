@@ -182,6 +182,7 @@ export class PsAnimPlayer extends HTMLElement {
     this.soundFiles = {};    // the `sounds` property
     this.soundMapRequest = 0;
     this.soundMapLoad = null; // the `sounds` map's fetch, while it is under way
+    this.soundMapAbort = null; // stops it when newer sounds replace it
     this.soundEpoch = 0;     // which voices the page holds (widget-core.js voicesFor)
     this.soundDriver = null; // the engine those voices came from
     this.soundWant = 0;      // which turning on is current
@@ -500,7 +501,7 @@ export class PsAnimPlayer extends HTMLElement {
       // again (#722). Where play started is kept: a context still starting
       // takes the first cues from there.
       this.lastU = null;
-      out.cueSchedule?.reset();
+      out.dropCues();
     } else if (out && this.playing && meta.cues?.length) {
       const u = this.round * meta.duration + at;
       let from = u;
@@ -969,6 +970,7 @@ export class PsAnimPlayer extends HTMLElement {
   set sounds(map) {
     if (map != null && typeof map !== "object") throw new TypeError("sounds is an object of names to URLs");
     ++this.soundMapRequest;   // a map the attribute is still fetching is superseded
+    this.soundMapAbort?.abort();
     this.soundMapLoad = null;
     this.#setSoundFiles(map);
   }
@@ -979,17 +981,19 @@ export class PsAnimPlayer extends HTMLElement {
   }
 
   /** The `sounds` attribute, as <psanim-widget>'s: only the newest
-   * request is kept; one that fails is a warning, and the map before it
-   * stays. */
+   * request is kept (it stops the one before it); one that fails is a
+   * warning, and the map before it stays. */
   async #loadSoundMap(value) {
     const request = ++this.soundMapRequest;
+    this.soundMapAbort?.abort();
+    const { signal } = (this.soundMapAbort = new AbortController());
     if (!value) {
       this.#setSoundFiles({});
       return;
     }
     try {
       const url = new URL(value, globalThis.document?.baseURI).href;
-      const r = await fetch(url);
+      const r = await fetch(url, { signal });
       if (!r.ok) throw new Error(`${r.status}`);
       const map = await r.json();
       if (request !== this.soundMapRequest) return;

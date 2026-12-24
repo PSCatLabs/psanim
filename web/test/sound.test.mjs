@@ -451,6 +451,27 @@ test("cues: a cue at or after the end is never taken, at most 64 a frame, and ea
   near(cueTime(1.3, 1, 10, 0), 10.3, "a rate that says nothing is passed over");
 });
 
+test("a cue scheduled when the context is held up plays once when it runs again, or not at all once passed (Codex, PR #726)", async () => {
+  for (const [back, want] of [[0.1, 1], [0.6, 0]]) {
+    const ctx = new StandInContext({ state: "suspended" });
+    const out = new SoundOut({ context: ctx, warn: () => {} });
+    const cues = [{ t: 0.4, name: "tick", opts: {} }];
+    await out.start();
+    out.addVoices({ epoch: 1, rate: 48000, list: [[voiceKey("tick", {}), new Float32Array(48)]] });
+    const frame = (u) => { const c = out.takeCues(cues, 2, u, 0.5, false); if (c) out.playCues(c, { position: u, shown: ctx.currentTime }); };
+    frame(0);
+    assert.equal(out.playing.length, 1, "scheduled ahead, by a movie of two frames a second");
+    const first = out.playing[0];
+    ctx.state = "suspended";
+    frame(0.05);
+    assert.equal(out.playing.length, 0, "taken back");
+    ctx.state = "running";
+    frame(back);
+    assert.equal(out.playing.length, want, `back at ${back} s`);
+    assert.ok(!out.playing.includes(first));
+  }
+});
+
 test("cues play through the voices and the files at their own times; none while nothing plays, and they start afresh after", async () => {
   const ctx = new StandInContext({ state: "suspended" });
   const out = new SoundOut({ context: ctx, warn: () => {} });

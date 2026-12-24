@@ -725,6 +725,22 @@ test("exportVideo takes the player's signals, soundtrack and sound files, and le
     assert.match(d.sounds.gone.message, /cannot fetch the sound file gone\.wav: 404/);
     assert.ok(!("odd" in d.sounds));
 
+    // A map still being fetched is waited for; one that stalled and was
+    // replaced, or taken away, is not (Codex, PR #726).
+    env.fetches.set("https://here.test/stalled.json", () => new Promise(() => {}));
+    for (const [replace, want] of [[() => { p.sounds = { boop: "boop.wav" }; }, ["boop"]],
+      [() => { p._attrs.delete("sounds"); p.attributeChangedCallback("sounds", "stalled.json", null); }, []]]) {
+      p.setAttribute("sounds", "https://here.test/stalled.json");
+      const k = posts.length;
+      const waiting = p.exportVideo();
+      await settle();
+      assert.equal(posts.length, k, "the map is waited for");
+      replace();
+      await until(() => posts.length > k, "the export went on");
+      await waiting;
+      assert.deepEqual(Object.keys(posts.at(-1).sounds), want);
+    }
+
     // Without the movie's sounds their files are not read; the soundtrack stays.
     await p.exportVideo({ sound: false });
     assert.deepEqual(posts.at(-1).sounds, {});
