@@ -853,6 +853,8 @@ fn tool_list(cfg: &Config) -> Value {
                 "crf": {"type": "integer", "minimum": 0, "maximum": 51, "description": "Video quality, lower is better."},
                 "audio": {"type": "string", "description": "A soundtrack inside the read roots, muxed into an .mp4, a .webm, ProRes or FFV1."},
                 "audio_offset": {"type": "number", "description": "Movie time at which the soundtrack's first sample plays."},
+                "audio_gain": {"type": "number", "description": "The soundtrack's level in dB, -60 to 60, before the movie's sounds are mixed over it (the command line's --audio-gain)."},
+                "loudness": {"type": "number", "description": "Bring the film's whole sound to this integrated loudness in LUFS, -70 to -5 (-14 is usual for streaming), with ffmpeg's loudnorm (the command line's --loudness). The result's `loudness` says what the film measures."},
                 "no_sounds": {"type": "boolean", "description": "Leave out the sounds the movie makes (`sound` and `/Cues`): they are counted, never made or mixed (the command line's --no-sounds)."},
                 "sounds": {"type": "string", "description": "A sound map inside the read roots (the command line's --sounds): a JSON object of sound names, each a file's path or {\"file\": path, \"gain\": 0 to 1}, paths relative to the map's folder, each file inside the read roots too. Its names are looked up before the built-in voices, for `sound` and `/Cues`."}
             }), &["out_path"], true),
@@ -1759,6 +1761,8 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
                 "gif_dither",
                 "audio",
                 "audio_offset",
+                "audio_gain",
+                "loudness",
                 "no_sounds",
                 "sounds",
             ],
@@ -1817,6 +1821,15 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
             return Err("audio_offset needs audio".into());
         }
         more.extend(["--audio-offset".to_string(), num_arg(o)]);
+    }
+    if let Some(g) = opt_num(args, "audio_gain", -60.0, 60.0)? {
+        if !more.iter().any(|a| a == "--audio") {
+            return Err("audio_gain needs audio".into());
+        }
+        more.extend(["--audio-gain".to_string(), num_arg(g)]);
+    }
+    if let Some(l) = opt_num(args, "loudness", -70.0, -5.0)? {
+        more.extend(["--loudness".to_string(), num_arg(l)]);
     }
     match args.get("no_sounds") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => {}
