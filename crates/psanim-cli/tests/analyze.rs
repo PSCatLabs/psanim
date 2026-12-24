@@ -502,4 +502,28 @@ fn ffmpeg_decodes_other_files_to_the_same_numbers() {
     );
     let body = |t: &str| t.split_once('\n').unwrap().1.to_string();
     assert_eq!(body(&flac_text), body(&wav_text));
+
+    // An MPEG-TS lists its stream twice in ffprobe's output, once under
+    // its program: still one sound, of the stream's own rate.
+    let ts = d.join("clicks.ts");
+    let ok = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(d.join("clicks.wav"))
+        .args(["-c:a", "aac"])
+        .arg(&ts)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let out = d.join("ts.csv");
+    let (code, _, err) = run(
+        &d.join("cache"),
+        &[os("analyze"), ts.as_os_str(), os("-o"), out.as_os_str()],
+    );
+    assert_eq!(code, 0, "{err}");
+    let text = std::fs::read_to_string(out).unwrap();
+    let head = text.lines().next().unwrap();
+    assert!(
+        head.contains(&format!("sample_rate={} channels=1 ", fx::RATE)),
+        "{head}"
+    );
 }

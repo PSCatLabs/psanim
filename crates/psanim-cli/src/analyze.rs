@@ -235,7 +235,9 @@ fn probe(path: &Path) -> Result<(u32, u32), Failure> {
             ))
         })?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut it = text.trim().split(',').map(|v| v.trim().parse::<u32>().ok());
+    let mut it = crate::encode::first_record(&text)
+        .split(',')
+        .map(|v| v.trim().parse::<u32>().ok());
     match (it.next().flatten(), it.next().flatten()) {
         (Some(rate), Some(channels))
             if (MIN_RATE..=MAX_RATE).contains(&rate) && (1..=64).contains(&channels) =>
