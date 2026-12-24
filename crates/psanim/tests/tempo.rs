@@ -124,8 +124,8 @@ fn a_track_sets_the_count_and_the_kick() {
 #[test]
 fn counts_is_one_length_wherever_it_is_asked() {
     let t = two_tempos();
-    // The mean of the five gaps: fewer than eight.
-    let want = (t[5] - t[0]) / 5.0;
+    // The longer held of the two tempos, not a mean that is neither.
+    let want = 2.0 / 3.0;
     for at in [0.0, 1.0, 9.0] {
         let got = eval("/beat tempo", "1 counts = 8 counts = -2 counts =", &t, at);
         for (g, n) in got.iter().zip([1.0, 8.0, -2.0]) {
@@ -305,4 +305,16 @@ fn reads_of_the_track_let_a_host_sleep_until_it_changes() {
     assert!(m.unchanged_at(4.0));
     m.push_event("beat", 3.0);
     assert!(!m.unchanged_at(4.0));
+
+    // `counts` depends on every event, one still to come too.
+    let mut m = load(
+        "/beat tempo /scene { 0 0 1 counts 10 mul 8 rectfill 5 steadyfor } def",
+        signals(&[1.0, 1.5]),
+    );
+    m.render_at(2.0).unwrap();
+    assert!(m.unchanged_at(2.5));
+    m.push_event("beat", 2.2);
+    m.render_at(2.3).unwrap();
+    m.push_event("beat", 2.9);
+    assert!(!m.unchanged_at(2.5));
 }

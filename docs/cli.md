@@ -430,7 +430,7 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
   and the same as a 160 kb/s AAC M4A 0.66 to 0.69 s with ffmpeg 9.0.2's
   decoding (an Apple M4, 10 cores, release build, three and two runs).
   The beats add about 0.06 s to that WAV's length of sound (0.24 to
-  0.26 s without them, 0.31 to 0.32 s with, five runs of each).
+  0.26 s without them, 0.29 to 0.31 s with, five runs of each).
 - With `--json`: `output`, `version`, `bands`, `rate`, `rows`, `onsets`,
   `beats` (how many), `bpm` and `first_beat` (null with no beat), `seconds`, `sample_rate`, `decoder`, `sha256` and `elapsed` (seconds).
 

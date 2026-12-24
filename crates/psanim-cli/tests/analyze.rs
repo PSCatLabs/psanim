@@ -572,6 +572,18 @@ fn on_the_beat(got: &[f64], want: &[f64], near: f64) {
     }
 }
 
+/// A beat a frame from an onset is at the onset's time: one moment, not two.
+fn on_its_onsets(s: &Signals) {
+    for b in beats(s) {
+        for o in &s.events[audio::ONSET] {
+            assert!(
+                b == o || (b - o).abs() > 0.015,
+                "a beat at {b}, an onset at {o}"
+            );
+        }
+    }
+}
+
 /// A click track is followed click for click, and its tempo printed within
 /// 2% (the issue's bar; it is within 0.2%).
 #[test]
@@ -728,7 +740,88 @@ fn the_beats_are_the_kicks_not_the_hats_between_them() {
     // Lower rates, whose frames are no whole number of samples.
     for rate in [44_100, 22_050] {
         let text = analyze_at(&d, &format!("music{rate}"), &fx::music(rate), rate, &[]);
-        on_the_beat(beats(&Signals::from_csv(&text).unwrap()), &kicks, 0.021);
+        let s = Signals::from_csv(&text).unwrap();
+        on_the_beat(beats(&s), &kicks, 0.021);
+        on_its_onsets(&s);
+    }
+}
+
+/// `bars` of four from `from`: a bass drum on `kicks` and hats on `hats`,
+/// in beats, a snare on 2 and 4.
+fn drums(out: &mut [f32], from: f64, beat: f64, bars: u32, kicks: &[f64], hats: &[f64]) {
+    let mut seed = 7u32;
+    let mut noise = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        f64::from(seed >> 8) / f64::from(1u32 << 23) - 1.0
+    };
+    for bar in 0..bars {
+        let at = |b: f64| from + (f64::from(bar) * 4.0 + b) * beat;
+        for &b in kicks {
+            strike(out, at(b), |s| {
+                let turns = 50.0 * s + 4.0 * (1.0 - (-s / 0.04).exp());
+                0.8 * (TAU * turns).sin() * (-s / 0.12).exp()
+            });
+        }
+        for b in [1.0, 3.0] {
+            strike(out, at(b), |s| 0.35 * noise() * (-s / 0.06).exp());
+        }
+        for &b in hats {
+            strike(out, at(b), |s| 0.3 * noise() * (-s / 0.04).exp());
+        }
+    }
+}
+
+/// A chord rings on when the drums stop, at the end or for a while: the
+/// beat does not turn into twice the tempo there.
+#[test]
+fn a_held_chord_does_not_double_the_beat() {
+    let d = dir("chord");
+    let every = |step: f64| -> Vec<f64> {
+        (0..)
+            .map(|k| f64::from(k) * step)
+            .take_while(|b| *b < 4.0)
+            .collect()
+    };
+    let eighths: (&[f64], _) = (&[0.0, 2.0, 2.5], every(0.5));
+    let sixteenths: (&[f64], _) = (&[0.0, 2.0], every(0.25));
+    for (bpm, (kicks, hats)) in [
+        (88.0, &eighths),
+        (91.0, &eighths),
+        (160.0, &sixteenths),
+        (162.0, &sixteenths),
+    ] {
+        let beat = 60.0 / bpm;
+        let part = 48.0 * beat;
+        let gap = 12.0 * beat;
+        // 12 bars, 3 bars of the chord alone, 12 bars, 2 s of the chord.
+        let mut out = vec![0.0; ((0.4 + 2.0 * part + gap + 2.0) * f64::from(fx::RATE)) as usize];
+        for from in [0.4, 0.4 + part + gap] {
+            drums(&mut out, from, beat, 12, kicks, hats);
+        }
+        for (i, x) in out.iter_mut().enumerate() {
+            let t = i as f64 / f64::from(fx::RATE);
+            *x += [220.0, 277.0, 330.0]
+                .iter()
+                .map(|f| 0.03 * (TAU * f * t).sin())
+                .sum::<f64>() as f32;
+        }
+        let s = Signals::from_csv(&analyze(&d, &format!("{bpm}"), &out, &[])).unwrap();
+        on_its_onsets(&s);
+        // One length of beat in both parts; what it does in the chord alone
+        // is its own affair.
+        let ends = (0.4 + part - beat, 0.4 + part + gap - 0.1);
+        let lengths: Vec<f64> = beats(&s)
+            .windows(2)
+            .filter(|w| w[1] < ends.0 + 0.1 || w[0] > ends.1)
+            .map(|w| w[1] - w[0])
+            .collect();
+        // On the music's beat, or on every other from first to last.
+        let times = (lengths[0] / beat).round();
+        assert!([1.0, 2.0].contains(&times), "{bpm}: {lengths:?}");
+        assert!(lengths.len() as f64 > 80.0 / times, "{bpm}: {lengths:?}");
+        for l in &lengths {
+            assert!((l / beat - times).abs() < 0.2, "{bpm}: {lengths:?}");
+        }
     }
 }
 
@@ -739,23 +832,7 @@ fn a_syncopated_pattern_keeps_its_beat() {
     let d = dir("synco");
     let beat = 60.0 / 110.0;
     let mut out = vec![0.0; (27.0 * f64::from(fx::RATE)) as usize];
-    let mut seed = 7u32;
-    for bar in 0..12 {
-        let at = |b: f64| 0.4 + (f64::from(bar) * 4.0 + b) * beat;
-        for b in [0.0, 1.5, 2.5] {
-            strike(&mut out, at(b), |s| {
-                let turns = 50.0 * s + 4.0 * (1.0 - (-s / 0.04).exp());
-                0.8 * (TAU * turns).sin() * (-s / 0.12).exp()
-            });
-        }
-        for b in [1.0, 3.0] {
-            strike(&mut out, at(b), |s| {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                let noise = f64::from(seed >> 8) / f64::from(1u32 << 23) - 1.0;
-                0.35 * noise * (-s / 0.06).exp()
-            });
-        }
-    }
+    drums(&mut out, 0.4, beat, 12, &[0.0, 1.5, 2.5], &[]);
     let s = Signals::from_csv(&analyze(&d, "synco", &out, &[])).unwrap();
     let want: Vec<f64> = (0..48).map(|k| 0.4 + f64::from(k) * beat).collect();
     on_the_beat(beats(&s), &want, 0.031);

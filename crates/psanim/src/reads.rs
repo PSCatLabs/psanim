@@ -461,7 +461,8 @@ struct Entry {
     /// blur): the movie's clock read `time + offset` when it was asked.
     offset: f64,
     answer: Answer,
-    /// For `sinceevent` and the tempo words: the last event's time (its bits) and how many
+    /// For `sinceevent`, and `countnow` and `kick` on a track (`counts`
+    /// reads no clock): the last event's time (its bits) and how many
     /// events had landed by then, so that inside a promised steady window
     /// (`steadyfor`) the read counts as the same while that is still the
     /// last event, though its seconds have moved on.
@@ -567,7 +568,7 @@ impl Reads {
         self.seen.set(self.seen.get() + 1);
         let answer = probe.ask(signals, g);
         let count = match &probe {
-            Probe::Since(name) | Probe::Tempo(name, ..) => {
+            Probe::Since(name) | Probe::Tempo(name, _, BeatOf::Count | BeatOf::Kick) => {
                 let (at, n) = signals.last_event_at(name, g);
                 Some((at.map(f64::to_bits), n))
             }

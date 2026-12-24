@@ -221,11 +221,14 @@ from the onset rule's 10 ms frames, with the whole file to look at:
 
 **Twice or half the tempo** fits a piece as well, so the rule has a
 favourite: 120 beats a minute, less the further away, and nothing under 60
-or over 200. It is the live rule's range and favourite too, so a film and
-a widget agree. In practice a piece comes out between about 70 and 160:
+or over 200. The live rule has the same range and favourite, but only the
+past to go by, so the two can still differ by an octave on one piece. In practice a piece comes out between about 70 and 160:
 music counted at 66 with eighths in it reads 132, drum and bass at 174
 reads 87, and clicks alone at 180 read 90. Every beat is still on the
-music's beat or half way between two.
+music's beat or half way between two. A jump to twice or half the tempo
+within a piece is made dear, and a stretch where nothing starts, such as
+a held chord, has little say in the tempo; it can still happen after a
+break, below.
 
 **No beat.** A tone, a chord, noise, speech (16 s of the Mac's `say`) and
 silence give no event: the column is there and empty. Fewer than four beats
@@ -241,6 +244,7 @@ known grid, and the two real tracks here):
 | clicks at 60 to 160 bpm; 90 then 140, 140 then 90, 100 then 130 then 80 | every click, none other, within 5 ms |
 | a kick on each beat with louder hats between; swing; sixteenths; waltzes at 90 and 150; a beat slowing from 126 to 90; a player 12 ms unsteady | every beat, none other, within 10 ms |
 | a syncopated bass drum at 110 | every beat, within 20 ms where nothing sounds on it |
+| drums, a chord alone for 3 to 13 s, the drums again, 120 pieces of five patterns at 72 to 165 bpm | one tempo through, but in 3 of them twice or half of it for a part |
 | random clicks, 0.15 to 0.9 s apart | a beat that is not there, in 15 of 30 tries |
 | `gallery/fresh/fresh.ogg` (120 bpm) | its 68 beats exactly, from 0.00 s |
 | Maple Leaf Rag (a 1916 piano roll, 130 s) | 258 beats at 121 (librosa's are a median 0.49 s apart, 123 a minute), following the roll between about 114 and 128 |
@@ -280,14 +284,15 @@ the track; `eventtime` gives the time of a beat still to come:
 | between two | evenly from one to the next | falling, as with a bpm | |
 | before the first | below 0, at the tempo of the first beats | 0 | |
 | after the last | goes on, at the tempo of the last beats | falls over one beat, then 0 | |
+| after the last, on a live track | goes on until the next comes, then is set right: back, if it was late | the same | of the beats so far |
 | in a silence between two | evenly, one count for all of it | falls over one beat, then 0 | |
 | one event | through it, at the last bpm given (120) | as above | 60 / that bpm |
 | no events | 0 | 0 | 60 / that bpm |
 
 `n counts` is one length for the whole film: n times the track's beat,
-the median over the track of the mean of eight beats in a row
-(`psanim::signals::beat_length`, the tempo `analyze` prints). It is right
-for how long a thing lasts. Music drifts, so when a given beat falls is
+the median over the track of the mean of eight beats in a row, silences
+left out (`psanim::signals::beat_length`, the tempo `analyze` prints). It
+is right for how long a thing lasts. Music drifts, so when a given beat falls is
 `eventtime`'s to say. With a sidecar the words are pure: the same at any
 time, in any order, with `--from` and on any number of threads, and
 `--audio-offset` moves the beats with the sound. The track is there before

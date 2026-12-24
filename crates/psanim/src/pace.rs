@@ -19,7 +19,7 @@ const SPAN: usize = 8;
 
 /// The most lengths [`beat_length`] takes the median of; a longer track (a
 /// live one) is sampled evenly.
-const MOST: usize = 4096;
+const MOST: usize = 512;
 
 /// How many gaps before and after a beat say how long a beat is there.
 const NEAR: usize = 4;
@@ -29,10 +29,10 @@ const GAP: f64 = 1.5;
 
 /// The length of a beat of the track whose event times are `times`
 /// (ascending), in seconds: the median, over the track, of the mean length
-/// of eight beats in a row (of all of them, when there are fewer). The
-/// mean over eight takes out the 10 ms the times are found to; the median
-/// takes out a silence, and of a track with two tempos gives the longer
-/// held. `60 / beat_length` is the tempo `psanim analyze` prints, and
+/// of eight beats in a row (of all of them, when there are fewer), a
+/// silence among them left out. The mean over eight takes out the 10 ms
+/// the times are found to; the median, of a track with two tempos, gives
+/// the longer held. `60 / beat_length` is the tempo `psanim analyze` prints, and
 /// `n counts` is `n` of these. `None` with fewer than two events, or all
 /// at one time.
 ///
@@ -49,8 +49,7 @@ pub fn beat_length(times: &[f64]) -> Option<f64> {
     let step = (times.len() - m).div_ceil(MOST);
     let mut spans: Vec<f64> = (0..times.len() - m)
         .step_by(step)
-        .map(|i| (times[i + m] - times[i]) / m as f64)
-        .filter(|d| *d > 0.0)
+        .filter_map(|i| length_of(&times[i..=i + m]))
         .collect();
     median(&mut spans)
 }
@@ -66,25 +65,29 @@ fn median(v: &mut [f64]) -> Option<f64> {
     }
 }
 
-/// The length of a beat around event `i` of `times`: the mean of the gaps
-/// within [`NEAR`] of it that are about their median, so neither a silence
-/// among them nor the 10 ms grid shows. `beat` when there is no gap.
+/// The length of a beat around event `i` of `times`: over the gaps within
+/// [`NEAR`] of it. `beat` when there is none.
 fn length_near(times: &[f64], i: usize, beat: f64) -> f64 {
     let near = &times[i.saturating_sub(NEAR)..(i + NEAR + 1).min(times.len())];
-    let mut gaps: Vec<f64> = near
+    length_of(near).unwrap_or(beat)
+}
+
+/// The length of a beat of a few in a row: the mean of the gaps between
+/// `times` that are about their median, so neither a silence among them
+/// nor the 10 ms grid shows. `None` when there is no gap.
+fn length_of(times: &[f64]) -> Option<f64> {
+    let mut gaps: Vec<f64> = times
         .windows(2)
         .map(|w| w[1] - w[0])
         .filter(|d| *d > 0.0)
         .collect();
-    let Some(mid) = median(&mut gaps) else {
-        return beat;
-    };
+    let mid = median(&mut gaps)?;
     let alike = |d: &&f64| **d > mid / GAP && **d < mid * GAP;
     let (sum, n) = gaps
         .iter()
         .filter(alike)
         .fold((0.0, 0.0), |(s, n), d| (s + d, n + 1.0));
-    if n > 0.0 { sum / n } else { mid }
+    Some(if n > 0.0 { sum / n } else { mid })
 }
 
 /// What the words read of a track's beat.
@@ -237,7 +240,7 @@ mod tests {
 
     #[test]
     fn a_length_is_the_median_of_eight_beats_means() {
-        // 120 a minute found to 10 ms, a silence among them.
+        // 140 a minute found to 10 ms, a silence among them.
         let mut t: Vec<f64> = (0..40)
             .map(|k| (k as f64 * 0.4286 * 100.0).round() / 100.0)
             .collect();
@@ -246,6 +249,12 @@ mod tests {
         assert!((d - 0.4286).abs() < 0.001, "{d}");
         // A long live track is sampled, not sorted whole.
         let t: Vec<f64> = (0..100_000).map(|k| k as f64 * 0.5).collect();
+        assert_eq!(beat_length(&t), Some(0.5));
+        // A silence does not count, in a short track either.
+        assert_eq!(beat_length(&[1.0, 1.5, 2.0, 9.0, 9.5]), Some(0.5));
+        let t: Vec<f64> = (0..20)
+            .map(|k| f64::from(k) * 0.5 + if k < 10 { 0.0 } else { 10.0 })
+            .collect();
         assert_eq!(beat_length(&t), Some(0.5));
     }
 

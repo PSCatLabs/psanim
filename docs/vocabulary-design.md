@@ -679,7 +679,10 @@ Decision D4 of the audio epic (#189): no second family of tempo words.
   clock it is on.
 - **The count runs past the ends, the kick does not.** A count is a
   position (a scroll, a turn), and one that stopped would jam what it
-  drives. A kick says a beat happened, and none did.
+  drives. A kick says a beat happened, and none did. The price is a live
+  track: the count guesses until the next beat comes, and a late one sets
+  it back. Holding at the next whole number instead would stop every
+  film's count one beat after its music.
 - **`counts` is one length.** A storyboard adds and subtracts lengths, so
   a `4 counts` that depended on where it was asked would not add up. The
   rule that lands on the music is `eventtime`.

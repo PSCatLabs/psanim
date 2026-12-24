@@ -11,10 +11,12 @@
 //! - **Tempo.** Every quarter second, the autocorrelation of the 6 s of
 //!   envelope around it, at periods of 60 to 200 beats a minute (and at
 //!   two and four times each), weighed towards 120: the live beat rule's
-//!   range and favourite (`psanim`'s `listen.rs`), so a film rendered from
-//!   a file and a widget hearing it agree on the octave. The path through
-//!   those that scores best in all, where a small change of tempo costs a
-//!   little, a jump more, and "no beat" is a state of its own.
+//!   range and favourite (`psanim`'s `listen.rs`). The path through those
+//!   that scores best in all, where a small change of tempo costs a
+//!   little, a jump more, a jump to twice or half the tempo most, and "no
+//!   beat" is a state of its own. Where nothing rises, in a held chord,
+//!   the window sees only the edge of the music beside it, too short for
+//!   the long periods, so it is given little say.
 //! - **Beats.** Over each stretch with a tempo, the beats that score best
 //!   in all (dynamic programming, after Ellis 2007): each on a strong
 //!   frame, each a period after the last. A beat a frame from an onset is
@@ -47,6 +49,13 @@ const NO_BEAT: f64 = 0.1;
 const STEP_COST: f64 = 0.02;
 const NEAR: usize = 6;
 const JUMP_COST: f64 = 1.5;
+/// What a jump to twice or half the tempo costs: music seldom does that,
+/// and the two are easily taken for each other. As much as stopping and
+/// starting again, the dearest a jump can be.
+const OCTAVE_COST: f64 = 2.0 * JUMP_COST;
+/// A window counts in full when the envelope this many seconds around its
+/// middle is at least half its mean, and in proportion below that.
+const HERE: f64 = 1.0;
 
 /// The bands below this are the bass, and its rise's weight beside the
 /// flux's.
@@ -178,7 +187,9 @@ fn tempos(
             (-0.5 * octaves * octaves).exp()
         })
         .collect();
+    let octave = ((TEMPOS - 1) as f64 / (FASTEST / SLOWEST).log2()).round() as usize;
     let half = (WINDOW / 2.0 * per_second).round() as usize;
+    let here = mean_around(envelope, (HERE * per_second) as usize);
     let lags = (4.0 * periods[0]).ceil() as usize + 2;
     // A lag needs a second of sound to compare.
     let least = per_second as usize;
@@ -190,6 +201,7 @@ fn tempos(
         let x = &envelope[at.saturating_sub(half)..(at + half).min(envelope.len())];
         let n = x.len();
         let mean = x.iter().sum::<f64>() / n as f64;
+        let say = (2.0 * here[at] / (mean + f64::EPSILON)).min(1.0);
         let x: Vec<f64> = x.iter().map(|v| v - mean).collect();
         let variance = x.iter().map(|v| v * v).sum::<f64>() / n as f64 + f64::EPSILON;
         let alike: Vec<f64> = (0..lags)
@@ -208,7 +220,7 @@ fn tempos(
         periods
             .iter()
             .zip(&favour)
-            .map(|(p, w)| w * (0.5 * at(*p) + 0.25 * at(2.0 * p) + 0.25 * at(4.0 * p)))
+            .map(|(p, w)| say * w * (0.5 * at(*p) + 0.25 * at(2.0 * p) + 0.25 * at(4.0 * p)))
             .collect()
     };
     // The best path (Viterbi); state TEMPOS is no beat.
@@ -231,6 +243,9 @@ fn tempos(
                     (v, j) = (w, i);
                 }
             }
+            // Twice or half the tempo, to 4% or so.
+            let twice = top < TEMPOS && k.abs_diff(top).abs_diff(octave) <= 4;
+            let jump = if twice { best[top] - OCTAVE_COST } else { jump };
             if jump > v {
                 (v, j) = (jump, top);
             }

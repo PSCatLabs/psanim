@@ -847,7 +847,7 @@ pub const API: &[ApiEntry] = &[
         "input",
         "steadyfor",
         "d  steadyfor  -",
-        "A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).",
+        "A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands, and so do `countnow` and `kick` on a track. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).",
     ),
     e(
         "input",
@@ -1010,13 +1010,13 @@ pub const API: &[ApiEntry] = &[
         "story",
         "counts",
         "n  counts  seconds",
-        "n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`). On a track (`/audio.beat tempo`) a beat is one length for the whole film, the same wherever it is asked: the median over the track of the mean of eight beats in a row, the tempo `psanim analyze` prints. So it is right for how long something lasts; for when a given beat falls in music that drifts, ask the track: `/audio.beat 16 eventtime`.",
+        "n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`). On a track (`/audio.beat tempo`) a beat is one length for the whole film, the same wherever it is asked: the median over the track of the mean of eight beats in a row, silences left out, the tempo `psanim analyze` prints (of a live track, the beats sent so far, so it moves a little as they come). So it is right for how long something lasts; for when a given beat falls in music that drifts, ask the track: `/audio.beat 16 eventtime`.",
     ),
     e(
         "story",
         "countnow",
         "-  countnow  n",
-        "The beat the film is on, as a number that grows by 1 every beat (movie clock): its whole part is the beat's index, `countnow 4 mod` the place in a bar of four. On a track (`/audio.beat tempo`) it is k at event k, counted from 0, and goes evenly from each to the next; before the first it is below 0 and after the last it goes on, at the tempo of the beats there, so test `countnow 0 ge` before using it as an index. It is 0 throughout when the track has no events. A track is read on the movie's own clock, inside a component too.",
+        "The beat the film is on, as a number that grows by 1 every beat (movie clock): its whole part is the beat's index, `countnow 4 mod` the place in a bar of four. On a track (`/audio.beat tempo`) it is k at event k, counted from 0, and goes evenly from each to the next; before the first it is below 0 and after the last it goes on, at the tempo of the beats there, so test `countnow 0 ge` before using it as an index. It is 0 throughout when the track has no events. A track is read on the movie's own clock, inside a component too. A live track's next beat is not known yet, so between beats the count goes on at the tempo so far and is set right when the beat comes, back a little if it is late.",
     ),
     e(
         "story",
