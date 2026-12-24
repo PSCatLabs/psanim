@@ -50,6 +50,17 @@ His film is 32 seconds long and loops cleanly at tempos that are
 multiples of 15 bpm. Give him a box about as wide as it is tall. He still
 reads as a face at about 100 pixels.
 
+To dance to a real song he takes its beats as an event track, and how
+long one is:
+
+```postscript
+%!PS
+<< /Size [480 480] /Duration 10 /FPS 30 /Background [0.11 0.07 0.06] >> animation
+/audio.beat tempo                      % render with --audio song.ogg
+/tw /twiddle << /Params << /Beat /audio.beat /Period 1 counts /Level /audio.level >> >> instance
+/scene { /tw << /Box [40 40 400 400] /After /run >> place } def
+```
+
 ## His backing dancers, ready-made
 
 The catalog's `/dancers` is the troupe from twiddle's pets visualizer: a
@@ -89,7 +100,10 @@ a wave. The canvas is 140 units wide a pet and 200 high.
 `beat` is a dictionary you fill from whatever the music is: `/Beat`, the
 index of the current beat; `/Since`, the seconds since it; `/Length`, the
 seconds a beat lasts; `/Loud` and `/Sing`, both 0..1. Below, a backing
-dancer for Twiddle in about twenty-five lines, on the movie's `tempo`:
+dancer for Twiddle in about twenty-five lines, on the movie's `tempo`
+(on a real track, `/audio.beat tempo`: his `/Beat` is below 0 before the
+first beat, so draw `restpose` then, and `/Since` is the fraction times
+`1 counts`):
 
 ```postscript
 %!PS

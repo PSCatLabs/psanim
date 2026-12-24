@@ -958,11 +958,18 @@ end
 % --- tempo: time in beats ---------------------------------------------------------------
 % bpm tempo       set the tempo (in setup). n counts -> seconds; kick is 1 on
 %                 every beat of the film's clock, falling to 0 before the next.
+% /track tempo    follow an event track's beats instead (src/pace.rs); the last
+%                 bpm set stands where the track has fewer than two.
 .pk /bpm 120 put
-/tempo    { .pk exch /bpm exch put } bind def
-/counts   { 60 mul .pk /bpm get div } bind def
-/countnow { globaltime .pk /bpm get mul 60 div } bind def
-/kick     { countnow dup floor sub 1 exch sub dup mul dup mul } bind def
+.pk /track null put
+/.ontrack { .pk /track get dup null eq { pop false } { .pk /bpm get true } ifelse } bind def   % -> track bpm true | false
+/tempo    {
+  dup type /stringtype eq { cvn } if
+  dup type /nametype eq { .pk exch /track exch put } { .pk exch /bpm exch put  .pk /track null put } ifelse
+} bind def
+/counts   { .ontrack { .trackbeat mul } { 60 mul .pk /bpm get div } ifelse } bind def
+/countnow { .ontrack { .trackcount } { globaltime .pk /bpm get mul 60 div } ifelse } bind def
+/kick     { .ontrack { .trackkick } { countnow dup floor sub 1 exch sub dup mul dup mul } ifelse } bind def
 
 % --- rows of things ------------------------------------------------------------------
 % array gap proc cascade    run proc once per element, with `item i` on the
@@ -1083,7 +1090,7 @@ end
     dup /.instid .compst /ids get put    % which instance, for cachedlayer's key
     dup /.comps 8 dict put            % the components it defines are its own
     dup /.pls 4 dict put              % and so are its playlists
-    dup /.pk << /used .pk /used get /cur 32 array /depth 0 /beats 1 dict /beatx 1 dict /storylen 0 /bpm 120 >>
+    dup /.pk << /used .pk /used get /cur 32 array /depth 0 /beats 1 dict /beatx 1 dict /storylen 0 /bpm 120 /track null >>
     dup /cur get 0 0 put put
   pop
   .compst /n get 16 ge { (components are set up more than 16 deep: does one load itself?) .comperror } if

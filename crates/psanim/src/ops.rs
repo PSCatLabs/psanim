@@ -19,6 +19,7 @@ use crate::ctx::{
 };
 use crate::ease;
 use crate::groups::{groups_open, innermost_group};
+use crate::pace::BeatOf;
 use crate::pathmath;
 use crate::plane::{self, Plane};
 use crate::raster::{self, Blend};
@@ -2747,6 +2748,40 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let v = ctx.borrow().ask(Probe::Count(name));
         push_answer(i, v)
     });
+    // /name k eventtime -> t   when event k (from 0) of the track is, on the
+    // movie's clock: one to come too. A million when there is none.
+    reg(interp, ctx, "eventtime", |i, ctx| {
+        let k = i.pop_f64()?;
+        let name = i.pop_name()?;
+        if k.fract() != 0.0 {
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "eventtime wants an event's number, whole, from 0: /audio.beat 16 eventtime",
+            );
+        }
+        let v = ctx.borrow().ask(Probe::EventTime(name, k as i64));
+        push_answer(i, v)
+    });
+    // /name bpm .trackcount -> n    countnow, kick and one counts on an event
+    // track (/name tempo); bpm is the tempo where the track does not say.
+    for (word, read) in [
+        (".trackcount", BeatOf::Count),
+        (".trackkick", BeatOf::Kick),
+        (".trackbeat", BeatOf::Length),
+    ] {
+        reg(interp, ctx, word, move |i, ctx| {
+            let bpm = i.pop_f64()?;
+            let name = i.pop_name()?;
+            let beat = if bpm.is_finite() && bpm > 0.0 {
+                60.0 / bpm
+            } else {
+                0.5
+            };
+            let v = ctx.borrow().ask(Probe::Tempo(name, beat, read));
+            push_answer(i, v)
+        });
+    }
 
     // A movie has no pages: `showpage` inside a scene would otherwise copy
     // the canvas aside and arm an erase.

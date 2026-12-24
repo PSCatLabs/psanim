@@ -28,8 +28,10 @@ What psanim does not do today, stated plainly, and what would come next.
   film (#197; `docs/wasm.md`, "A soundtrack"). `psanim analyze` turns a
   sound file into signals in the names and scales of the audio contract
   (`docs/audio.md`: a level, sixteen bands read with `signalbank`,
-  onsets as an event track), and `--audio` reads that analysis; it gives
-  no beat track yet (#193). The live feeds, the macOS
+  onsets and beats as event tracks), and `--audio` reads that analysis. The
+  tempo words follow the beats (`/audio.beat tempo`, #193). It finds no
+  bars, and counts slow or very fast music at twice or half its tempo
+  (`docs/audio.md`, "Beats"). The live feeds, the macOS
   host's (#176) and a browser widget's (#198), are held to the contract's
   fixture; neither has been run with a real microphone yet.
 - Stateful and persistent movies render on one thread, in order, and
@@ -295,9 +297,9 @@ Roughly in order of value:
    `render` as tools returning images and structured diagnostics, so an
    agent without a shell can author movies. The CLI's `--json` output is
    already the shape those tools would return.
-4. **Audio**: read a WAV into level and onset signals natively (the
-   `tempo` words then follow a real track). Muxing an audio file into the
-   render is done (`render --audio`).
+4. **Audio**: done: a sound file read into level, onset and beat signals
+   (`psanim analyze`), the `tempo` words following a real track, and the
+   file muxed into the render (`render --audio`).
 5. **Linear-light compositing** and 16-bit intermediates for layers.
 6. **Incremental rendering**: cache frames by a hash of program,
    options and time so an edit that changes one clip re-renders only its
