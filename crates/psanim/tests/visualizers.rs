@@ -791,7 +791,14 @@ fn load_visualizer(path: &Path, compact: bool, aspect: Option<f64>, signals: Sig
         opts.params.insert("Aspect".into(), Param::Number(a));
     }
     let src = std::fs::read_to_string(path).unwrap();
-    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    let m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert_eq!(
+        m.setup_warnings(),
+        Vec::<String>::new(),
+        "{}",
+        path.display()
+    );
+    m
 }
 
 /// Every visualizer, compact and panel, has the two sizes the hosts give
