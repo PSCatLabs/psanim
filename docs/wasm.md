@@ -332,7 +332,9 @@ makes it:
 - A cue whose name is neither in `sounds` nor a built-in voice is an error
   before the first frame, as in `render` (#729). A simulation's `sound` is
   known only when its step runs, so a wrong name there stops the export at
-  that frame, with nothing saved.
+  that frame, with nothing saved. It is an error also where the browser
+  could not encode the sound; `sound: false` saves the film without its own
+  sounds.
 - An MP3's sound starts where `render` has it, by the encoder's tag in the
   file (LAME's and ffmpeg's write one). An MP3 **without** that tag does not say how much
   silence its encoder put before the sound: Chromium leaves it all in, as
@@ -432,8 +434,8 @@ and variable rate) six came 576 of the file's samples late (12 to 26 ms) and one
 kHz, 24 ms early. Without the tag's frame every one started 576 samples in,
 so in a browser that a small built-in MP3 shows to decode that way, the
 player takes the frame off and reads the tag itself (#729): then all 13, and
-six with other delays written in the tag, matched ffmpeg's decoding to the
-sample in WebKit, as in Chromium, which is left to its own. The smoke test
+six more with other delays written in the tag, started at the sample where
+ffmpeg's decoding does, in WebKit as in Chromium, which is left to its own. The smoke test
 checks four of these kinds in each browser.
 
 CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
