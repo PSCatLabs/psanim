@@ -837,6 +837,7 @@ fn ctrl_c_while_the_sounds_are_mixed_ends_the_run() {
                     .arg(&out)
                     .arg(&src)
                     .env("PATH", path)
+                    .env("PSANIM_CACHE_DIR", d.with_extension("cache"))
                     .stdout(Stdio::piped()),
             )
             .spawn()

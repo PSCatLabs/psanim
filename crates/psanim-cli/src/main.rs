@@ -4,6 +4,7 @@
 // reader has gone away (#243); a bare `print!` would panic there.
 #![deny(clippy::print_stdout)]
 
+mod analyze;
 mod args;
 mod atomic;
 mod credit;
@@ -87,6 +88,10 @@ COMMANDS
   catalog  List the ready-made elements a movie can place as components.
            `psanim catalog spinner` prints one's source; --sheet -o a.png
            draws them all on one contact sheet.
+  analyze  Analyse a sound file into the audio signals a movie reads (level, bands,
+           onsets) as a --signals CSV:  psanim analyze song.ogg -o song.csv
+           [--bands N] [--rate ROWS]. --audio FILE on frame, sheet, check and
+           render loads it (docs/cli.md, \"Analysing a sound file\").
   voice    Write a built-in voice, the sound `sound` makes, to a WAV file:
            psanim voice thud --opts '{\"Pitch\": 60}' -o thud.wav. With no
            name, list the voices.
@@ -119,9 +124,14 @@ INPUTS
                       a column headed `name$` is text for `textsignal`
   --text NAME=VALUE   a text signal for `textsignal` (repeatable; wins over a CSV's)
   --audio FILE        a soundtrack to mux into an .mp4 (AAC), .webm (Opus),
-                      ProRes (PCM) or FFV1 (FLAC)                           (render)
+                      ProRes (PCM) or FFV1 (FLAC) (render); and its analysis
+                      (audio.level, audio.band.*, audio.onset) as signals, unless
+                      --signals gives audio.*: FILE.csv beside it when it is
+                      current, else a cached one, else made now
+                                                     (frame, sheet, check, render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays
-                      (default 0; negative skips into the file)            (render)
+                      (default 0; negative skips into the file)
+                                                     (frame, sheet, check, render)
   --audio-gain DB     the soundtrack's level under the movie's sounds       (render)
   --audio-title T, --audio-artist A, --audio-licence L, --audio-source S
                       the soundtrack's credit, written into the film; each one
@@ -225,6 +235,7 @@ fn main() -> ExitCode {
         "api" => cmd_api(rest),
         "catalog" => cmd_catalog(rest),
         "voice" => cmd_voice(rest),
+        "analyze" => cmd_analyze(rest),
         other => Err(usage(format!(
             "unknown command '{other}' (see `psanim help`)"
         ))),
@@ -377,6 +388,23 @@ fn range(c: &Common, meta: &Meta) -> Result<(u64, u64), Fail> {
     Ok((first, end))
 }
 
+/// The engine options `c` asks for, with the analysis of `--audio FILE`
+/// among the signals when `--signals` gives no `audio.*` (#192).
+fn movie_options(c: &Common, default_scale: Scale) -> Result<Options, Fail> {
+    let mut opts = c.options(default_scale).map_err(usage)?;
+    analyze::attach(c, &mut opts.signals).map_err(analysis_failure)?;
+    Ok(opts)
+}
+
+/// An analysis that could not be made: the file's fault is a usage error
+/// (exit 2), the machine's (no ffmpeg) an output one (exit 3).
+fn analysis_failure(f: analyze::Failure) -> Fail {
+    match f {
+        analyze::Failure::File(m) => usage(m),
+        analyze::Failure::Machine(m) => Fail::Output(m),
+    }
+}
+
 /// The program of a command that writes outputs, and from here on Ctrl-C
 /// stops the run cleanly (#449). Not before: a program read from stdin
 /// (`-`) is waited for in a read that a caught signal does not end, and
@@ -472,9 +500,9 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
 }
 
 fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
-    let c = parse(rest, &["at", "frame"])?;
+    let c = parse(rest, &["at", "frame", "audio", "audio-offset"])?;
     let (path, source) = program(&c)?;
-    let mut movie = Movie::load(&source, &c.options(Scale::Factor(1.0)).map_err(usage)?)?;
+    let mut movie = Movie::load(&source, &movie_options(&c, Scale::Factor(1.0))?)?;
     let meta = movie.meta().clone();
     let frames = select_frames(&c, &meta, 1)?;
     let index = *frames.first().ok_or_else(|| usage("no frame selected"))?;
@@ -540,14 +568,23 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
     let c = parse(
         rest,
         &[
-            "at", "frame", "count", "from", "to", "cols", "thumb", "seam",
+            "at",
+            "frame",
+            "count",
+            "from",
+            "to",
+            "cols",
+            "thumb",
+            "seam",
+            "audio",
+            "audio-offset",
         ],
     )?;
     let (path, source) = program(&c)?;
     let thumb: u32 = c.extra_num("thumb").map_err(usage)?.unwrap_or(320);
     // Render at thumbnail size directly unless a size was asked for: a
     // sheet is a preview, and small frames are fast.
-    let opts = c.options(Scale::Width(thumb)).map_err(usage)?;
+    let opts = movie_options(&c, Scale::Width(thumb))?;
     // Loaded once: its metadata chooses the frames, and it renders them.
     let mut first = Movie::load(&source, &opts)?;
     let meta = first.meta().clone();
@@ -708,7 +745,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         ],
     )?;
     let (path, source) = program(&c)?;
-    let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
+    let opts = movie_options(&c, Scale::Factor(1.0))?;
     // The sounds the movie makes are counted, not made or mixed (#576).
     let no_sounds = c.has("no-sounds");
     // The sound map (#194): names to files, looked up before the voices.
@@ -823,7 +860,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         if !with_sound {
             // GIFs and PNG sequences have no sound; the frames are still worth having.
             eprintln!(
-                "warning: --audio is ignored: a {} has no sound (use .mp4, .webm, or --format webm-alpha, prores, prores4444 or ffv1)",
+                "warning: --audio is not muxed (its analysis is still read as signals): a {} has no sound (use .mp4, .webm, or --format webm-alpha, prores, prores4444 or ffv1)",
                 format.name()
             );
         }
@@ -1253,6 +1290,66 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
 /// voice's samples (`psanim::voice`), as `sound` makes it in a film, in a
 /// mono 32-bit float WAV, so a voice can be heard with no movie and no
 /// host. With no name, the voices and their options.
+/// `psanim analyze FILE [-o OUT.csv] [--bands N] [--rate ROWS]` (#192):
+/// the sound file's audio signals as a `--signals` CSV.
+fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
+    let c = parse(rest, &["bands", "rate"])?;
+    let file = c
+        .file
+        .clone()
+        .ok_or_else(|| usage("analyze needs a sound file: psanim analyze song.ogg -o song.csv"))?;
+    let o = analyze::Options {
+        bands: c
+            .extra_num("bands")
+            .map_err(usage)?
+            .unwrap_or(psanim::audio::DEFAULT_BANDS),
+        rows: c
+            .extra_num("rate")
+            .map_err(usage)?
+            .unwrap_or(psanim::audio::ROWS_PER_SECOND as u32),
+    };
+    o.check().map_err(usage)?;
+    let bytes =
+        std::fs::read(&file).map_err(|e| usage(format!("cannot read {}: {e}", file.display())))?;
+    let out = c.output.clone().unwrap_or_else(|| analyze::sidecar(&file));
+    if analyze::same_file(&file, &out) {
+        return Err(usage(format!(
+            "-o {} would write over the sound file",
+            out.display()
+        )));
+    }
+    interrupt::install();
+    let started = Instant::now();
+    let made =
+        analyze::analyze_file(&file, &bytes, o, &interrupt::caught).map_err(analysis_failure)?;
+    let elapsed = started.elapsed().as_secs_f64();
+    write_file(&out, made.csv.as_bytes())?;
+    let h = &made.header;
+    let seconds = h.samples as f64 / f64::from(h.sample_rate);
+    if c.json {
+        outln!(
+            "{}",
+            json!({"ok": true, "output": out, "version": h.version, "bands": o.bands,
+                   "rate": o.rows, "rows": made.rows, "onsets": made.onsets,
+                   "seconds": seconds, "sample_rate": h.sample_rate,
+                   "decoder": h.decoder, "sha256": h.sha256,
+                   "elapsed": (elapsed * 1000.0).round() / 1000.0})
+        );
+    } else {
+        outln!(
+            "wrote {} ({} rows at {} a second, {} bands, {} onsets; {seconds:.2} s at {} Hz, read by {}, in {elapsed:.2} s)",
+            out.display(),
+            made.rows,
+            o.rows,
+            o.bands,
+            made.onsets,
+            h.sample_rate,
+            h.decoder
+        );
+    }
+    Ok(())
+}
+
 fn cmd_voice(rest: &[String]) -> Result<(), Fail> {
     // Ctrl-C leaves no temporary file behind (#449).
     interrupt::install();
@@ -1492,12 +1589,24 @@ struct Join {
 }
 
 fn cmd_check(rest: &[String]) -> Result<(), Fail> {
-    let c = parse(rest, &["count", "from", "to", "all", "sweep", "sounds"])?;
+    let c = parse(
+        rest,
+        &[
+            "count",
+            "from",
+            "to",
+            "all",
+            "sweep",
+            "sounds",
+            "audio",
+            "audio-offset",
+        ],
+    )?;
     let (path, source) = c.source().map_err(usage)?;
     // The sound map a render would get, so its names are not reported.
     let sound_map = sound_map(&c)?;
     // Small frames: a check is about whether the movie works, not how it looks.
-    let opts = c.options(Scale::Width(320)).map_err(usage)?;
+    let opts = movie_options(&c, Scale::Width(320))?;
     let load_started = Instant::now();
     let mut movie = Movie::load(&source, &opts)?;
     let load_ms = load_started.elapsed().as_secs_f64() * 1e3;
