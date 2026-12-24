@@ -220,8 +220,8 @@ clock, again at each loop, from the built-in voices or the files of a
 `player.soundStats` counts what they did. The movie's other sounds (a
 simulation's `sound`) are the widget's: the player does not play them.
 
-`exportVideo` does not use the soundtrack or the signals yet: it renders
-the movie with no signals and its own sounds only.
+`player.exportVideo()` ("Saving a video", below) saves the film with the
+soundtrack, the signals and the cues' files (#722).
 
 `web/test/player-audio.html` is a page to see and hear it: a click track,
 its signals and a cue's file, all made in the page, a picture that
@@ -264,7 +264,7 @@ const { blob, audio } = await player.exportVideo({
 
 It renders what `psanim render` renders, not what the player showed:
 every frame `k` at `k / fps`, in order, on a fresh engine at the movie's
-own size (scale 1) and rate, with no signals set, in a Worker of its own
+own size (scale 1) and rate, in a Worker of its own
 (with `thread="main"`, or without Workers, on the page's thread), so the
 player plays on and no `timeout` applies. The frames are flattened onto
 the movie's `/Background`, padded by a pixel to even sizes as `render`
@@ -285,11 +285,48 @@ each one frame after its tick and never before the frame that shows it
 times, made by the built-in voices (`engine.voice`, the native samples),
 panned, summed, faded at the end and limited to -1 dBFS, in stereo at
 48 kHz. A movie that makes no sound gets no audio track; `sound: false`
-leaves the sounds out. Where the browser cannot encode the format's sound
+leaves the movie's own sounds out (`render --no-sounds`). Where the browser cannot encode the format's sound
 (`AudioEncoder` missing or refusing the codec, or for AAC an encoder
 whose priming cannot be measured, below) the file has none, and the
-result's `audio` is `null`. A sound map (`render --sounds`) has no
-counterpart here: only the built-in voices sound.
+result's `audio` is `null`.
+
+**With a player's `audio`, `signals` and `sounds`** (#722) the file is the
+film the page shows, as `render --audio FILE --signals CSV --sounds MAP`
+makes it:
+
+- The export takes what the player has when it is called (a `signals` or
+  `sounds` file still being fetched is waited for) and leaves the player as
+  it is: it may play on. It covers the whole film once from its start,
+  wherever the player is.
+- The soundtrack's first sample is at the film's start. Longer than the
+  film, it is cut at the end with a 50 ms fade; shorter, silence follows.
+  The cues and a step's sounds are added over it and the sum limited to -1
+  dBFS; with none, it goes in as it is. A mono file sounds on both sides at
+  its own level; one of more than two channels is mixed down as Web Audio
+  does it (a 5.1 file's low-frequency channel is left out).
+- The page decodes the files (`decodeAudioData`, at 48 kHz: a Worker cannot),
+  so the soundtrack is whatever the browser decodes, held in memory whole
+  while the export runs.
+- A soundtrack that cannot be fetched or decoded, or a `signals` file that
+  cannot be read, is an error before the first frame, never a silent film.
+  A file on **another origin** needs CORS headers that let the page read
+  it, though an `<audio>` plays it without them; the error says so. To
+  save such a film without its soundtrack, take the `audio` attribute
+  off. A `sounds` file that cannot be read is an error if the movie plays it.
+- Where the browser cannot encode the format's sound the file has no
+  soundtrack: `audio` is `null`, as above, and the console says so. The
+  default format is one that carries sound where there is one.
+- `sound: false` leaves out the movie's own sounds, not the soundtrack.
+
+What differs from the page: the soundtrack is at its own level and speed,
+whatever `player.audioElement`'s `volume`, `muted` or `playbackRate` are, and
+the cues at theirs, where the page plays them at 0.6 of it (so they are
+louder against the soundtrack in the file, as in `render`'s); a cue's file
+is mixed to mono and its first 10 s used, as by `render`; a simulation's
+`sound`s are in the file, which the player does not play; and the clock and
+pointer signals the player sets are the viewer's, so they are not set. From
+`render`: the soundtrack starts at the film's start (no `--audio-offset`),
+with no `--audio-gain`, `--loudness` or credit; the sound is always stereo.
 
 The result is `{ blob, format, width, height, fps, frames, duration,
 video, audio, sounds }`, `sounds` being how many sounds the movie made (in
@@ -304,8 +341,9 @@ and `["webm", "mp4"]` where only a WebM can (Chromium on Linux has no AAC
 encoder), and the default format, the first, is one with sound wherever
 the browser has one; the playground's format menu starts on it too. A
 page that names a `format` gets that format, with or without its sound.
-The order asks the encoder only: an MP4 whose AAC priming cannot be
-measured (below) is listed as carrying its sound and saved without it.
+An MP4 counts as carrying its sound only if its AAC encoder's priming can
+be measured too (below, #698): the first call on a page encodes and
+decodes a quarter second of noise for it.
 The muxers (`web/mux.js`) are written for this, about 370 lines, with no
 library: one H.264 or VP9 track and one AAC or Opus track, the whole file
 built in memory, so a long film at a large size needs the memory its file
@@ -315,11 +353,15 @@ on macOS), which each encoder has its own of, so it is measured once a
 page: a burst of noise encoded, decoded with `AudioDecoder` and found
 again by cross-correlation (2112 samples, Apple's encoder's, in Chromium
 159 and WebKit 27.2 on macOS; where it cannot be measured the MP4 has no
-sound rather than sound at the wrong time); WebM:
+sound rather than sound at the wrong time), and one more AAC frame of
+silence encoded before the sound, since WebKit's encoder gives back silence
+for the first 1024 samples it is fed (#722: a soundtrack lost its first
+21 ms); WebM:
 Opus's pre-skip as `CodecDelay`, a cluster at each key frame (one every
 2 s), and `Cues`. To use the engine directly, `web/export.js` exports the
-same `exportVideo(engine, source, options)` (with `params`) and
-`exportFormats()`.
+same `exportVideo(engine, source, options)` (with `params`, `signals`, a
+CSV's text, and `soundtrack` and `sounds`, decoded by its `loadSoundtrack(url)`
+and `loadSoundFile(url, { gain })`) and `exportFormats()`.
 
 What was run (13 December 2026, an Apple M4 laptop, macOS 27.2): `node
 scripts/browser_smoke.mjs --export-expect mp4+aac,webm+opus chromium
@@ -341,6 +383,23 @@ measurement is there to find). `--export-expect` names the formats a run require
 `exportFormats()` must give them (the check exports the first with no
 `format`, so it is the default); without it a format the browser does
 not offer is said as NOT VERIFIED.
+
+A player with a soundtrack, signals and a sound map (#722, 24 December
+2026, the same browsers and Mac): the script exports
+`web/test/player-audio.html` in both formats while it plays, and reads the
+files back. In all four the flashes the signals make were on frames 0, 15,
+30 and 45 and the soundtrack's clicks at 0.0000, 0.5001, 1.0001 and
+1.5001 s; the picture was within 2 of 255 (a mean over the frame) of the
+page's own canvas in 14 frames; the built-in cue started at 0.2508 s and
+the map's file sounded from 0.75 s; and the player played on with its
+sound, dropping no cue. A missing file, a file that is no sound and one
+on another origin were refused before the first frame, and a stop stopped
+it. Against `psanim render`'s own files, with 1.2 and 3 s of music
+under the 2 s film, WAV, MP3, M4A and Ogg Opus: the sounds lined up to the
+sample in Chromium and in WebKit's MP4, with the same cut, fade and
+silence. In WebKit an **MP3** came 13 ms late (its `decodeAudioData`
+keeps the MP3 encoder's delay), and its WebMs' Opus 1 to 2 ms early by
+cross-correlation, and a little quieter.
 
 CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
 #691's runs: **Linux Chromium 159** offered `mp4` without sound (it has no
