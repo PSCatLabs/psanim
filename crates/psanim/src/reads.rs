@@ -465,8 +465,10 @@ struct Entry {
     /// reads no clock): the last event's time (its bits) and how many
     /// events had landed by then, so that inside a promised steady window
     /// (`steadyfor`) the read counts as the same while that is still the
-    /// last event, though its seconds have moved on.
-    count: Option<(Option<u64>, usize)>,
+    /// last event, though its seconds have moved on. Then when it was
+    /// asked: `countnow` and `kick` follow the events around that moment,
+    /// one still to come too, so they must also answer alike there.
+    count: Option<(Option<u64>, usize, f64)>,
 }
 
 /// The reads of the moment being drawn. Interior mutability, so the
@@ -570,7 +572,7 @@ impl Reads {
         let count = match &probe {
             Probe::Since(name) | Probe::Tempo(name, _, BeatOf::Count | BeatOf::Kick) => {
                 let (at, n) = signals.last_event_at(name, g);
-                Some((at.map(f64::to_bits), n))
+                Some((at.map(f64::to_bits), n, g))
             }
             _ => None,
         };
@@ -685,14 +687,18 @@ impl Log {
 
     /// Whether every input read, asked again at `time` (each blur sample
     /// at its own offset), answers as it did. Within a promise (`steady`)
-    /// the seconds since an event do not matter; a new event does.
+    /// the seconds since an event do not matter; a new event does, and for
+    /// the tempo words one still to come.
     pub fn answers_same(&self, signals: &Signals, time: f64, steady: bool) -> bool {
         self.entries.iter().all(|e| {
             let g = time + e.offset;
             match (&e.probe, e.count) {
-                (Probe::Since(name) | Probe::Tempo(name, ..), Some((at, n))) if steady => {
+                (Probe::Since(name) | Probe::Tempo(name, ..), Some((at, n, asked))) if steady => {
                     let (now_at, now_n) = signals.last_event_at(name, g);
-                    now_n == n && now_at.map(f64::to_bits) == at
+                    now_n == n
+                        && now_at.map(f64::to_bits) == at
+                        && (matches!(e.probe, Probe::Since(_))
+                            || e.probe.ask(signals, asked).same(&e.answer))
                 }
                 _ => e.probe.ask(signals, g).same(&e.answer),
             }

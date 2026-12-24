@@ -317,4 +317,28 @@ fn reads_of_the_track_let_a_host_sleep_until_it_changes() {
     m.render_at(2.3).unwrap();
     m.push_event("beat", 2.9);
     assert!(!m.unchanged_at(2.5));
+
+    // So do the count and the kick, by the next beat: one sent ahead of the
+    // clock moves them at once. The seconds alone do not.
+    for scene in ["countnow floor 4 div setgray", "kick 0.5 mul setgray"] {
+        let scene = format!("/beat tempo /scene {{ {scene} 0 0 8 8 rectfill 1 steadyfor }} def");
+        let mut m = load(&scene, signals(&[1.0, 1.5]));
+        let a = m.render_at(1.6).unwrap().premultiplied.to_vec();
+        assert!(m.unchanged_at(1.65), "{scene}");
+        m.push_event("beat", 1.7);
+        assert!(!m.unchanged_at(1.65), "{scene}");
+        if scene.contains("kick") {
+            assert_ne!(a, m.render_at(1.6).unwrap().premultiplied.to_vec());
+        }
+    }
+    // The count of the review of #727: 2.6 is beat 3 until the next beat is
+    // known to be at 3.
+    let scene =
+        "/beat tempo /scene { countnow floor 4 div setgray 0 0 8 8 rectfill 0.1 steadyfor } def";
+    let mut m = load(scene, signals(&[1.0, 1.5]));
+    let a = m.render_at(2.6).unwrap().premultiplied.to_vec();
+    assert!(m.unchanged_at(2.65));
+    m.push_event("beat", 3.0);
+    assert!(!m.unchanged_at(2.65));
+    assert_ne!(a, m.render_at(2.65).unwrap().premultiplied.to_vec());
 }
