@@ -29,14 +29,18 @@ export class PsAnimPlayer extends HTMLElement {
   /**
    * Render the movie to an MP4 or a WebM in the page, with WebCodecs: every
    * frame from its time, at the movie's own size and rate, its sounds mixed
-   * in, in a Worker of its own. Needs a secure context (https, localhost).
+   * in over the `audio` soundtrack, drawn with the `signals` file, in a
+   * Worker of its own; the player goes on as it was. Needs a secure context
+   * (https, localhost). Rejects when the soundtrack or the signals cannot be
+   * read (a file on another origin needs CORS headers).
    */
   exportVideo(options?: ExportOptions): Promise<ExportResult>;
   /**
    * The formats exportVideo can make in this browser ([] without WebCodecs),
    * those whose sound it can encode first: ["webm", "mp4"] where only a
    * WebM carries the sound (Chromium on Linux has no AAC encoder),
-   * ["mp4", "webm"] otherwise.
+   * ["mp4", "webm"] otherwise. The first call on a page tries the AAC
+   * encoder on a quarter second of noise.
    */
   static exportFormats(): Promise<ExportFormat[]>;
 
@@ -58,7 +62,7 @@ export type ExportFormat = "mp4" | "webm";
 export interface ExportOptions {
   /** Default: the first PsAnimPlayer.exportFormats() gives (one that carries the sound, where one can). */
   format?: ExportFormat;
-  /** false leaves the movie's sounds out (`render --no-sounds`). Default true. */
+  /** false leaves the movie's own sounds out, not the `audio` soundtrack (`render --no-sounds`). Default true. */
   sound?: boolean;
   /** Called after each frame is encoded. */
   onProgress?: (done: number, total: number) => void;
@@ -81,7 +85,7 @@ export interface ExportResult {
   video: string;
   /** "mp4a.40.2" or "opus"; null when the file has no sound. */
   audio: string | null;
-  /** How many sounds the movie made (cues and a step's `sound`): in the file unless `audio` is null. */
+  /** How many sounds the movie made (cues and a step's `sound`; not the soundtrack): in the file unless `audio` is null. */
   sounds: number;
 }
 

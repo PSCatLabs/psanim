@@ -2,8 +2,10 @@
 // Worker of its own, so the page and its player run on meanwhile.
 // <psanim-player>'s exportVideo starts it, one per export.
 //
-// The page posts { module, text, format, sound, params } (a compiled
-// psanim.wasm and the program) and gets back
+// The page posts { module, text, format, sound, params, signals,
+// soundtrack, sounds } (a compiled psanim.wasm, the program, and
+// exportVideo's options: the sound files decoded, which a Worker cannot do)
+// and gets back
 //   { started: true }             first, so the page knows the script ran
 //   { progress: [done, total] }   after each frame
 //   { ok: true, value }           exportVideo's result (the blob included)
@@ -21,6 +23,9 @@ self.onmessage = async (m) => {
       format: d.format,
       sound: d.sound,
       params: d.params,
+      signals: d.signals,
+      soundtrack: d.soundtrack,
+      sounds: d.sounds,
       onProgress: (done, total) => self.postMessage({ progress: [done, total] }),
     });
     self.postMessage({ ok: true, value });

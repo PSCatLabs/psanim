@@ -317,8 +317,8 @@ difference:
   "clock", secs)` in the browser player; `Movie::set_signal` in Rust).
   The start is ignored. A page that sends only whole seconds shows a clock
   that never animates between them: send the fraction. The page's
-  `<psanim-widget>` element (`web/widget.js`, `docs/widgets.md`) sets
-  `clock` before every frame; `<psanim-player>` does not.
+  `<psanim-widget>` element (`web/widget.js`, `docs/widgets.md`) and
+  `<psanim-player>` set `clock` before every frame.
 
 `clockparts` splits a time into hours, minutes, seconds and the fraction of
 the second (`45296.25 clockparts` leaves `12 34 56 0.25`), `fmtday` writes
