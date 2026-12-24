@@ -157,7 +157,7 @@
 // when no region holds it).
 
 import { PsAnimError } from "./psanim.js";
-import { pointerReadings, fillsBox, clockSignals, changedWords } from "./widget-core.js";
+import { pointerReadings, fillsBox, clockSignals, changedWords, resumePageContext, soundMapFrom } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
@@ -166,20 +166,6 @@ let soundModule = null;
 function soundOuts() {
   soundModule ??= import("./sound-out.js");
   return soundModule;
-}
-
-/** The page's AudioContext, made or resumed now, within a gesture, even
- * while sound-out.js still loads: Safari starts a context only within one.
- * It is kept where audio-context.js keeps it (its CONTEXT_SLOT, with the
- * same options), so the sound out and the audio feed take this one; a page
- * without sound never loads that module, so it is not imported here. */
-const CONTEXT_SLOT = Symbol.for("psanim.audioContext");
-const CONTEXT_OPTIONS = { latencyHint: "interactive" };
-function resumePageContext() {
-  try {
-    globalThis[CONTEXT_SLOT] ??= new AudioContext(CONTEXT_OPTIONS);
-    globalThis[CONTEXT_SLOT].resume().catch(() => {});
-  } catch { /* no Web Audio */ }
 }
 
 /** The `volume` attribute: 0 to 1, the default (VOLUME in sound-out.js, the
@@ -222,7 +208,7 @@ function audioFeeds() {
 }
 
 // Kept here too: the package has exported it from psanim/widget since 0.2.
-export { secondsSinceMidnight, secondsSinceMonday } from "./widget-core.js";
+export { secondsSinceMidnight, secondsSinceMonday, soundMapFrom } from "./widget-core.js";
 
 const css = `
 :host { display: inline-block; position: relative; line-height: 0; width: 300px; }
@@ -1257,23 +1243,6 @@ export class PsAnimWidget extends HTMLElement {
         if (this.driver === driver) this.inflight = false;
       });
   }
-}
-
-/** A sound map read from `base` (the `sounds` attribute's URL): each
- * entry's file resolved relative to it, as `psanim render --sounds`
- * resolves a map's paths from its folder. An entry of another shape is
- * kept as it is, for `setFiles` to leave out with a warning. */
-export function soundMapFrom(map, base) {
-  const at = (f) => {
-    try { return new URL(f, base).href; } catch { return f; }
-  };
-  const out = {};
-  for (const [name, v] of Object.entries(map)) {
-    if (typeof v === "string") out[name] = at(v);
-    else if (v && typeof v === "object" && typeof v.file === "string") out[name] = { ...v, file: at(v.file) };
-    else out[name] = v;
-  }
-  return out;
 }
 
 customElements.define("psanim-widget", PsAnimWidget);

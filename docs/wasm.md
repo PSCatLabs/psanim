@@ -167,6 +167,10 @@ page's thread, as where Workers are missing; there only the step budget
 | `wasm` | URL of `psanim.wasm` (default: beside `player.js`) |
 | `thread` | `worker` (default) or `main` |
 | `timeout` | milliseconds for an open or a frame in a Worker (default 5000) |
+| `audio` | URL of the film's soundtrack, whose clock drives the film (below) |
+| `signals` | URL of a signals CSV, the movie's signals and events (below) |
+| `sound` | play the movie's `/Cues` with Web Audio (on with `audio` too) |
+| `sounds` | URL of a sound map for the cues, as `<psanim-widget>`'s |
 
 | Event | `detail` |
 |---|---|
@@ -176,6 +180,73 @@ page's thread, as where Workers are missing; there only the step budget
 
 `player.draw()` and `player.seek(t)` return a promise of whether the
 frame drew. `<psanim-widget>` dispatches the same three events.
+
+### A soundtrack
+
+```html
+<psanim-player src="film.ps" audio="song.ogg" signals="song.csv" sounds="sounds.json" loop></psanim-player>
+```
+
+With `audio` the soundtrack's clock is the film's (#197): the player
+plays the file in an `<audio>` element of its own (`player.audioElement`,
+not in the page) and draws the frame at its `currentTime`, so a sound
+that stops to load, or plays faster, takes the picture with it. Play,
+pause, a seek, the scrubber and a loop's return move both; past the
+sound's end (a sound shorter than the film) the frame clock carries the
+film on, silent, and a loop starts the sound again. There is no autoplay
+with a soundtrack: `autoplay` is passed over, and the play button starts
+both, as the browsers' autoplay rule wants. The file is what the
+browser's `<audio>` plays; the checks below ran a 16-bit WAV, and no
+other format was tried. This
+`audio` is a soundtrack, not `<psanim-widget>`'s `audio`, which listens
+to a sound for the audio contract's signals: here the movie hears its
+soundtrack through `signals`.
+
+`signals` names a signals CSV, the format `psanim render --signals`
+reads and `psanim analyze` (#192) writes (`docs/audio.md`), so a film reads the
+same `audio.level`, bands and `audio.beat` events in the page as in a
+render. The movie opens once the file is fetched (its setup may read
+them), and again when the attribute changes; one that cannot be fetched
+or read is the player's error. Signals the player sets itself (the
+pointer, the clock) keep their own names. The engine takes the file as
+text: `engine.open(source, { signals: csvText })`, below
+(`pa_load_signals` in the module).
+
+The movie's `/Cues` (`docs/audio.md`, "Cues") play with `sound`,
+or with `audio`: each with Web Audio at its own time against the film's
+clock, again at each loop, from the built-in voices or the files of a
+`sounds` map (the shape `psanim render --sounds` takes), as in
+`<psanim-widget sound>`. Paused or scrubbing, no cue plays.
+`player.soundStats` counts what they did. The movie's other sounds (a
+simulation's `sound`) are the widget's: the player does not play them.
+
+`exportVideo` does not use the soundtrack or the signals yet: it renders
+the movie with no signals and its own sounds only.
+
+`web/test/player-audio.html` is a page to see and hear it: a click track,
+its signals and a cue's file, all made in the page, a picture that
+flashes on each click, and two cues each loop, a built-in chime and a
+file from the `sounds` map. `scripts/browser_smoke.mjs` drives it on the
+page's thread and in a Worker, with a trusted click on play: `autoplay`
+waits for the button; after it the film's time and the sound's
+`currentTime`, read together every 40 ms, stay within 0.06 s, and the
+frame drawn (its bar, read off the canvas) within 0.15 s of the sound,
+through a scrub to the middle, a play from there and two loops; both cues
+play each loop and none is dropped; the signals reach the frames; the
+film follows the sound at double speed and holds when the sound element
+is paused under it. On 19 December 2026 it passed in Playwright 1.65.2's
+headless Chromium 159 and WebKit 27.2 on a Mac. The frame drawn trailed
+the sound by about 2 ms on the page's thread and 31 ms in a Worker
+(Chromium; in WebKit only on the page's thread, since it gives the page
+no pixels of a Worker's canvas), and Playwright's WebKit played on at
+its own rate whatever `playbackRate` said. In two of seven WebKit runs in
+a Worker its `<audio>` element, a few loops in, said the sound was
+0.0003 s long and stopped (not seen on the page's thread or in
+Chromium); the player then went on with the frame clock, silent, as
+past any sound's end. CI runs it in Chromium (its
+WebKit step runs the playground only); it was not run in Firefox or
+Safari. Headless browsers play nothing aloud, so whether the picture and
+the sound are together to the ear is a person's check, not yet made.
 
 ## Saving a video
 
@@ -374,6 +445,7 @@ engine.event("click", 1.25);                 // an event at movie time 1.25: /cl
 // A catalog entry by name, with parameters at open:
 engine.open(engine.catalog("clock-digital"), { params: { Signal: "clock", Theme: "amber" } });
 engine.open(engine.catalog("ledmatrix"), { params: { Grid: [65, 5], Colour: [1, 0.5, 0] } });
+engine.open(source, { signals: csvText });   // a signals CSV, as `psanim render --signals` reads it
 engine.catalogNames();                       // ["clock-analog", "clock-digital", ...]
 engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, keeping the earlier ones
 engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /audio.band 16 signalbank
@@ -415,6 +487,15 @@ text, never names, integers stay integers, and nothing in it is run. It
 may be up to 1 MiB, nest 32 deep and hold 100 000 values; a value past
 that, or one that is not JSON, makes `open` throw a `PsAnimError` of
 kind `param`, and the parameters given before it are dropped.
+
+`signals` is the text of a signals CSV, the format `psanim render
+--signals` reads and `psanim analyze` (#192) writes: a `t` column, then one per
+signal, `name!` an event track, `name$` a text track. The program reads
+them at movie time with `signal`, `sinceevent` and the rest, its setup
+included. They are for that open only (the module's `pa_load_signals`
+gives them to the next `pa_load`). One that cannot be read makes `open`
+throw a `PsAnimError` of kind `signals`, dropping the parameters too.
+A signal set later with `setSignal` takes its name's place.
 
 `setSignal` replaces a signal with a constant; `recordSignal` adds a
 reading and keeps the earlier ones, so a live dashboard can draw the

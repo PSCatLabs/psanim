@@ -64,6 +64,12 @@ export interface OpenOptions {
   /** The most interpreter steps one frame may take (default 50 000 000). */
   maxSteps?: number;
   params?: Record<string, ParamValue>;
+  /**
+   * The text of a signals CSV (what `psanim render --signals` reads and
+   * `psanim analyze` (#192) writes), for this open: read at movie time, the setup
+   * included. One that cannot be read throws PsAnimError (kind "signals").
+   */
+  signals?: string;
 }
 
 /** A built-in voice's options (docs/audio.md, "Built-in voices"). */

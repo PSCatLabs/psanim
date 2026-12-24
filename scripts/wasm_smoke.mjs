@@ -69,6 +69,22 @@ assert.deepEqual([...engine.render(0).data.slice(0, 3)].map((v) => Math.round(v 
 engine.recordSignalBank("audio.band", 0, [0, 0, 0]);
 engine.recordSignalBank("audio.band", 1, Float64Array.of(1, 1, 1));
 assert.ok(Math.abs(engine.render(0.5).data[2] - 128) <= 1, "a recorded bank keeps its past");
+// A signals CSV (`psanim analyze`'s format, pa_load_signals) at open: read
+// at movie time, the setup included, for that open only (#197).
+const LEVEL = "/audio.level hassignal { 0 } { 1 } ifelse /none exch def << /Size [8 8] /Duration 2 >> animation " +
+  "/scene { /audio.level signal none add /audio.beat eventcount 0 setrgbcolor 0 0 8 8 rectfill } def";
+const SIDE = "t,audio.level,audio.beat!\n0,0,\n1,1,x\n2,0.5,\n";
+engine.open(LEVEL, { signals: SIDE });
+assert.ok(Math.abs(engine.render(0.5).data[0] - 128) <= 1, "a signals CSV reaches the frames at their time");
+assert.deepEqual([...engine.render(1.5).data.slice(0, 2)], [191, 255], "interpolated, and its events");
+const fromWidget = openMovie(engine, { width: 0, height: 0 }, { text: LEVEL, scale: 1, signals: SIDE });
+assert.equal(fromWidget.meta.width, 8);
+assert.ok(Math.abs(engine.render(0.5).data[0] - 128) <= 1, "openMovie passes the signals on");
+engine.open(LEVEL);
+assert.equal(engine.render(0.5).data[0], 255, "the signals were for one open");
+assert.throws(() => engine.open(LEVEL, { params: { Level: 1 }, signals: "t,level\n0,loud\n" }),
+  (e) => e.name === "PsAnimError" && e.info.kind === "signals" && /loud/.test(e.message));
+assert.equal(engine.meta, null);
 
 engine.open("<< /Size [8 8] >> animation /scene { 1 (a) add } def");
 assert.throws(() => engine.render(0), (e) => e.name === "PsAnimError" && e.info.kind === "typecheck" && e.info.backtrace[0].procedure === "scene");
