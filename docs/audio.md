@@ -699,6 +699,10 @@ sounds, with no one-frame lag: one rule in both (`CueSchedule`, in
   (relative to the page; its files relative to the map, as `render`
   takes them from the map's folder), so one file serves the film and the
   page.
+- `<psanim-player>` plays a movie's cues too, with `sound` or with a
+  soundtrack (`audio`), from the same `sounds` map (#197; `docs/wasm.md`,
+  "A soundtrack"): on the film's clock, which is the soundtrack's, so a
+  cue lands where the soundtrack is. Paused or scrubbing, none plays.
 
 Not built yet: cue pitch for a file, and ducking.
 

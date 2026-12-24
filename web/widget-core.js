@@ -88,7 +88,8 @@ const shownText = new WeakMap();
  * Returns { meta, scale, printed, shape, aspect }: `printed` is what the
  * program printed while it opened (the code before `animation` and the
  * setup); `shape` as above (null without `box`), `aspect` the `Aspect`
- * given for the box (null for none).
+ * given for the box (null for none). `signals`: a signals CSV's text
+ * (PsAnim.open's `signals`), given to every open.
  */
 export function openMovie(engine, canvas, o) {
   let text = o.text;
@@ -98,12 +99,13 @@ export function openMovie(engine, canvas, o) {
   }
   if (!text) throw new Error("the widget has no program");
   let params = o.params ?? {};
+  const signals = o.signals ?? null;   // a signals CSV's text, for every open
   let shape = null;
   let aspect = null;
   if (o.box && !Object.hasOwn(params, "Aspect")) {
     shape = o.shape ?? null;
     if (!shape) {
-      const own = engine.open(text, { scale: 0.05, params });
+      const own = engine.open(text, { scale: 0.05, params, signals });
       engine.takePrinted();   // printed again by the open below
       shape = { own: own.width / own.height, takes: Object.hasOwn(own.params ?? {}, "Aspect") };
     }
@@ -115,13 +117,13 @@ export function openMovie(engine, canvas, o) {
   }
   let scale = o.scale;
   if (!(scale > 0)) {
-    const probe = engine.open(text, { scale: 0.05, params });
+    const probe = engine.open(text, { scale: 0.05, params, signals });
     const want = o.want || probe.width;
     let fit = want / probe.width;
     if (o.wantHeight > 0) fit = Math.min(fit, o.wantHeight / probe.height);
     scale = Math.max(0.05, Math.min(o.maxScale > 0 ? Math.min(2, o.maxScale) : 2, fit));
   }
-  const meta = engine.open(text, { scale, params });
+  const meta = engine.open(text, { scale, params, signals });
   shownText.delete(engine);   // a new movie's first frame says its words
   canvas.width = meta.pixel_width;
   canvas.height = meta.pixel_height;
@@ -305,4 +307,35 @@ export function voicesFor(engine, sounds, sound) {
     }
   }
   return { epoch, rate, reset, list, warnings };
+}
+
+/** A sound map read from `base` (the `sounds` attribute's URL): each
+ * entry's file resolved relative to it, as `psanim render --sounds`
+ * resolves a map's paths from its folder. An entry of another shape is
+ * kept as it is, for `setFiles` to leave out with a warning. */
+export function soundMapFrom(map, base) {
+  const at = (f) => {
+    try { return new URL(f, base).href; } catch { return f; }
+  };
+  const out = {};
+  for (const [name, v] of Object.entries(map)) {
+    if (typeof v === "string") out[name] = at(v);
+    else if (v && typeof v === "object" && typeof v.file === "string") out[name] = { ...v, file: at(v.file) };
+    else out[name] = v;
+  }
+  return out;
+}
+
+/** The page's AudioContext, made or resumed now, within a gesture, even
+ * while sound-out.js still loads: Safari starts a context only within one.
+ * It is kept where audio-context.js keeps it (its CONTEXT_SLOT, with the
+ * same options), so the sound out and the audio feed take this one; a page
+ * without sound never loads that module, so it is not imported here. */
+const CONTEXT_SLOT = Symbol.for("psanim.audioContext");
+const CONTEXT_OPTIONS = { latencyHint: "interactive" };
+export function resumePageContext() {
+  try {
+    globalThis[CONTEXT_SLOT] ??= new AudioContext(CONTEXT_OPTIONS);
+    globalThis[CONTEXT_SLOT].resume().catch(() => {});
+  } catch { /* no Web Audio */ }
 }

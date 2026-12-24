@@ -398,3 +398,196 @@ test("exportVideo renders in a Worker of its own: the program, progress, the res
     globalThis.Worker = Fake;
   }
 });
+
+/** What the player's `audio` makes: an <audio> with a clock the test sets. */
+class FakeAudio {
+  constructor() {
+    Object.assign(this, { currentTime: 0, duration: NaN, paused: true, ended: false, error: null, src: "", plays: 0, seeks: [] });
+  }
+  set currentTime(t) { this._t = t; this.seeks?.push(t); this.ended = false; }
+  get currentTime() { return this._t; }
+  play() { this.plays++; this.paused = false; this.ended = false; return Promise.resolve(); }
+  pause() { this.paused = true; }
+  addEventListener() {}
+  removeAttribute() {}
+  load() {}
+}
+
+/** Run `f` with document.createElement("audio") giving FakeAudios. */
+async function withFakeAudio(f) {
+  const make = document.createElement;
+  document.createElement = (tag) => (tag === "audio" ? new FakeAudio() : make(tag));
+  try { return await f(); } finally { document.createElement = make; }
+}
+
+/** One animation frame `ms` after the last. */
+function tickAfter(ms) {
+  env.now += ms;
+  animationFrame();
+}
+
+test("with a soundtrack, autoplay waits for the play button, which starts both (#197)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", autoplay: "" });
+  const a = p.audioElement;
+  assert.ok(a instanceof FakeAudio);
+  assert.equal(a.src, "song.wav");
+  await settle();
+  assert.equal(p.playing, false, "no autoplay with audio");
+  assert.equal(a.plays, 0);
+  p.play();
+  assert.equal(p.playing, true);
+  assert.equal(a.plays, 1);
+  assert.equal(a.paused, false);
+  p.pause();
+  assert.equal(a.paused, true, "pause stops both");
+}));
+
+test("the soundtrack's clock is the film's: a seek, the scrubber and a loop move both (#197)", () => withFakeAudio(async () => {
+  const { p, worker } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 6;   // longer than the 4 s film
+  p.play();
+  a.currentTime = 1.25;
+  tickAfter(16);
+  assert.equal(p.time, 1.25, "the time is the sound's");
+  // The sound stalls (or the page pauses it): the film waits with it.
+  a.paused = true;
+  tickAfter(500);
+  assert.equal(p.time, 1.25, "the film waits for the sound");
+  a.paused = false;
+  a.currentTime = 2.5;
+  tickAfter(16);
+  assert.equal(p.time, 2.5);
+  await settle();
+  assert.equal(worker.frames.at(-1).at, 2.5);
+  // A seek while playing moves the sound.
+  await p.seek(3);
+  assert.equal(a.currentTime, 3);
+  // Past the film's end the sound goes round with it.
+  a.currentTime = 4.1;
+  tickAfter(16);
+  assert.ok(Math.abs(p.time - 0.1) < 1e-9, `${p.time}`);
+  assert.ok(Math.abs(a.currentTime - 0.1) < 1e-9, "the sound went back to the film's time");
+  assert.equal(p.round, 1);
+  p.pause();
+}));
+
+test("a soundtrack as long as the film: once it has ended the frame clock reaches the loop, and both go round (#197)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 3.99;
+  p.play();
+  a.currentTime = 3.98;
+  tickAfter(16);
+  assert.equal(p.time, 3.98);
+  // It ends (an element that ends pauses); the film runs on for the last moment.
+  a.ended = true;
+  a.paused = true;
+  tickAfter(50);
+  assert.ok(Math.abs(p.time - 0.03) < 1e-9, `${p.time}`);
+  assert.equal(a.ended, false);
+  assert.ok(Math.abs(a.currentTime - 0.03) < 1e-9);
+  assert.equal(a.plays, 2, "played again from the start");
+  // A seek past the sound's end: the frame clock carries the film there.
+  await p.seek(3.995);
+  assert.equal(a.paused, true);
+  tickAfter(100);
+  assert.ok(p.time < 0.2 && p.round === 2, `${p.time} ${p.round}`);
+  p.pause();
+}));
+
+test("the signals file: the movie opens with it, again when it changes, and a missing one is the error (#197)", async () => {
+  env.now = 0;
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  let answer;
+  env.fetches.set("a.csv", () => new Promise((r) => { answer = r; }));
+  env.fetches.set("b.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,2\n" }));
+  const p = new PsAnimPlayer();
+  p.setAttribute("signals", "a.csv");
+  const before = env.workers.length;
+  p.source = "% a movie";
+  await settle();
+  assert.equal(env.workers.length, before, "the open waits for the signals");
+  answer({ ok: true, status: 200, text: async () => "t,level\n0,1\n" });
+  await until(() => p.meta, "opened");
+  const worker = env.workers.at(-1);
+  assert.equal(worker.opens.length, 1, "once");
+  assert.equal(worker.opens[0].signals, "t,level\n0,1\n");
+  p.setAttribute("signals", "b.csv");
+  await until(() => worker.opens.length === 2, "opened again");
+  assert.equal(worker.opens[1].signals, "t,level\n0,2\n");
+  p.setAttribute("signals", "missing.csv");
+  await until(() => events(p, "psanim-error").length > 0, "an error");
+  assert.match(events(p, "psanim-error")[0].message, /cannot fetch the signals missing\.csv: 404/);
+});
+
+test("signals changed while the open waits: it opens with the newest, once (#197)", async () => {
+  env.now = 0;
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  let answerA;
+  env.fetches.set("slow.csv", () => new Promise((r) => { answerA = r; }));
+  env.fetches.set("fast.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,9\n" }));
+  const p = new PsAnimPlayer();
+  p.setAttribute("signals", "slow.csv");
+  const before = env.workers.length;
+  p.source = "% a movie";
+  await settle();
+  p.setAttribute("signals", "fast.csv");
+  await settle();
+  answerA({ ok: true, status: 200, text: async () => "t,level\n0,1\n" });
+  await until(() => p.meta, "opened");
+  await settle();
+  const worker = env.workers.at(-1);
+  assert.equal(env.workers.length, before + 1);
+  assert.deepEqual(worker.opens.map((o) => o.signals), ["t,level\n0,9\n"]);
+});
+
+test("signals changed while the engine opens: it opens again with them (Codex, PR #718)", async () => {
+  env.now = 0;
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  env.fetches.set("one.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,1\n" }));
+  env.fetches.set("two.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,2\n" }));
+  env.holds = (d) => d.type === "open";
+  try {
+    const p = new PsAnimPlayer();
+    p.setAttribute("signals", "one.csv");
+    const before = env.workers.length;
+    p.source = "% a movie";
+    await until(() => env.workers.length > before && env.workers.at(-1).held.length === 1, "the open is under way");
+    const worker = env.workers.at(-1);
+    p.setAttribute("signals", "two.csv");
+    await settle();
+    env.holds = () => false;
+    worker.holds = () => false;
+    worker.release();
+    await until(() => p.meta && worker.opens.length === 2, "opened again");
+    assert.deepEqual(worker.opens.map((o) => o.signals), ["t,level\n0,1\n", "t,level\n0,2\n"]);
+  } finally {
+    env.holds = undefined;
+  }
+});
+
+test("the cues from where play starts are taken once, a first frame early or late (Codex, PR #718)", async () => {
+  const { SoundOut } = await import("../sound-out.js");
+  for (const [first, cueAt] of [[16, 0], [300, 0.32]]) {
+    const { p, worker } = await player();
+    p.meta = { ...p.meta, fps: 30, cues: [{ t: cueAt, name: "tick", opts: {} }] };
+    const out = new SoundOut();
+    Object.defineProperty(out, "running", { get: () => true });
+    const played = [];
+    out.request = () => null;
+    out.playCues = (cues) => played.push(...cues.map((c) => c.at));
+    p.soundOut = out;
+    p.play();
+    tickAfter(first);
+    await settle();
+    tickAfter(16);
+    await settle();
+    tickAfter(16);
+    await settle();
+    assert.ok(worker.frames.length >= 3);
+    assert.deepEqual(played, [cueAt], `first frame ${first} ms after play`);
+    p.pause();
+    p.soundOut = null;
+  }
+});

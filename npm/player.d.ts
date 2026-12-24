@@ -1,5 +1,6 @@
 // `import "psanim/player"` registers <psanim-player>.
 import type { MovieMeta, PsAnimErrorInfo } from "./index.js";
+import type { SoundStats } from "./widget.js";
 
 export class PsAnimPlayer extends HTMLElement {
   /** The program text. Setting it opens the movie. */
@@ -12,6 +13,19 @@ export class PsAnimPlayer extends HTMLElement {
   seek(time: number): Promise<boolean>;
   play(): void;
   pause(): void;
+  /**
+   * The soundtrack's <audio> element (the `audio` attribute: its clock
+   * drives the film), not in the page; null without `audio`.
+   */
+  readonly audioElement: HTMLAudioElement | null;
+  /**
+   * The cues' sound files (`/Cues`, played with the `sound` or `audio`
+   * attribute): a name to a URL, or to { file, gain }. The `sounds`
+   * attribute (a sound map's URL) replaces it once loaded.
+   */
+  sounds: Record<string, string | { file: string; gain?: number }>;
+  /** What the cues' sound has done, or null while it is off. */
+  readonly soundStats: SoundStats | null;
   /**
    * Render the movie to an MP4 or a WebM in the page, with WebCodecs: every
    * frame from its time, at the movie's own size and rate, its sounds mixed

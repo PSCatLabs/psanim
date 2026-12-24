@@ -91,10 +91,16 @@ export class PsAnim {
    * array and an object a dictionary (with name keys), whose strings are
    * text: `{ Signal: "clock", Theme: "amber", Grid: [65, 5] }`. Nothing in
    * a value is run. A value that cannot be read throws PsAnimError.
+   * `signals` is the text of a signals CSV (what `psanim render --signals`
+   * reads and `psanim analyze` (#192) writes: a `t` column, then one per signal,
+   * `name!` an event track, `name$` a text track), read at movie time by
+   * `signal`, `sinceevent` and the rest, the setup included; one that
+   * cannot be read throws PsAnimError (kind "signals"). A signal set later
+   * with setSignal takes its name's place.
    * @param {string} source
-   * @param {{scale?: number, maxSteps?: number, params?: Record<string, string|number|boolean|Array<any>|object>}} [options]
+   * @param {{scale?: number, maxSteps?: number, params?: Record<string, string|number|boolean|Array<any>|object>, signals?: string}} [options]
    */
-  open(source, { scale = 1, maxSteps = 50_000_000, params = {} } = {}) {
+  open(source, { scale = 1, maxSteps = 50_000_000, params = {}, signals = null } = {}) {
     // Serialize every value before queuing any, so a value that cannot be
     // (a cycle, a BigInt) leaves nothing behind for the next open.
     const values = Object.entries(params).map(([name, value]) => {
@@ -120,6 +126,10 @@ export class PsAnim {
         this.meta = null;
         throw this.#error();
       }
+    }
+    if (signals != null && this.#withString(String(signals), (p, n) => this.x.pa_load_signals(p, n)) !== 0) {
+      this.meta = null;
+      throw this.#error();
     }
     const status = this.#withString(source, (p, n) => this.x.pa_load(p, n, scale, maxSteps));
     if (status !== 0) {

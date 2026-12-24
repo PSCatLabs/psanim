@@ -4,7 +4,7 @@
 // The element posts, in order:
 //   { type: "init", module, canvas }   a compiled psanim.wasm and the widget's
 //                                      OffscreenCanvas (transferred)
-//   { type: "open", id, text | entry, params, scale, want, wantHeight, maxScale, box, shape }
+//   { type: "open", id, text | entry, params, scale, want, wantHeight, maxScale, box, shape, signals }
 //   { type: "frame", id, at, signals: [[name, value], ...], readings: [[name, t, value], ...],
 //     audio, texts: [[name, text], ...], sound }   (widget-core.js drawFrame)
 //   { type: "event", name, t }  { type: "clear", name }
