@@ -137,7 +137,7 @@ the wrong place and leaves a value behind:
 
 ```postscript partial
 58 52 24 24 60 200 arc      % wrong: an arc about (52, 24), and 58 is left
-58 52 24 60 200 arc         % the circle that was meant
+58 52 24 60 200 arc         % the arc that was meant
 ```
 
 Setup (the top level) is not a frame: what it leaves is dropped, and only
