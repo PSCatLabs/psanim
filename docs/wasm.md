@@ -241,9 +241,9 @@ the sound by about 2 ms on the page's thread and 31 ms in a Worker
 no pixels of a Worker's canvas), and Playwright's WebKit played on at
 its own rate whatever `playbackRate` said. In two of seven WebKit runs in
 a Worker its `<audio>` element, a few loops in, said the sound was
-0.0003 s long and stopped (not seen on the page's thread or in
-Chromium); the player then went on with the frame clock, silent, as
-past any sound's end. CI runs it in Chromium (its
+0.0003 s long and stopped (not seen in Chromium; on 24 December, over 9 s
+runs, in 4 of 40, on the page's thread too); the player then went on with
+the frame clock, silent, as past any sound's end. CI runs it in Chromium (its
 WebKit step runs the playground only); it was not run in Firefox or
 Safari. Headless browsers play nothing aloud, so whether the picture and
 the sound are together to the ear is a person's check, not yet made.
@@ -393,8 +393,8 @@ files back. In all four the flashes the signals make were on frames 0, 15,
 page's own canvas in 14 frames; the built-in cue started at 0.2508 s and
 the map's file sounded from 0.75 s; and the player played on with its
 sound, dropping no cue. A missing file, a file that is no sound and one
-on another origin were refused before the first frame, and a stop stopped
-it. Against `psanim render`'s own files, with 1.2 and 3 s of music
+on another origin were refused before the first frame, as was a cue's
+missing file, and a stop stopped it. Against `psanim render`'s own files, with 1.2 and 3 s of music
 under the 2 s film, WAV, MP3, M4A and Ogg Opus: the sounds lined up to the
 sample in Chromium and in WebKit's MP4, with the same cut, fade and
 silence. In WebKit an **MP3** came 13 ms late (its `decodeAudioData`

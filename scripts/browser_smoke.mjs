@@ -1732,8 +1732,6 @@ async function playerExportChecks(browser, url, browserName) {
         return `${picture}; clicks at ${clicks.map((c) => c.toFixed(4)).join(", ")} s, chime at ${chime.toFixed(4)} s, boop ${during.toFixed(3)} loud from 0.75 s`;
       });
     }
-    if (problems.length) out.push({ name: name("no errors in the page"), ok: false, note: problems.join(" | ") });
-    // (After this the refusals are errors of the page's in WebKit.)
     if (files.length) {
       await step("a soundtrack the page cannot read is an error, and a stop stops it", async () => {
         const elsewhere = url.replace("127.0.0.1", "localhost");
@@ -1748,6 +1746,14 @@ async function playerExportChecks(browser, url, browserName) {
             said.push(await player.exportVideo({ onProgress: () => frames++ }).then(() => "saved", (e) => e.message) + ` [${frames} frames]`);
           }
           player.setAttribute("audio", wav);
+          // A `sounds` file that is missing: an error if a cue plays it, else nothing.
+          const map = player.sounds;
+          for (const sounds of [{ ...map, boop: "/web/test/none.wav" }, { ...map, other: "/web/test/none.wav" }]) {
+            player.sounds = sounds;
+            let frames = 0;
+            said.push(await player.exportVideo({ onProgress: () => frames++ }).then((r) => `saved, ${r.sounds} sounds`, (e) => e.message) + ` [${frames} frames]`);
+          }
+          player.sounds = map;
           const stop = new AbortController();
           said.push(await player.exportVideo({ signal: stop.signal, onProgress: () => stop.abort() }).then(() => "saved", (e) => e.name));
           return said;
@@ -1755,10 +1761,15 @@ async function playerExportChecks(browser, url, browserName) {
         ok(/cannot fetch the soundtrack .*none\.wav: 404;.* \[0 frames\]$/.test(said[0]), `missing: ${said[0]}`);
         ok(/cannot decode the soundtrack .* \[0 frames\]$/.test(said[1]), `not a sound: ${said[1]}`);
         ok(/another origin, whose server must allow .*CORS.* \[0 frames\]$/.test(said[2]), `another origin: ${said[2]}`);
-        ok(said[3] === "AbortError", `stopped: ${said[3]}`);
+        ok(/^cannot fetch the sound file .*none\.wav: 404 \[0 frames\]$/.test(said[3]), `a cue's file missing: ${said[3]}`);
+        ok(said[4] === "saved, 2 sounds [60 frames]", `a file no cue plays missing: ${said[4]}`);
+        ok(said[5] === "AbortError", `stopped: ${said[5]}`);
         return said.join(" | ");
       });
     }
+    // WebKit says the refusal of the other origin as an error of the page's too.
+    const unexpected = problems.filter((m) => !/localhost:\d+\/prints\.ps due to access control checks/.test(m));
+    if (unexpected.length) out.push({ name: name("no errors in the page"), ok: false, note: unexpected.join(" | ") });
   } catch (e) {
     out.push({ name: name("the page"), ok: false, note: String(e?.message ?? e).split("\n")[0] });
   } finally {
