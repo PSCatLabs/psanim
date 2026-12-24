@@ -18,8 +18,10 @@
   Picture and sound should be together after a play, a scrub to the
   middle, a pause and a play, and each loop. Query: thread=main|worker
   (default worker), autoplay=1 (the attribute, which a soundtrack passes
-  over). scripts/browser_smoke.mjs drives it in Chromium through
-  window.playerAudio.
+  over). "Save it as a video" exports the film (player.exportVideo, #722),
+  while it plays if it does, and shows the file beside the player: it
+  should look and sound the same, one round of it. scripts/browser_smoke.mjs
+  drives the page through window.playerAudio.
 -->
 <style>
   body { font: 14px system-ui, sans-serif; margin: 2em; background: #111; color: #ddd; }
@@ -28,6 +30,8 @@
 </style>
 <p>Press play: the picture flashes on each click.</p>
 <div id="here"></div>
+<p><button id="save">Save it as a video</button> <span id="saved"></span></p>
+<div id="file"></div>
 <pre id="out"></pre>
 <script type="module">
 import "../player.js";
@@ -103,7 +107,20 @@ player.setAttribute("sounds", map);
 const loaded = new Promise((r) => player.addEventListener("psanim-load", r, { once: true }));
 document.getElementById("here").append(player);
 player.source = FILM;
-window.playerAudio = { player, loaded, film: FILM, beats: BEATS, length: LENGTH };
+window.playerAudio = { player, loaded, film: FILM, beats: BEATS, length: LENGTH, files: { wav, csv, boop } };
+
+document.getElementById("save").addEventListener("click", async () => {
+  const saved = document.getElementById("saved");
+  try {
+    const r = await player.exportVideo({ onProgress: (k, n) => { saved.textContent = `frame ${k} of ${n}`; } });
+    saved.textContent = `movie.${r.format}: ${r.video}, ${r.audio ?? "no sound"}, ${r.frames} frames`;
+    const v = Object.assign(document.createElement("video"), { src: URL.createObjectURL(r.blob), controls: true, width: 480 });
+    const a = Object.assign(document.createElement("a"), { href: v.src, download: `movie.${r.format}`, textContent: "download" });
+    document.getElementById("file").replaceChildren(v, a);
+  } catch (e) {
+    saved.textContent = `not saved: ${e.message}`;
+  }
+});
 
 const out = document.getElementById("out");
 setInterval(() => {
