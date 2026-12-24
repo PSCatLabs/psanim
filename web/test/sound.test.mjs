@@ -447,6 +447,8 @@ test("cues: a cue at or after the end is never taken, at most 64 a frame, and ea
   assert.equal(many.take(0.5, 0.1).length, MAX_CUES_A_FRAME);
   near(cueTime(1.25, 1, 10), 10.25, "a quarter of a second after the frame's time: that much after it is shown");
   near(cueTime(0.9, 1, 10), 10, "a cue the frame is past: with it, never before it");
+  near(cueTime(1.3, 1, 10, 2), 10.15, "a clock at twice the speed reaches it in half the time (#722)");
+  near(cueTime(1.3, 1, 10, 0), 10.3, "a rate that says nothing is passed over");
 });
 
 test("cues play through the voices and the files at their own times; none while nothing plays, and they start afresh after", async () => {

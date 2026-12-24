@@ -6,7 +6,7 @@
 //   node --test web/test/*.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { place, panGains, sin2pi, mix, limit, toI420, RATE } from "../export.js";
+import { place, panGains, sin2pi, mix, limit, bed, effect, exportVideo, loadSoundtrack, toI420, RATE } from "../export.js";
 import { muxMp4, muxWebm } from "../mux.js";
 
 const CEILING = Math.fround(0.8912509381337456);
@@ -226,25 +226,14 @@ test("a long film's tables are built without running out of a call's arguments",
 // encode first, so exportVideo's default carries it where one can. The
 // encoders are stubs: `video` and `audio` list the codecs each accepts.
 async function formatsWith({ video, audio }) {
-  const saved = { VideoEncoder: globalThis.VideoEncoder, AudioEncoder: globalThis.AudioEncoder };
-  const stub = (codecs) => class {
+  const { VideoEncoder, AudioEncoder, AudioData, AudioDecoder } = fakeCodecs().globals;
+  const taking = (Encoder, codecs) => codecs && class extends Encoder {
     static async isConfigSupported(config) {
       return { supported: codecs.some((c) => config.codec.startsWith(c)), config };
     }
   };
-  if (video) globalThis.VideoEncoder = stub(video);
-  else delete globalThis.VideoEncoder;
-  if (audio) globalThis.AudioEncoder = stub(audio);
-  else delete globalThis.AudioEncoder;
-  try {
-    const { exportFormats } = await import("../export.js");
-    return await exportFormats();
-  } finally {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete globalThis[k];
-      else globalThis[k] = v;
-    }
-  }
+  const { exportFormats } = await import("../export.js");
+  return withGlobals({ VideoEncoder: taking(VideoEncoder, video), AudioEncoder: taking(AudioEncoder, audio), AudioData, AudioDecoder }, exportFormats);
 }
 
 test("exportFormats lists the formats that carry the sound first (#696)", async () => {
@@ -263,4 +252,181 @@ test("exportFormats lists the formats that carry the sound first (#696)", async 
   assert.deepEqual(await formatsWith({ video: ["avc1"], audio: ["opus"] }), ["mp4"]);
   // No WebCodecs: nothing.
   assert.deepEqual(await formatsWith({ audio: ["mp4a", "opus"] }), []);
+});
+
+/** WebCodecs stand-ins whose AAC encoder puts `priming` samples of silence
+ * before the sound, and whose decoder gives back what was encoded; `tracks`
+ * collects each AudioEncoder's samples (interleaved stereo). */
+function fakeCodecs({ priming = 2112, decodes = true } = {}) {
+  const tracks = [];
+  class Encoder {
+    constructor({ output }) { this.output = output; this.state = "configured"; this.encodeQueueSize = 0; }
+    static async isConfigSupported() { return { supported: true }; }
+    configure(c) { this.config = c; }
+    close() { this.state = "closed"; }
+    async flush() {}
+  }
+  const chunk = (data, o) => ({ byteLength: data.byteLength, copyTo: (d) => d.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)), data, ...o });
+  return {
+    tracks,
+    globals: {
+      VideoEncoder: class extends Encoder {
+        encode(f, { keyFrame }) {
+          this.output(chunk(new Uint8Array([1, 2, 3]), { timestamp: f.timestamp, type: keyFrame ? "key" : "delta" }), { decoderConfig: { description: new Uint8Array([1]) } });
+        }
+      },
+      VideoFrame: class { constructor(_, o) { Object.assign(this, o); } close() {} },
+      AudioEncoder: class extends Encoder {
+        configure(c) { super.configure(c); this.parts = []; tracks.push(this.parts); }
+        encode(d) {
+          this.parts.push(...d.data);
+          this.output(chunk(d.data, { timestamp: d.timestamp, duration: d.duration ?? 0 }), { decoderConfig: { description: new Uint8Array(19) } });
+        }
+      },
+      AudioData: class { constructor(o) { Object.assign(this, o, { data: o.data.slice() }); } close() {} },
+      AudioDecoder: decodes ? class {
+        constructor({ output }) { this.output = output; }
+        configure() {}
+        decode(c) {
+          const f = new Float32Array(priming + c.data.length / 2);
+          for (let i = 0; i < c.data.length / 2; i++) f[priming + i] = c.data[2 * i];
+          this.output({ numberOfFrames: f.length, copyTo: (d) => d.set(f), close() {} });
+        }
+        async flush() {}
+        close() {}
+      } : undefined,
+    },
+  };
+}
+
+/** Run `f` with `globals` in place, and the ones before put back after. */
+async function withGlobals(globals, f) {
+  const before = Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  for (const [k, value] of Object.entries(globals)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  try { return await f(); } finally {
+    for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k];
+  }
+}
+
+test("an MP4 counts as carrying its sound only where the AAC priming can be measured (#698)", async () => {
+  for (const [decodes, want] of [[true, ["mp4", "webm"]], [false, ["webm", "mp4"]]]) {
+    // A fresh module each time: the priming is measured once a page.
+    const { exportFormats } = await import(`../export.js?decodes=${decodes}`);
+    assert.deepEqual(await withGlobals(fakeCodecs({ decodes }).globals, exportFormats), want, `decoder: ${decodes}`);
+  }
+});
+
+test("the soundtrack is lined up as `render --audio`: from 0, silence after it, or cut with a 50 ms fade (#722)", () => {
+  const ones = (n, v = 1) => new Float32Array(n).fill(v);
+  // Shorter: as it is, then silence; a mono file on both sides at its own level.
+  const short = bed([ones(1000, 0.5)], 0.1, 48000);
+  assert.equal(short.length, 9600);
+  assert.ok(short.subarray(0, 2000).every((v) => v === 0.5));
+  assert.ok(short.subarray(2000).every((v) => v === 0));
+  // As long as the film: no fade.
+  assert.ok(bed([ones(4800)], 0.1, 48000).every((v) => v === 1));
+  // Longer: a straight line down over the last 50 ms, each side its own.
+  const long = bed([ones(96000), ones(96000, -0.5)], 1, 48000);
+  assert.equal(long.length, 96000);
+  const at = (i) => [long[2 * i], long[2 * i + 1]];
+  assert.deepEqual(at(48000 - 2400), [1, -0.5]);
+  assert.deepEqual(at(48000 - 1200), [0.5, -0.25]);
+  assert.ok(Math.abs(at(47999)[0] - 1 / 2400) < 1e-6);
+  // A film shorter than two fades: the fade is half of it.
+  const brief = bed([ones(4800)], 0.05, 48000);
+  assert.equal(brief[2 * 1200], 1);
+  assert.equal(brief[2 * 1800], 0.5);
+});
+
+test("a sound map's file plays as `render --sounds` has it: mono, its first 10 s, at its gain (mix.rs set_file)", () => {
+  const e = effect([new Float32Array([1, 0, 1]), new Float32Array([0, 0, 1])], 0.5);
+  assert.deepEqual([...e], [0.25, 0, 0.5]);
+  const long = effect([new Float32Array(1100).fill(1)], 1, 100);   // 11 s at 100 Hz
+  assert.equal(long.length, 1000);
+  assert.equal(long[994], 1);
+  assert.ok(Math.abs(long[999] - 0.2) < 1e-6);
+});
+
+/** An engine that draws grey and gives /tick a tenth of a second of 1s. */
+function fakeEngine(meta = {}) {
+  return {
+    opens: [],
+    frames: 0,
+    open(source, o) {
+      this.opens.push({ source, ...o });
+      return { pixel_width: 2, pixel_height: 2, fps: 10, frames: 10, duration: 1, mode: "pure", tick_rate: 10, cues: [], ...meta };
+    },
+    takePrinted() { return ""; },
+    render() { this.frames++; return { width: 2, height: 2, data: new Uint8ClampedArray(16).fill(255) }; },
+    takeSounds() { return []; },
+    voice(name) {
+      if (name !== "tick") throw new Error(`nothing is called /${name}`);
+      return new Float32Array(4800).fill(1);
+    },
+  };
+}
+
+test("exportVideo muxes the soundtrack, opens with the signals, and mixes the cues over it (#722)", async () => {
+  const codecs = fakeCodecs();
+  const song = [new Float32Array(24000).fill(0.25)];   // half the film
+  const run = (engine, o) => withGlobals(codecs.globals, () => exportVideo(engine, "% m", { format: "webm", ...o }));
+  const level = (track, t) => track[2 * Math.round(t * RATE)];
+
+  // The soundtrack alone, in a movie that makes no sound.
+  const engine = fakeEngine();
+  let r = await run(engine, { soundtrack: song, signals: "t,a\n0,1\n" });
+  assert.equal(engine.opens[0].signals, "t,a\n0,1\n");
+  assert.equal(r.audio, "opus");
+  assert.equal(r.sounds, 0, "the soundtrack is not one of the movie's sounds");
+  let track = codecs.tracks.at(-1);
+  assert.equal(track.length, 2 * RATE, "as long as the film");
+  assert.equal(level(track, 0), 0.25);
+  assert.equal(level(track, 0.49), 0.25);
+  assert.equal(level(track, 0.51), 0);
+  // It is not limited alone, as `render --audio` copies it through.
+  await run(fakeEngine(), { soundtrack: [new Float32Array(48000).fill(1)] });
+  assert.equal(level(codecs.tracks.at(-1), 0.5), 1);
+
+  // A voice and a map's file over it; the file takes its name from the voice.
+  const cues = [{ t: 0.2, name: "tick", opts: { Gain: 0.5, Pan: -1 } }, { t: 0.7, name: "boop", opts: { Pan: -1 } }];
+  const boop = new Float32Array(480).fill(0.125);
+  r = await run(fakeEngine({ cues }), { soundtrack: song, sounds: { boop } });
+  track = codecs.tracks.at(-1);
+  assert.equal(r.sounds, 2);
+  assert.ok(Math.abs(level(track, 0.25) - 0.75) < 1e-6, `${level(track, 0.25)}`);
+  assert.ok(Math.abs(level(track, 0.705) - 0.125) < 1e-6);
+
+  // Without the movie's sounds the soundtrack stays (`render --no-sounds`).
+  r = await run(fakeEngine({ cues }), { soundtrack: song, sound: false, sounds: { boop: new Error("unread") } });
+  assert.equal(r.audio, "opus");
+  assert.equal(level(codecs.tracks.at(-1), 0.25), 0.25);
+  // An MP4's AAC has a frame of silence before the track (WebKit's encoder
+  // gives back silence for the first it is fed), skipped with the priming.
+  r = await run(fakeEngine(), { format: "mp4", soundtrack: song });
+  assert.equal(r.audio, "mp4a.40.2");
+  track = codecs.tracks.at(-1);
+  assert.equal(track.length, 2 * (1024 + RATE));
+  assert.deepEqual([track[2 * 1023], track[2 * 1024]], [0, 0.25]);
+  const mp4 = Buffer.from(await r.blob.arrayBuffer());
+  const elst = mp4.lastIndexOf("elst");   // the sound track's: version, count, length, media time
+  assert.equal(mp4.readInt32BE(elst + 16), 2112 + 1024);
+  // Neither: no sound at all.
+  assert.equal((await run(fakeEngine({ cues }), { sound: false })).audio, null);
+
+  // A cue's file that could not be read stops it before the first frame; one no cue names does not.
+  const broken = fakeEngine({ cues });
+  await assert.rejects(run(broken, { sounds: { boop: new Error("cannot fetch the sound file") } }), /cannot fetch the sound file/);
+  assert.equal(broken.frames, 0);
+  await run(fakeEngine({ cues: [cues[0]] }), { sounds: { boop: new Error("cannot fetch the sound file") } });
+});
+
+test("a soundtrack that cannot be fetched or decoded says why (#722)", async () => {
+  const context = class { async decodeAudioData() { throw new Error("Unable to decode audio data"); } };
+  const load = (fetch, url = "https://here.test/song.ogg") => withGlobals(
+    { fetch, OfflineAudioContext: context, document: { baseURI: "https://here.test/page" } }, () => loadSoundtrack(url));
+  await assert.rejects(load(async () => ({ ok: false, status: 404 })), /cannot fetch the soundtrack https:\/\/here\.test\/song\.ogg: 404$/);
+  const refused = async () => { throw new TypeError("Failed to fetch"); };
+  await assert.rejects(load(refused), (e) => /Failed to fetch$/.test(e.message));
+  await assert.rejects(load(refused, "https://there.test/song.ogg"), /another origin, whose server must allow .* CORS/);
+  await assert.rejects(load(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) })), /cannot decode the soundtrack .*Unable to decode/);
 });

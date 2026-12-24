@@ -26,6 +26,14 @@
 // limited to -1 dBFS; a stereo track at 48 kHz. A movie that makes no sound
 // has no audio track, as from `render`.
 //
+// A `soundtrack` (#722) lies under them as `render --audio FILE` has it: its
+// first sample at the film's start, cut at the film's end with a 50 ms fade
+// or followed by silence, a mono one on both sides at its own level, and
+// limited only when the movie's sounds are mixed over it. `signals` is
+// `render --signals`'s CSV, and `sounds` its --sounds map, decoded. A Worker
+// cannot decode a sound file (it has no OfflineAudioContext), so the page
+// does (`loadSoundtrack`, `loadSoundFile`) and gives the samples.
+//
 // WebCodecs needs a secure context (https or localhost); run in
 // Playwright's Chromium 159 and WebKit 27.2 (docs/wasm.md, "Saving a
 // video"). exportFormats() says what this browser can do: the formats it
@@ -50,6 +58,9 @@ const CEILING = Math.fround(0.8912509381337456);
 const ATTACK = 0.005;
 const RELEASE = 0.05;
 const FADE = 0.05;
+/** The longest part of a cue's or sound's file that is played, in seconds
+ * (mix.rs FILE_SECONDS). */
+const FILE_SECONDS = 10;
 /** The most voice samples the export keeps made at once (64 MB), as mix.rs
  * CACHE_SAMPLES. */
 const CACHE_SAMPLES = 16 << 20;
@@ -140,11 +151,12 @@ export function limit(buf, ceiling = CEILING, rate = RATE) {
  * The mix (mix.rs Mix::render): `placed` ([{ at, name, opts }], `at` in
  * seconds) over `seconds` of interleaved stereo at `rate`, limited.
  * `samples(name, opts)` gives a sound's samples at /Gain 1 (a
- * Float32Array); the mix applies /Gain and /Pan.
+ * Float32Array); the mix applies /Gain and /Pan. `under` is what they are
+ * mixed over (`bed`), changed in place; silence without it.
  */
-export function mix(placed, seconds, samples, rate = RATE) {
+export function mix(placed, seconds, samples, rate = RATE, under = null) {
   const n = Math.max(Math.round(seconds * rate), 0);
-  const out = new Float32Array(2 * n);
+  const out = under ?? new Float32Array(2 * n);
   const fade = Math.min(Math.max(Math.round(FADE * rate), 1), Math.max(n, 1));
   for (const p of placed) {
     const first = Math.round(p.at * rate);
@@ -166,6 +178,109 @@ export function mix(placed, seconds, samples, rate = RATE) {
   }
   limit(out, CEILING, rate);
   return out;
+}
+
+/**
+ * The soundtrack as `render --audio` lines it up (encode.rs
+ * Soundtrack::filter, at offset 0): `channels` (one or two Float32Arrays at
+ * `rate`) over `seconds` of interleaved stereo, the first sample at 0,
+ * silence after its end, or cut at the film's with a 50 ms fade (at most
+ * half the film). One channel goes to both sides at its own level.
+ */
+export function bed(channels, seconds, rate = RATE) {
+  const n = Math.max(Math.round(seconds * rate), 0);
+  const out = new Float32Array(2 * n);
+  const left = channels[0];
+  const right = channels[1] ?? left;
+  const m = Math.min(left.length, n);
+  for (let i = 0; i < m; i++) {
+    out[2 * i] = left[i];
+    out[2 * i + 1] = right[i];
+  }
+  if (left.length > n) {
+    const fade = Math.min(FADE, seconds / 2) * rate;
+    for (let i = Math.max(0, Math.ceil(n - fade)); i < n; i++) {
+      const g = (n - i) / fade;
+      out[2 * i] *= g;
+      out[2 * i + 1] *= g;
+    }
+  }
+  return out;
+}
+
+/** A sound map file's samples as the mix plays them (mix.rs load_files,
+ * set_file): the mean of its `channels`, their first 10 s (cut there, a
+ * 50 ms fade), at the map entry's `gain`. */
+export function effect(channels, gain = 1, rate = RATE) {
+  const full = Math.round(FILE_SECONDS * rate);
+  const n = Math.min(channels[0].length, full);
+  const fade = Math.round(FADE * rate);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let v = 0;
+    for (const c of channels) v += c[i];
+    v = (v / channels.length) * gain;
+    if (channels[0].length > full && i + fade >= n) v *= (n - i) / fade;
+    out[i] = v;
+  }
+  return out;
+}
+
+/** Fetch the sound file `url` and decode it at RATE, in a context of its
+ * own (the page's is left alone, and none need run): an AudioBuffer.
+ * `what` names it in the error. */
+async function decodeSound(url, what, signal) {
+  let bytes;
+  try {
+    const r = await fetch(url, { signal });
+    if (!r.ok) throw new Error(`${r.status}`);
+    bytes = await r.arrayBuffer();
+  } catch (e) {
+    signal?.throwIfAborted();
+    // fetch says no more than that it failed when another origin's server
+    // does not allow it, though an <audio> plays the same file.
+    const base = globalThis.document?.baseURI ?? globalThis.location?.href;
+    let elsewhere = false;
+    try { elsewhere = !/^(blob|data):/.test(url) && new URL(url, base).origin !== new URL(base).origin; } catch { /* no page */ }
+    throw fail(`cannot fetch ${what} ${url}: ${e?.message ?? e}` + (elsewhere && e instanceof TypeError
+      ? " (it is on another origin, whose server must allow this page to read it, with CORS headers; playing it needs none)" : ""));
+  }
+  try {
+    return await new OfflineAudioContext(2, 1, RATE).decodeAudioData(bytes);
+  } catch (e) {
+    throw fail(`cannot decode ${what} ${url}: ${e?.message || e}`);
+  }
+}
+
+const channelsOf = (buffer) => Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+
+/**
+ * The file at `url` as exportVideo's `soundtrack`: one or two channels at
+ * RATE. More are mixed down to two as Web Audio mixes them for a stereo
+ * output (which leaves out a 5.1 file's low-frequency channel). On the page
+ * only: a Worker has no OfflineAudioContext. Rejects when it cannot be
+ * fetched or decoded.
+ */
+export async function loadSoundtrack(url, { signal } = {}) {
+  let buffer = await decodeSound(url, "the soundtrack", signal);
+  if (buffer.numberOfChannels > 2) {
+    const down = new OfflineAudioContext(2, buffer.length, RATE);
+    const source = down.createBufferSource();
+    source.buffer = buffer;
+    source.connect(down.destination);
+    source.start();
+    buffer = await down.startRendering();
+  }
+  signal?.throwIfAborted();
+  return channelsOf(buffer);
+}
+
+/** The file at `url` as an entry of exportVideo's `sounds`, at `gain`: see
+ * `effect`. On the page only, as loadSoundtrack. */
+export async function loadSoundFile(url, { gain = 1, signal } = {}) {
+  const buffer = await decodeSound(url, "the sound file", signal);
+  signal?.throwIfAborted();
+  return effect(channelsOf(buffer), gain);
 }
 
 // ---- the pictures ----
@@ -296,21 +411,22 @@ async function supported(Encoder, config) {
   }
 }
 
-/** Whether this browser's AudioEncoder takes `format`'s sound (AAC for an
- * MP4, Opus for a WebM). An MP4's sound needs its encoder's priming
- * measured too, which exportVideo does, once a page, when it has sound to
- * encode; this does not (it would encode and decode a burst of noise to
- * answer): where the priming cannot be measured, an MP4 counted here as
- * carrying its sound is saved without it. */
+/** Whether this browser can put `format`'s sound in a file: its
+ * AudioEncoder takes the codec (AAC for an MP4, Opus for a WebM) and, for
+ * AAC, the encoder's priming can be measured (#698; aacPriming: once a
+ * page, a quarter second of noise encoded and decoded). */
 async function carriesSound(format) {
-  return typeof AudioEncoder === "function" && supported(AudioEncoder, audioConfig(format));
+  const config = audioConfig(format);
+  return typeof AudioEncoder === "function" && (await supported(AudioEncoder, config))
+    && (format !== "mp4" || (await aacPriming(config)) != null);
 }
 
 /** The formats this browser can encode a movie to, "mp4" and "webm" (each
  * with its video codec at 640 by 360, 30 fps), those whose sound it can
  * encode too first (#696), "mp4" before "webm" otherwise: ["mp4", "webm"]
  * where both carry their sound, ["webm", "mp4"] where only a WebM does (no
- * AAC encoder, as in Chromium on Linux). [] where there is no WebCodecs.
+ * AAC encoder, as in Chromium on Linux, or one whose priming cannot be
+ * measured). [] where there is no WebCodecs.
  * exportVideo's default is the first. */
 export async function exportFormats() {
   if (typeof VideoEncoder !== "function") return [];
@@ -334,17 +450,24 @@ function fail(message) {
  * Render the movie `source` on `engine` (a PsAnim) to a video file.
  * Options: `format` ("mp4" or "webm"; default the first exportFormats()
  * gives: one that can carry the sound where this browser has one), `params` (the program's parameters, as engine.open takes them),
- * `sound` (false: leave the sounds out, as `render --no-sounds`),
+ * `signals` (a signals CSV's text, as engine.open takes it),
+ * `soundtrack` (one or two Float32Arrays at 48 kHz, `loadSoundtrack`'s: the
+ * sound under the film, as `render --audio`),
+ * `sounds` (a sound map, decoded: a name to its mono samples at 48 kHz,
+ * `loadSoundFile`'s, played instead of the voice of that name, or to the
+ * Error that kept it from being read, thrown if the movie plays it),
+ * `sound` (false: leave the movie's own sounds out and keep the
+ * soundtrack, as `render --no-sounds`),
  * `onProgress(done, total)` after each frame, `signal` (an AbortSignal).
  * Returns { blob, format, width, height, fps, frames, duration, video,
  * audio, sounds }: `video` and `audio` the codecs (`audio` null when the
  * file has no sound), `sounds` how many sounds the movie made (cues and a
- * step's `sound`): in the file unless `audio` is null, when the browser
- * could not encode the format's sound. The engine is
+ * step's `sound`; not the soundtrack): in the file unless `audio` is null,
+ * when the browser could not encode the format's sound. The engine is
  * left with the movie open at scale 1. Throws PsAnimError when the program
  * fails, as engine.open and engine.render do.
  */
-export async function exportVideo(engine, source, { format, params = {}, sound = true, onProgress, signal } = {}) {
+export async function exportVideo(engine, source, { format, params = {}, signals = null, soundtrack = null, sounds = {}, sound = true, onProgress, signal } = {}) {
   if (typeof VideoEncoder !== "function") {
     throw fail("this browser has no WebCodecs VideoEncoder (it needs a secure context: https or localhost)");
   }
@@ -353,7 +476,7 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
     if (!format) throw fail("this browser cannot encode H.264 or VP9 with WebCodecs");
   }
   if (!Object.hasOwn(FORMATS, format)) throw fail(`no export format ${JSON.stringify(format)}: mp4 or webm`);
-  const meta = engine.open(source, { scale: 1, params });
+  const meta = engine.open(source, { scale: 1, params, signals });
   engine.takePrinted();
   const w = meta.pixel_width;
   const h = meta.pixel_height;
@@ -369,6 +492,21 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
   const check = () => {
     if (signal?.aborted) throw signal.reason ?? fail("the export was stopped");
   };
+  // The sounds, as they are found: one whose file could not be read stops
+  // the export there, the cues' before the first frame.
+  const placed = [];
+  const put = (s) => {
+    const file = Object.hasOwn(sounds, s.name) ? sounds[s.name] : null;
+    if (sound && file instanceof Error) throw file;
+    placed.push(s);
+  };
+  const seconds = frames / fps;
+  if (sound) {
+    const end = Math.min(seconds, meta.duration);
+    for (const c of meta.cues ?? []) {
+      if (c.t >= 0 && c.t < end) put({ at: c.t, name: c.name, opts: c.opts });
+    }
+  }
 
   // Video: one frame at a time, its time k / fps.
   const timescale = Math.round(fps * 1000);
@@ -385,7 +523,6 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
     error: (e) => { encodeError = e; },
   });
   vEncoder.configure(vConfig);
-  const placed = [];
   const persistent = meta.mode === "persistent";
   const yuv = new Uint8Array((W * H * 3) / 2);
   const keyEvery = Math.max(1, Math.round(KEY_EVERY * fps));
@@ -397,7 +534,7 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
       const f = engine.render(t);
       toI420(f.data, f.width, f.height, W, H, matte, yuv);
       for (const s of engine.takeSounds()) {
-        if (!s.catchup) placed.push({ at: place(s.t, t, 0, fps, meta.tick_rate, persistent), name: s.name, opts: s.opts });
+        if (!s.catchup) put({ at: place(s.t, t, 0, fps, meta.tick_rate, persistent), name: s.name, opts: s.opts });
       }
       engine.takePrinted();
       const frame = new VideoFrame(yuv, {
@@ -423,17 +560,12 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
     duration_ms: (frames / fps) * 1000,
   };
 
-  // Sound: the cues in the film's span, and the step's sounds, mixed.
-  const seconds = frames / fps;
-  if (sound) {
-    const end = Math.min(seconds, meta.duration);
-    for (const c of meta.cues ?? []) {
-      if (c.t >= 0 && c.t < end) placed.push({ at: c.t, name: c.name, opts: c.opts });
-    }
-  }
+  // Sound: the cues in the film's span and the step's sounds, mixed over
+  // the soundtrack.
   let audio = null;
   let audioCodec = null;
-  if (sound && placed.length) {
+  const mixed = sound && placed.length > 0;
+  if (mixed || soundtrack) {
     const aConfig = audioConfig(format);
     // AAC's priming is the encoder's own: measured, or no sound.
     const priming = !(await carriesSound(format)) ? null : format === "mp4" ? await aacPriming(aConfig) : 0;
@@ -444,6 +576,7 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
       const made = new Map();
       let held = 0;
       const samples = (name, opts) => {
+        if (Object.hasOwn(sounds, name)) return sounds[name];
         const o = Object.fromEntries(Object.entries(opts).filter(([key]) => key !== "Gain" && key !== "Pan"));
         const key = voiceKey(name, o);
         let s = made.get(key);
@@ -458,7 +591,8 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
         }
         return s;
       };
-      const track = mix(placed, seconds, samples);
+      let track = soundtrack && bed(soundtrack, seconds);
+      if (mixed) track = mix(placed, seconds, samples, RATE, track);
       audio = await encodeAudio(track, aConfig, check, priming);
       audioCodec = aConfig.codec;
     }
@@ -470,6 +604,12 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
     video: vConfig.codec, audio: audioCodec, sounds: sound ? placed.length : 0,
   };
 }
+
+/** Silence encoded before an AAC track, and skipped with the priming by the
+ * MP4's edit list: one frame. WebKit's encoder (27.2, macOS) gives back
+ * silence for the first 1024 samples it is fed, so a soundtrack lost its
+ * first 21 ms (#722). */
+const AAC_LEAD = 1024;
 
 /** Encode interleaved stereo `track` (RATE) with `config`; the muxer's
  * audio: { codec, rate, channels, description, delay, frames }. */
@@ -489,26 +629,30 @@ async function encodeAudio(track, config, check, priming) {
   encoder.configure(config);
   const n = track.length / 2;
   const block = RATE / 10;
+  const opus = config.codec === "opus";
+  const lead = opus ? 0 : AAC_LEAD;
+  const put = (at, samples) => {
+    const data = new AudioData({
+      format: "f32", sampleRate: RATE, numberOfChannels: 2, numberOfFrames: samples.length / 2,
+      timestamp: Math.round((at * 1e6) / RATE), data: samples,
+    });
+    encoder.encode(data);
+    data.close();
+  };
   try {
+    if (lead) put(0, new Float32Array(2 * lead));
     for (let s = 0; s < n; s += block) {
       check();
       if (error) throw error;
-      const m = Math.min(block, n - s);
-      const data = new AudioData({
-        format: "f32", sampleRate: RATE, numberOfChannels: 2, numberOfFrames: m,
-        timestamp: Math.round((s * 1e6) / RATE), data: track.subarray(2 * s, 2 * (s + m)),
-      });
-      encoder.encode(data);
-      data.close();
+      put(lead + s, track.subarray(2 * s, 2 * Math.min(s + block, n)));
     }
     await encoder.flush();
   } finally {
     if (encoder.state !== "closed") encoder.close();
   }
   if (error) throw error;
-  const opus = config.codec === "opus";
   // Opus says its pre-skip in its header (OpusHead, bytes 10 and 11).
-  const delay = opus && description?.length >= 12 ? description[10] | (description[11] << 8) : opus ? 312 : priming;
+  const delay = opus && description?.length >= 12 ? description[10] | (description[11] << 8) : opus ? 312 : priming + lead;
   const toSamples = (us) => Math.round((us * RATE) / 1e6);
   // An AAC frame is 1024 samples, whatever the microseconds round to.
   const frames = !opus ? chunks.map((c, i) => ({ data: c.data, pts: i * 1024, duration: 1024 })) : chunks.map((c, i) => {

@@ -41,7 +41,7 @@
 // (Sound.swift) is the same rule.
 
 import { audioContext } from "./audio-context.js";
-import { voiceKey } from "./widget-core.js";
+import { soundEntry, voiceKey } from "./widget-core.js";
 
 /** A sound this much older than its frame (seconds) is dropped. */
 export const STALE_AFTER = 0.25;
@@ -196,9 +196,11 @@ export class CueSchedule {
 
 /** The context time a cue at unwrapped time `at` starts, for a frame at
  * unwrapped time `u` shown at context time `shown`: `shown + (at - u)`,
- * never before `shown` (a cue the frame is already past starts with it). */
-export function cueTime(at, u, shown) {
-  return shown + Math.max(0, at - u);
+ * never before `shown` (a cue the frame is already past starts with it).
+ * `rate` is how fast the movie's clock runs against the context's (a
+ * player's soundtrack at another playbackRate, #722). */
+export function cueTime(at, u, shown, rate = 1) {
+  return shown + Math.max(0, at - u) / (rate > 0 && Number.isFinite(rate) ? rate : 1);
 }
 
 /** Decoded sound files, per context and URL: fetched and decoded once. */
@@ -312,14 +314,12 @@ export class SoundOut {
     this.files = new Map();
     this.fileGains = new Map();
     for (const [name, v] of Object.entries(map ?? {})) {
-      const url = typeof v === "string" ? v : v?.file;
-      const gain = typeof v === "string" || v?.gain == null ? 1 : v.gain;
-      const ok = name && typeof url === "string" && url && typeof gain === "number" && gain >= 0 && gain <= 1
-        && (typeof v === "string" || Object.keys(v).every((k) => k === "file" || k === "gain"));
-      if (!ok) {
+      const entry = soundEntry(name, v);
+      if (!entry) {
         this.#warnOnce(`sounds ${name}`, `psanim-widget: sounds: ${name} is not a URL or { file: URL, gain: 0 to 1 }; left out`);
         continue;
       }
+      const { url, gain } = entry;
       this.files.set(name, url);
       this.fileGains.set(name, gain);
     }
@@ -356,10 +356,10 @@ export class SoundOut {
   }
 
   /** Play the cues a frame took (`takeCues`), the frame at unwrapped time
-   * `position` shown at context time `shown`: each at `cueTime`, through
-   * the voices and files as a sound. Returns how many were played and
+   * `position` shown at context time `shown`, the movie's clock running at
+   * `rate`: each at `cueTime`, through the voices and files as a sound. Returns how many were played and
    * dropped (no voice or file yet, or the context cannot start it). */
-  playCues(cues, { position, shown = this.shownTime() } = {}) {
+  playCues(cues, { position, shown = this.shownTime(), rate = 1 } = {}) {
     let played = 0;
     let dropped = 0;
     if (!cues?.length) return { played, dropped };
@@ -368,7 +368,7 @@ export class SoundOut {
       return { played, dropped: cues.length };
     }
     for (const c of cues) {
-      if (this.#playOne(c, cueTime(c.at, position, shown))) played++;
+      if (this.#playOne(c, cueTime(c.at, position, shown, rate))) played++;
       else dropped++;
     }
     if (played) this.#logOn();

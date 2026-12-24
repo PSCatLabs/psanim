@@ -542,6 +542,25 @@ test("signals changed while the open waits: it opens with the newest, once (#197
   assert.deepEqual(worker.opens.map((o) => o.signals), ["t,level\n0,9\n"]);
 });
 
+test("a newer signals replaces one whose fetch has stalled, and so does taking it away (#722)", async () => {
+  env.now = 0;
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  env.fetches.set("stalled.csv", () => new Promise(() => {}));   // never answers
+  env.fetches.set("ready.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,9\n" }));
+  for (const [change, want] of [[(p) => p.setAttribute("signals", "ready.csv"), "t,level\n0,9\n"],
+    [(p) => { p._attrs.delete("signals"); p.attributeChangedCallback("signals", "stalled.csv", null); }, null]]) {
+    const p = new PsAnimPlayer();
+    p.setAttribute("signals", "stalled.csv");
+    p.source = "% a movie";
+    await settle();
+    assert.equal(p.meta, null);
+    change(p);
+    await until(() => p.meta, "opened without the stalled one");
+    assert.deepEqual(env.workers.at(-1).opens.map((o) => o.signals), [want]);
+    assert.equal(p.err.textContent, "", "the fetch it stopped is no error");
+  }
+});
+
 test("signals changed while the engine opens: it opens again with them (Codex, PR #718)", async () => {
   env.now = 0;
   env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
@@ -591,3 +610,146 @@ test("the cues from where play starts are taken once, a first frame early or lat
     p.soundOut = null;
   }
 });
+
+/** A stand-in for the player's sound out, `state` its context's: the cues
+ * played, each `{ at, rate }`. */
+async function fakeOut(p) {
+  const { SoundOut } = await import("../sound-out.js");
+  const out = new SoundOut();
+  out.state = "running";
+  Object.defineProperty(out, "running", { get: () => out.state === "running" });
+  out.start = () => {};
+  out.request = () => null;
+  out.played = [];
+  out.playCues = (cues, { rate }) => out.played.push(...cues.map((c) => ({ at: c.at, rate })));
+  p.soundOut = out;
+  return out;
+}
+
+test("cues passed while the page's sound is held up are not played when it runs again (#722)", async () => {
+  // Held up briefly (the schedule would still go on from before it), and
+  // for longer than a frame may be late.
+  for (const held of [[84, 50], [84, 100, 100]]) {
+    const back = (16 + held.reduce((a, b) => a + b, 0) + 100) / 1000;   // when it runs again
+    const { p } = await player();
+    p.meta = { ...p.meta, fps: 30, cues: [{ t: 0.12, name: "tick", opts: {} }, { t: back + 0.02, name: "tick", opts: {} }] };
+    const out = await fakeOut(p);
+    const frame = async (ms) => { tickAfter(ms); await settle(); };
+    p.play();
+    await frame(16);
+    out.state = "suspended";
+    for (const ms of held) await frame(ms);
+    out.state = "running";
+    await frame(100);   // 0.12 is past, the other due before the next frame
+    assert.deepEqual(out.played.map((c) => c.at), [back + 0.02], `back at ${back} s`);
+    p.pause();
+    p.soundOut = null;
+  }
+});
+
+test("a cue at 0 still plays when the page's sound starts a frame or two after play (#722)", async () => {
+  const { p } = await player();
+  p.meta = { ...p.meta, fps: 30, cues: [{ t: 0, name: "tick", opts: {} }] };
+  const out = await fakeOut(p);
+  out.state = "suspended";
+  p.play();
+  for (const state of ["suspended", "suspended", "running", "running"]) {
+    out.state = state;
+    tickAfter(16);
+    await settle();
+  }
+  assert.deepEqual(out.played.map((c) => c.at), [0]);
+  p.pause();
+  p.soundOut = null;
+});
+
+test("cues are timed at the soundtrack's rate while it drives the film (#722)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav" });
+  p.meta = { ...p.meta, fps: 2, cues: [{ t: 0.4, name: "tick", opts: {} }, { t: 2.4, name: "tick", opts: {} }] };
+  const out = await fakeOut(p);
+  const a = p.audioElement;
+  a.duration = 1;
+  a.playbackRate = 2;
+  p.play();
+  a.currentTime = 0.1;
+  tickAfter(16);
+  await settle();
+  await p.seek(2);   // past the sound's end: the frame clock, at its own rate
+  tickAfter(16);
+  await settle();
+  assert.deepEqual(out.played, [{ at: 0.4, rate: 2 }, { at: 2.4, rate: 1 }]);
+  p.pause();
+  p.soundOut = null;
+}));
+
+test("exportVideo takes the player's signals, soundtrack and sound files, and leaves the player as it was (#722)", () => withFakeAudio(async () => {
+  const posts = [];
+  const Fake = globalThis.Worker;
+  const Context = globalThis.OfflineAudioContext;
+  globalThis.Worker = class extends Fake {
+    postMessage(d) {
+      if (d.type != null) return super.postMessage(d);
+      posts.push(d);
+      queueMicrotask(() => this.onmessage?.({ data: { ok: true, value: { format: "webm", audio: "opus" } } }));
+    }
+  };
+  // A "file" is its samples; five or more decode as one channel.
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData(bytes) {
+      const f = new Float32Array(bytes);
+      return { numberOfChannels: 1, length: f.length, getChannelData: () => f };
+    }
+  };
+  const file = (...v) => () => ({ ok: true, status: 200, arrayBuffer: async () => new Float32Array(v).buffer });
+  env.fetches.set("tune.wav", file(0.5, 0.25));
+  env.fetches.set("boop.wav", file(1, 1));
+  env.fetches.set("tune.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,3\n" }));
+  try {
+    const { p, worker } = await player({ audio: "tune.wav", signals: "tune.csv", loop: "" });
+    p.sounds = { boop: { file: "boop.wav", gain: 0.5 }, gone: "gone.wav", odd: 3 };
+    const a = p.audioElement;
+    a.duration = 6;
+    p.play();
+    a.currentTime = 1.5;
+    tickAfter(16);
+    await settle();
+    const was = () => ({ playing: p.playing, time: p.time, round: p.round, sound: a.currentTime, plays: a.plays, paused: a.paused, src: a.src, opens: worker.opens.length, seeks: a.seeks.length });
+    const before = was();
+    await p.exportVideo({ format: "webm" });
+    assert.deepEqual(was(), before);
+    p.pause();
+    const d = posts.at(-1);
+    assert.equal(d.signals, "t,level\n0,3\n");
+    assert.deepEqual(d.soundtrack.map((c) => [...c]), [[0.5, 0.25]]);
+    assert.deepEqual([...d.sounds.boop], [0.5, 0.5]);
+    assert.match(d.sounds.gone.message, /cannot fetch the sound file gone\.wav: 404/);
+    assert.ok(!("odd" in d.sounds));
+
+    // Without the movie's sounds their files are not read; the soundtrack stays.
+    await p.exportVideo({ sound: false });
+    assert.deepEqual(posts.at(-1).sounds, {});
+    assert.equal(posts.at(-1).soundtrack.length, 1);
+
+    // A soundtrack or signals that cannot be read: an error, and nothing is rendered.
+    const n = posts.length;
+    p.setAttribute("audio", "missing.wav");
+    await assert.rejects(p.exportVideo(), /cannot fetch the soundtrack missing\.wav: 404; without the player's `audio` attribute/);
+    p.setAttribute("audio", "tune.wav");
+    p.setAttribute("signals", "missing.csv");
+    await assert.rejects(p.exportVideo(), /cannot fetch the signals missing\.csv: 404/);
+
+    // A stop while a file is still being fetched.
+    env.fetches.set("slow.wav", () => new Promise(() => {}));
+    p.setAttribute("signals", "tune.csv");
+    p.setAttribute("audio", "slow.wav");
+    const stop = new AbortController();
+    const stopped = p.exportVideo({ signal: stop.signal });
+    await settle();
+    stop.abort(new Error("stopped by the page"));
+    await assert.rejects(stopped, /stopped by the page/);
+    assert.equal(posts.length, n, "no export was started");
+  } finally {
+    globalThis.Worker = Fake;
+    globalThis.OfflineAudioContext = Context;
+  }
+}));

@@ -12,8 +12,10 @@
 // accessibility tree itself in Chromium); a player whose soundtrack's clock
 // drives the film, with a signals CSV and cues (#197; Playwright's browsers
 // only, main and worker thread); a movie exported to MP4 and WebM in
-// the page (#7), read back with ffprobe and ffmpeg (in every run, the
-// --playground-only ones included; it needs both on the PATH). And, with --playground,
+// the page (#7), and one exported from a player with a soundtrack, signals
+// and sounds, against the page's own picture (#722), read back with ffprobe
+// and ffmpeg (in every run, the --playground-only ones included; it needs
+// both on the PATH). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
 // job runs the page checks and the playground in Playwright's headless
 // Chromium, and the playground alone in its WebKit (#462; not Firefox,
@@ -1585,6 +1587,186 @@ async function exportChecks(browser, url, name) {
   return out;
 }
 
+/** `file`'s sound: interleaved stereo at 48 kHz. */
+function decoded(file) {
+  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-f", "f32le", "-ac", "2", "-ar", "48000", "-"],
+    { maxBuffer: 1 << 28 });
+  return new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+}
+
+/** How much of `track`'s left side is at `hz` from `from` to `to` seconds: a sine's amplitude. */
+function toneAt(track, hz, from, to) {
+  let [re, im, n] = [0, 0, 0];
+  for (let i = Math.round(from * 48000); i < Math.round(to * 48000); i++) {
+    re += track[2 * i] * Math.cos((2 * Math.PI * hz * i) / 48000);
+    im += track[2 * i] * Math.sin((2 * Math.PI * hz * i) / 48000);
+    n++;
+  }
+  return (2 * Math.hypot(re, im)) / n;
+}
+
+/**
+ * player.exportVideo() on a player with `audio`, `signals` and `sounds`
+ * (#722): web/test/player-audio.html, played, and exported while it plays,
+ * in each format the browser offers. The file, read back with ffmpeg, has
+ * the soundtrack's clicks on the beats with the frames that flash for them,
+ * both cues (the voice, and the `sounds` map's file) at their times, and
+ * the picture the page draws with those signals at the same moment, all of
+ * it, frame for frame (the page's from a player on the page's own thread,
+ * whose pixels every browser gives). The player plays on: film and sound
+ * together, every cue played. Then the errors: a soundtrack that is
+ * missing, no sound file, or on another origin that does not allow the
+ * page to read it; and a stop part way.
+ */
+async function playerExportChecks(browser, url, browserName) {
+  const out = reporting();
+  const page = await (await browser.newContext({ viewport: { width: 700, height: 700 } })).newPage();
+  const problems = [];
+  page.on("pageerror", (e) => problems.push("page error: " + e.message));
+  const name = (what) => `export from a player with a soundtrack: ${what} (#722)`;
+  const step = async (what, fn) => {
+    await started(name(what));
+    try {
+      out.push({ name: name(what), ok: true, note: (await fn()) ?? "" });
+    } catch (e) {
+      out.push({ name: name(what), ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    }
+  };
+  const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+  const FRAMES = [0, 1, 2, 7, 14, 15, 16, 22, 29, 30, 31, 45, 46, 59];
+  try {
+    await page.goto(`${url}/web/test/player-audio.html?thread=worker`);
+    await page.waitForFunction(() => window.playerAudio?.player.meta, null, { timeout: 15000 });
+    let files = [];
+    await step("the player plays on while it is exported", async () => {
+      await page.click("psanim-player .play");
+      const plays = await page.waitForFunction(() => window.playerAudio.player.audioElement.currentTime > 0.1, null, { timeout: 5000 })
+        .then(() => true, () => false);
+      ok(plays || browserName !== "chromium", "the soundtrack did not start on the click");
+      const r = await page.evaluate(async () => {
+        const { player } = window.playerAudio;
+        const a = player.audioElement;
+        const at = () => ({ playing: player.playing, paused: a.paused, on: player.round * player.meta.duration + player.time,
+          played: player.soundStats?.played ?? 0, dropped: player.soundStats?.dropped ?? 0, src: a.src });
+        const files = [];
+        const before = at();
+        const t0 = performance.now();
+        let worst = 0;
+        const watch = setInterval(() => { if (!a.paused && !a.ended) worst = Math.max(worst, Math.abs(player.time - a.currentTime)); }, 20);
+        for (const format of await player.constructor.exportFormats()) {
+          const e = await player.exportVideo({ format });
+          const bytes = new Uint8Array(await e.blob.arrayBuffer());
+          let bin = "";
+          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          files.push({ format, audio: e.audio, sounds: e.sounds, frames: e.frames, b64: btoa(bin) });
+        }
+        // At least a loop more, so both cues come round again.
+        await new Promise((r) => setTimeout(r, 2200));
+        clearInterval(watch);
+        return { files, before, after: at(), wall: (performance.now() - t0) / 1000, worst };
+      });
+      files = r.files;
+      if (!plays) return `NOT VERIFIED: the soundtrack did not start in this browser; ${files.length} files made`;
+      const moved = r.after.on - r.before.on;
+      ok(r.after.playing && !r.after.paused && r.after.src === r.before.src, `after: ${JSON.stringify(r.after)}`);
+      // (Each loop's return costs the sound a moment, about 0.1 s in WebKit.)
+      ok(Math.abs(moved - r.wall) < 0.3 + 0.1 * r.wall, `the film moved ${moved.toFixed(2)} s in ${r.wall.toFixed(2)} s`);
+      ok(r.after.played - r.before.played >= 2 && r.after.dropped === r.before.dropped, `cues: ${JSON.stringify([r.before, r.after])}`);
+      return `${files.length} exports: the film moved ${moved.toFixed(2)} s in ${r.wall.toFixed(2)} s, within ${(r.worst * 1000).toFixed(0)} ms of its sound; ${r.after.played - r.before.played} cues played, none dropped`;
+    });
+    // The page's own frames with the same signals, at the film's size.
+    const drawn = await page.evaluate(async (frames) => {
+      const { film, files } = window.playerAudio;
+      const p = document.createElement("psanim-player");
+      for (const [k, v] of [["thread", "main"], ["scale", "1"], ["signals", files.csv]]) p.setAttribute(k, v);
+      const loaded = new Promise((r) => p.addEventListener("psanim-load", r, { once: true }));
+      document.body.append(p);
+      p.source = film;
+      await loaded;
+      const out = [];
+      for (const k of frames) {
+        await p.seek(k / 30);
+        out.push([...p.canvas.getContext("2d").getImageData(0, 0, 320, 180).data].filter((_, i) => i % 4 < 3));
+      }
+      p.remove();
+      return out;
+    }, FRAMES);
+    const dir = await mkdtemp(join(tmpdir(), "psanim-player-export-"));
+    if (!files.length) out.push({ name: name("the files"), ok: browserName !== "chromium", note: "no format offered: NOT VERIFIED" });
+    for (const f of files) {
+      await step(`the ${f.format} has the page's sound and picture`, async () => {
+        const file = join(dir, `${browserName}.${f.format}`);
+        await writeFile(file, Buffer.from(f.b64, "base64"));
+        ok(f.frames === 60 && f.sounds === 2, `${f.frames} frames and ${f.sounds} sounds, not 60 and 2`);
+        const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1 << 28 });
+        const size = 320 * 180 * 3;
+        ok(raw.length === 60 * size, `${raw.length / size} frames decoded, not 60`);
+        let worst = 0;
+        FRAMES.forEach((k, i) => {
+          let sum = 0;
+          for (let j = 0; j < size; j++) sum += Math.abs(raw[k * size + j] - drawn[i][j]);
+          worst = Math.max(worst, sum / size);
+        });
+        const knownOff = exportColourOff.includes(f.format);
+        ok(worst < 4 || knownOff, `the picture is ${worst.toFixed(1)} of 255 from the page's on average, at its worst frame`);
+        // The corner is audio.level's grey: the frames where it jumps up are the flashes.
+        const grey = (k) => raw[k * size + 3 * (320 * 2 + 318)];
+        const flashes = Array.from({ length: 60 }, (_, k) => k).filter((k) => grey(k) - (k ? grey(k - 1) : 0) > 100);
+        ok(flashes.join() === "0,15,30,45", `flashes on frames ${flashes.join(", ")}, not 0, 15, 30, 45`);
+        const picture = `flashes on frames ${flashes.join(", ")}; the picture within ${worst.toFixed(2)} of 255 of the page's on average in ${FRAMES.length} frames${knownOff ? " (--export-colour-off)" : ""}`;
+        if (!f.audio) {
+          const want = `${f.format}+${f.format === "mp4" ? "aac" : "opus"}`;
+          ok(!exportExpect?.includes(want), `no sound: this browser could not encode it, and --export-expect names ${want}`);
+          return `${picture}; no sound (the browser could not encode it): sound NOT VERIFIED`;
+        }
+        const track = decoded(file);
+        ok(Math.abs(track.length / 96000 - 2) < 0.03, `${track.length / 96000} s of sound, not 2`);
+        // Over the cues' own levels only a click passes 0.3.
+        const clicks = [0, 0.5, 1, 1.5].map((b) => onsets(file, Math.max(0, b - 0.1), b + 0.1, 0.3)[0]);
+        clicks.forEach((c, i) => ok(c != null && Math.abs(c - flashes[i] / 30) < 0.002, `the click of frame ${flashes[i]} (${(flashes[i] / 30).toFixed(3)} s) starts at ${c} s`));
+        const chime = onsets(file, 0.1, 0.4)[0];
+        ok(chime != null && Math.abs(chime - 0.25) < 0.003, `the chime starts at ${chime} s, not 0.25`);
+        // boop: a 220 Hz sine of 0.5 at /Gain 0.8, panned to the middle: 0.28, from 0.75 to 0.87 s.
+        const [before, during, after] = [[0.64, 0.74], [0.76, 0.86], [0.89, 0.99]].map(([a, b]) => toneAt(track, 220, a, b));
+        ok(Math.abs(during - 0.283) < 0.04 && before < 0.05 && after < 0.05, `220 Hz at ${[before, during, after].map((x) => x.toFixed(3)).join(", ")} before, in and after the boop`);
+        return `${picture}; clicks at ${clicks.map((c) => c.toFixed(4)).join(", ")} s, chime at ${chime.toFixed(4)} s, boop ${during.toFixed(3)} loud from 0.75 s`;
+      });
+    }
+    if (problems.length) out.push({ name: name("no errors in the page"), ok: false, note: problems.join(" | ") });
+    // (After this the refusals are errors of the page's in WebKit.)
+    if (files.length) {
+      await step("a soundtrack the page cannot read is an error, and a stop stops it", async () => {
+        const elsewhere = url.replace("127.0.0.1", "localhost");
+        const said = await page.evaluate(async ({ elsewhere }) => {
+          const { player } = window.playerAudio;
+          player.pause();
+          const wav = player.getAttribute("audio");
+          const said = [];
+          for (const audio of ["/web/test/none.wav", "/prints.ps", `${elsewhere}/prints.ps`]) {
+            player.setAttribute("audio", audio);
+            let frames = 0;
+            said.push(await player.exportVideo({ onProgress: () => frames++ }).then(() => "saved", (e) => e.message) + ` [${frames} frames]`);
+          }
+          player.setAttribute("audio", wav);
+          const stop = new AbortController();
+          said.push(await player.exportVideo({ signal: stop.signal, onProgress: () => stop.abort() }).then(() => "saved", (e) => e.name));
+          return said;
+        }, { elsewhere });
+        ok(/cannot fetch the soundtrack .*none\.wav: 404;.* \[0 frames\]$/.test(said[0]), `missing: ${said[0]}`);
+        ok(/cannot decode the soundtrack .* \[0 frames\]$/.test(said[1]), `not a sound: ${said[1]}`);
+        ok(/another origin, whose server must allow .*CORS.* \[0 frames\]$/.test(said[2]), `another origin: ${said[2]}`);
+        ok(said[3] === "AbortError", `stopped: ${said[3]}`);
+        return said.join(" | ");
+      });
+    }
+  } catch (e) {
+    out.push({ name: name("the page"), ok: false, note: String(e?.message ?? e).split("\n")[0] });
+  } finally {
+    await page.close();
+  }
+  return out;
+}
+
 /**
  * <psanim-player audio signals sounds> (#197), in Playwright's browsers,
  * on the page's thread and in a Worker: the page
@@ -1839,6 +2021,7 @@ async function run(name, url) {
       r.results.push(...(await group("the playground checks (#457)", () => playgroundChecks(browser, url, name))));
     }
     r.results.push(...(await group("the export checks (#7)", () => exportChecks(browser, url, name))));
+    r.results.push(...(await group("the export from a player with a soundtrack (#722)", () => playerExportChecks(browser, url, name))));
     r.version = `${name} ${browser.version()}`;
     return r;
   } finally {
