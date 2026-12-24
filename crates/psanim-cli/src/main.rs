@@ -128,10 +128,10 @@ INPUTS
                       (audio.level, audio.band.*, audio.onset) as signals, unless
                       --signals gives audio.*: FILE.csv beside it when it is
                       current, else a cached one, else made now
-                                                     (frame, sheet, check, render)
+                                               (info, frame, sheet, check, render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays
                       (default 0; negative skips into the file)
-                                                     (frame, sheet, check, render)
+                                               (info, frame, sheet, check, render)
   --audio-gain DB     the soundtrack's level under the movie's sounds       (render)
   --audio-title T, --audio-artist A, --audio-licence L, --audio-source S
                       the soundtrack's credit, written into the film; each one
@@ -417,7 +417,7 @@ fn program(c: &Common) -> Result<(PathBuf, String), Fail> {
 }
 
 fn cmd_info(rest: &[String]) -> Result<(), Fail> {
-    let mut known = vec!["audio"];
+    let mut known = vec!["audio", "audio-offset"];
     known.extend(credit::FLAGS);
     let c = parse(rest, &known)?;
     // The soundtrack's credit (#195): the flags over the file's own tags.
@@ -430,7 +430,18 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
         None => None,
     };
     let (path, source) = c.source().map_err(usage)?;
-    let movie = Movie::load(&source, &c.options(Scale::Factor(1.0)).map_err(usage)?)?;
+    let mut opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
+    analyze::offset(&c).map_err(analysis_failure)?;
+    // The movie `frame` and `render` load: setup may read the sound, for a
+    // length or a size. A sound that cannot be analysed still has a credit
+    // to print, so here that is a warning.
+    if let Err(analyze::Failure::File(m) | analyze::Failure::Machine(m)) =
+        analyze::attach(&c, &mut opts.signals)
+        && !c.quiet
+    {
+        eprintln!("warning: {m}; these are the facts of the movie without its sound's signals");
+    }
+    let movie = Movie::load(&source, &opts)?;
     let m = movie.meta();
     if c.json {
         let mut j = json!({"ok": true, "file": path, "movie": m.to_json()});

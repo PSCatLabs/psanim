@@ -966,9 +966,8 @@ pub fn has_audio(signals: &Signals) -> bool {
             .any(|n| signals.last_event(n, f64::MAX).1 > 0)
 }
 
-/// `--audio FILE` and `--audio-offset S` on a command that loads a movie:
-/// put the file's analysis into `signals` unless they have `audio.*`.
-pub fn attach(c: &crate::args::Common, signals: &mut Signals) -> Result<(), Failure> {
+/// `--audio-offset S`: 0 when not given, an error without `--audio`.
+pub fn offset(c: &crate::args::Common) -> Result<f64, Failure> {
     let offset: f64 = c
         .extra_num("audio-offset")
         .map_err(Failure::File)?
@@ -978,10 +977,17 @@ pub fn attach(c: &crate::args::Common, signals: &mut Signals) -> Result<(), Fail
             "--audio-offset: '{offset}' is not a number of seconds"
         )));
     }
+    if c.has("audio-offset") && !c.has("audio") {
+        return Err(Failure::File("--audio-offset needs --audio FILE".into()));
+    }
+    Ok(offset)
+}
+
+/// `--audio FILE` and `--audio-offset S` on a command that loads a movie:
+/// put the file's analysis into `signals` unless they have `audio.*`.
+pub fn attach(c: &crate::args::Common, signals: &mut Signals) -> Result<(), Failure> {
+    let offset = offset(c)?;
     let Some(file) = c.extra.get("audio") else {
-        if c.has("audio-offset") {
-            return Err(Failure::File("--audio-offset needs --audio FILE".into()));
-        }
         return Ok(());
     };
     let file = Path::new(file);

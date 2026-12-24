@@ -1,11 +1,16 @@
 //! `psanim mcp`, driven as an MCP client would: the handshake, each tool,
 //! render jobs, and the sandbox's refusals.
 
+#[path = "../../psanim/tests/audio_fixture/mod.rs"]
+mod audio_fixture;
+
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use audio_fixture as fx;
 use serde_json::{Value, json};
 
 const MOVIE: &str = "<< /Size [64 48] /Duration 1 /FPS 10 /Background [0 0 0] >> animation
@@ -35,12 +40,20 @@ struct Client {
 }
 
 impl Client {
-    /// `psanim mcp ARGS` in `cwd`, initialized.
+    /// `psanim mcp ARGS` in `cwd`, initialized; analyses are kept in
+    /// `cwd`'s `cache`, never in the user's own cache folder.
     fn start(cwd: &Path, args: &[&str]) -> Client {
+        Client::start_with(cwd, args, &[])
+    }
+
+    /// [`Client::start`] with more environment variables.
+    fn start_with(cwd: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_psanim"))
             .arg("mcp")
             .args(args)
             .current_dir(cwd)
+            .env("PSANIM_CACHE_DIR", cwd.join("cache"))
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1011,4 +1024,364 @@ fn a_render_job_over_its_time_limit_leaves_no_ffmpeg() {
         return;
     }
     panic!("every time limit came before ffmpeg was seen: {missed:#?}");
+}
+
+/// Every tool that loads a movie, with arguments that make its call small.
+/// `start_render` answers with a job, so it is asked apart where a test
+/// needs what the movie printed.
+const STILLS: [(&str, &str); 3] = [
+    ("check", r#"{"count": 2, "from": 0.4, "to": 0.7}"#),
+    ("frame", r#"{"t": 0.5}"#),
+    ("sheet", r#"{"at": [0.5], "thumb": 32}"#),
+];
+
+/// `extra` (a JSON object's text) with `more`'s keys over it.
+fn with(extra: &str, more: Value) -> Value {
+    let mut args: Value = serde_json::from_str(extra).unwrap();
+    args.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    args
+}
+
+/// Prints the soundtrack's level each frame, as `[0.123]`.
+const LEVEL: &str = "<< /Size [64 48] /Duration 1 /FPS 10 >> animation
+/scene { ([) print /audio.level signal 20 string cvs print (]) print } def";
+
+/// The levels [`LEVEL`] printed in a tool's text.
+fn levels(text: &str) -> Vec<f64> {
+    facts(text)["printed"]
+        .as_str()
+        .unwrap_or("")
+        .split(['[', ']'])
+        .filter_map(|v| v.parse().ok())
+        .collect()
+}
+
+/// A second of a tone at half of full scale, whose level reads 0.9.
+fn write_tone(file: &Path) {
+    let tone = fx::tone(fx::RATE, 1000.0, fx::AMPLITUDE, 1.0);
+    std::fs::write(file, fx::wav(&tone, fx::RATE)).unwrap();
+}
+
+/// An analysis with every level but the empty ones made `to`: a file that
+/// is still current by its header, and that shows when it was read.
+fn relevel(csv: &Path, to: &str) {
+    let text = std::fs::read_to_string(csv).unwrap();
+    let edited: Vec<String> = text
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            let mut cells: Vec<&str> = l.split(',').collect();
+            if i > 1 && !cells[1].is_empty() {
+                cells[1] = to;
+            }
+            cells.join(",")
+        })
+        .collect();
+    std::fs::write(csv, edited.join("\n") + "\n").unwrap();
+}
+
+/// `audio` on `check`, `frame` and `sheet` is the command line's `--audio`
+/// (#723): the movie reads the sound, moved by `audio_offset`, and the
+/// analysis is kept in the cache, or read from beside the sound.
+#[test]
+fn stills_read_the_soundtrack() {
+    let ws = fresh_dir("audio");
+    write_tone(&ws.join("tone.wav"));
+    for (tool, extra) in STILLS {
+        // A cache of its own, so each tool makes the analysis itself.
+        let cache = ws.join(format!("cache-{tool}"));
+        let mut c = Client::start_with(&ws, &[], &[("PSANIM_CACHE_DIR", cache.as_os_str())]);
+        let mut level = |more: Value| {
+            let (t, _) = c.call_ok(tool, with(extra, more));
+            let l = levels(&t);
+            assert!(!l.is_empty(), "{tool}: {t}");
+            l
+        };
+        let near = |l: &[f64], want: f64| l.iter().all(|v| (v - want).abs() < 0.03);
+
+        let l = level(json!({"source": LEVEL}));
+        assert!(near(&l, 0.0), "{tool}, no audio: {l:?}");
+        let l = level(json!({"source": LEVEL, "audio": "tone.wav"}));
+        assert!(near(&l, 0.9), "{tool}: {l:?}");
+        // The sound starts after the frames looked at, then before them.
+        let l = level(json!({"source": LEVEL, "audio": "tone.wav", "audio_offset": 0.9}));
+        assert!(near(&l, 0.0), "{tool}, late: {l:?}");
+        let l = level(json!({"source": LEVEL, "audio": "tone.wav", "audio_offset": -0.2}));
+        assert!(near(&l, 0.9), "{tool}, early: {l:?}");
+
+        // Kept in the cache, one file, and read from there.
+        let kept: Vec<PathBuf> = std::fs::read_dir(cache.join("analysis"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(kept.len(), 1, "{tool}: {kept:?}");
+        relevel(&kept[0], "0.25");
+        let l = level(json!({"source": LEVEL, "audio": "tone.wav"}));
+        assert!(near(&l, 0.25), "{tool}, cached: {l:?}");
+        // `signals` that give `audio.*` win.
+        std::fs::write(ws.join("own.csv"), "t,audio.level\n0,0.5\n1,0.5\n").unwrap();
+        let l = level(json!({"source": LEVEL, "audio": "tone.wav", "signals": ["own.csv"]}));
+        assert!(near(&l, 0.5), "{tool}, signals: {l:?}");
+    }
+    // The analysis `psanim analyze` writes beside the sound comes first.
+    let made = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .args(["analyze", "tone.wav"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    relevel(&ws.join("tone.csv"), "0.75");
+    let mut c = Client::start(&ws, &[]);
+    for (tool, extra) in STILLS {
+        let args = with(extra, json!({"source": LEVEL, "audio": "tone.wav"}));
+        let (t, _) = c.call_ok(tool, args);
+        let l = levels(&t);
+        assert!(
+            !l.is_empty() && l.iter().all(|v| (v - 0.75).abs() < 0.001),
+            "{tool}: {l:?}"
+        );
+    }
+    assert!(!ws.join("cache").exists(), "nothing to keep");
+}
+
+/// The files `audio` may name are the same for every tool: inside the
+/// read roots, and a sound that holds all it plays.
+#[test]
+fn audio_is_confined_on_every_tool() {
+    let base = fresh_dir("audio_roots");
+    let (ws, other) = (base.join("ws"), base.join("other"));
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    write_tone(&other.join("tone.wav"));
+    write_tone(&ws.join("tone.wav"));
+    let list = format!("#EXTM3U\n#EXTINF:1,\nfile://{}\n", other.display());
+    std::fs::write(ws.join("list.m3u8"), &list).unwrap();
+    // Named as a sound, still a playlist.
+    std::fs::write(ws.join("list.wav"), &list).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(other.join("tone.wav"), ws.join("link.wav")).unwrap();
+        write_tone(&ws.join("beside.wav"));
+        std::fs::write(other.join("beside.csv"), "t,x\n0,1\n").unwrap();
+        symlink(other.join("beside.csv"), ws.join("beside.csv")).unwrap();
+    }
+    let outside = other.join("tone.wav").to_string_lossy().into_owned();
+    let mut refused = vec![
+        (json!({"audio": "../other/tone.wav"}), "outside the read"),
+        (json!({"audio": outside}), "outside the read roots"),
+        (json!({"audio": "list.m3u8"}), "playlists"),
+        (json!({"audio": "list.wav"}), "playlists"),
+        (json!({"audio": "none.wav"}), "audio none.wav"),
+        (json!({"audio": ""}), "audio is empty"),
+        (json!({"audio": 3}), "audio must be a string"),
+        (json!({"audio_offset": 1}), "audio_offset needs audio"),
+        (
+            json!({"audio": "tone.wav", "audio_offset": "1"}),
+            "audio_offset must be a number",
+        ),
+    ];
+    if cfg!(unix) {
+        refused.push((json!({"audio": "link.wav"}), "outside the read roots"));
+        refused.push((json!({"audio": "beside.wav"}), "beside.csv beside it"));
+    }
+    let mut c = Client::start(&ws, &[]);
+    let render = ("start_render", r#"{"out_path": "a.mp4"}"#);
+    for (tool, extra) in STILLS.into_iter().chain([render]) {
+        for (audio, why) in &refused {
+            let args = with(extra, with(&audio.to_string(), json!({"source": LEVEL})));
+            let msg = c.call_err(tool, args);
+            assert!(msg.contains(why), "{tool} {audio}: {msg}");
+        }
+    }
+    // The stills have no level to set.
+    let msg = c.call_err(
+        "frame",
+        json!({"source": LEVEL, "audio": "tone.wav", "audio_gain": -3}),
+    );
+    assert!(msg.contains("unknown argument 'audio_gain'"), "{msg}");
+}
+
+/// A sound that cannot be analysed is the call's error, never a silent
+/// still: no ffmpeg for a file that needs it (a WAV does not), a file that
+/// is broken, one with no sound in it.
+#[test]
+fn a_sound_that_cannot_be_analysed_is_an_error() {
+    let ws = fresh_dir("audio_bad");
+    write_tone(&ws.join("tone.wav"));
+    std::fs::write(ws.join("tone.ogg"), b"OggS and nothing else").unwrap();
+    std::fs::write(ws.join("cut.wav"), b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+    let nothing = ws.join("nothing");
+    std::fs::create_dir_all(&nothing).unwrap();
+    let mut c = Client::start_with(&ws, &[], &[("PATH", nothing.as_os_str())]);
+    for (tool, extra) in STILLS {
+        let call = |file: &str| with(extra, json!({"source": LEVEL, "audio": file}));
+        let msg = c.call_err(tool, call("tone.ogg"));
+        assert!(
+            msg.contains("ffprobe (installed with ffmpeg) cannot run"),
+            "{tool}: {msg}"
+        );
+        let msg = c.call_err(tool, call("cut.wav"));
+        assert!(msg.contains("no data chunk"), "{tool}: {msg}");
+        let (t, _) = c.call_ok(tool, call("tone.wav"));
+        assert!(levels(&t).iter().all(|l| *l > 0.8), "{tool}: {t}");
+    }
+    drop(c);
+    if !have_ffmpeg() {
+        eprintln!("skipped the rest: needs ffmpeg");
+        return;
+    }
+    let mut c = Client::start(&ws, &[]);
+    for (tool, extra) in STILLS {
+        let args = with(extra, json!({"source": LEVEL, "audio": "tone.ogg"}));
+        let msg = c.call_err(tool, args);
+        assert!(msg.contains("holds no audio"), "{tool}: {msg}");
+    }
+}
+
+/// Setup may read the sound, so a movie's size can come from it: the size
+/// checked against `--max-pixels` is the one drawn, for every tool that
+/// checks one.
+#[test]
+fn a_size_read_from_the_sound_is_held_to_the_pixel_limit() {
+    let ws = fresh_dir("audio_size");
+    write_tone(&ws.join("tone.wav"));
+    let movie = "<< /Size [ 64 /audio.level 0.5 signalat 0.5 gt { 6400 } { 48 } ifelse ]
+/Duration 1 /FPS 10 >> animation /scene { 0 0 64 48 rectfill } def";
+    let mut c = Client::start(&ws, &["--max-pixels", "20000"]);
+    for (tool, extra) in [
+        ("frame", r#"{"t": 0.5}"#),
+        ("sheet", r#"{"count": 2, "thumb": 32}"#),
+    ] {
+        c.call_ok(tool, with(extra, json!({"source": movie})));
+        let args = with(extra, json!({"source": movie, "audio": "tone.wav"}));
+        let msg = c.call_err(tool, args);
+        assert!(msg.contains("over this server's limit"), "{tool}: {msg}");
+    }
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": movie, "audio": "tone.wav", "out_path": "a.mp4"}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    wait_for(&mut c, &job, "failed");
+    let msg = c.call_err("render_result", json!({"job_id": job}));
+    assert!(msg.contains("over this server's limit"), "{msg}");
+}
+
+/// `audio_gain` still finds the `audio` it needs, and the render still
+/// muxes it.
+#[test]
+fn a_render_job_takes_a_soundtrack_and_its_level() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let ws = fresh_dir("audio_render");
+    write_tone(&ws.join("tone.wav"));
+    let mut c = Client::start(&ws, &[]);
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": LEVEL, "out_path": "a.mp4", "audio_gain": -3}),
+    );
+    assert!(msg.contains("audio_gain needs audio"), "{msg}");
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": LEVEL, "out_path": "a.mp4", "audio": "tone.wav",
+               "audio_offset": 0.25, "audio_gain": -3}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    wait_for(&mut c, &job, "done");
+    let (t, _) = c.call_ok("render_result", json!({"job_id": job}));
+    assert_eq!(facts(&t)["audio"]["codec"], "aac", "{t}");
+    let l = levels(&t);
+    assert!(l[0] < 0.03 && (l[5] - 0.9).abs() < 0.03, "{l:?}");
+}
+
+/// A cancel, and the time limit, while ffmpeg reads the sound stop ffmpeg
+/// too. A stand-in ffmpeg that never ends says when it runs, and which
+/// process it is.
+#[cfg(unix)]
+#[test]
+fn stopping_a_still_stops_the_ffmpeg_that_reads_its_sound() {
+    use std::os::unix::fs::PermissionsExt;
+    let ws = fresh_dir("audio_stop");
+    std::fs::write(ws.join("song.ogg"), b"OggS and nothing else").unwrap();
+    let bin = ws.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let pid_file = ws.join("ffmpeg.pid");
+    let script = |name: &str, body: String| {
+        let f = bin.join(name);
+        std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // Asked for `sample_rate,channels`, then for `channels` alone.
+    script(
+        "ffprobe",
+        "case \"$*\" in *sample_rate*) echo 48000,1;; *) echo 1;; esac".to_string(),
+    );
+    script(
+        "ffmpeg",
+        format!(
+            "echo $$ > '{0}.new' && /bin/mv '{0}.new' '{0}' && exec /bin/sleep 300",
+            pid_file.display()
+        ),
+    );
+    // The stand-ins first; the server finds `kill` on the rest.
+    let rest = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&rest)))
+            .unwrap();
+    let path = [("PATH", path.as_os_str())];
+    let alive = |pid: &str| {
+        Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(60), "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    for (tool, extra) in STILLS {
+        let args = with(extra, json!({"source": LEVEL, "audio": "song.ogg"}));
+        // Cancelled once ffmpeg runs.
+        let _ = std::fs::remove_file(&pid_file);
+        let mut c = Client::start_with(&ws, &[], &path);
+        c.next += 1;
+        let id = c.next;
+        c.send(&json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                       "params": {"name": tool, "arguments": args}}));
+        wait("ffmpeg never ran", &|| pid_file.exists());
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = pid.trim();
+        assert!(alive(pid), "{tool}: ffmpeg {pid} ended by itself");
+        c.send(
+            &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                       "params": {"requestId": id, "reason": "test"}}),
+        );
+        wait("ffmpeg outlived the cancel", &|| !alive(pid));
+        // The cancelled call never answers; the next one does.
+        c.call_ok("api", json!({"word": "now"}));
+    }
+    // Over the time limit: long enough for a loaded machine to start the
+    // stand-in within it, and tried longer when it was not.
+    for limit in ["3", "15", "60"] {
+        let _ = std::fs::remove_file(&pid_file);
+        let mut c = Client::start_with(&ws, &["--timeout", limit], &path);
+        let msg = c.call_err("frame", json!({"source": LEVEL, "audio": "song.ogg"}));
+        assert!(msg.contains(&format!("{limit}s limit")), "{msg}");
+        assert!(msg.contains("psanim analyze FILE"), "{msg}");
+        if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+            wait("ffmpeg outlived the limit", &|| !alive(pid.trim()));
+            return;
+        }
+    }
+    panic!("every time limit came before ffmpeg ran");
 }
