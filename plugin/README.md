@@ -36,8 +36,11 @@ gives them), so a still is a frame of the film the render makes.
   is kept, so later calls read it: in the user's cache folder, as the
   command line keeps it (`docs/cli.md`, "`psanim analyze`", has the
   folders). With no home folder nothing is kept, and each call analyses
-  again. For a sound too long for one call, run `psanim analyze FILE` in a
-  shell once: the CSV it writes beside the sound is read first.
+  again (twice for all but `check`, which need the movie's size first). A
+  10-minute stereo file took 1.3 s as a WAV and 1.6 s as Opus the first
+  time, 0.1 s from the cache (Apple M4, one run each). For a sound too long
+  for one call, run `psanim analyze FILE` in a shell once: the CSV it
+  writes beside the sound is read first.
 - **A WAV file needs no ffmpeg**; anything else needs `ffmpeg` and
   `ffprobe` on the server's `PATH`. Without them, or when the file holds
   no audio, the call fails and says so: it does not return a still drawn
