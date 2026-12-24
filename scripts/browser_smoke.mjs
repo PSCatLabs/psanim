@@ -1753,9 +1753,14 @@ async function playerExportChecks(browser, url, browserName) {
             let frames = 0;
             said.push(await player.exportVideo({ onProgress: () => frames++ }).then((r) => `saved, ${r.sounds} sounds`, (e) => e.message) + ` [${frames} frames]`);
           }
+          // A cue nothing is called (#729).
+          player.sounds = {};
+          let done = 0;
+          const unknown = await player.exportVideo({ onProgress: () => done++ }).then(() => "saved", (e) => e.message) + ` [${done} frames]`;
           player.sounds = map;
           const stop = new AbortController();
           said.push(await player.exportVideo({ signal: stop.signal, onProgress: () => stop.abort() }).then(() => "saved", (e) => e.name));
+          said.push(unknown);
           return said;
         }, { elsewhere });
         ok(/cannot fetch the soundtrack .*none\.wav: 404;.* \[0 frames\]$/.test(said[0]), `missing: ${said[0]}`);
@@ -1764,9 +1769,38 @@ async function playerExportChecks(browser, url, browserName) {
         ok(/^cannot fetch the sound file .*none\.wav: 404 \[0 frames\]$/.test(said[3]), `a cue's file missing: ${said[3]}`);
         ok(said[4] === "saved, 2 sounds [60 frames]", `a file no cue plays missing: ${said[4]}`);
         ok(said[5] === "AbortError", `stopped: ${said[5]}`);
+        ok(/^nothing is called \/boop: .* \[0 frames\]$/.test(said[6]), `an unknown cue: ${said[6]}`);
         return said.join(" | ");
       });
     }
+    await step("an MP3 soundtrack starts where ffmpeg has it (#729)", async () => {
+      // The page's soundtrack as MP3s whose tags WebKit reads differently.
+      const wav = join(dir, "song.wav");
+      const bytes = await page.evaluate(async () => [...new Uint8Array(await (await fetch(window.playerAudio.files.wav)).arrayBuffer())]);
+      await writeFile(wav, Buffer.from(bytes));
+      const said = [];
+      for (const [rate, channels] of [[44100, 1], [48000, 1], [44100, 2], [48000, 2]]) {
+        const file = join(dir, `song-${rate}-${channels}.mp3`);
+        execFileSync("ffmpeg", ["-v", "error", "-y", "-i", wav, "-ar", `${rate}`, "-ac", `${channels}`, "-b:a", "192k", file]);
+        const got = await page.evaluate(async (b64) => {
+          const { loadSoundtrack } = await import("/web/export.js");
+          const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "audio/mpeg" }));
+          return [...(await loadSoundtrack(url))[0]];
+        }, (await readFile(file)).toString("base64"));
+        const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-f", "f32le", "-ac", "1", "-ar", "48000", "-"], { maxBuffer: 1 << 28 });
+        const want = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+        let best = -Infinity;
+        let lag = 0;
+        for (let k = -3000; k <= 3000; k++) {
+          let sum = 0;
+          for (let i = 23500; i < 25000; i++) sum += want[i] * (got[i + k] ?? 0);   // the click at 0.5 s
+          if (sum > best) [best, lag] = [sum, k];
+        }
+        said.push(`${rate / 1000} kHz ${channels === 1 ? "mono" : "stereo"} ${lag}`);
+        ok(Math.abs(lag) <= 48, `samples late: ${said.join(", ")}`);
+      }
+      return `samples late, at 48 kHz: ${said.join(", ")}`;
+    });
     // WebKit says the refusal of the other origin as an error of the page's too.
     const unexpected = problems.filter((m) => !/localhost:\d+\/prints\.ps due to access control checks/.test(m));
     if (unexpected.length) out.push({ name: name("no errors in the page"), ok: false, note: unexpected.join(" | ") });

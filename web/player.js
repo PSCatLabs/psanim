@@ -182,6 +182,10 @@ export class PsAnimPlayer extends HTMLElement {
     this.waiting = [];       // draw requests for the next frame
     this.stopped = false;    // a timeout stopped the engine: a seek, play or source starts another
     this.audio = null;       // the soundtrack's <audio> (the `audio` attribute)
+    this.audioAway = null;   // why its clock is not the film's for a moment: "looping", "ending", "loading", "refused" (#729)
+    this.audioAwayAt = 0;
+    this.audioTold = false;  // its end, waited for, has been told
+    this.audioLoadedAt = -Infinity;   // when it was last loaded again
     this.audioWarned = false;
     this.round = 0;          // the loops played since the movie opened: the cues' unwrapped clock
     this.lastU = null;       // the unwrapped time of the last frame asked for while playing
@@ -592,6 +596,7 @@ export class PsAnimPlayer extends HTMLElement {
    * timeout this starts a new engine and draws the time once it is open. */
   seek(time) {
     this.time = Math.max(0, Math.min(time, this.meta?.duration ?? 0));
+    if (this.audioAway === "looping") this.audioAway = "ending";   // it joins here instead
     this.#forgetCues();   // the cues skipped over are not played
     if (this.playing) {
       // Nor those already scheduled from where it was (Codex, PR #718).
@@ -738,6 +743,7 @@ export class PsAnimPlayer extends HTMLElement {
     this.playing = true;
     this.#icon();
     this.#forgetCues();
+    if (this.audioAway !== "loading") this.audioAway = null;
     if (this.audio && this.#audioTo(this.time)) this.#audioPlay();
     this.lastTick = performance.now();
     // The cues are taken from where it starts, so one at that very time
@@ -748,7 +754,17 @@ export class PsAnimPlayer extends HTMLElement {
     const tick = (now) => {
       if (!this.playing || loop !== this.loop) return;
       const a = this.audio;
-      if (a && this.#audioDrives()) {
+      if (a && !this.audioAway && this.#audioMisled()) this.#audioReload();
+      const was = this.time;
+      if (this.#audioEnds()) {
+        // The film waits those few milliseconds, so that both start
+        // together; an end that is never told is not waited for. From here,
+        // not from the event: played again inside `ended`, WebKit's sound
+        // now and then says it plays and stands still.
+        const late = performance.now() - this.audioAwayAt > 100;
+        if (late) a.pause();
+        if (late || this.audioTold) this.#audioBack();
+      } else if (a && this.#audioDrives()) {
         // The soundtrack's clock is the film's.
         this.time = a.currentTime;
       } else {
@@ -756,7 +772,10 @@ export class PsAnimPlayer extends HTMLElement {
       }
       this.lastTick = now;
       if (this.time >= this.meta.duration) {
-        if (this.#loops()) {
+        if (this.#loops() && a && !this.audioAway && this.#audioEnding()) {
+          this.time = was;
+          this.#audioLeaves("looping");
+        } else if (this.#loops()) {
           this.time %= this.meta.duration;
           this.round++;
           // The sound goes round with it (or, past its end, plays again).
@@ -832,6 +851,9 @@ export class PsAnimPlayer extends HTMLElement {
     try { a.src = new URL(value, document.baseURI).href; } catch { a.src = value; }
     this.audio = a;
     this.audioWarned = false;
+    this.audioAway = null;
+    this.audioLoadedAt = -Infinity;
+    a.addEventListener("ended", () => { if (a === this.audio) this.audioTold = true; });
     a.addEventListener("error", () => this.#audioWarn(`cannot play ${value}: ${a.error?.message || `media error ${a.error?.code}`}`));
   }
 
@@ -845,24 +867,91 @@ export class PsAnimPlayer extends HTMLElement {
    * to), has not ended, and the film is not past its end. */
   #audioDrives() {
     const a = this.audio;
-    return !!a && !a.error && !a.ended && this.time < this.#audioLength();
+    return !!a && !this.audioAway && !a.error && !a.ended && this.time < this.#audioLength();
   }
 
   /** Put the soundtrack at film time `t`; false when the sound has no `t`
-   * (past its end: the frame clock carries the film there) or failed. */
+   * (past its end: the frame clock carries the film there), failed, or is
+   * away for a moment (`audioAway`: it joins the film when it is back). */
   #audioTo(t) {
     const a = this.audio;
-    if (!a || a.error) return false;
+    if (!a || a.error || this.audioAway) return false;
+    if (this.#audioMisled() && this.#audioReload()) return false;
     const len = this.#audioLength();
     if (t >= len) {
       a.pause();
+      return false;
+    }
+    if (this.playing && this.#audioEnding()) {
+      this.#audioLeaves("ending");
       return false;
     }
     if (a.ended || Math.abs(a.currentTime - t) > 0.005) a.currentTime = t;
     return true;
   }
 
-  #audioPlay() {
+  /** Whether the soundtrack is at its end but the browser has not said so
+   * yet (it pauses the sound then). Moved now, WebKit takes the end it was
+   * about to tell for one at the new place, and the sound stops there for
+   * good (#729): so it is moved once the end is told. */
+  #audioEnding() {
+    const a = this.audio;
+    return !a.error && !a.paused && a.currentTime >= this.#audioLength() - 0.03;
+  }
+
+  /** The soundtrack's clock is not the film's until `#audioBack`. */
+  #audioLeaves(why) {
+    this.audioAway = why;
+    this.audioTold = false;
+    this.audioAwayAt = performance.now();
+  }
+
+  /** Whether the film waits for the soundtrack's end: to go round with it
+   * ("looping"), or to go on where it was sought ("ending"). */
+  #audioEnds() {
+    return this.audioAway === "looping" || this.audioAway === "ending";
+  }
+
+  /** Whether the browser's idea of the soundtrack's length is false:
+   * shorter than what it has already played of it (#729). A short sound, an
+   * end, a pause or a slow network never is. */
+  #audioMisled() {
+    const { duration, played } = this.audio;
+    return Number.isFinite(duration) && played?.length > 0 && played.end(played.length - 1) > duration + 0.05;
+  }
+
+  /** Load the soundtrack again, which gives it its length back; the film
+   * goes on by the frame clock and the sound joins it there. At most once a
+   * second: false when it was only just done. */
+  #audioReload() {
+    const a = this.audio;
+    const now = performance.now();
+    if (now - this.audioLoadedAt < 1000) return false;
+    this.audioLoadedAt = now;
+    this.#audioLeaves("loading");
+    const rate = a.playbackRate;   // load() sets it back
+    a.addEventListener("loadedmetadata", () => {
+      if (a !== this.audio || this.audioAway !== "loading") return;
+      a.playbackRate = rate;
+      this.#audioBack(true);
+    }, { once: true });
+    a.load();
+    return true;
+  }
+
+  /** The soundtrack is back: it joins the film where that is now. */
+  #audioBack(reloaded = false) {
+    if (this.audioAway === "looping" && this.playing) {
+      this.time = 0;
+      this.round++;
+    }
+    this.audioAway = null;
+    if (this.playing && this.#audioTo(this.time)) this.#audioPlay(reloaded);
+  }
+
+  /** Play it. Refused after a reload, the film does not wait for a click:
+   * it was playing, and goes on without. */
+  #audioPlay(reloaded = false) {
     const a = this.audio;
     let p;
     try {
@@ -873,7 +962,10 @@ export class PsAnimPlayer extends HTMLElement {
     Promise.resolve(p).catch((e) => {
       if (a !== this.audio) return;
       // Refused without a gesture: the film waits for the play button too.
-      if (e?.name === "NotAllowedError") {
+      if (e?.name === "NotAllowedError" && reloaded) {
+        this.audioAway = "refused";
+        this.#audioWarn("the browser did not start the sound again: pause and play for it");
+      } else if (e?.name === "NotAllowedError") {
         if (this.playing) this.pause();
         this.#audioWarn("the browser starts the sound only from a click: press play");
       } else if (e?.name !== "AbortError") {

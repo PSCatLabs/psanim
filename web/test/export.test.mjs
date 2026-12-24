@@ -359,6 +359,7 @@ function fakeEngine(meta = {}) {
     takePrinted() { return ""; },
     render() { this.frames++; return { width: 2, height: 2, data: new Uint8ClampedArray(16).fill(255) }; },
     takeSounds() { return []; },
+    voiceNames: () => ["tick"],
     voice(name) {
       if (name !== "tick") throw new Error(`nothing is called /${name}`);
       return new Float32Array(4800).fill(1);
@@ -434,4 +435,87 @@ test("a soundtrack that cannot be fetched or decoded says why (#722)", async () 
   // 7.1: Web Audio would drop its centre and surrounds without a word.
   context.prototype.decodeAudioData = async () => ({ numberOfChannels: 8 });
   await assert.rejects(load(bytes), /has 8 channels, which the browser cannot mix down/);
+});
+
+test("a cue nothing is called stops the export before the first frame, a step's sound at its frame (#729)", async () => {
+  await withGlobals(fakeCodecs().globals, async () => {
+    const run = (engine, options = {}) => {
+      let done = 0;
+      return exportVideo(engine, "%!PS", { format: "webm", onProgress: () => { done++; }, ...options })
+        .then(() => ["saved", done], (e) => [e.message, done]);
+    };
+    const cues = [{ t: 0, name: "tick", opts: {} }, { t: 0.5, name: "boop", opts: {} }];
+    let [said, frames] = await run(fakeEngine({ cues }));
+    assert.match(said, /^nothing is called \/boop: no sounds map was given, and the built-in voices are \/tick$/);
+    assert.equal(frames, 0);
+    [said, frames] = await run(fakeEngine({ cues }), { sounds: { bop: new Float32Array(9) } });
+    assert.match(said, /nothing is called \/boop: the sounds map names \/bop,/);
+    assert.equal(frames, 0);
+    assert.equal((await run(fakeEngine({ cues }), { sounds: { boop: new Float32Array(9) } }))[0], "saved");
+    assert.equal((await run(fakeEngine({ cues }), { sound: false }))[0], "saved", "not played, not asked");
+    // A step's sounds are known only as it runs.
+    const engine = fakeEngine({ cues: [] });
+    let k = 0;
+    engine.takeSounds = () => (k++ === 3 ? [{ t: 0.1, name: "boop", opts: {} }] : []);
+    [said, frames] = await run(engine);
+    assert.match(said, /nothing is called \/boop/);
+    assert.equal(frames, 3);
+  });
+});
+
+/** The first frame of a 44.1 kHz mono MP3 (128 kb/s: 417 bytes) with LAME's
+ * tag: `count` frames, `delay` samples before the sound, `padding` after. */
+function mp3(count, delay, padding, { name = "Info", encoder = "LAME3.100" } = {}) {
+  const b = new Uint8Array(417 + 40);
+  b.set([0xff, 0xfb, 0x90, 0xc0]);
+  const text = (at, s) => b.set([...s].map((c) => c.charCodeAt(0)), at);
+  text(21, name);
+  b[28] = 15;
+  new DataView(b.buffer).setUint32(29, count);
+  text(141, encoder);
+  b.set([delay >> 4, ((delay & 15) << 4) | (padding >> 8), padding & 255], 162);
+  b.fill(7, 417);
+  return b;
+}
+
+test("an MP3's sound starts where its tag says, in a browser that keeps the encoder's samples (#729)", async () => {
+  const before = [globalThis.fetch, globalThis.OfflineAudioContext];
+  /** The samples `file` gives in a browser that takes `early` of the
+   * decoder's 529 off: a click at 3105 - early in the measuring MP3, and
+   * otherwise its bytes' count, then a ramp. */
+  const load = async (file, early) => {
+    const decoded = [];
+    globalThis.OfflineAudioContext = class {
+      async decodeAudioData(bytes) {
+        decoded.push(bytes.byteLength);
+        const s = new Float32Array(20000).map((_, i) => i);
+        if (bytes.byteLength === 480) s.fill(0)[3105 - early] = -0.24;
+        return { length: s.length, numberOfChannels: 1, getChannelData: () => s };
+      }
+    };
+    globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => file.buffer.slice(0) });
+    const fresh = await import(`../export.js?early=${early}-${Math.random()}`);   // it measures once a page
+    const [s] = await fresh.loadSoundtrack("song.mp3");
+    return { first: s[0], length: s.length, decoded };
+  };
+  try {
+    const file = mp3(10, 576, 1080);
+    // WebKit: without the tag's frame, 576 samples at 44.1 kHz cut, and the padding.
+    assert.deepEqual(await load(file, 529), { first: 627, length: Math.round((11520 - 1656) * 48 / 44.1), decoded: [480, 40] });
+    assert.equal((await load(mp3(10, 1105, 0), 529)).first, Math.round(1105 * 48 / 44.1));
+    // An ID3 tag before it (its length in 7-bit bytes) goes with the frame.
+    const id3 = new Uint8Array(10 + 200 + file.length);
+    id3.set([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 1, 72]);
+    id3.set(file, 210);
+    assert.equal((await load(id3, 529)).first, 627);
+    // Chromium reads the tag itself: the whole file, as it gives it.
+    assert.deepEqual(await load(file, 0), { first: 0, length: 20000, decoded: [480, file.length] });
+    // No tag, or one that does not say; a file cut short; no MP3: the browser's own.
+    for (const other of [mp3(10, 576, 1080, { name: "none" }), mp3(10, 576, 1080, { encoder: "" }), mp3(10, 0, 0), mp3(1, 1000, 1000),
+      file.slice(0, 100), new Uint8Array([0xff, 0xf1, 0x50, 0x80, 0, 0, 0]), new Uint8Array(3), new TextEncoder().encode("RIFF....WAVEfmt ")]) {
+      assert.deepEqual(await load(other, 529), { first: 0, length: 20000, decoded: [other.length] });
+    }
+  } finally {
+    [globalThis.fetch, globalThis.OfflineAudioContext] = before;
+  }
 });

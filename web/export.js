@@ -245,11 +245,101 @@ async function decodeSound(url, what, signal) {
     throw fail(`cannot fetch ${what} ${url}: ${e?.message ?? e}` + (elsewhere && e instanceof TypeError
       ? " (it is on another origin, whose server must allow this page to read it, with CORS headers; playing it needs none)" : ""));
   }
+  const mp3 = mp3Tag(new Uint8Array(bytes));
+  // (Kept: decodeAudioData takes the bytes it is given.)
+  const frames = mp3 && (await mp3Early()) > 0 ? bytes.slice(mp3.end) : null;
+  if (frames) {
+    try {
+      return trimmed(await decodeBytes(frames), mp3);
+    } catch { /* the whole file, as the browser has it */ }
+  }
   try {
-    return await new OfflineAudioContext(2, 1, RATE).decodeAudioData(bytes);
+    return await decodeBytes(bytes);
   } catch (e) {
     throw fail(`cannot decode ${what} ${url}: ${e?.message || e}`);
   }
+}
+
+const decodeBytes = (bytes) => new OfflineAudioContext(2, 1, RATE).decodeAudioData(bytes);
+
+// ---- where an MP3's sound starts (#729) ----
+//
+// An MP3 encoder puts samples of its own before the sound (576 as a rule)
+// and after it, and says how many in a tag in the file's first frame; the
+// decoder adds 529 more. Chromium and ffmpeg leave all of them out. WebKit
+// (27.2, macOS) does so for some files only: others came 576 samples late,
+// or, stereo at 48 kHz from ffmpeg, 1152 early. Without the tag's frame it
+// is always the same: the encoder's samples stay and the 529 go. So in a
+// browser measured to do that, the frame is taken off and the tag read here.
+
+/** The samples an MP3 decoder adds before the sound. */
+const MP3_DECODER = 529;
+
+/** The tag of the MP3 in `b` (Xing or Info, with the encoder's part that
+ * says the delay): { end, rate, start, length }, `end` the byte after its
+ * frame, `start` and `length` the sound's in samples at `rate`, the
+ * decoder's own left out. Null for any other file, or an MP3 without it. */
+function mp3Tag(b) {
+  let p = 0;
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) {   // ID3v2
+    p = 10 + ((b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9]);
+  }
+  if (p + 4 > b.length || b[p] !== 0xff || (b[p + 1] & 0xe6) !== 0xe2) return null;   // Layer III
+  const version = (b[p + 1] >> 3) & 3;   // 3: MPEG-1, 2: MPEG-2, 0: MPEG-2.5
+  const first = version === 3;
+  const bitrate = (first ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160])[b[p + 2] >> 4];
+  const base = [44100, 48000, 32000][(b[p + 2] >> 2) & 3];
+  if (version === 1 || !bitrate || !base) return null;
+  const rate = base / { 3: 1, 2: 2, 0: 4 }[version];
+  const end = p + Math.floor(((first ? 144 : 72) * bitrate * 1000) / rate) + ((b[p + 2] >> 1) & 1);
+  const mono = b[p + 3] >> 6 === 3;
+  const x = p + 4 + (first ? (mono ? 17 : 32) : mono ? 9 : 17);
+  const name = String.fromCharCode(...b.subarray(x, x + 4));
+  if (name !== "Xing" && name !== "Info") return null;
+  const flags = b[x + 7];
+  const at = x + 8 + (flags & 1 ? 4 : 0) + (flags & 2 ? 4 : 0) + (flags & 4 ? 100 : 0) + (flags & 8 ? 4 : 0);
+  if (!(flags & 1) || !b[at] || at + 24 > Math.min(end, b.length)) return null;
+  const count = ((b[x + 8] << 24) | (b[x + 9] << 16) | (b[x + 10] << 8) | b[x + 11]) >>> 0;
+  const start = (b[at + 21] << 4) | (b[at + 22] >> 4);
+  const length = count * (first ? 1152 : 576) - start - (((b[at + 22] & 15) << 8) | b[at + 23]);
+  return start && length > 0 ? { end, rate, start, length } : null;
+}
+
+/** The sound `tag` names in `buffer`, the file decoded without its frame:
+ * as much of an AudioBuffer as is read here. */
+function trimmed(buffer, tag) {
+  const from = Math.round((tag.start * RATE) / tag.rate);
+  const to = Math.min(buffer.length, from + Math.round((tag.length * RATE) / tag.rate));
+  if (to <= from) throw new Error("the MP3 is shorter than its tag says");
+  return {
+    length: to - from, numberOfChannels: buffer.numberOfChannels,
+    getChannelData: (c) => buffer.getChannelData(c).subarray(from, to),
+  };
+}
+
+/** A 48 kHz MP3 without a tag (LAME, 480 bytes): one click, which a decoder
+ * that takes nothing off gives at sample 3105. */
+const MP3_CLICK =
+  "//sUxAADwAABpAAAACAAADSAAAAEGBGQQDAlBpMu8MX2zhSH/h8vDC3+Uh9TvTDC35RJJJJICDOIsHMBZUJcPneWCoY+kAiP+ZCoo/+5mqlZ" +
+  "QUAkoOrBp5WeIrOq9waU//sUxCWAAAABpAAAACB0ACGmgDAAHV/ZO/kodK/BpYaLKkxBTUU0LjCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+  "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//sUxDyAA3gBcrgBABB5gF8ngAAAqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+  "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//sUxESDwAABpAAAACAAADSAAAAEqqqqqqqqqqqqqqqqqqqq" +
+  "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//sUxGoDwAABpAAAACAAADSAAAAE" +
+  "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+let mp3EarlyMeasured = null;
+
+/** How many of the decoder's samples this browser takes off an MP3 without
+ * a tag: MP3_DECODER (WebKit) or 0 (Chromium), measured once a page; 0
+ * too when it is neither, and its own decoding is then left alone. */
+function mp3Early() {
+  mp3EarlyMeasured ??= decodeBytes(Uint8Array.from(atob(MP3_CLICK), (c) => c.charCodeAt(0)).buffer).then((buffer) => {
+    const s = buffer.getChannelData(0);
+    let peak = 0;
+    for (let i = 1; i < s.length; i++) if (Math.abs(s[i]) > Math.abs(s[peak])) peak = i;
+    return Math.abs(3105 - MP3_DECODER - peak) <= 2 ? MP3_DECODER : 0;
+  }).catch(() => 0);
+  return mp3EarlyMeasured;
 }
 
 const channelsOf = (buffer) => Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
@@ -460,6 +550,8 @@ function fail(message) {
  * `sounds` (a sound map, decoded: a name to its mono samples at 48 kHz,
  * `loadSoundFile`'s, played instead of the voice of that name, or to the
  * Error that kept it from being read, thrown if the movie plays it),
+ * (a cue, or a step's `sound`, that neither names nor a built-in voice is
+ * an error: a cue's before the first frame),
  * `sound` (false: leave the movie's own sounds out and keep the
  * soundtrack, as `render --no-sounds`),
  * `onProgress(done, total)` after each frame, `signal` (an AbortSignal).
@@ -496,12 +588,22 @@ export async function exportVideo(engine, source, { format, params = {}, signals
   const check = () => {
     if (signal?.aborted) throw signal.reason ?? fail("the export was stopped");
   };
-  // The sounds, as they are found: one whose file could not be read stops
-  // the export there, the cues' before the first frame.
+  // The sounds, as they are found: one whose file could not be read, or
+  // that nothing is called (#729), stops the export there, the cues' before
+  // the first frame, a step's `sound` at the frame that makes it.
   const placed = [];
+  let voices = null;
   const put = (s) => {
-    const file = Object.hasOwn(sounds, s.name) ? sounds[s.name] : null;
-    if (sound && file instanceof Error) throw file;
+    if (sound) {
+      const file = Object.hasOwn(sounds, s.name) ? sounds[s.name] : null;
+      if (file instanceof Error) throw file;
+      voices ??= new Set(engine.voiceNames());
+      if (!file && !voices.has(s.name)) {
+        const list = (names) => names.map((n) => `/${n}`).join(" ");
+        const mapped = Object.keys(sounds);
+        throw fail(`nothing is called /${s.name}: ${mapped.length ? `the sounds map names ${list(mapped)}` : "no sounds map was given"}, and the built-in voices are ${list([...voices])}`);
+      }
+    }
     placed.push(s);
   };
   const seconds = frames / fps;

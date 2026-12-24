@@ -402,15 +402,29 @@ test("exportVideo renders in a Worker of its own: the program, progress, the res
 /** What the player's `audio` makes: an <audio> with a clock the test sets. */
 class FakeAudio {
   constructor() {
-    Object.assign(this, { currentTime: 0, duration: NaN, paused: true, ended: false, error: null, src: "", plays: 0, seeks: [] });
+    Object.assign(this, { currentTime: 0, duration: NaN, paused: true, ended: false, error: null, src: "", plays: 0, seeks: [], loads: 0, playbackRate: 1 });
+    this.on = new Map();
+    this.heard = 0;   // it has played from 0 to here
+    this.played = { get length() { return this.a.heard > 0 ? 1 : 0; }, end: () => this.heard, a: this };
   }
   set currentTime(t) { this._t = t; this.seeks?.push(t); this.ended = false; }
   get currentTime() { return this._t; }
   play() { this.plays++; this.paused = false; this.ended = false; return Promise.resolve(); }
   pause() { this.paused = true; }
-  addEventListener() {}
+  addEventListener(type, f, o) { this.on.set(type, [...(this.on.get(type) ?? []), { f, once: o?.once }]); }
+  fire(type) {
+    const all = this.on.get(type) ?? [];
+    this.on.set(type, all.filter((l) => !l.once));
+    for (const l of all) l.f({ type });
+  }
   removeAttribute() {}
-  load() {}
+  /** As a browser's: the length unknown again, stopped, at 0, at rate 1. */
+  load() { Object.assign(this, { loads: this.loads + 1, duration: NaN, paused: true, ended: false, heard: 0, playbackRate: 1, _t: 0 }); }
+  /** It comes to its end, and the browser says so. */
+  end() {
+    Object.assign(this, { _t: this.duration, heard: this.duration, paused: true, ended: true });
+    this.fire("ended");
+  }
 }
 
 /** Run `f` with document.createElement("audio") giving FakeAudios. */
@@ -493,6 +507,147 @@ test("a soundtrack as long as the film: once it has ended the frame clock reache
   assert.equal(a.paused, true);
   tickAfter(100);
   assert.ok(p.time < 0.2 && p.round === 2, `${p.time} ${p.round}`);
+  p.pause();
+}));
+
+test("at the film's loop the sound is not moved until its end has been told, and the film waits for that (#729)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 4;   // as long as the film
+  p.play();
+  const round = () => { a.currentTime = 4.002; a.heard = 4; a.seeks = []; tickAfter(16); };
+  a.currentTime = 3.9;
+  tickAfter(16);
+  round();
+  assert.deepEqual(a.seeks, [], "WebKit would take the end it is about to tell for one at the new place");
+  tickAfter(16);
+  assert.deepEqual([p.time, p.round], [3.9, 0], "the film waits at its end");
+  a.end();
+  assert.deepEqual(a.seeks, [], "not inside the event: WebKit's sound may stand still then");
+  tickAfter(16);
+  assert.deepEqual([p.time, p.round, a.seeks], [0, 1, [0]], "both go round, from the very start");
+  assert.equal(a.paused, false);
+  a.currentTime = 1;
+  tickAfter(16);
+  assert.equal(p.time, 1, "its clock is the film's again");
+  // An end that is never told is waited for 100 ms.
+  round();
+  tickAfter(60);
+  assert.deepEqual(a.seeks, []);
+  tickAfter(60);
+  assert.deepEqual([p.round, a.seeks, a.paused], [2, [0], false]);
+  // A seek meanwhile: both go on from there.
+  round();
+  await p.seek(2.5);
+  assert.deepEqual(a.seeks, []);
+  a.end();
+  tickAfter(16);
+  assert.deepEqual([p.time, p.round, a.seeks], [2.5, 2, [2.5]]);
+  // A pause meanwhile, then play: from where the film is.
+  tickAfter(16);
+  round();
+  p.pause();
+  a.fire("ended");
+  assert.deepEqual([p.time, p.round, a.seeks], [2.5, 2, []]);
+  p.play();
+  assert.deepEqual([a.currentTime, a.paused, a.loads], [2.5, false, 0]);
+  p.pause();
+}));
+
+test("a soundtrack whose length the browser gets wrong is loaded again, and joins the film where it is (#729)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 4;
+  p.play();
+  a.playbackRate = 1.5;
+  // What WebKit does: played to 4 s, sent back, and said to end there.
+  const wrong = () => Object.assign(a, { heard: 4, _t: 0.0003, duration: 0.0003, paused: true, ended: true });
+  wrong();
+  tickAfter(16);
+  assert.equal(a.loads, 1);
+  const from = p.time;
+  tickAfter(300);
+  tickAfter(300);
+  assert.ok(Math.abs(p.time - from - 0.6) < 1e-9, "the film goes on meanwhile");
+  assert.equal(a.loads, 1);
+  const plays = a.plays;
+  a.duration = 4;
+  a.fire("loadedmetadata");
+  assert.equal(a.currentTime, p.time);
+  assert.equal(a.plays, plays + 1);
+  assert.equal(a.playbackRate, 1.5, "load() sets the rate back");
+  a.currentTime = 2;
+  tickAfter(16);
+  assert.equal(p.time, 2, "its clock is the film's again");
+  // Wrong again at once: not a load each frame, one a second.
+  wrong();
+  tickAfter(16);
+  assert.equal(a.loads, 1);
+  tickAfter(1000);
+  assert.equal(a.loads, 2);
+  // Paused while it loads: it stays quiet, and play starts it.
+  p.pause();
+  a.duration = 4;
+  a.fire("loadedmetadata");
+  assert.equal(a.paused, true);
+  p.play();
+  assert.equal(a.paused, false);
+  // Refused without a click after a load: the film plays on without it.
+  tickAfter(1000);
+  wrong();
+  tickAfter(16);
+  assert.equal(a.loads, 3);
+  const { warn } = console;
+  const said = [];
+  console.warn = (m) => said.push(m);
+  try {
+    a.play = () => Promise.reject(Object.assign(new Error("no gesture"), { name: "NotAllowedError" }));
+    a.duration = 4;
+    a.fire("loadedmetadata");
+    await settle();
+  } finally { console.warn = warn; }
+  assert.equal(p.playing, true);
+  assert.match(said.join(), /did not start the sound again/);
+  const at = p.time;
+  tickAfter(100);
+  assert.ok(Math.abs(p.time - at - 0.1) < 1e-9);
+  delete a.play;
+  p.pause();
+  p.play();
+  assert.equal(a.paused, false, "the play button brings it back");
+  p.pause();
+}));
+
+test("a short soundtrack, a real end, a pause and a slow network do not load it again (#729)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  // A slow network: nothing known, nothing played.
+  p.play();
+  for (let i = 0; i < 5; i++) tickAfter(500);
+  assert.equal(p.time, 0, "the film waits for it");
+  // A real length of 0.4 s: it plays, ends, and is silent to the loop.
+  a.duration = 0.4;
+  a.currentTime = 0.2;
+  a.heard = 0.2;
+  tickAfter(16);
+  a.end();
+  for (let i = 0; i < 40; i++) tickAfter(100);
+  assert.equal(p.round, 1);
+  // Paused by the page in the middle, then waiting for data.
+  a.currentTime = 0.3;
+  a.pause();
+  for (let i = 0; i < 5; i++) tickAfter(500);
+  // A length only estimated, put right at the end.
+  a.paused = false;
+  a.duration = 3.5;
+  a.currentTime = 3;
+  a.heard = 3;
+  tickAfter(16);
+  a.duration = 3.1;
+  a.end();
+  tickAfter(100);
+  tickAfter(100);
+  assert.equal(a.loads, 0);
   p.pause();
 }));
 
