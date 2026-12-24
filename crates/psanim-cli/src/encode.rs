@@ -436,7 +436,19 @@ fn channels_of(path: &Path) -> Option<u32> {
         .arg(path)
         .output()
         .ok()?;
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    first_record(&String::from_utf8_lossy(&out.stdout))
+        .parse()
+        .ok()
+}
+
+/// The first stream's record in ffprobe's `-of csv=p=0` output. A
+/// container with programs (MPEG-TS) lists its stream twice, once under
+/// its program and once by itself, with blank lines between.
+pub fn first_record(text: &str) -> &str {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
 }
 
 /// Whether ffmpeg can read a sound map's file (#194): ffprobe finds an

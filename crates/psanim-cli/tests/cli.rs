@@ -237,6 +237,11 @@ fn run_raw(args: &[&std::ffi::OsStr]) -> (i32, serde_json::Value, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
         .args(args)
         .arg("--json")
+        // `--audio`'s analyses (#192) are kept here, not in the user's cache.
+        .env(
+            "PSANIM_CACHE_DIR",
+            PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cache"),
+        )
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -1230,7 +1235,7 @@ fn render_audio_warns_for_png_frames_and_rejects_bad_flags() {
     ]);
     assert_eq!(code, 0, "{r}");
     assert!(r["audio"].is_null(), "{r}");
-    assert!(stderr.contains("--audio is ignored"), "{stderr}");
+    assert!(stderr.contains("--audio is not muxed"), "{stderr}");
 }
 
 /// Every command that prints to stdout stops quietly when its reader has
