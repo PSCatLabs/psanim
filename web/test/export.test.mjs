@@ -401,11 +401,12 @@ test("exportVideo muxes the soundtrack, opens with the signals, and mixes the cu
   assert.equal(r.audio, "opus");
   assert.equal(level(codecs.tracks.at(-1), 0.25), 0.25);
   // An MP4's AAC has a frame of silence before the track (WebKit's encoder
-  // gives back silence for the first it is fed), skipped with the priming.
+  // gives back silence for the first it is fed), skipped with the priming,
   r = await run(fakeEngine(), { format: "mp4", soundtrack: song });
   assert.equal(r.audio, "mp4a.40.2");
   track = codecs.tracks.at(-1);
-  assert.equal(track.length, 2 * (1024 + RATE));
+  // ... and four after it, for an encoder that keeps its last frames back.
+  assert.equal(track.length, 2 * (1024 + RATE + 4096));
   assert.deepEqual([track[2 * 1023], track[2 * 1024]], [0, 0.25]);
   const mp4 = Buffer.from(await r.blob.arrayBuffer());
   const elst = mp4.lastIndexOf("elst");   // the sound track's: version, count, length, media time

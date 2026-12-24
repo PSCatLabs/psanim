@@ -610,6 +610,10 @@ export async function exportVideo(engine, source, { format, params = {}, signals
  * silence for the first 1024 samples it is fed, so a soundtrack lost its
  * first 21 ms (#722). */
 const AAC_LEAD = 1024;
+/** Silence encoded after an AAC track, whose packets past the track's end
+ * are dropped: four frames. WebKit's encoder on Linux keeps its last frames
+ * back when flushed, so a film's last 49 ms of sound were lost (#722). */
+const AAC_TAIL = 4096;
 
 /** Encode interleaved stereo `track` (RATE) with `config`; the muxer's
  * audio: { codec, rate, channels, description, delay, frames }. */
@@ -646,6 +650,7 @@ async function encodeAudio(track, config, check, priming) {
       if (error) throw error;
       put(lead + s, track.subarray(2 * s, 2 * Math.min(s + block, n)));
     }
+    if (!opus) put(lead + n, new Float32Array(2 * AAC_TAIL));
     await encoder.flush();
   } finally {
     if (encoder.state !== "closed") encoder.close();
@@ -654,8 +659,9 @@ async function encodeAudio(track, config, check, priming) {
   // Opus says its pre-skip in its header (OpusHead, bytes 10 and 11).
   const delay = opus && description?.length >= 12 ? description[10] | (description[11] << 8) : opus ? 312 : priming + lead;
   const toSamples = (us) => Math.round((us * RATE) / 1e6);
-  // An AAC frame is 1024 samples, whatever the microseconds round to.
-  const frames = !opus ? chunks.map((c, i) => ({ data: c.data, pts: i * 1024, duration: 1024 })) : chunks.map((c, i) => {
+  // An AAC frame is 1024 samples, whatever the microseconds round to; those
+  // up to the track's end are kept.
+  const frames = !opus ? chunks.slice(0, Math.ceil((delay + n) / 1024)).map((c, i) => ({ data: c.data, pts: i * 1024, duration: 1024 })) : chunks.map((c, i) => {
     const pts = toSamples(c.us);
     const next = i + 1 < chunks.length ? toSamples(chunks[i + 1].us) : pts + toSamples(c.dus ?? 0);
     return { data: c.data, pts, duration: Math.max(next - pts, 0) };

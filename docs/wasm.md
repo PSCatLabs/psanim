@@ -356,7 +356,8 @@ again by cross-correlation (2112 samples, Apple's encoder's, in Chromium
 sound rather than sound at the wrong time), and one more AAC frame of
 silence encoded before the sound, since WebKit's encoder gives back silence
 for the first 1024 samples it is fed (#722: a soundtrack lost its first
-21 ms); WebM:
+21 ms), and four after it, whose packets are dropped, since WebKit's on
+Linux keeps its last frames back when flushed (it lost the last 49 ms); WebM:
 Opus's pre-skip as `CodecDelay`, a cluster at each key frame (one every
 2 s), and `Cues`. To use the engine directly, `web/export.js` exports the
 same `exportVideo(engine, source, options)` (with `params`, `signals`, a
