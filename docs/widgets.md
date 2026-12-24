@@ -422,7 +422,8 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   inside a component they read the clock.
 - **Placing a component** in the movie's own scene keeps only whether the instance is drawn (before its `/At`, past its end), not the clock: its own reads count, so a still instance sleeps (inside a time scope or another component, placing reads the clock).
 - **The inputs.** `signal`, `signalfloor`, `signalclamp`, `signalago`, `signalat`, `signalseries`,
-  `signalbetween`, `hassignal`, `sinceevent` and `eventcount` are each
+  `signalbetween`, `hassignal`, `sinceevent`, `eventcount`, `eventtime` and
+  the tempo words on an event track are each
   kept with the answer they gave (a series with every reading, compared
   exactly), up to 4096 different reads a frame: a read already kept with
   the same answer (a loop going round a few signals) is kept once.
@@ -434,7 +435,8 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   until the next second. To decide, the engine asks each again, against the signals and
   events as they are now and at the new time, exactly as the word would.
   So `/build signal` on a held value answers the same at any time;
-  `/click eventcount` stays the same until a click lands; `/click
+  `/click eventcount` stays the same until a click lands, and `/click 0
+  eventtime` is "never" until then; `/click
   sinceevent` stays at "long ago" until the first click and then moves
   with time; a recorded track (`record_signal`) read between its readings
   moves with time.

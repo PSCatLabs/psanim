@@ -237,7 +237,8 @@ time, other columns signals; a header ending in `!` is an event track,
 one ending in `$` a text signal for `textsignal`, each text held until
 the next (quote a text with a comma in it). For sound, `psanim analyze
 song.ogg` writes `song.csv` in the audio contract's names
-(`audio.level`, `/audio.band 16 signalbank`, `audio.onset`), and
+(`audio.level`, `/audio.band 16 signalbank`, `audio.onset`,
+`audio.beat`), and
 `--audio song.ogg` on `frame`, `sheet`, `check` and `render` reads it
 (analysing the file if there is none), so a sheet shows the music's
 frames (`docs/cli.md`, "`psanim analyze`").
@@ -256,6 +257,8 @@ t,level,beat!,title$
 ```postscript partial
 /level signal 200 mul 40 add             % radius follows the level
 /beat sinceevent 4 mul neg 2.718 exch exp   % 1 at each beat, decaying
+/beat 16 eventtime                       % when beat 16 falls (from 0), come or not
+/beat tempo                              % kick, countnow and counts follow the track (stage.md)
 ```
 
 In the browser player the host sets `mousex`, `mousey` (canvas units) and

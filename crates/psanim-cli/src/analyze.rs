@@ -9,7 +9,9 @@
 //! 10 ms, each from a Hann window centred on the row (4096 samples at 44.1
 //! and 48 kHz, each FFT bin's power shared between the bands by how much
 //! of its width falls in each), and `audio.onset` by the spectral-flux
-//! rule. The engine only reads the numbers; nothing here is in it.
+//! rule; then `audio.beat`, the beats of the music, from the onset rule's
+//! frames ([`crate::beats`], #193). The engine only reads the numbers;
+//! nothing here is in it.
 //!
 //! **Decoding** (decision D2). A WAV file of integer PCM (8, 16, 24 or 32
 //! bits) or floats (32 or 64 bits) is read here, with or without ffmpeg,
@@ -21,9 +23,9 @@
 //! ([`VERSION`]), the options, the SHA-256 of the sound file's bytes and
 //! what was decoded. Then the columns, addressed by name: `t`,
 //! `audio.level`, `audio.bands` (on the first row only), `audio.band.0`
-//! ... `audio.band.N-1`, then the event tracks, `audio.onset!` and after
-//! it any the analyzer adds later (the beat track of #193 is
-//! `audio.beat!`, appended: [`Analysis::events`]). An event on a row's
+//! ... `audio.band.N-1`, then the event tracks, `audio.onset!` and
+//! `audio.beat!`, and after them any the analyzer adds later
+//! ([`Analysis::events`]). An event on a row's
 //! time marks that row; one between rows has a row of its own, its other
 //! cells empty.
 //!
@@ -45,7 +47,7 @@ use sha2::{Digest, Sha256};
 /// rule changed, a column added), so a cached or committed analysis made
 /// by an older one is made again. Not the program's version: a release
 /// that leaves the analysis alone keeps every committed sidecar good.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The sample rates the analyzer takes.
 const MIN_RATE: u32 = 1000;
@@ -426,8 +428,8 @@ pub struct Analysis {
     pub rows: Vec<Row>,
     /// The event tracks, each a name (without the `!`) and its times in
     /// seconds, written as columns in this order after the bands:
-    /// `audio.onset` now. A new track (#193's `audio.beat`) is pushed after
-    /// it, so a reader that finds columns by name reads every file alike.
+    /// `audio.onset`, `audio.beat`. A new track is pushed after them, so a
+    /// reader that finds columns by name reads every file alike.
     pub events: Vec<(&'static str, Vec<f64>)>,
 }
 
@@ -523,14 +525,28 @@ fn rise(bands: &[Vec<f64>], j: usize, by: f64) -> f64 {
         / audio::ONSET_BANDS as f64
 }
 
-/// The onsets, in seconds (`docs/audio.md`, "Onsets"): spectral flux over
-/// an adaptive threshold, frames of `rate / 100` samples (rounded down, as
-/// the live producers cut them), each onset at the start of its frame or
-/// of the frame before (#682).
-fn onsets(samples: &[f32], rate: u32, stopped: &(dyn Fn() -> bool + Sync)) -> Vec<f64> {
+/// The onset rule's frames: `hop` samples each, their bands and their
+/// flux. What the onsets are found from, and the beats.
+struct Frames {
+    hop: usize,
+    bands: Vec<Vec<f64>>,
+    flux: Vec<f64>,
+}
+
+/// The frames, of `rate / 100` samples (rounded down, as the live
+/// producers cut them).
+fn frames(samples: &[f32], rate: u32, stopped: &(dyn Fn() -> bool + Sync)) -> Frames {
     let hop = ((rate as usize) / audio::ROWS_PER_SECOND as usize).max(1);
     let bands = onset_bands(samples, rate, hop, stopped);
-    let flux: Vec<f64> = (0..bands.len()).map(|j| rise(&bands, j, 1.0)).collect();
+    let flux = (0..bands.len()).map(|j| rise(&bands, j, 1.0)).collect();
+    Frames { hop, bands, flux }
+}
+
+/// The onsets, in seconds (`docs/audio.md`, "Onsets"): spectral flux over
+/// an adaptive threshold, each onset at the start of its frame or of the
+/// frame before (#682).
+fn onsets(frames: &Frames, rate: u32) -> Vec<f64> {
+    let Frames { hop, bands, flux } = frames;
     let time = |i: usize| (i * hop) as f64 / f64::from(rate);
     let mut last_frame: Option<f64> = None;
     let mut out: Vec<f64> = Vec::new();
@@ -558,7 +574,7 @@ fn onsets(samples: &[f32], rate: u32, stopped: &(dyn Fn() -> bool + Sync)) -> Ve
             && out
                 .last()
                 .is_none_or(|&o| e - o >= audio::MIN_ONSET_GAP - 1e-9)
-            && rise(&bands, i - 1, loudest) > rise(&bands, i, loudest);
+            && rise(bands, i - 1, loudest) > rise(bands, i, loudest);
         out.push(if walk { e } else { t });
     }
     out
@@ -572,9 +588,16 @@ pub fn analyze(
     o: Options,
     stopped: &(dyn Fn() -> bool + Sync),
 ) -> Option<Analysis> {
+    let rows = rows(samples, rate, o, stopped);
+    let f = frames(samples, rate, stopped);
+    if stopped() {
+        return None;
+    }
+    let onsets = onsets(&f, rate);
+    let beats = crate::beats::beats(&f.bands, &f.flux, &onsets, f.hop, rate, stopped);
     let a = Analysis {
-        rows: rows(samples, rate, o, stopped),
-        events: vec![(audio::ONSET, onsets(samples, rate, stopped))],
+        rows,
+        events: vec![(audio::ONSET, onsets), (audio::BEAT, beats)],
     };
     (!stopped()).then_some(a)
 }
@@ -659,6 +682,14 @@ fn key(t: f64) -> i64 {
 }
 
 impl Analysis {
+    /// The times of the event track `name`.
+    pub fn track(&self, name: &str) -> &[f64] {
+        self.events
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or(&[], |(_, times)| times)
+    }
+
     /// The analysis as a `--signals` CSV, `header` its first line.
     pub fn csv(&self, header: &Header) -> String {
         let n = self.rows.first().map_or(0, |r| r.bands.len());
@@ -740,6 +771,8 @@ pub struct Made {
     pub header: Header,
     pub rows: usize,
     pub onsets: usize,
+    /// The beats' times, in seconds.
+    pub beats: Vec<f64>,
 }
 
 /// Analyse the sound file at `path`, whose bytes are `bytes`.
@@ -770,7 +803,8 @@ pub fn analyze_file(
     Ok(Made {
         csv: a.csv(&header),
         rows: a.rows.len(),
-        onsets: a.events[0].1.len(),
+        onsets: a.track(audio::ONSET).len(),
+        beats: a.track(audio::BEAT).to_vec(),
         header,
     })
 }
@@ -1096,6 +1130,23 @@ mod tests {
                 i += v * a.sin();
             }
             assert!((re[k] - r).abs() < 1e-9 && (im[k] - i).abs() < 1e-9);
+        }
+    }
+
+    /// A steady tone in floats, with no 16-bit rounding to hide it, ripples
+    /// evenly from frame to frame: that is no beat (#193).
+    #[test]
+    fn a_tones_ripple_is_no_beat() {
+        let at = |i: u32| f64::from(i) / 48_000.0 * std::f64::consts::TAU;
+        let tone: Vec<f32> = (0..480_000)
+            .map(|i| (0.5 * (440.0 * at(i)).sin()) as f32)
+            .collect();
+        let swell: Vec<f32> = (0..480_000)
+            .map(|i| (0.15 * (330.0 * at(i)).sin() * (1.0 + (0.23 * at(i)).sin())) as f32)
+            .collect();
+        for sound in [tone, swell] {
+            let a = analyze(&sound, 48_000, Options::default(), &|| false).unwrap();
+            assert_eq!(a.track(audio::BEAT), [0.0; 0]);
         }
     }
 

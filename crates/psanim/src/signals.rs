@@ -15,6 +15,8 @@
 
 use std::collections::BTreeMap;
 
+pub use crate::pace::beat_length;
+
 /// How a sampled signal is read between its samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Interpolation {
