@@ -21,6 +21,7 @@ working directory.
 | `bench` | Times loading and rendering, serial and on all cores. `--from`/`--to` time one stretch. A stateful or persistent movie times the stretch's first `--count` frames in order; given a `--from` past frame 0 it first reaches it (`catch_up_ms`, not counted in the frame times) and skips the pass on all cores (`parallel_fps` is null). |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
 | `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
+| `analyze` | Analyses a sound file into the audio signals a movie reads (`audio.level`, the `audio.band` bank, `audio.onset`) as a `--signals` CSV ("`psanim analyze`", below). |
 | `voice` | Writes a built-in voice, the sound `sound` makes, to a WAV file; with no name, lists the voices ("`psanim voice`", below). |
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
@@ -85,7 +86,9 @@ without one, quotes are characters like any other. `--text NAME=VALUE`
 same name: `--text 'now.playing=Maple Leaf Rag'`. A text is cut to 256
 bytes of UTF-8. `--audio FILE` and
 `--audio-offset S` give `render` a soundtrack ("A soundtrack", below),
-and `--audio-gain`, `--loudness` and the `--audio-title`,
+and give `frame`, `sheet`, `check` and `render` the file's analysis as
+signals ("`psanim analyze`", below);
+`--audio-gain`, `--loudness` and the `--audio-title`,
 `--audio-artist`, `--audio-licence` and `--audio-source` credit set its
 level, the film's loudness and whose the music is ("Loudness, level and
 credit", below);
@@ -368,6 +371,84 @@ its first four, in silence, start where the rule puts them. The test
 `render_mixes_the_sounds_a_step_makes_once_each_where_they_play` holds
 the same for a click every 0.75 s, in MP4 and WebM, with `--from`, over a
 soundtrack, and for a persistent movie.
+
+### `psanim analyze`
+
+`psanim analyze FILE` writes the sound file's audio signals, in the
+names and scales of the audio contract (`docs/audio.md`), as a
+`--signals` CSV: `FILE` with `.csv` for its extension unless `-o` says
+(#192).
+
+```sh
+psanim analyze song.ogg -o song.csv                 # 16 bands, 100 rows a second
+psanim analyze song.wav --bands 32 --rate 50        # writes song.csv
+psanim render film.ps --signals song.csv --audio song.ogg -o film.mp4
+psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or made
+```
+
+- **What it gives.** `audio.level`, the bands `audio.band.0` ...
+  `audio.band.N-1` (`--bands N`, 1 to 64, default 16), `audio.bands`
+  (N, on the first row) and the event track `audio.onset`. The rows come
+  `--rate` times a second (1 to 1000, default 100, the contract's), each
+  from a window centred on its time; `signal` reads straight lines
+  between them. The rules are the contract's reference producer's
+  (`docs/audio.md`, "Bands" and "Onsets"), the ones the macOS host and the
+  browser follow. It does not give `audio.beat` yet (#193), nor the
+  waveform banks.
+- **The file.** Its first line is a `#` line, which a `--signals` reader
+  skips: the analyzer's version, the options, the SHA-256 of the sound
+  file's bytes, the sample rate, channels and samples decoded, and the
+  decoder. Then the columns, which a reader finds by name, in this order:
+  `t`, `audio.level`, `audio.bands`, the bands, then the event tracks,
+  `audio.onset!` (a later analyzer appends more, `audio.beat!` first).
+  Times are written to the microsecond. An event on a row's time marks
+  that row; one between rows has a row of its own, its other cells
+  empty. The analyzer's version goes up only when the numbers for the
+  same sound and options would change, not with each release.
+- **Decoding.** A WAV file of integer PCM (8, 16, 24 or 32 bits) or
+  floats (32 or 64) is read by psanim itself, with or without ffmpeg.
+  Anything else is decoded by ffmpeg, at the file's own sample rate, to
+  32-bit floats on a pipe (`ffprobe` and `ffmpeg` on PATH; without them
+  such a file is exit 3, as for `render`). So is a WAV file whose data
+  is cut short; one written to a pipe, its data's size unknown, is read
+  to its end. Several channels are analysed as one, their mean. A WAV
+  file with no data, or a file with no audio, is a usage error (exit 2).
+- **The same bytes.** The same file and options give the same CSV, byte
+  for byte, on every run (tested; on any number of cores, as the rows are
+  computed apart). A file ffmpeg decodes is only as repeatable as that
+  ffmpeg's decoder.
+- **How long.** A 3-minute stereo WAV at 44.1 kHz took 0.30 to 0.37 s,
+  and the same as a 160 kb/s AAC M4A 0.66 to 0.69 s with ffmpeg 9.0.2's
+  decoding (an Apple M4, 10 cores, release build, three and two runs).
+- With `--json`: `output`, `version`, `bands`, `rate`, `rows`, `onsets`,
+  `seconds`, `sample_rate`, `decoder`, `sha256` and `elapsed` (seconds).
+
+**`--audio FILE`** on `frame`, `sheet`, `check` and `render` puts the
+file's analysis among the signals, unless `--signals` already gives one
+of the contract's names (then nothing is analysed). It reads, in order:
+
+1. the sidecar, `FILE` with `.csv` for its extension (what `analyze`
+   writes by default), if its `#` line names this analyzer's version and
+   the sound's hash: the committed analysis of a piece;
+2. else the analysis kept in the user's cache folder
+   (`$PSANIM_CACHE_DIR`, else `~/Library/Caches/psanim` on a Mac,
+   `$XDG_CACHE_HOME/psanim` or `~/.cache/psanim` elsewhere,
+   `%LOCALAPPDATA%\psanim` on Windows) under the same key;
+3. else it analyses the file (saying so on stderr) and keeps the result
+   there. A sidecar of another version of the sound, or by an older
+   analyzer, is not read, and the note says how to bring it up to date;
+   one made with other `--bands` or `--rate` is read as it is.
+
+`--audio-offset S` moves the signals with the soundtrack: its first
+sample, and the analysis's time 0, are at movie time `S`. Before the
+soundtrack plays and after it ends the levels and bands read 0 (a row of
+silence half a window outside the sound is added as the file is read,
+not written into it). A GIF or PNG sequence has no sound, but the
+analysis is still read. It is the file's own sound that is analysed:
+`--audio-gain` and `--loudness` change what the film plays, not the
+signals. An analysis that cannot be made stops the
+command: a usage error for the file's fault (exit 2), exit 3 for the
+machine's (no ffmpeg).
 
 ### `psanim voice`
 

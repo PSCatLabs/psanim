@@ -5,7 +5,8 @@ movie reads with `signal`, `signalbank` and `sinceevent`. This page is the
 contract between the producers of those numbers and every movie that
 reads them (#190, part of the audio epic #189). The producers are:
 
-- the command line's analyzer, from a file into a `--signals` CSV (#192);
+- the command line's analyzer, `psanim analyze`, from a file into a
+  `--signals` CSV (#192; [cli.md](cli.md), "`psanim analyze`");
 - the macOS host's `audio` feed, from the microphone or a file (#176),
   or what the Mac plays (`"source": "output"`, #199; run by the owner, #466);
 - the browser's `audio` feed, from the microphone or a file (#198;
@@ -1229,8 +1230,20 @@ wider than 11.7 Hz at other rates). Its waveform banks (#289) agree with
 the reference's of `wave.wav` to within 0.00001, and a steady sine stands
 still in them at 44.1 and 48 kHz. Its live microphone path has not been
 run by anyone yet ([hosts/macos/README.md](../hosts/macos/README.md),
-"The audio feed"). Not run yet: the analyzer (#192), held to this
-fixture when it lands.
+"The audio feed").
+
+**The command line's analyzer (#192)** is held to the fixture by
+`crates/psanim-cli/tests/analyze.rs`, through the `psanim` binary: the
+click, the notes, the sweep, a 1 kHz tone and silence, written as 16-bit
+WAV files and analysed by `psanim analyze`, pass the table's rows for
+silence, the steady sine's level, the sweep and the onsets (the click's
+within 10 ms, one hop, not only 20); the tone is the loudest band, within
+0.05 of the scale's value. On the click the rows agree with
+the reference producer's analysis of the same samples to within 0.0002,
+and give the same onsets. It is a port of the reference: a Hann window of
+4096 samples at 44.1 and 48 kHz centred on each row, bins shared, onset
+frames of `rate / 100` samples. A FLAC of the click, decoded by ffmpeg,
+gives the WAV's numbers exactly.
 
 **The browser's feed (#198)** is held to the fixture twice. In Node, by
 `web/test/audio.test.mjs` (run by `cargo test`, through
