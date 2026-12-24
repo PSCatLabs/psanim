@@ -131,6 +131,19 @@ and the outermost procedure the value came back out of:
 No name means the scene or step pushed it itself, or it came from a
 procedure defined inside a dictionary, a component, or during the frame.
 
+`arc` takes 5 operands, `x y r ang1 ang2`; PSCat artkit's `ellipsearc`
+takes 6, `cx cy rx ry a1 a2`. Code ported from one to the other draws in
+the wrong place and leaves a value behind:
+
+```postscript partial
+58 52 24 24 60 200 arc      % wrong: an arc about (52, 24), and 58 is left
+58 52 24 60 200 arc         % the arc that was meant
+```
+
+Setup (the top level) is not a frame: what it leaves is dropped, and only
+`psanim check` says so (`setup left N operands on the stack`). A `clear`
+or `cleartomark` after a leak hides it from both.
+
 ## The value is right at the top level and wrong inside a scope
 
 `now`, `tween`, `keyframes` and `progress` read the innermost time scope.

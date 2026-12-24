@@ -23,6 +23,7 @@ fn every_entry_runs_on_its_own_and_says_what_it_is() {
     for (name, src) in CATALOG {
         let mut m = Movie::load(src, &Options::default())
             .unwrap_or_else(|e| panic!("/{name} does not load: {e}"));
+        assert_eq!(m.setup_warnings(), Vec::<String>::new(), "/{name}");
         let meta = m.meta().clone();
         assert!(meta.title.is_some(), "/{name} declares no /Title");
         assert!(

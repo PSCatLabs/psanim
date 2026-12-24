@@ -94,6 +94,9 @@ fn exercise(what: &str, source: &str, dir: Option<&Path>) -> Result<(), String> 
         ..Options::default()
     };
     let mut movie = Movie::load(source, &options).map_err(|e| format!("{what}: {e}"))?;
+    if let Some(w) = movie.setup_warnings().first() {
+        return Err(format!("{what}: {w}"));
+    }
     let frames = movie.meta().frames;
     let mut any_ink = false;
     // A pure movie is sampled across its length. One whose frames depend on
