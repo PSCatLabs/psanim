@@ -366,6 +366,27 @@ library's words, `psanim api enters` one word. What to do with them (how
 to introduce an idea, compare two things, follow a process, single out a
 detail) is in [storytelling.md](references/storytelling.md).
 
+## For a social feed
+
+A social feed may show a video as a reel (the platform's word, not
+psanim's `reel`), muted, with the caption, the profile row and buttons
+drawn over the bottom of the picture. In one series of square films on
+Facebook they covered about the bottom fifth, and a greeting placed there
+read as missing. That is one user's observation, not a platform's
+specification: vertical films and other platforms were not measured. So,
+for such a film:
+
+- **Keep what must be read above the bottom 22% or so**: cut the page
+  there, `/page canvasbox 0 0.22 1 0.78 subbox 6 vmin inset def`, and put
+  only decoration below it.
+- **Bring the payoff in by about two thirds of the way, and leave it up**,
+  never only in the final seconds: a viewer may have scrolled on.
+- **Make the first second work without sound.** Motion may follow the
+  beat, but the point must not need it.
+- **Look at the file you will post**, not only at `psanim frame`: take a
+  still from the MP4 when the greeting is fully in, `ffmpeg -ss 18 -i
+  film.mp4 -frames:v 1 still.png`, and check it against that band.
+
 ## Reference, by need
 
 | You want | Read |
