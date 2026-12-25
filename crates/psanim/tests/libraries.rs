@@ -3502,7 +3502,9 @@ fn a_stack_adds_up_in_every_frame() {
                     assert!((ends[2 * j + 1] - *side).abs() < 1e-9, "{vals:?} {ends:?}");
                 }
                 let sum: f64 = vals.iter().sum();
-                assert!((up + down - sum * grow).abs() < 1e-9);
+                let far = |f: fn(f64, f64) -> f64| ends.iter().copied().fold(0.0, f);
+                let net = far(f64::max) + far(f64::min);
+                assert!((net - sum * grow).abs() < 1e-9, "{vals:?} {ends:?}");
             }
         }
     }
@@ -3610,6 +3612,81 @@ fn a_parts_number_is_all_there_or_not_there() {
         seen[(red > 0) as usize] = true;
     }
     assert_eq!(seen, [true; 2], "left out when small, drawn when large");
+}
+
+#[test]
+fn numbers_stand_past_the_end_of_a_bar_whichever_way_the_axis_runs() {
+    // The numbers are red, the parts green and blue. On a reversed axis the
+    // bars run left (or down), and their numbers are still clear of them.
+    for (frame, word) in [
+        ("[ 60 20 120 80 ] [ 50 0 ] [ 0 1 ] plotframe", "hbars"),
+        ("[ 60 20 120 80 ] [ 0 50 ] [ 0 1 ] plotframe", "hbars"),
+        ("[ 60 20 120 80 ] [ 0 1 ] [ 50 0 ] plotframe", "bars"),
+        ("[ 60 20 120 80 ] [ 0 1 ] [ 0 50 ] plotframe", "bars"),
+    ] {
+        let mut m = load(&format!(
+            "<< /fg [1 0 0] /accent [0 1 0] /accent2 [0 0 1] >> usetheme
+             /scene {{ {frame} [ [ 10 20 ] ] << /Stack true /Values false /Total true /Size 10 >> {word} }} def"
+        ));
+        let f = m.render_at(0.0).unwrap();
+        let (n, a, b) = (
+            channel_box(&f, 0).unwrap(),
+            channel_box(&f, 1).unwrap(),
+            channel_box(&f, 2).unwrap(),
+        );
+        for bar in [a, b] {
+            assert!(
+                n.2 <= bar.0 || n.0 >= bar.2 || n.3 <= bar.1 || n.1 >= bar.3,
+                "{frame} {word}: number {n:?} on bar {bar:?}"
+            );
+        }
+    }
+    // A part on the far side of zero is not drawn where the axis has no zero.
+    let mut m = load(
+        "<< /accent2 [0 0 1] >> usetheme /scene { [ 20 60 160 50 ] [ 0 1 ] [ 5 45 ] plotframe
+           [ [ 10 -4 ] ] << /Stack true /Values false >> bars } def",
+    );
+    assert_eq!(channel_box(&m.render_at(0.0).unwrap(), 2), None);
+}
+
+#[test]
+fn names_of_parts_keep_their_order_when_parts_are_zero() {
+    // Red, green, blue: top down in a waffle and in a stack below zero,
+    // bottom up in a stack above it.
+    let roles = "/Roles [ [1 0 0] [0 1 0] [0 0 1] ] /Parts [ (a) (b) (c) ] /Size 10";
+    let tops = |body: &str| {
+        let mut m = load(&format!(
+            "<< /fg [0.2 0.2 0.2] >> usetheme /scene {{ [ 10 10 80 100 ] [ 0 1 ] [ -10 10 ] plotframe {body} }} def"
+        ));
+        let f = m.render_at(0.0).unwrap();
+        [0, 1, 2].map(|c| channel_box(&f, c).unwrap().1)
+    };
+    let t = tops(&format!("[ 0 0 0 ] plotbox << {roles} >> waffle"));
+    assert!(t[0] < t[1] && t[1] < t[2], "waffle: {t:?}");
+    let t = tops(&format!("[ [ 0 0 0 ] ] << /Stack true {roles} >> bars"));
+    assert!(t[0] > t[1] && t[1] > t[2], "above zero: {t:?}");
+    let y = nums(&eval_at("", "[ 0 0 5 ] 2 -10 10 .spreaddown ==", 0.0));
+    assert!(y[2] > y[0] && y[0] > y[1], "ties go downwards: {y:?}");
+}
+
+#[test]
+fn a_waffles_names_leave_room_for_its_cells() {
+    let mut m = load(
+        "/scene { [ 100 ] [ 0 0 60 60 ] << /Roles [ [1 0 0] ] /Parts [ (every single day) ] >> waffle } def",
+    );
+    let f = m.render_at(0.0).unwrap();
+    let b = channel_box(&f, 0).unwrap();
+    assert!(b.0 == 0 && b.2 - b.0 >= 28, "half the box is cells: {b:?}");
+}
+
+#[test]
+fn a_ruler_writes_the_decimals_its_ticks_have() {
+    // 0 to 1 by 0.2 is not 0 0 0 1 1 1: the same picture as one decimal asked for.
+    let mut a = load("/scene { [ 20 40 160 40 ] [ 0 1 ] << >> ruler } def");
+    let mut b = load("/scene { [ 20 40 160 40 ] [ 0 1 ] << /Decimals 1 >> ruler } def");
+    let mut c = load("/scene { [ 20 40 160 40 ] [ 0 1 ] << /Decimals 0 >> ruler } def");
+    assert!(pixels(&mut a, 0.0) == pixels(&mut b, 0.0));
+    assert!(pixels(&mut a, 0.0) != pixels(&mut c, 0.0));
 }
 
 #[test]
@@ -3780,6 +3857,14 @@ fn charts_of_parts_and_cells_take_what_is_empty_and_refuse_what_is_wrong() {
         ),
         ("[true 3] plotbox << >> waffle", "/typecheck"),
         ("plotbox [4 4] << >> ruler", "/rangecheck"),
+        ("[0 0 50] [0 1] << >> ruler", "/rangecheck"),
+        ("plotbox [0] << >> ruler", "/rangecheck"),
+        ("plotbox 7 << >> ruler", "/typecheck"),
+        ("[37] [0 0 50] << >> waffle", "/rangecheck"),
+        ("plotbox [37] << >> waffle", "/rangecheck"),
+        ("[37] plotbox << /Shape /circle >> waffle", "/rangecheck"),
+        ("[0] [0 1] plotregion", "/rangecheck"),
+        ("[0 (a)] [0 1] plotregion", "/typecheck"),
         ("plotbox [0 1] << /Prefix 7 >> ruler", "/typecheck"),
     ];
     for (expr, error) in wrong {
