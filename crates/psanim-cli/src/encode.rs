@@ -3,11 +3,11 @@
 //! that reads raw frames on its standard input. PNG sequences need nothing
 //! but the interpreter's own encoder.
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::atomic::{Staged, StagedDir};
@@ -268,6 +268,70 @@ fn has_encoder(name: &str) -> bool {
                 .lines()
                 .any(|l| l.split_whitespace().nth(1) == Some(name))
         })
+}
+
+/// How ffmpeg's AAC encoder is asked for an MP4's sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AacCoder {
+    /// `twoloop`, the default before ffmpeg 9.1, and what psanim has
+    /// always used there.
+    TwoLoop,
+    /// 9.1's own default coder, at an average rate (`-aac_rc abr`). 9.1
+    /// encodes a frame of sound again and again while it is over the
+    /// decoder's buffer (6144 bits a channel), with no limit, so a frame
+    /// that never fits is a render that never ends (ffmpeg's issue 26844).
+    /// `twoloop` makes such frames of a sound that starts after silence
+    /// (#733), and so does this coder at 9.1's default constant rate (#2).
+    /// At an average rate it drops a frame's highest bands to meet a limit
+    /// that shrinks each time the frame is encoded again, so the frame
+    /// comes to fit.
+    NmrAbr,
+}
+
+impl AacCoder {
+    /// The one for the ffmpeg on PATH: `-aac_rc` came with 9.1's coder.
+    /// ffmpeg is asked only for a film with `sound` in AAC.
+    fn of_ffmpeg(format: Format, sound: bool) -> AacCoder {
+        if !sound || format.audio_codec() != Some("aac") {
+            return AacCoder::TwoLoop;
+        }
+        let help = Command::new("ffmpeg")
+            .args(["-hide_banner", "-h", "encoder=aac"])
+            .stderr(Stdio::null())
+            .output();
+        match help {
+            Ok(o) => AacCoder::from_help(&String::from_utf8_lossy(&o.stdout)),
+            Err(_) => AacCoder::TwoLoop,
+        }
+    }
+
+    /// From what `ffmpeg -h encoder=aac` prints.
+    fn from_help(help: &str) -> AacCoder {
+        let has = |option| {
+            help.lines()
+                .any(|l| l.split_whitespace().next() == Some(option))
+        };
+        if has("-aac_rc") {
+            AacCoder::NmrAbr
+        } else {
+            AacCoder::TwoLoop
+        }
+    }
+}
+
+/// The version ffmpeg gives itself (`9.1`, `N-125000-g...`), for a message.
+fn ffmpeg_version() -> String {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|o| {
+            let said = String::from_utf8_lossy(&o.stdout).into_owned();
+            let version = said.strip_prefix("ffmpeg version ")?;
+            version.split_whitespace().next().map(str::to_string)
+        })
+        .unwrap_or_else(|| "of unknown version".into())
 }
 
 /// A soundtrack to mux beside the frames: the file, where its first sample
@@ -623,6 +687,10 @@ struct Shared {
     stopped: Box<dyn Fn() -> bool + Send + Sync>,
     /// Set when the job is finished with: the watcher ends.
     done: AtomicBool,
+    /// Set once ffmpeg's input is closed: all that is left is its work.
+    fed: AtomicBool,
+    /// Set when ffmpeg was killed for making no progress ([`follow`]).
+    stalled: AtomicBool,
     /// The Job Object ffmpeg runs in (Windows), when the system made one:
     /// what ffmpeg starts is in it too, so a kill reaches the real ffmpeg
     /// when the one on PATH is a launcher that runs it (#495). Closing it
@@ -653,6 +721,64 @@ const TICK: Duration = Duration::from_millis(20);
 /// the pipe closed, and ffmpeg given time to exit by itself.
 const STUCK: Duration = Duration::from_millis(100);
 
+/// How many of ffmpeg's progress reports in a row, half a second apart, may
+/// say the same before it is stuck: five minutes of work with nothing done.
+const STALLED: u32 = 600;
+
+/// Read the reports ffmpeg prints with `-progress pipe:1`, and kill it when
+/// `patience` of them in a row show no progress (#733): the same frames,
+/// sound time and bytes written, while ffmpeg had work to do. The reports
+/// are counted, not the time, so nothing slow is taken for stuck:
+///
+/// - a slow encoder's reports change with each frame, and a frame it takes
+///   from the pipe counts as well;
+/// - while ffmpeg waits for psanim's next frame, no report counts;
+/// - ffmpeg prints none while it skips into a long soundtrack, writes the
+///   end of a large file or is suspended.
+fn follow(reports: impl std::io::Read, shared: &Weak<Shared>, patience: u32) {
+    let mut report = Vec::new();
+    let mut last = None;
+    let mut same = 0;
+    for line in std::io::BufReader::new(reports).split(b'\n') {
+        let Ok(line) = line else { return };
+        let key = line.split(|b| *b == b'=').next().unwrap_or_default();
+        match key {
+            b"frame" | b"out_time_us" | b"total_size" => report.push(line),
+            // The last line of each report.
+            b"progress" => {
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                let writes = shared.writes.load(Ordering::SeqCst);
+                let busy = !writes.is_multiple_of(2) || shared.fed.load(Ordering::SeqCst);
+                let now = Some((writes, std::mem::take(&mut report)));
+                if !busy || now != last {
+                    last = now;
+                    same = 0;
+                    continue;
+                }
+                same += 1;
+                if same >= patience {
+                    shared.stalled.store(true, Ordering::SeqCst);
+                    shared.kill();
+                    return;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What a render says when [`follow`] killed its ffmpeg.
+fn stalled_error() -> String {
+    format!(
+        "ffmpeg {} stopped making progress and was stopped: it went on running for minutes \
+         without encoding any more of the video or its sound. Its encoder is stuck on this \
+         input; try another version of ffmpeg, or another format (--format webm)",
+        ffmpeg_version()
+    )
+}
+
 /// Kill ffmpeg once the run is stopping and one frame's write has gone on
 /// for [`STUCK`] after it: ffmpeg is not reading, and the write would wait
 /// for ever. The killed ffmpeg's end of the pipe closes, so the write
@@ -680,11 +806,14 @@ fn watch(shared: &Shared) {
 
 impl FfmpegJob {
     /// Start `cmd` (ffmpeg, or a test's stand-in) with frames on its stdin
-    /// and what it says in a log, and a watcher for `stopped`.
+    /// and what it says in a log, and a watcher for `stopped`. With
+    /// `patience`, `cmd` prints progress reports on its stdout, and
+    /// [`follow`] kills it after that many with no progress.
     fn spawn(
         cmd: &mut Command,
         staged: Option<Staged>,
         stopped: Box<dyn Fn() -> bool + Send + Sync>,
+        patience: Option<u32>,
     ) -> Result<FfmpegJob, String> {
         let (log, log_file) = ffmpeg_log()?;
         // Created suspended, and let run once it is in its job.
@@ -692,7 +821,11 @@ impl FfmpegJob {
         crate::group::prepare_job(cmd);
         let mut child = match cmd
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(if patience.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stderr(log_file)
             .spawn()
         {
@@ -705,11 +838,14 @@ impl FfmpegJob {
         #[cfg(windows)]
         let job = crate::group::job_or_none(&child);
         let stdin = child.stdin.take();
+        let reports = child.stdout.take();
         let shared = Arc::new(Shared {
             child: Mutex::new(child),
             writes: AtomicU64::new(0),
             stopped,
             done: AtomicBool::new(false),
+            fed: AtomicBool::new(false),
+            stalled: AtomicBool::new(false),
             #[cfg(windows)]
             job,
         });
@@ -722,6 +858,15 @@ impl FfmpegJob {
             exited: false,
         };
         // On an error the job is dropped, which stops ffmpeg.
+        if let (Some(reports), Some(patience)) = (reports, patience) {
+            // Not joined: it ends with the pipe. It does not keep `Shared`
+            // alive, whose drop closes ffmpeg's Job Object on Windows.
+            let shared = Arc::downgrade(&shared);
+            std::thread::Builder::new()
+                .name("ffmpeg-progress".into())
+                .spawn(move || follow(reports, &shared, patience))
+                .map_err(|e| format!("cannot start a thread to follow ffmpeg: {e}"))?;
+        }
         job.watcher = Some(
             std::thread::Builder::new()
                 .name("ffmpeg-watcher".into())
@@ -820,9 +965,12 @@ impl Encoder {
         // file that holds the name).
         let staged =
             Staged::create(out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+        let sound = audio.is_some() && format.audio_codec().is_some();
         let mut cmd = Command::new("ffmpeg");
+        let patience = patience(&mut cmd, sound, &staged);
         cmd.args(ffmpeg_args(
             format,
+            AacCoder::of_ffmpeg(format, sound),
             named,
             shape,
             quality,
@@ -835,6 +983,7 @@ impl Encoder {
             &mut cmd,
             Some(staged),
             Box::new(crate::interrupt::caught),
+            patience,
         )?))
     }
 
@@ -854,6 +1003,9 @@ impl Encoder {
                 let written = pipe.write_all(rgba);
                 job.shared.writes.fetch_add(1, Ordering::SeqCst);
                 written.map_err(|e| {
+                    if job.shared.stalled.load(Ordering::SeqCst) {
+                        return stalled_error();
+                    }
                     let said = std::fs::read_to_string(log).unwrap_or_default();
                     format!("ffmpeg stopped accepting frames ({e}): {}", said.trim())
                 })
@@ -920,8 +1072,10 @@ impl Encoder {
         let staged =
             Staged::create(out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
         let mut cmd = Command::new("ffmpeg");
+        let patience = patience(&mut cmd, true, &staged);
         cmd.args(mux_args(
             format,
+            AacCoder::of_ffmpeg(format, true),
             named,
             video.path(),
             rate,
@@ -932,6 +1086,7 @@ impl Encoder {
             &mut cmd,
             Some(staged),
             Box::new(crate::interrupt::caught),
+            patience,
         )?);
         // In pieces, so a long film's mix is not held twice.
         for piece in mix.chunks(1 << 16) {
@@ -948,11 +1103,24 @@ impl Encoder {
     }
 }
 
+/// Whether to follow ffmpeg's progress, for a film with sound: ask `cmd`
+/// for the reports, before its other arguments, and say how many may show
+/// no progress. Not for a video written in place: a FIFO's reader, or its
+/// writer's disk, may keep a healthy ffmpeg waiting as long as it likes.
+fn patience(cmd: &mut Command, sound: bool, staged: &Staged) -> Option<u32> {
+    if !sound || staged.path() == staged.target() {
+        return None;
+    }
+    cmd.args(["-progress", "pipe:1"]);
+    Some(STALLED)
+}
+
 impl FfmpegJob {
     /// Close ffmpeg's input and wait for it to exit: the file it made,
     /// not yet in place, or `None` for a job with no file of its own.
     fn wait(mut self) -> Result<Option<Staged>, String> {
         drop(self.stdin.take());
+        self.shared.fed.store(true, Ordering::SeqCst);
         // Polled, so Ctrl-C ends the wait: an ffmpeg that waits for a
         // FIFO's reader never exits by itself. The job, dropped, gives
         // ffmpeg its time to exit, then kills it.
@@ -975,6 +1143,9 @@ impl FfmpegJob {
         let said = std::fs::read_to_string(&self.log).unwrap_or_default();
         let _ = std::fs::remove_file(&self.log);
         if !status.success() {
+            if self.shared.stalled.load(Ordering::SeqCst) {
+                return Err(stalled_error());
+            }
             return Err(format!("ffmpeg failed ({status}): {}", said.trim()));
         }
         Ok(self.staged.take())
@@ -982,13 +1153,21 @@ impl FfmpegJob {
 }
 
 /// ffmpeg's audio encoder arguments for a format with sound.
-fn audio_encoder(format: Format) -> &'static [&'static str] {
+fn audio_encoder(format: Format, aac: AacCoder) -> &'static [&'static str] {
     match format {
-        // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
-        // new default (nmr) never finishes some sounds (the tests' 192k
-        // mono clicks, cut 0.4 s in, spin forever), so the render would
-        // hang (#2).
-        Format::Mp4 => &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
+        Format::Mp4 => match aac {
+            AacCoder::TwoLoop => &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
+            AacCoder::NmrAbr => &[
+                "-c:a",
+                "aac",
+                "-aac_coder",
+                "nmr",
+                "-aac_rc",
+                "abr",
+                "-b:a",
+                "192k",
+            ],
+        },
         // Uncompressed beside ProRes, lossless beside FFV1 (#24).
         Format::ProRes | Format::ProRes4444 => &["-c:a", "pcm_s16le"],
         Format::Ffv1 => &["-c:a", "flac"],
@@ -1001,6 +1180,7 @@ fn audio_encoder(format: Format) -> &'static [&'static str] {
 /// the audio codec and container settings [`ffmpeg_args`] gives `format`.
 fn mux_args(
     format: Format,
+    aac: AacCoder,
     named: bool,
     video: &Path,
     rate: u32,
@@ -1031,7 +1211,7 @@ fn mux_args(
     );
     add(&mut args, &["-map", "0:v", "-map", "1:a", "-c:v", "copy"]);
     // As `ffmpeg_args` encodes a soundtrack.
-    add(&mut args, audio_encoder(format));
+    add(&mut args, audio_encoder(format, aac));
     if !credit.is_empty() {
         // The credit as given, not the first file's tags over again.
         add(&mut args, &["-map_metadata", "-1"]);
@@ -1055,6 +1235,7 @@ fn mux_args(
 #[allow(clippy::too_many_arguments)]
 fn ffmpeg_args(
     format: Format,
+    aac: AacCoder,
     named: bool,
     shape: FrameShape,
     quality: Option<u32>,
@@ -1085,7 +1266,7 @@ fn ffmpeg_args(
             args.push(a.path.clone().into());
             add(&mut args, &["-filter_complex", &a.filter()]);
             add(&mut args, &["-map", "0:v", "-map", "[a]"]);
-            add(&mut args, audio_encoder(format));
+            add(&mut args, audio_encoder(format, aac));
         }
         None => add(&mut args, &["-an"]),
     }
@@ -1359,7 +1540,7 @@ mod tests {
     /// ever, and only a second Ctrl-C ended the run.
     #[test]
     fn a_write_the_encoder_never_takes_ends_on_ctrl_c() {
-        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, stop_after(300)).unwrap();
+        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, stop_after(300), None).unwrap();
         let shared = job.shared.clone();
         let mut enc = Encoder::Ffmpeg(job);
         let started = Instant::now();
@@ -1382,7 +1563,7 @@ mod tests {
     /// kills the encoder (#539).
     #[test]
     fn finish_stops_waiting_for_an_encoder_that_never_exits_on_ctrl_c() {
-        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, stop_after(300)).unwrap();
+        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, stop_after(300), None).unwrap();
         let shared = job.shared.clone();
         let started = Instant::now();
         let err = Encoder::Ffmpeg(job).finish().unwrap_err();
@@ -1400,12 +1581,142 @@ mod tests {
     /// killed: the watcher acts only after Ctrl-C.
     #[test]
     fn without_a_stop_the_watcher_leaves_the_encoder_alone() {
-        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, Box::new(|| false)).unwrap();
+        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, Box::new(|| false), None).unwrap();
         let shared = job.shared.clone();
         std::thread::sleep(Duration::from_millis(300));
         assert!(shared.child().try_wait().unwrap().is_none());
         drop(Encoder::Ffmpeg(job));
         assert!(exits(&shared));
+    }
+
+    /// A stand-in for an ffmpeg whose encoder is stuck: it takes no frames
+    /// and prints the same progress report again and again.
+    fn stuck_encoder() -> Command {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut c = Command::new("cmd.exe");
+            c.raw_arg("/d /c for /l %i in (0,0,1) do @(echo frame=8& echo progress=continue)");
+            c
+        }
+        #[cfg(not(windows))]
+        {
+            let mut c = Command::new("sh");
+            c.args([
+                "-c",
+                "while :; do echo frame=8; echo progress=continue; done",
+            ]);
+            c
+        }
+    }
+
+    /// An encoder that stops making progress is killed, and the render
+    /// ends with an error that names ffmpeg and leaves the file that was
+    /// there (#733), whether a frame's write waits on it or all are
+    /// written. Before, both waited for ever.
+    #[test]
+    fn a_stuck_encoder_ends_the_render() {
+        let dir = std::env::temp_dir().join(format!("psanim-stuck-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("film.mp4");
+        for write in [true, false] {
+            std::fs::write(&out, "the old film").unwrap();
+            let staged = Staged::create(&out).unwrap();
+            let job = FfmpegJob::spawn(
+                &mut stuck_encoder(),
+                Some(staged),
+                Box::new(|| false),
+                Some(50),
+            )
+            .unwrap();
+            let shared = job.shared.clone();
+            let mut enc = Encoder::Ffmpeg(job);
+            let err = if write {
+                // More than any pipe holds.
+                enc.write(&vec![0u8; 8 << 20], Vec::new).unwrap_err()
+            } else {
+                enc.finish().unwrap_err()
+            };
+            assert!(err.starts_with("ffmpeg "), "{err}");
+            assert!(err.contains("stopped making progress"), "{err}");
+            assert!(exits(&shared), "the encoder is still running");
+            assert_eq!(std::fs::read_to_string(&out).unwrap(), "the old film");
+        }
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["film.mp4"], "a temporary file was left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Nothing slow is taken for stuck: not an encoder whose reports move
+    /// by one frame at a time, one that has not moved for less than its
+    /// patience, one that waits for psanim's next frame, or one that takes
+    /// frames without giving any back yet.
+    #[test]
+    fn a_slow_encoder_is_left_alone() {
+        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, Box::new(|| false), None).unwrap();
+        let shared = job.shared.clone();
+        let stalled = || shared.stalled.load(Ordering::SeqCst);
+        let weak = Arc::downgrade(&shared);
+        let same = |n: usize| "frame=1\nfps=0.1\nprogress=continue\n".repeat(n);
+        // Waiting for the next frame: no write under way, the pipe open.
+        follow(same(1000).as_bytes(), &weak, 10);
+        assert!(!stalled());
+        shared.fed.store(true, Ordering::SeqCst);
+        // The first of the ten sets what the others are compared with.
+        follow(same(10).as_bytes(), &weak, 10);
+        assert!(!stalled());
+        // `fps` and `speed` change in a stuck encoder's reports, so they
+        // say nothing; the frames, the sound's time and the size do.
+        for key in ["frame", "out_time_us", "total_size"] {
+            let slow: String = (0..100)
+                .map(|n| format!("{key}={n}\n{}", "progress=continue\n"))
+                .flat_map(|report| std::iter::repeat_n(report, 10))
+                .collect();
+            follow(slow.as_bytes(), &weak, 10);
+            assert!(!stalled(), "{key}");
+        }
+        // Frames taken from the pipe, none out yet: a look-ahead filling.
+        struct Taking<'a>(&'a Shared, usize);
+        impl std::io::Read for Taking<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.1 == 0 {
+                    return Ok(0);
+                }
+                self.1 -= 1;
+                self.0.writes.fetch_add(2, Ordering::SeqCst);
+                let report = b"frame=0\nprogress=continue\n";
+                buf[..report.len()].copy_from_slice(report);
+                Ok(report.len())
+            }
+        }
+        shared.writes.store(1, Ordering::SeqCst);
+        follow(Taking(&shared, 100), &weak, 10);
+        assert!(!stalled());
+        assert!(shared.child().try_wait().unwrap().is_none());
+        // The same encoder, one report past its patience.
+        let moving = "speed=1\nframe=1\nprogress=continue\nspeed=2\nframe=1\nprogress=continue\n";
+        follow(moving.repeat(6).as_bytes(), &weak, 10);
+        assert!(stalled());
+        assert!(exits(&shared));
+        drop(job);
+    }
+
+    /// 9.1's coder is asked for only where ffmpeg has it, at an average
+    /// rate (#733).
+    #[test]
+    fn the_aac_coder_goes_by_what_ffmpeg_has() {
+        let older = "  -aac_coder         <int>        E...A...... Coding algorithm (from 0 to 1) (default twoloop)\n";
+        let newer = "  -aac_coder         <int>        E...A...... Coding algorithm (from 0 to 2) (default nmr)\n  -aac_rc            <int>        E...A...... Rate-control mode (NMR coder) (from 0 to 1) (default cbr)\n";
+        assert_eq!(AacCoder::from_help(older), AacCoder::TwoLoop);
+        assert_eq!(AacCoder::from_help(newer), AacCoder::NmrAbr);
+        assert_eq!(AacCoder::from_help(""), AacCoder::TwoLoop);
+        assert_eq!(
+            audio_encoder(Format::Mp4, AacCoder::NmrAbr).join(" "),
+            "-c:a aac -aac_coder nmr -aac_rc abr -b:a 192k"
+        );
     }
 
     /// An ffmpeg on PATH that is a launcher (#495): cmd.exe stands in for
@@ -1438,7 +1749,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn dropping_the_job_kills_what_a_launcher_started() {
-        let job = FfmpegJob::spawn(&mut launcher(), None, Box::new(|| false)).unwrap();
+        let job = FfmpegJob::spawn(&mut launcher(), None, Box::new(|| false), None).unwrap();
         let ping = crate::group::tests::ping_of(job.shared.child().id());
         drop(Encoder::Ffmpeg(job));
         gone(&ping);
@@ -1450,7 +1761,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_watchers_kill_reaches_what_a_launcher_started() {
-        let job = FfmpegJob::spawn(&mut launcher(), None, stop_after(2000)).unwrap();
+        let job = FfmpegJob::spawn(&mut launcher(), None, stop_after(2000), None).unwrap();
         let ping = crate::group::tests::ping_of(job.shared.child().id());
         let mut enc = Encoder::Ffmpeg(job);
         let frame = vec![0u8; 8 << 20];
@@ -1638,6 +1949,7 @@ mod tests {
         for (format, named, shape, quality, looping, audio, want) in cases {
             let got = ffmpeg_args(
                 format,
+                AacCoder::TwoLoop,
                 named,
                 shape,
                 quality,
@@ -1691,6 +2003,7 @@ mod tests {
         };
         ffmpeg_args(
             format,
+            AacCoder::TwoLoop,
             false,
             shape,
             quality,
@@ -1761,6 +2074,7 @@ mod tests {
             assert!(!got.contains(" -an "), "{got}");
             let mux = mux_args(
                 format,
+                AacCoder::TwoLoop,
                 false,
                 Path::new("V"),
                 48000,
