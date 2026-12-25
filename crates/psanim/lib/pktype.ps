@@ -66,9 +66,18 @@
 %                        drawn (measured, so right for any face). The words
 %                        that set a line in a box take 0.72 of the size.
 /capheight { .capems fontsize mul } bind def
+% (str) .marked? -> bool        has it characters of several code points (a
+%   letter and a combining accent)? `ashow` spaces those apart
+/.marked? {
+  .fontutf8 {
+    dup .fontcharcount exch 0 exch { 192 and 128 ne { 1 add } if } forall lt
+  } { pop false } ifelse
+} bind def
 % (str) track .trackshow -     show with `track` ems more after each character
 /.trackshow {
-  dup 0 eq { pop show } { fontsize mul 0 3 -1 roll ashow } ifelse
+  dup 0 eq { pop show } {
+    fontsize mul 1 index .marked? { { pop show } eachspaced } { 0 3 -1 roll ashow } ifelse
+  } ifelse
 } bind def
 % (str) textbox -> box   the box the string covers if shown at the current point
 /textbox {
@@ -423,6 +432,8 @@ end
 %   /Track 0, ems between letters; /Gap 3 vmin, above a line; /Align /left
 %   /center /right; and for the whole stack /VAlign /top /middle /bottom and
 %   /OneSize true, one size for all the fitted lines.
+%   A fitted line is at most 8 times the size of the smallest one, so that a
+%   single letter over a long word leaves the word some room.
 %   A stack too tall for the box is made smaller: the fitted lines
 %   together, down to the size of the largest line that has a /Size, then
 %   everything.
@@ -462,7 +473,8 @@ end
   dup type /stringtype eq { pop true } {
   dup type /arraytype ne { pop false } {
   dup length 2 ne { pop false } {
-    aload pop .tfopts? exch dup .num? { 0 ge } { type /stringtype eq } ifelse and
+    aload pop dup .tfopts? { dup /VAlign known exch /OneSize known or not } { pop false } ifelse
+    exch dup .num? { 0 ge } { type /stringtype eq } ifelse and
   } ifelse } ifelse } ifelse } ifelse
 } bind def
 % (str) .tfspaces -> before after      how many spaces it starts and ends with
@@ -483,7 +495,7 @@ end
       /tf-z tf-r /Size get tf-r /Fitted get { tf-f mul } if tf-m mul def
       tf-hang null ne {
         /tf-g tf-r /Gap get tf-m mul def
-        /tf-y tf-y  tf-g  tf-hang tf-r /Rise get tf-z mul add tf-g 2 div add  max add def
+        /tf-y tf-y  tf-g  tf-hang tf-r /Rise get tf-z mul add tf-g dup 0 gt { 2 div } if add  max add def
       } { /tf-y tf-r /Rise get tf-z mul def } ifelse
       tf-r /Top tf-y put  tf-r /Now tf-z put
       /tf-y tf-y tf-r /Cap get tf-z mul add def
@@ -541,7 +553,7 @@ end
         /tf-fit tf-w tf-iw div def
         /tf-fixed tf-own /Size known tf-o /Size known or def
         /Slot false /None tf-none /Fitted tf-fixed not
-        /Size tf-fixed { /Size 0 .tfget tf-fit min } { tf-fit tf-h tf-cap div min } ifelse 0.0001 max
+        /Size tf-fixed { /Size 0 .tfget tf-fit min } { tf-fit } ifelse 0.0001 max
         /Cap tf-cap /Rise tf-it tf-cap sub .tfpast /Drop tf-ib neg .tfpast
         /Text tf-s /Font tf-role /Track tf-t /W tf-iw
         /Ink [ tf-il tf-sa tf-ir tf-dr ]
@@ -560,6 +572,9 @@ end
     } forall
     tf-o /OneSize false .opt tf-small null ne and {
       tf-rows { dup /Fitted get { /Size tf-small put } { pop } ifelse } forall
+    } if
+    tf-small null ne {
+      tf-rows { dup /Fitted get { dup /Size get tf-small 8 mul min /Size exch put } { pop } ifelse } forall
     } if
     /tf-least tf-small null eq { 1 } { tf-large tf-small div 0.02 max 1 min } ifelse def
     1 1 .tfheight tf-h 1.000001 mul gt {

@@ -84,7 +84,8 @@ three ways:
 
 - `line showline` shows it, in its face, size and place.
 - `line /glyphs 0.05 /mask-up kinetic` brings it in: a line goes where
-  `kinetic` takes a string.
+  `kinetic` takes a string. (By `/words`, as always, spaces at the start
+  are dropped and several in a row are one.)
 - `line placeline` selects its face, moves to its start and leaves its
   text, for any word that starts at the current point:
   `line placeline 0 1 ramp typewrite`, `line placeline true charpath`.
@@ -111,7 +112,10 @@ a gap of its own). The options:
 `/VAlign` and `/OneSize` are the stack's; the others can be a line's own.
 When the stack is too tall, the fitted lines shrink together, so their
 edges still line up, inside the box's sides; a line with a `/Size` keeps
-it until the fitted ones are no larger than it. That is what happens to
+it until the fitted ones are no larger than it. The one fitted line that
+does not reach the others' edges is a very short one over a long one
+(`(I)` over `(REMEMBER)`): it is held to 8 times the size of the
+smallest, in every frame. That is what happens to
 short lines in a wide frame: the block is as tall as the box and
 narrower. Look at every shape, `/Align` it for that (`/center` in the
 middle of a wide frame), and to fill the width use fewer or longer lines

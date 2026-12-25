@@ -5166,6 +5166,56 @@ fn a_flow_stacks_lines_by_the_gap_and_fits_any_box() {
 }
 
 #[test]
+fn fitted_lines_share_their_edges_in_a_wide_box_too() {
+    // Where a short line alone would be held by the box's height.
+    for (items, w, h) in [
+        ("(IT) (MOVES)", 1760, 920),
+        ("(IT) (MOVES)", 920, 920),
+        ("(WE MAKE) (THINGS)", 760, 120),
+        ("(IT) (HAPPENED)", 760, 360),
+        ("(IT) (HAPPENED)", 360, 760),
+    ] {
+        let b = flow_boxes(
+            w,
+            h,
+            &format!("[ {items} ] [ 0 0 {w} {h} ] << /Gap 10 >> textflow"),
+        );
+        assert!((b[0][2] - b[1][2]).abs() < 0.01, "{items} {w}x{h}: {b:?}");
+        assert!(b[1][1] > -0.01, "{items} {w}x{h}: {b:?}");
+    }
+    // One line alone still fills the lower box.
+    let b = flow_boxes(900, 90, "[ (IT) ] [ 0 0 900 90 ] /display textflow");
+    assert!((b[0][3] - 90.0).abs() < 0.01, "{b:?}");
+}
+
+#[test]
+fn tracking_keeps_a_combining_accent_on_its_letter() {
+    // The same word with its accents composed and as marks of their own.
+    let ink = |text: &str, draw: &str| {
+        let mut m = sized(
+            800,
+            400,
+            &format!(
+                "/l [ ({text}) ] [ 20 20 700 300 ] << /Size 60 /Track 0.5 >> textflow 0 get def
+                 /scene {{ l {draw} }} def"
+            ),
+        );
+        ink_box(&mut m, 1.0)
+    };
+    for draw in [
+        "showline",
+        "/whole 0 /fade kinetic",
+        "/glyphs 0 /fade kinetic",
+    ] {
+        let one = ink("\u{c9}T\u{c9}", draw);
+        let two = ink("E\u{301}TE\u{301}", draw);
+        for k in [0, 2] {
+            assert!((one[k] - two[k]).abs() <= 4.0, "{draw}: {one:?} {two:?}");
+        }
+    }
+}
+
+#[test]
 fn a_flows_options_are_the_stacks_or_a_lines_own() {
     // A slot keeps its height, a line with a /Size its size, while fitted
     // lines give way; a line's own option beats the stack's.
@@ -5261,6 +5311,13 @@ fn a_flow_copes_with_empty_long_and_crowded_lines() {
         );
         m.render_at(0.0).unwrap_or_else(|e| panic!("{b}: {e}"));
     }
+    // Lines that would overlap: a gap below 0 is taken as it is given.
+    let b = flow_boxes(
+        800,
+        400,
+        "[ (AAA) (BBB) ] [ 0 0 760 360 ] << /Size 50 /Gap -10 >> textflow",
+    );
+    assert!((b[0][1] - b[1][1] - b[1][3] + 10.0).abs() < 0.01, "{b:?}");
     // A line with a /Size that is too long for the box is made to fit it.
     let b = flow_boxes(
         200,
@@ -5274,7 +5331,7 @@ fn a_flow_copes_with_empty_long_and_crowded_lines() {
         300,
         "[ (I) (REMEMBER) ] [ 0 0 600 300 ] /display textflow",
     );
-    assert!(b[1][3] > 40.0, "{b:?}");
+    assert!(b[1][3] > 30.0 && b[0][2] < b[1][2], "{b:?}");
     // More than fits at any proportion: everything gives way together, inside.
     let s = "[ (A) (B) (C) (D) (E) ] [ 0 0 600 100 ] << /Size 60 /Gap 20 >> textflow";
     let b = flow_boxes(600, 100, s);
@@ -5488,6 +5545,10 @@ fn the_flow_words_check_their_operands_and_leave_no_dictionary_open() {
         ("[ (A) ] canvasbox << /Size 0 >> textflow".into(), 3),
         ("[ (A) ] canvasbox << /Align /centre >> textflow".into(), 3),
         ("[ (A) ] canvasbox << /Trak 0.1 >> textflow".into(), 3),
+        (
+            "[ [ (A) << /OneSize true >> ] ] canvasbox /display textflow".into(),
+            3,
+        ),
         ("(A) showline".into(), 1),
         ("1 dict showline".into(), 1),
         ("1 dict placeline".into(), 1),
