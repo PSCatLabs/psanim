@@ -124,8 +124,8 @@ fn a_track_sets_the_count_and_the_kick() {
 #[test]
 fn counts_is_one_length_wherever_it_is_asked() {
     let t = two_tempos();
-    // The longer held of the two tempos, not a mean that is neither.
-    let want = 2.0 / 3.0;
+    // The mean of the five gaps: fewer than eight, and no silence.
+    let want = (t[5] - t[0]) / 5.0;
     for at in [0.0, 1.0, 9.0] {
         let got = eval("/beat tempo", "1 counts = 8 counts = -2 counts =", &t, at);
         for (g, n) in got.iter().zip([1.0, 8.0, -2.0]) {
@@ -341,4 +341,90 @@ fn reads_of_the_track_let_a_host_sleep_until_it_changes() {
     m.push_event("beat", 3.0);
     assert!(!m.unchanged_at(2.65));
     assert_ne!(a, m.render_at(2.65).unwrap().premultiplied.to_vec());
+}
+
+/// Draw `scene` at `at` on a live track with `before`, send `sent` ahead of
+/// the clock, and say whether the frame counts as unchanged at `ask`, and
+/// whether its picture is the one drawn there.
+fn sent_ahead(scene: &str, before: &[f64], at: f64, sent: &[f64], ask: f64) -> (bool, bool) {
+    let mut m = load(scene, signals(before));
+    let drawn = m.render_at(at).unwrap().premultiplied.to_vec();
+    assert!(m.unchanged_at(at), "{scene}");
+    for t in sent {
+        m.push_event("beat", *t);
+    }
+    let asleep = m.unchanged_at(ask);
+    let now = m.render_at(ask).unwrap().premultiplied.to_vec();
+    (asleep, drawn == now)
+}
+
+const COUNT: &str = "/beat tempo /scene { countnow dup floor sub 0.5 lt { 1 } { 0 } ifelse setgray
+     0 0 8 8 rectfill 0.4 steadyfor } def";
+const KICK: &str = "/beat tempo /scene { kick 0.3 gt { 1 } { 0 } ifelse setgray
+     0 0 8 8 rectfill 0.1 steadyfor } def";
+
+/// #730: on a beat `countnow` is whole and `kick` is 1 wherever the next
+/// beat is, so what they answer there does not show that it has changed.
+#[test]
+fn a_frame_drawn_on_a_beat_is_drawn_again_for_a_beat_sent_ahead() {
+    let half: Vec<f64> = (0..30).map(|k| f64::from(k) * 0.5).collect();
+    // The promises hold as they were made, and then a beat comes early.
+    assert_eq!(sent_ahead(COUNT, &half, 14.5, &[], 14.7), (true, true));
+    assert_eq!(
+        sent_ahead(COUNT, &half, 14.5, &[14.875], 14.7),
+        (false, false)
+    );
+    assert_eq!(sent_ahead(KICK, &[1.0, 1.5], 1.5, &[], 1.55), (true, true));
+    assert_eq!(
+        sent_ahead(KICK, &[1.0, 1.5], 1.5, &[1.6], 1.55),
+        (false, false)
+    );
+    // Before the first beat two changes can cancel at one moment: the count
+    // at 0 is -2 with beats at 2 and 3, and with 1 and 1.5 before them too.
+    let early = "/beat tempo /scene { countnow -1.5 gt { 1 } { 0 } ifelse setgray
+         0 0 8 8 rectfill 0.4 steadyfor } def";
+    assert_eq!(sent_ahead(early, &[2.0, 3.0], 0.0, &[], 0.35), (true, true));
+    assert!(!sent_ahead(early, &[2.0, 3.0], 0.0, &[1.0, 1.5], 0.35).0);
+}
+
+/// The same for a step that said it is settled: there no promise bounds how
+/// long the picture stays stale. The tick the frame shows is on the beat.
+#[test]
+fn a_step_settled_on_a_beat_runs_again_for_a_beat_sent_ahead() {
+    let src = "<< /Size [16 8] /Duration 20 /FPS 10 /StepRate 10 >> animation
+        /beat tempo /v 0 def
+        /step { /v countnow 2.3 lt { 0 } { 1 } ifelse def stepsettled } def
+        /scene { v setgray 0 0 8 8 rectfill } def";
+    for (sent, changes) in [(None, false), (Some(300.0), false), (Some(2.5), true)] {
+        let options = Options {
+            signals: signals(&[0.0, 1.0, 2.0, 100.0]),
+            ..Options::default()
+        };
+        let mut m = Movie::load(src, &options).unwrap();
+        m.render_at(2.0).unwrap();
+        let drawn = m.render_at(2.1).unwrap().premultiplied.to_vec();
+        if let Some(t) = sent {
+            m.push_event("beat", t);
+        }
+        assert_eq!(m.unchanged_at(2.4), !changes, "{sent:?}");
+        let now = m.render_at(2.4).unwrap().premultiplied.to_vec();
+        assert_eq!(drawn != now, changes, "{sent:?}");
+    }
+}
+
+/// What needs no new picture still sleeps: a promise that reads no track, one
+/// that reads the last event only, and a kick whose beat a far one leaves as
+/// it was.
+#[test]
+fn a_beat_sent_ahead_wakes_only_what_it_changes() {
+    let half: Vec<f64> = (0..30).map(|k| f64::from(k) * 0.5).collect();
+    let blink = "/scene { now pop 0 0 8 8 rectfill 0.4 steadyfor } def";
+    let since = "/scene { /beat sinceevent pop 0 0 8 8 rectfill 0.4 steadyfor } def";
+    for scene in [blink, since, KICK] {
+        assert!(sent_ahead(scene, &half, 14.5, &[20.0], 14.55).0, "{scene}");
+    }
+    // In the middle of a track, a beat added past its end changes neither.
+    for scene in [COUNT, KICK] {
+        assert!(sent_ahead(scene, &half, 5.0, &[15.0], 5.05).0, "{scene}");
+    }
 }

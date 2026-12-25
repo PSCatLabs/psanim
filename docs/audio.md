@@ -291,8 +291,10 @@ the track; `eventtime` gives the time of a beat still to come:
 
 `n counts` is one length for the whole film: n times the track's beat,
 the median over the track of the mean of eight beats in a row, silences
-left out (`psanim::signals::beat_length`, the tempo `analyze` prints). It
-is right for how long a thing lasts. Music drifts, so when a given beat falls is
+left out (`psanim::signals::beat_length`, the tempo `analyze` prints). At
+most two of the eight are taken for silences, when they are over 1.5
+times as long as the other six; a rhythm written by hand, 0.7 and 0.3 s
+in turn, has none, and a count of it is 0.5. It is right for how long a thing lasts. Music drifts, so when a given beat falls is
 `eventtime`'s to say. With a sidecar the words are pure: the same at any
 time, in any order, with `--from` and on any number of threads, and
 `--audio-offset` moves the beats with the sound. The track is there before
