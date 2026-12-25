@@ -172,6 +172,15 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
 - A GIF, APNG, WebP or a PNG sequence has no sound: `--audio` prints a
   warning and the frames are written anyway. ProRes takes it as 16-bit
   PCM, FFV1 as FLAC.
+- An MP4's sound is encoded with ffmpeg's `nmr` coder at an average rate
+  where ffmpeg has it (9.1 on), and with `twoloop` before that. In 9.1
+  `twoloop`, and `nmr` at its default constant rate, never finish some
+  sounds that start after silence (#733).
+- If ffmpeg stops making progress while it encodes a film with sound,
+  the render stops it and fails (exit 3), naming its version, and the
+  file that was there stays. It waits for five minutes of ffmpeg's own
+  progress reports that all say the same, so a slow machine or a long
+  film is not stopped. A video written in place (a FIFO) is not watched.
 - With `--json` the result has `"audio"`: the file, `"codec"` (`aac`,
   `opus`, `pcm_s16le` or `flac`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
   time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
