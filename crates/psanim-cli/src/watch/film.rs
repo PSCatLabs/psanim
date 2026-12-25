@@ -160,7 +160,6 @@ impl Film {
     ) -> Film {
         let meta = movie.meta().clone();
         let mut warnings = movie.setup_warnings();
-        warnings.extend(meta.preamble_warning());
         if !meta.shadowed.is_empty() {
             warnings.push(crate::shadowed_warning(&meta));
         }

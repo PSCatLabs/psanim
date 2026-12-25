@@ -152,25 +152,32 @@ fn warnings(result: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-fn preamble_warning(result: &serde_json::Value) -> Option<String> {
-    warnings(result)
-        .into_iter()
-        .find(|w| w.contains("before `animation`"))
+/// What `check` says about the code before `animation`: a note. It is
+/// never a warning, since a computed declaration needs that code (#79).
+fn preamble_note(result: &serde_json::Value) -> Option<String> {
+    let about = |w: &String| w.contains("before `animation`");
+    assert!(!warnings(result).iter().any(about), "{result}");
+    result["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap().to_string())
+        .find(about)
 }
 
 const SCENE: &str = "/scene { 0.5 setgray 0 0 64 48 rectfill } def";
 
 #[test]
-fn check_warns_about_a_slow_preamble() {
+fn check_notes_a_slow_preamble() {
     // Two million iterations: well over the 50 ms threshold.
     let r = run_json(
         "preamble_slow",
         &format!("1 1 2000000 {{ 3 mul pop 1 }} for\n{HEAD}{SCENE}"),
         &["check", "--count", "2"],
     );
-    let w = preamble_warning(&r).expect("a warning about the preamble");
+    let w = preamble_note(&r).expect("a note about the preamble");
     assert!(
-        w.contains("runs twice") && w.contains("after `animation`"),
+        w.contains("runs twice") && w.contains("the rest after `animation`"),
         "{w}"
     );
     assert!(w.contains("takes "), "{w}");
@@ -178,57 +185,84 @@ fn check_warns_about_a_slow_preamble() {
 }
 
 #[test]
-fn check_warns_about_a_printing_preamble_and_shows_the_print_once() {
+fn check_shows_what_a_preamble_prints_once_and_says_nothing_of_it() {
     let r = run_json(
         "preamble_prints",
         &format!("(hello) =\n{HEAD}{SCENE}"),
         &["check", "--count", "2"],
     );
-    let w = preamble_warning(&r).expect("a warning about the preamble");
-    assert!(w.contains("prints") && w.contains("runs twice"), "{w}");
+    assert_eq!(preamble_note(&r), None);
+    assert_eq!(r["movie"]["preamble_printed"], true);
     assert_eq!(r["printed"], "hello\n");
 }
 
 #[test]
-fn check_does_not_warn_about_definitions_before_animation() {
+fn check_does_not_note_definitions_before_animation() {
     let r = run_json(
         "preamble_clean",
         &format!("/dot {{ 2 2 rectfill }} def\n/pi2 {{ 6.2832 }} def\n{HEAD}{SCENE}"),
         &["check", "--count", "2"],
     );
-    assert_eq!(preamble_warning(&r), None);
+    assert_eq!(preamble_note(&r), None);
     // Slow or printing code after `animation` is not the preamble.
     let r = run_json(
         "preamble_after",
         &format!("{HEAD}(hello) =\n1 1 2000000 {{ 3 mul pop 1 }} for\n{SCENE}"),
         &["check", "--count", "2"],
     );
-    assert_eq!(preamble_warning(&r), None);
+    assert_eq!(preamble_note(&r), None);
 }
 
+/// `--at` and `--frame` past the end show the last frame, and say so.
 #[test]
-fn check_does_not_warn_about_a_component_that_prints_in_setup() {
-    // A movie whose length is its component's makes the instance above
-    // `animation`; the instance's debug report is not the preamble's.
-    let component =
-        "/c << /Size [64 48] /Duration 1 /Setup { (report) = } /Scene { } >> component\n";
-    let r = run_json(
-        "preamble_component",
-        &format!(
-            "{component}<< /Size [64 48] /Duration /c componentduration /FPS 10 >> animation\n{SCENE}"
+fn frame_and_sheet_say_when_they_were_asked_for_a_moment_past_the_end() {
+    // 10 frames in 1 s.
+    let src = format!("{HEAD}{SCENE}");
+    let notes = |r: &serde_json::Value| -> Vec<String> {
+        r["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap().to_string())
+            .collect()
+    };
+    for (cmd, args, frame, said) in [
+        (
+            "frame",
+            ["--at", "7.5"],
+            9,
+            "--at 7.5 is past the end (the film is 1.000 s long)",
         ),
-        &["check", "--count", "2"],
-    );
-    assert_eq!(preamble_warning(&r), None);
-    assert_eq!(r["movie"]["preamble_printed"], false);
-    assert_eq!(r["printed"], "report\n");
-    // The movie's own printing above `animation` still warns.
-    let r = run_json(
-        "preamble_component_and_own",
-        &format!("{component}(hello) =\n{HEAD}{SCENE}"),
-        &["check", "--count", "2"],
-    );
-    assert!(preamble_warning(&r).is_some());
+        (
+            "frame",
+            ["--frame", "10"],
+            9,
+            "--frame 10 is past the end (the film has 10 frames)",
+        ),
+        ("sheet", ["--at", "0,7.5"], 9, "--at 7.5 is past the end"),
+        // The end itself is the last frame by any reading.
+        ("frame", ["--at", "1"], 9, ""),
+        ("frame", ["--at", "0.95"], 9, ""),
+        ("frame", ["--frame", "9"], 9, ""),
+        ("sheet", ["--count", "3"], 9, ""),
+    ] {
+        let r = run_json("past_the_end", &src, &[cmd, args[0], args[1]]);
+        let shown = match cmd {
+            "frame" => r["frame"].as_u64(),
+            _ => r["frames"].as_array().unwrap().last().unwrap().as_u64(),
+        };
+        assert_eq!(shown, Some(frame), "{cmd} {args:?}");
+        let n = notes(&r);
+        if said.is_empty() {
+            assert!(n.is_empty(), "{cmd} {args:?}: {n:?}");
+        } else {
+            assert_eq!(n.len(), 1, "{cmd} {args:?}: {n:?}");
+            assert!(
+                n[0].contains(said) && n[0].contains("frame 9, at 0.900 s"),
+                "{n:?}"
+            );
+        }
+    }
 }
 
 /// Run `psanim <args...>` with `--json` and return the exit code, the last
