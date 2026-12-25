@@ -1302,7 +1302,9 @@ fn render_notes_a_song_of_another_length() {
     click_wav(&track, 3.0);
     for (duration, says) in [
         ("5", Some("the last 2.00 s")),
-        ("2", Some("cuts the song")),
+        // Shorter than the last click, at 2 s: only silence is cut by "2.5".
+        ("1.5", Some("cuts the song's last 1.50 s")),
+        ("2.5", None),
         ("3", None),
     ] {
         let ps = movie(
