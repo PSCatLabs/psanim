@@ -301,6 +301,10 @@ fn errors_name_the_stroke_and_the_field() {
             "stroke 1: /Lift is an array",
         ),
         (
+            "<< /Write 0 0 moveto 9 9 lineto capture /Speed 9 /Least -1 /Paint { pop } >>",
+            "stroke 1: /Least is -1",
+        ),
+        (
             "<< /At 0 /For 1 /Until 2 /Path { } /Paint { pop } >>",
             "stroke 1: /Until and /For are both given",
         ),
@@ -893,6 +897,13 @@ fn writing_is_timed_by_its_speed_lifts_and_pauses() {
         )),
         "0 5000 ; 8693 18693 ; 24792 26792 ; 26792\n"
     );
+    // /Least, for a hand that dots faster than a frame, or slower.
+    assert_eq!(
+        plan(&format!(
+            "<< /Write one /Speed 1000 /Least 0.01 {paint} >> << /Write one /Speed 1000 /Least 0.3 {paint} >>"
+        )),
+        "0 200 ; 700 3700 ; 3700\n"
+    );
     // Any stroke without /At follows on, a sweep too.
     assert_eq!(
         plan(&format!(
@@ -907,14 +918,14 @@ fn writing_is_timed_by_its_speed_lifts_and_pauses() {
             &format!("{dot} [ << /Write two /Speed 100 /Lift 0.1 {paint} >> ] paintplan {TIMES}"),
             1.0
         ),
-        "0 10000 ; 11000 11100 ; 11100\n"
+        "0 10000 ; 11000 11400 ; 11400\n"
     );
     assert_eq!(
         printed(
             &format!("{dot} [ << /Write two /For 1 /Lift 0.1 {paint} >> ] paintplan {TIMES}"),
             1.0
         ),
-        "0 8900 ; 9900 10000 ; 10000\n"
+        "0 8600 ; 9600 10000 ; 10000\n"
     );
 }
 

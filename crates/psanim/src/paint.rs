@@ -26,14 +26,17 @@ pub(crate) const MAX_PASSES: i64 = 1_000;
 const KINDS: &[&str] = &["along", "sweep", "soak"];
 const KEYS: &[&str] = &[
     "Kind", "At", "For", "Until", "Seed", "Paint", "Path", "Reveal", "Across", "Axis", "Passes",
-    "Ease", "Cache", "Write", "Speed", "Lift",
+    "Ease", "Cache", "Write", "Speed", "Lift", "Least",
 ];
 
 /// Seconds the pen is off the page between two strokes of a /Write, unless
 /// its /Lift says otherwise.
 const LIFT: f64 = 0.05;
-/// The least time a stroke of a /Write takes, so a dot is a stroke too.
-const DOT: f64 = 0.01;
+/// The least time a stroke of a /Write takes, unless its /Least says
+/// otherwise: a frame at 25 a second, so a pen is seen to touch every dot.
+const LEAST: f64 = 0.04;
+/// And the least a /Least may be: a stroke takes some time.
+const MOMENT: f64 = 1e-4;
 /// How long before a stroke starts `paintpen` leaves for it, at most: the
 /// pen rests through a pause and then moves.
 const TRAVEL: f64 = 0.35;
@@ -148,15 +151,15 @@ impl Lift {
 }
 
 /// The time each stroke of a /Write takes at a speed.
-fn at_speed(lengths: &[f64], speed: f64) -> Vec<f64> {
-    lengths.iter().map(|l| (l / speed).max(DOT)).collect()
+fn at_speed(lengths: &[f64], speed: f64, least: f64) -> Vec<f64> {
+    lengths.iter().map(|l| (l / speed).max(least)).collect()
 }
 
 /// The time each takes when all of them, without their lifts, fill `room`
 /// seconds: at one speed, but for those too short to take a moment at it.
 /// `None` when there is no room for a moment each.
-fn fitted(lengths: &[f64], room: f64) -> Option<Vec<f64>> {
-    if room < DOT * lengths.len() as f64 {
+fn fitted(lengths: &[f64], room: f64, least: f64) -> Option<Vec<f64>> {
+    if room < least * lengths.len() as f64 {
         return None;
     }
     let mut dots = vec![false; lengths.len()];
@@ -167,7 +170,7 @@ fn fitted(lengths: &[f64], room: f64) -> Option<Vec<f64>> {
             .filter(|(_, d)| !**d)
             .map(|(l, _)| l)
             .sum();
-        let left = room - DOT * dots.iter().filter(|d| **d).count() as f64;
+        let left = room - least * dots.iter().filter(|d| **d).count() as f64;
         if long <= 0.0 {
             // Nothing but dots: an even share each.
             return Some(vec![room / lengths.len() as f64; lengths.len()]);
@@ -175,7 +178,7 @@ fn fitted(lengths: &[f64], room: f64) -> Option<Vec<f64>> {
         let speed = long / left;
         let mut more = false;
         for (d, l) in dots.iter_mut().zip(lengths) {
-            if !*d && l / speed < DOT {
+            if !*d && l / speed < least {
                 *d = true;
                 more = true;
             }
@@ -185,7 +188,7 @@ fn fitted(lengths: &[f64], room: f64) -> Option<Vec<f64>> {
                 lengths
                     .iter()
                     .zip(&dots)
-                    .map(|(l, d)| if *d { DOT } else { l / speed })
+                    .map(|(l, d)| if *d { least } else { l / speed })
                     .collect(),
             );
         }
@@ -209,7 +212,7 @@ struct Clock {
 fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Checked>, String> {
     let at = |field: &str, what: &str| format!("paintplan: stroke {item}: /{field} {what}");
     let Some(write) = v.get("Write") else {
-        for key in ["Speed", "Lift"] {
+        for key in ["Speed", "Lift", "Least"] {
             if v.get(key).is_some() {
                 return Err(at(
                     key,
@@ -242,6 +245,22 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Ch
         ));
     }
     let lift = Lift::read(v.get("Lift")).map_err(|e| at("Lift", &e))?;
+    let least = match v.get("Least") {
+        None => LEAST,
+        Some(x) => x
+            .as_f64()
+            .filter(|l| l.is_finite() && *l >= 0.0)
+            .ok_or_else(|| {
+                at(
+                    "Least",
+                    &format!(
+                        "is {}: the least time a stroke takes, a dot too, in seconds, 0 or more",
+                        show(x)
+                    ),
+                )
+            })?
+            .max(MOMENT),
+    };
     let t0 = match v.get("At") {
         // check_stroke says what is wrong with one that is no number.
         Some(x) => x.as_f64().unwrap_or(0.0),
@@ -256,11 +275,11 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Ch
         .collect();
     let lifts: f64 = gaps.iter().sum();
     let span = |key: &str, d: f64| {
-        fitted(&lengths, d - lifts).ok_or_else(|| {
+        fitted(&lengths, d - lifts, least).ok_or_else(|| {
             at(
                 key,
                 &format!(
-                    "is {}: its {} lift{} ({lifts} s) leave no time to draw {n} stroke{}, at {DOT} s each or more",
+                    "is {}: its {} lift{} ({lifts:.2} s) leave no time to draw {n} stroke{}, at {least} s each or more",
                     show(v.get(key).unwrap_or(&Value::Null)),
                     n - 1,
                     if n == 2 { "" } else { "s" },
@@ -283,7 +302,7 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Ch
             ));
         }
         (Some(s), None, None) => match s.as_f64().filter(|s| s.is_finite() && *s > 0.0) {
-            Some(speed) => at_speed(&lengths, speed),
+            Some(speed) => at_speed(&lengths, speed, least),
             None => {
                 return Err(at(
                     "Speed",
@@ -307,7 +326,7 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Ch
         (None, None, Some(e)) if e.as_f64().is_some_and(|e| e.is_finite() && e > t0) => {
             span("Until", e.as_f64().unwrap_or(t0 + 1.0) - t0)?
         }
-        _ => vec![DOT; n],
+        _ => vec![least; n],
     };
     // Everything the strokes share is checked once, on the entry with its
     // first stroke's path; each stroke is then a copy with its own.
@@ -316,7 +335,7 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Ch
     };
     let mut entries: Vec<(String, Value)> = entries
         .iter()
-        .filter(|(key, _)| !["Write", "Speed", "Lift"].contains(&key.as_str()))
+        .filter(|(key, _)| !["Write", "Speed", "Lift", "Least"].contains(&key.as_str()))
         .cloned()
         .collect();
     entries.push(("Path".into(), strokes[0].path.clone()));

@@ -614,8 +614,10 @@ that code.
   It is the whole gap, not added to the lift, so what is written is what is
   seen. An entry without `/At` follows the one before: that is what makes
   a pause mean anything, and a changed word move all that comes after it.
-- **The least time is a moment (0.01 s), not a length**: a dot of no
-  length must still be a stroke, whatever the units.
+- **No stroke takes less than a frame**, `/Least 0.04`: at 0.01 a dot
+  began and ended between two frames and came up under a lifted pen, which
+  a blind viewer noticed. It is a time and not a length, as Chalk Proof's
+  was, so it holds in any units.
 - **A lift may grow with the way.** One time for every lift suits lettering
   and makes a pen cross a drawing in three frames, which a blind viewer
   called a teleport. `/Lift [s v]` adds the distance at v, as Chalk Lecture

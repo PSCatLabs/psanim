@@ -1,5 +1,5 @@
 %!PS
-% Poster: 27
+% Poster: 37.7
 % Directions
 %
 % Somebody draws a friend the way to their house: the station, the road,
@@ -154,9 +154,10 @@
 /overlay {
   plan paintlive
   plan paintpen {
-    { stroke# /pen get 0 pen } {                % down, on its stroke
+    { stroke# /pen get 0 pen } {                % down, on its stroke; up, higher the longer the way
       dup stroke# /next exch def 1 sub stroke# /prev exch def
-      next /pen get prev /pen get eq { next /pen get 7 pen } {
+      next /pen get prev /pen get eq {
+        next /pen get next /At get prev /Until get sub 24 mul 3 9 clamp pen } {
         pop pop                                 % up, for the other pen: one leaves, one comes
         now prev /Until get sub 0.7 div dup 1 lt
           { prev /To get exch prev /pen get exch carried } { pop } ifelse

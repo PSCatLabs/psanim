@@ -253,7 +253,8 @@ is 0: how long the stroke takes, in seconds, more than 0`.
   canvas, so placed in a persistent movie it belongs in `overlay`; in
   the scene `paintkept` refuses.
 
-`gallery/chalk-lecture/` (265 strokes of chalk in a hand's order) and
+`gallery/directions/` (a map drawn and lettered with a pen, from `capture`
+and `/Write`), `gallery/chalk-lecture/` (265 strokes of chalk in a hand's order) and
 `gallery/evening-harbour/` (56 strokes of gouache: broad bands, sweeps, soaks, liner) are written this way.
 
 A straight sweep and a bloom no longer need the tricks they did by hand
@@ -306,7 +307,8 @@ one after another, given `/Write` and a `/Speed`.
 - **Lifts and pauses.** `/Lift` (0.05) is the seconds between two strokes,
   and between two entries. In a drawing whose strokes are far apart the
   pen would cross the page in a frame or two: `/Lift [0.05 2500]` adds the
-  time the way takes at 2500 units a second. A number in the list is the
+  time the way takes at 2500 units a second. No stroke takes less than
+  `/Least` (0.04 s: a dot gets a frame of its own, with the pen on it). A number in the list is the
   whole gap instead: leave one after each idea.
 - **The pen.** `plan paintpen` gives `x y k down true` from the start of
   the first stroke to the end of the last, on its way to the next stroke
