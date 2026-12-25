@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use psanim::{Movie, raster};
 
 use crate::Fail;
+use crate::moving::Look;
 
 /// Consecutive frames rendered for one chunk of the sweep.
 const CHUNK: u64 = 24;
@@ -73,6 +74,9 @@ pub struct Pop {
     /// The largest spiking tile's change, and its change either side.
     pub change: f32,
     pub around: f32,
+    /// Text on the move, as its own pixels say ([`Look::explains`]): no pop,
+    /// though it tells those next to it that something moves there.
+    moving: bool,
 }
 
 pub struct Scanner {
@@ -142,6 +146,15 @@ impl Scanner {
     /// been rendered.
     pub fn motion(&self, index: u64) -> Option<f64> {
         self.pairs.get(&index).map(|p| p.motion)
+    }
+
+    /// Whether the pairs either side of (`index`, `index + 1`) both change
+    /// by a good part of `motion`: the picture is on the move there, which
+    /// is no cut. (A flash has a still pair on one side of each change.)
+    pub fn amid_motion(&self, index: u64, motion: f64) -> bool {
+        let near = |k: Option<u64>| k.and_then(|k| self.motions.get(&k));
+        let moves = |m: Option<&f64>| m.is_some_and(|m| *m >= 0.5 * motion);
+        moves(near(index.checked_sub(1))) && moves(near(index.checked_add(1)))
     }
 
     /// The whole-frame change of every pair of frames measured so far.
@@ -222,6 +235,7 @@ impl Scanner {
                 around = before.tiles[t].max(after.tiles[t]);
             }
         }
+        let moving = self.is_text(p, &spikes, &at.tiles);
         let u = self.unit;
         let cells = spikes
             .iter()
@@ -243,8 +257,53 @@ impl Scanner {
                 cells,
                 change,
                 around,
+                moving,
             },
         );
+    }
+
+    /// Whether every one of the `spikes` of the pair `p` is text on the move.
+    fn is_text(&self, p: u64, spikes: &[usize], changes: &[f32]) -> bool {
+        let look = Look {
+            w: self.w,
+            h: self.h,
+            unit: self.unit,
+            canvas_h: self.canvas_h,
+        };
+        let pixels = |t: usize| {
+            let (x, y) = (t % self.cols * self.tile, t / self.cols * self.tile);
+            [
+                x,
+                y,
+                (x + self.tile).min(self.w),
+                (y + self.tile).min(self.h),
+            ]
+        };
+        // The part of the tiles in an area that change.
+        let shown = |[x0, y0, x1, y1]: [f64; 4]| {
+            let within = (0..changes.len()).filter(|t| {
+                let [a, b, c, d] = pixels(*t).map(|v| v as f64);
+                a < x1 && c > x0 && b < y1 && d > y0
+            });
+            let (n, on) = within.fold((0, 0), |(n, on), t| {
+                (n + 1, on + usize::from(changes[t] >= raster::MIN_CHANGE))
+            });
+            f64::from(on as u32) / f64::from(n.max(1) as u32)
+        };
+        let (Some(from), Some(to)) = (self.get(p), self.get(p + 1)) else {
+            return false;
+        };
+        let coming = self.get(p + 2).map(|c| [from, to, c]);
+        let going = p
+            .checked_sub(1)
+            .and_then(|q| self.get(q))
+            .map(|c| [to, from, c]);
+        spikes.iter().all(|&t| {
+            [coming, going]
+                .into_iter()
+                .flatten()
+                .any(|frames| look.explains(frames, pixels(t), changes[t], shown))
+        })
     }
 
     /// Sort what was judged into isolated pops and repeated changes.
@@ -305,6 +364,9 @@ impl Scanner {
         let mut repeated: Vec<([f64; 4], Vec<u64>)> = Vec::new();
         for (i, pop) in alone.iter().enumerate() {
             let members: Vec<usize> = (0..alone.len()).filter(|j| group[*j] == group[i]).collect();
+            if members.iter().all(|j| alone[*j].moving) {
+                continue;
+            }
             if members.len() < 2 {
                 pops.push((*pop).clone());
             } else if members[0] == i {

@@ -14,7 +14,7 @@ working directory.
 | Command | Does |
 |---|---|
 | `info` | Prints what the program declares: canvas, output size, duration, frames, mode, seed, parameters. |
-| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
+| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start, transition end and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
 | `watch` | Shows the movie in a page on this machine that follows the file: save, and the new version is drawn where the old one was ("`watch`, in detail", below). |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
@@ -52,7 +52,7 @@ is kept per command; past that the text ends with
 | `--events NAME` | the frame at each event of a track, and the one before it; `--count` is then how many events (default 8) | sheet |
 | `--all` | every frame | check |
 | `--sync NAME` | the events the picture is compared with ("Sync", below) | check |
-| `--sweep N` | exactly N runs of 24 frames scanned for pops, and every beat start and reel clip start, the same on any machine | check |
+| `--sweep N` | exactly N runs of 24 frames scanned for pops, and every beat start, transition end and reel clip start, the same on any machine | check |
 
 ## Size and timing
 
@@ -888,7 +888,8 @@ into a string made in setup; operands setup left on the stack; an event track
 the movie follows that has no events (below); for a `/Loop true` movie, a join whose step
 is larger than the steps beside it and than the film's other big steps;
 code before `animation` that prints or takes more than 50 ms; a blank
-frame where a storyboard beat or a reel's clip starts; text with a character the font has
+frame where a storyboard beat starts, a transition into one ends, or a
+reel's clip starts; text with a character the font has
 no glyph for, text cut off at an edge, and type too small to read. Under
 `--all`, also every local abrupt change. Notes (not problems): opening
 from or closing to the background; local abrupt changes in the default
@@ -965,7 +966,9 @@ both passes and its time counts toward the 50 ms. `info --json` and `check --jso
 
 **Abrupt change.** Two kinds. A change that fills the frame (a cut) is a
 whole-frame difference many times the typical one, seen among the sampled
-frames, or a tile pop over more than half the tiles. A cut is always a
+frames, or a tile pop over more than half the tiles. (Where the pairs
+before and after both change by at least half as much, the picture is on
+the move there, and the whole-frame difference is no cut.) A cut is always a
 warning, because films rarely mean one by accident. A local pop is found
 tile by tile: the preview is cut into tiles about a twentieth of its width
 (16 pixels at the default 320), and a pair of adjacent frames is flagged
@@ -1007,7 +1010,20 @@ seconds the remaining beats are left out and a note says how many. With
 `--sweep N` there is no time limit here either, so every beat start (up to
 64) is looked at on any machine; `--all` looks at every frame and skips it. The summary line says how many beat
 starts were looked at; `--json` has it as `beat_scan` (`beats`, `skipped`,
-`ms`), and the beats themselves in `movie.beats`.
+`ms`, and the two below), and the beats themselves in `movie.beats`.
+
+A transition into a beat starts where the beat does and ends where the
+beat before it ends, away from any beat's start. A body timed from there
+(a `during` for the length of the transition, an `after` that comes a frame
+late) can leave its gap on that frame, so `check` renders the five frames
+around the end of each transition as well (at most 64; one on a beat
+start's frame is looked at there), and warns in the same way, naming the
+beat the transition goes into. These looks share the beat starts' 2
+seconds and go last: one is left out when the time left is needed for the
+beat starts still to come, and a note says how many were. The summary line
+counts them, and `beat_scan` has them as `transition_ends` and
+`ends_skipped`. A gap of one or two frames is found; a longer one needs
+`--all`.
 
 **Around the reel clip starts.** A `reel`'s clips meet in the same way, and
 a clip whose procedure draws nothing for its first frame or two leaves a
@@ -1025,7 +1041,8 @@ pace, which holds in a scope that only shifts the clock (`during`,
 movie's (a component held with `/After /hold`, `timescaled`, `reversed`,
 the backward half of `pingpong`), the frames drawn then are ignored; the
 part of its run at the movie's pace still counts. The window brackets
-a gap of one or two frames; a longer one needs `--all`. A pure movie finds every clip
+a gap of one or two frames; a longer one needs `--all`, and so does a gap
+where a reel's own `[dur /transition]` ends: only the starts are looked at. A pure movie finds every clip
 start of a reel from the first sampled frame that draws it; a movie with
 history cannot go back, so a clip start before that frame is left out and
 a note says so. The look has its own 2 s limit like the beats', and none
@@ -1132,10 +1149,17 @@ judged. A stateful
 or persistent movie's text is what the frame and the ticks run to reach it
 drew.
 
-Three more rules keep intended motion out of the report. A spike with
+Four more rules keep intended motion out of the report. A spike with
 another spike within three tiles in the pair before or after is motion
 (a wipe, or a fast edge crossing the frame, changes each tile for one pair
-only, tile after tile). Small changes (at most 8 tiles) that recur within a
+only, tile after tile). Text on its way is motion too: a large line that
+rises out of a mask (`/mask-up`) uncovers an accent, or the foot of a
+letter, in one pair of frames, and that tile alone spikes. `check` knows
+where each frame drew each string, so it looks for the pixels that changed
+where the string went; if they are there, the string moved. A string that
+appears whole, or jumps and rests, is still reported, as is anything that
+changes beside it. This is asked of text only: a picture or a shape that
+comes out of a mask can still be reported. Small changes (at most 8 tiles) that recur within a
 tile of each other (a counter, typed letters, lights coming on one by one)
 are one note naming the area and the frames. And more than one pair in
 twenty popping is a style (sparkle, particles): one note. A persistent
@@ -1161,8 +1185,8 @@ frames is looked at more thinly (35 ms a frame: 2 runs, about 50 pairs;
 over about 100 ms: none beyond the sampled frames, and a note says so).
 How many runs that is depends on the machine's speed, so when it is fewer
 than 8 a note names the number: `--sweep N` scans exactly N runs, with no
-time limit, and looks around every storyboard beat start ("Around the
-beat starts", above), so it gives the same pairs and the same findings on
+time limit, and looks around every storyboard beat start and transition
+end ("Around the beat starts", above), so it gives the same pairs and the same findings on
 any machine (`--json` has it as `pop_scan.stretches`, with `sized_by`
 "time", "flag" or "all"). The summary line says how many of the frame pairs were
 covered. `--all` covers every one: use it before a long render. If a

@@ -1006,6 +1006,9 @@ pub fn tile_differences(a: &[u8], b: &[u8], w: usize, h: usize, tile: usize) -> 
         .collect()
 }
 
+/// The least change of a tile that is one ([`pop_tiles`]).
+pub const MIN_CHANGE: f32 = 0.04;
+
 /// A pop is a spike in time: a tile whose change between two frames is far
 /// above the same tile's change in the pairs either side. `before`, `at`
 /// and `after` are [`tile_differences`] of three consecutive frame pairs;
@@ -1019,7 +1022,6 @@ pub fn tile_differences(a: &[u8], b: &[u8], w: usize, h: usize, tile: usize) -> 
 /// a fade grows from pair to pair. Only a change that is there for one
 /// pair, and not the next or the last, is a pop.
 pub fn pop_tiles(before: &[f32], at: &[f32], after: &[f32]) -> Vec<usize> {
-    const MIN_CHANGE: f32 = 0.04;
     const RATIO: f32 = 4.0;
     if before.len() != at.len() || after.len() != at.len() {
         return Vec::new();
