@@ -593,8 +593,9 @@ environment, can read it.
 `verify` runs `scripts/semver_check.py` (#406): `cargo semver-checks`
 compares the public API of each published crate that has a library with
 the last version on crates.io, the highest final one below the version
-being released (a patch to an older series is compared with that series,
-and `0.4.1` with `0.4.0` even when that one was yanked).
+being released (a patch to an older series is compared with that series).
+A yanked version is skipped, since a break may be why it was yanked, unless
+it is the only one of its series: `0.4.1` is compared with a yanked `0.4.0`.
 `psanim-cli` is only a binary, so it has no Rust API and the script says
 so; its commands and flags are reviewed by hand ([STABILITY.md](STABILITY.md)).
 What a break does depends on the version, by Cargo's rules for `0.x`:

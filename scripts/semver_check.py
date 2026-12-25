@@ -56,9 +56,10 @@ def baseline(target, published):
     """The version to compare `target` with, or None when there is none.
     `published` is [(version, yanked)]. The same version when it is out,
     else the highest one below it (a patch to an older series is compared
-    with that series). One it must be compatible with comes first, yanked or
-    not: a lock file keeps a yanked version, and 0.4.1 replaces a yanked
-    0.4.0. In the same way, a yanked one counts last among the others."""
+    with that series). One it must be compatible with comes first, and within
+    that a yanked one last: 0.3.2 after a yanked 0.3.1 is compared with
+    0.3.0, or a break that 0.3.1 was yanked for would pass; 0.4.1 after a
+    yanked 0.4.0, the only one of its series, with 0.4.0."""
     finals = [(tuple(map(int, v.split("."))), y) for v, y in published if FINAL.fullmatch(v)]
     if any(v == target for v, _ in finals):
         return target
