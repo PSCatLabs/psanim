@@ -136,8 +136,8 @@ judged from a still (#196). `render --contact-sheet` draws the same.
   the strip, an onset (`audio.onset`) a blue ring under it, one of the
   movie's `/Cues` a green diamond, and an event of another track named with
   `--events` a purple square. Each kind has its own lane, so a beat and its
-  onset both show. Where marks are too close for their shapes, only their
-  lines are drawn.
+  onset both show. Where marks are too close for all their shapes, the
+  lines are thin and only some have one: that says nothing of the beat.
 - **Loudness** is `audio.level` as amplitude, against the sound's loudest
   moment. It is smoothed (measured over about 45 ms), so on a sheet of
   neighbouring frames it swells some 40 ms before a hit: read the time from

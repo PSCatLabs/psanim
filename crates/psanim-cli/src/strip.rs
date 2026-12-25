@@ -297,8 +297,8 @@ impl Sound {
         }
         if let Some(beats) = &self.beats {
             let y = top + f64::from(TICKS) + f64::from(HEADS) / 2.0;
-            self.draw_marks(ink, beats, pieces, y, |ink, x, room| {
-                let w = if room { 1.0 } else { 0.5 };
+            self.draw_marks(ink, beats, pieces, y, |ink, x, crowded| {
+                let w = if crowded { 0.5 } else { 1.0 };
                 ink.fill([x - w, y, x + w, below], beats.rgb, |_, _| true);
             });
         }
@@ -312,7 +312,8 @@ impl Sound {
     }
 
     /// One kind's marks along a row: a stem each, and a head where there is
-    /// room beside the last one.
+    /// room beside the last one. All the row's stems are of one weight, thin
+    /// where some have no head: a heavier line would read as a stronger beat.
     fn draw_marks(
         &self,
         ink: &mut Ink,
@@ -321,25 +322,29 @@ impl Sound {
         y: f64,
         stem: impl Fn(&mut Ink, f64, bool),
     ) {
-        let mut last = f64::NEG_INFINITY;
+        let mut at = Vec::new();
         for p in pieces {
             // A moment on the join of two pieces, or of two rows, belongs to
             // the later one.
             let from = marks.times.partition_point(|t| *t < p.t0);
-            for &t in &marks.times[from..] {
-                if t >= p.t1 {
-                    break;
-                }
-                if !(0.0..self.duration).contains(&t) {
-                    continue;
-                }
-                let x = p.x_of(t);
-                let room = x - last >= 2.0 * HALF + 1.0;
-                stem(ink, x, room);
-                if room {
-                    ink.head(marks.shape, x, y, marks.rgb);
-                    last = x;
-                }
+            at.extend(
+                marks.times[from..]
+                    .iter()
+                    .take_while(|t| **t < p.t1)
+                    .filter(|t| (0.0..self.duration).contains(*t))
+                    .map(|t| p.x_of(*t)),
+            );
+        }
+        let wide = 2.0 * HALF + 1.0;
+        let crowded = at.windows(2).any(|w| w[1] - w[0] < wide);
+        for x in &at {
+            stem(ink, *x, crowded);
+        }
+        let mut last = f64::NEG_INFINITY;
+        for x in at {
+            if x - last >= wide {
+                ink.head(marks.shape, x, y, marks.rgb);
+                last = x;
             }
         }
     }
