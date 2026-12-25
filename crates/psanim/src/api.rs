@@ -1436,7 +1436,7 @@ pub const API: &[ApiEntry] = &[
         "pktype",
         "fontsize",
         "-  fontsize  size",
-        "The size of the current font.",
+        "The size of the current font, as `face` or `scalefont` set it, in a pixel face too.",
     ),
     e(
         "pktype",
