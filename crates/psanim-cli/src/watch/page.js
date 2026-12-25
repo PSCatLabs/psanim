@@ -85,6 +85,7 @@ function seek(t) {
 function jump(t) {
   seek(t);
   heard = frameAt(t) - 1;
+  done = -1;
 }
 
 /** Start or stop the clock and the sound, as `playing` and `waiting` say. */
@@ -113,7 +114,7 @@ function setPlaying(on) {
   playing = on;
   waiting = false;
   shownAt = performance.now();
-  if (!on) hush();
+  if (!on) stopHere();
   if (on && film && base >= last() / film.movie.fps) jump(0);
   run();
   label();
@@ -319,13 +320,15 @@ let out = null; // its volume: 0 when muted
 /** Frame index to its sounds, each [frame, voice, seconds after it, gain,
  * pan]: of every frame the server has told of. */
 let said = new Map();
-let heard = -1; // the last frame whose sounds have had their turn
+let heard = -1; // the last frame whose sounds were handed over
+let done = -1; // the film's time up to which they are not to be again
 /** A voice's number to its samples: { buffer, ready }. */
 const voices = new Map();
+let queue = []; // the sounds whose turn it is, in the film's order
 let ringing = []; // the sounds handed to the browser, the oldest first
-let cuts = 0; // how often they were cut
 /** The last sound handed over: its time in the film, and when it starts. */
-let latest = { at: 0, when: 0 };
+const NONE = { at: 0, when: -Infinity };
+let latest = NONE;
 let voiceFailed = null;
 
 /** Take in what the server says sounds in frame `k` and just before it. */
@@ -369,7 +372,7 @@ function voice(id) {
     voiceFailed ??= kept.error;
     return kept;
   }
-  const v = { buffer: null, error: null };
+  const v = { buffer: null, error: null, failed: false };
   v.ready = fetch(`voice?id=${id}`).then(async (r) => {
     if (!r.ok) throw new Error(`${r.status}`);
     if (r.headers.get("content-type") === "audio/wav") {
@@ -384,12 +387,17 @@ function voice(id) {
       }
     } else {
       v.error = (await r.json()).error;
+      v.failed = true;
       voiceFailed ??= v.error;
       showNotes();
     }
   }).catch(() => {
-    // The server is gone or busy, or the answer was cut off: another time.
-    if (voices.get(id) === v) voices.delete(id);
+    // The server is gone or busy, or the answer was cut off: not at once
+    // again.
+    v.failed = true;
+    setTimeout(() => {
+      if (voices.get(id) === v) voices.delete(id);
+    }, 1000);
   });
   voices.set(id, v);
   return v;
@@ -407,6 +415,8 @@ const held = () => atRest() && !(navigator.userActivation?.hasBeenActive ?? true
  * in the film. The next follow in turn, and catch up at twice its pace. */
 function sound(t) {
   const { fps } = film.movie;
+  // One that waits for samples that never come is given up.
+  if (queue.length) ring();
   // A sound handed over now is heard this much later.
   const lag = Math.min(player?.outputLatency || 0, 0.25);
   heard = Math.max(heard, frameAt(t) - Math.ceil(LATE * fps) - 1);
@@ -416,40 +426,48 @@ function sound(t) {
   // On its way to start: they keep their turn.
   if (atRest() && !held()) return;
   const due = [];
-  for (let k = heard + 1; k <= to; k++) due.push(...(said.get(k) ?? []));
+  for (let k = heard + 1; k <= to; k++) {
+    for (const s of said.get(k) ?? []) {
+      const at = k / fps + s[2];
+      if (at > done) due.push({ at, id: s[1], gain: s[3], pan: s[4] });
+    }
+  }
   heard = to;
   if (!due.length || !player || atRest()) return;
-  const at = (s) => s[0] / fps + s[2];
-  const late = Math.max(0, t + lag - Math.min(...due.map(at)));
+  const late = Math.max(0, t + lag - Math.min(...due.map((s) => s.at)));
   const start = player.currentTime - t - lag + late;
-  for (const s of due) {
-    const gap = at(s) - latest.at;
-    const when = Math.max(start + at(s), gap < 0 ? 0 : latest.when + gap / 2);
-    latest = { at: at(s), when };
-    ring(s, when);
+  for (const s of due) queue.push({ ...s, wish: start + s.at });
+  ring();
+}
+
+/** Hand over what is in the queue, each at the time it wishes or as soon
+ * after it as those before it leave room. One whose samples are on the way
+ * holds up the ones after it, until it is too late itself. */
+function ring() {
+  while (queue.length) {
+    const v = voice(queue[0].id);
+    const late = player.currentTime > queue[0].wish + LATE;
+    if (!v.buffer && !v.failed && !late) {
+      v.ready.then(ring);
+      return;
+    }
+    const s = queue.shift();
+    if (v.buffer && !late) ringOne(v.buffer, s);
   }
 }
 
-function ring([, id, , gain, pan], when) {
-  const v = voice(id);
-  if (!v.buffer) {
-    // Its samples are on the way; not after a cut, nor too late.
-    const of = cuts;
-    v.ready.then(() => {
-      if (v.buffer && cuts === of && player.currentTime < when + LATE) ringNow(v.buffer, when, gain, pan);
-    });
-    return;
-  }
-  ringNow(v.buffer, when, gain, pan);
-}
-
-function ringNow(buffer, when, gain, pan) {
+function ringOne(buffer, { at, gain, pan, wish }) {
+  // Half as far from the one before as in the film, at least: but no wait
+  // for the length of a stretch in which the player was at rest.
+  const gap = Math.min(at - latest.at, LATE) / 2;
+  const when = Math.max(wish, player.currentTime, gap < 0 ? 0 : latest.when + gap);
+  latest = { at, when };
   const source = new AudioBufferSourceNode(player, { buffer });
   const level = new GainNode(player, { gain });
   source.connect(level).connect(new StereoPannerNode(player, { pan })).connect(out);
   const one = { source, level };
   source.onended = () => (ringing = ringing.filter((r) => r !== one));
-  source.start(Math.max(when, player.currentTime));
+  source.start(when);
   ringing.push(one);
   while (ringing.length > RINGING) fade(ringing.shift());
 }
@@ -459,14 +477,20 @@ function fade({ source, level }) {
   source.stop(player.currentTime + 0.03);
 }
 
-/** Cut what rings: the film was paused, moved or saved. */
+/** Cut what rings, the film going on from here later, or in another
+ * version: what was handed over and has not been heard comes again. */
+function stopHere() {
+  hush();
+  done = base;
+  if (film) heard = frameAt(base) - 1;
+}
+
+/** Cut what rings, and what was to. */
 function hush() {
-  cuts += 1;
-  // What was handed over ahead of the clock has not been heard.
-  if (film) heard = Math.min(heard, frameAt(base));
+  queue = [];
   for (const r of ringing) fade(r);
   ringing = [];
-  latest = { at: 0, when: 0 };
+  latest = NONE;
   // A player at rest keeps some computers awake.
   setTimeout(() => {
     if (!playing && player?.state === "running") player.suspend();
@@ -519,9 +543,8 @@ function hear(m) {
 function newFilm(f) {
   const first = film === null && shown === -1 && picture.width === 1;
   now();
-  hush();
-  // The frame under the playhead has had its turn, or not, as before.
-  const turn = film && heard >= frameAt(base) ? 0 : 1;
+  // Paused, it has stopped already.
+  if (playing) stopHere();
   film = f;
   said = new Map();
   voiceFailed = null;
@@ -534,7 +557,7 @@ function newFilm(f) {
   // A shorter film: the playhead goes to its last frame.
   const end = last() / f.movie.fps;
   if (base > end) seek(end);
-  heard = frameAt(base) - turn;
+  heard = frameAt(base) - 1;
   $("scrub").max = last();
   const m = f.movie;
   $("facts").textContent = `${m.pixel_width} x ${m.pixel_height} px, ${m.fps} fps, ${m.mode}`;

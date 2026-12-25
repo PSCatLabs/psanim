@@ -156,10 +156,8 @@ impl Steps {
         let mut last = None;
         for s in sounds.list {
             let tick = (s.t * self.tick_rate).round() as u64;
-            let of = self.by_tick.entry(tick).or_default();
             if last != Some(tick) {
-                self.held -= of.len();
-                of.clear();
+                self.held -= self.by_tick.remove(&tick).map_or(0, |of| of.len());
             }
             last = Some(tick);
             if let Err(e) = mix::resolve(&s.name, &self.making.map) {
@@ -170,7 +168,7 @@ impl Steps {
                 continue;
             }
             self.held += 1;
-            of.push(s);
+            self.by_tick.entry(tick).or_default().push(s);
         }
     }
 
@@ -331,6 +329,35 @@ mod tests {
             .collect();
         // Ticks 6, 9, ... 36, each two ticks a frame after it ran.
         assert_eq!(frames, [4, 5, 7, 8, 10, 11, 13, 14, 16, 17, 19]);
+    }
+
+    /// Each tick sounds under a name nothing is called: nothing is kept
+    /// but the warning, however long the film is.
+    #[test]
+    fn a_name_nothing_is_called_is_said_once_and_not_kept() {
+        let (_, mut s) = movie(30.0, 60.0, false);
+        let sound = |tick: u64, name: &str| Sound {
+            t: tick as f64 / 60.0,
+            name: name.into(),
+            opts: SoundOpts::default(),
+            catchup: false,
+        };
+        for tick in 0..500 {
+            s.take(Sounds {
+                list: vec![sound(tick, "nosuch"), sound(tick, "nosuch")],
+                dropped: 0,
+            });
+        }
+        assert!(s.by_tick.is_empty());
+        assert_eq!((s.held, s.warnings().count()), (0, 1));
+        // And what is kept is bounded.
+        for tick in 0..MOST_SOUNDS as u64 + 10 {
+            s.take(Sounds {
+                list: vec![sound(tick, "tick")],
+                dropped: 0,
+            });
+            assert!(s.held <= MOST_SOUNDS && s.by_tick.len() == s.held);
+        }
     }
 
     #[test]
