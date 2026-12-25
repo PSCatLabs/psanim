@@ -628,7 +628,7 @@ impl Ctx {
     /// one that was a missing event's (`Movie::silent_tracks`).
     pub fn note_times(&self, times: &[f64]) {
         let replay = self.signals.stand_in.is_some();
-        self.silent.note_times(times, self.global_t, replay);
+        self.silent.note_times(times, replay);
     }
 
     /// `steadyfor`: the frame promises its picture holds for `d` more

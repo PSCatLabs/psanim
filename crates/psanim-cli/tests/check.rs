@@ -1682,6 +1682,27 @@ fn a_million_of_the_movies_own_is_not_a_missing_event() {
         );
         only_warning(name, &src, &[], "audio.beat");
     }
+    // In a movie with a step: a frame the film never draws (at its end) is
+    // not drawn to find this out, whether it would fail or never end. And a
+    // time only the step uses.
+    let step = "<< /Size [64 48] /Duration 1 /FPS 10 /Step /step >> animation ";
+    let after = "/audio.beat 0 eventtime { } after";
+    for (name, body, scene) in [
+        (
+            "step_fails",
+            "/k 1 def",
+            &*format!("1 1 now sub div pop {after}"),
+        ),
+        (
+            "step_hangs",
+            "/k 1 def",
+            &*format!("now 1 ge {{ {{ }} loop }} if {after}"),
+        ),
+        ("step_only", after, ""),
+    ] {
+        let src = format!("{step}/step {{ {body} }} def /scene {{ {DOT} {scene} }} def");
+        only_warning(name, &src, &["--all"], "audio.beat");
+    }
     // Used a great many times in one frame.
     let src = format!(
         "{SHORT}/T /audio.beat 4 eventtime def /scene {{ {DOT} 9000 {{ T {{ }} after }} repeat }} def"

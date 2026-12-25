@@ -1647,6 +1647,7 @@ impl Movie {
     /// is the motion-blur accumulation rather than the canvas.
     fn draw(&mut self, index: u64, time: f64) -> Result<bool, Error> {
         let phase = Phase::Frame { index, time };
+        self.ctx.borrow().silent.note_frame(time);
         self.last_steps = 0;
         self.last_ticks = 0;
         // The frame shown last time may have been the painting plus an

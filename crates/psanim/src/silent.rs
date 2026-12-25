@@ -10,7 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use crate::engine::{Meta, Mode, Movie, Options};
+use crate::engine::{Meta, Movie, Options};
 use crate::pace::{BeatOf, NEVER};
 use crate::reads::Probe;
 use crate::signals::Signals;
@@ -64,6 +64,10 @@ const MAX_USED: usize = 1 << 16;
 /// itself (`{ /name k eventtime 1000000 eq { exit } if ... } loop`).
 const PACE: u64 = 4;
 const SLACK: u64 = 1_000_000;
+/// The most steps any replay may take, the one of the movie as it is too:
+/// it draws fewer frames than the movie did, which one that keeps state may
+/// not end on.
+const MOST_STEPS: u64 = 1_000_000_000;
 
 /// Late times, by their bits, and how often each came.
 pub(crate) type Counts = BTreeMap<u64, u64>;
@@ -87,9 +91,11 @@ pub(crate) struct Silent {
     /// The movie does something only a live host reads (`steadyfor`,
     /// `stepsettled`, `hitregion`): its events are the host's to send.
     hosted: Cell<bool>,
-    /// Moments of the movie's clock at which it used a late time: its own
-    /// (`0 1e6 { } during`), or a missing event's. Spread over the frames
-    /// drawn: of the moments seen, every `stride`-th is kept.
+    /// The time of the frame being drawn.
+    frame: Cell<f64>,
+    /// The times of frames that used a late time, or whose steps did: the
+    /// movie's own (`0 1e6 { } during`), or a missing event's. Spread over
+    /// the frames drawn: of those seen, every `stride`-th is kept.
     moments: RefCell<Vec<f64>>,
     stride: Cell<usize>,
     seen: Cell<usize>,
@@ -126,9 +132,13 @@ impl Silent {
         }
     }
 
-    /// The movie uses `times` as moments, at `now` on its own clock; `replay`
-    /// when this is one.
-    pub fn note_times(&self, times: &[f64], now: f64, replay: bool) {
+    /// The frame at `time` is about to be drawn, with the steps up to it.
+    pub fn note_frame(&self, time: f64) {
+        self.frame.set(time);
+    }
+
+    /// The movie uses `times` as moments; `replay` when this is one.
+    pub fn note_times(&self, times: &[f64], replay: bool) {
         if !times.iter().any(|t| is_late(*t)) {
             return;
         }
@@ -139,6 +149,7 @@ impl Silent {
             }
             return;
         }
+        let now = self.frame.get();
         if self.last.replace(Some(now)) == Some(now) {
             return;
         }
@@ -218,13 +229,8 @@ fn replay(
     }
     let mut movie = Movie::load(source, &options).ok()?;
     let mut taken = movie.setup_steps();
-    // A simulation's tick at a moment shows in the frame after it.
-    let tick = match movie.meta().mode {
-        Mode::Pure => 0.0,
-        _ => 1.0 / movie.meta().tick_rate,
-    };
     for t in moments {
-        movie.render_at(t + tick).ok()?;
+        movie.render_at(*t).ok()?;
         taken = taken.saturating_add(movie.last_frame_steps());
         if taken > steps {
             return None;
@@ -269,10 +275,11 @@ pub(crate) fn look(
     let (Some(again), Some(first)) = (again, asked.peek()) else {
         return tracks;
     };
-    let Some(was) = replay(again, &first.name, NEVER, &moments, u64::MAX) else {
+    let Some(was) = replay(again, &first.name, NEVER, &moments, MOST_STEPS) else {
         return tracks;
     };
     let steps = was.steps.saturating_mul(PACE).saturating_add(SLACK);
+    let steps = steps.min(MOST_STEPS);
     for track in asked.take(MAX_REPLAYS) {
         if let Some(is) = replay(again, &track.name, STAND_IN, &moments, steps) {
             track.timeline = moved(&was.declared, &is.declared);
