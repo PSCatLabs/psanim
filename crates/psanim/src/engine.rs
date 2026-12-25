@@ -615,10 +615,7 @@ fn storyboard_beats(interp: &Interp) -> Vec<Beat> {
             })
         })
         .collect();
-    // A transition as long as the beat before it starts where that beat does
-    // (to a rounding): the one that ends first is the earlier.
-    let start = |b: &Beat| (b.start * 1e6).round();
-    beats.sort_by(|a, b| start(a).total_cmp(&start(b)).then(a.end.total_cmp(&b.end)));
+    beats.sort_by(|a, b| a.start.total_cmp(&b.start));
     beats
 }
 

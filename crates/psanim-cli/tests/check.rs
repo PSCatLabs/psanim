@@ -1342,7 +1342,6 @@ fn a_transition_over_a_whole_beat_ends_where_that_beat_does() {
             &src,
             &["--count", "1", "--sweep", "0"],
         );
-        assert_eq!(json["movie"]["beats"][0]["name"], first, "{json}");
         let want = format!(
             "blank frame [90] (t=3.00s) where the transition into storyboard beat /{second} ends"
         );

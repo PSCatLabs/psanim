@@ -1918,13 +1918,18 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let mut ends: Vec<End> = if c.has("all") {
         Vec::new()
     } else {
-        meta.beats
+        // A transition as long as the beat before it starts where that beat
+        // does (to a rounding): the one that ends first is the earlier.
+        let start = |b: &psanim::Beat| (b.start * 1e6).round();
+        let mut beats: Vec<&psanim::Beat> = meta.beats.iter().collect();
+        beats.sort_by(|a, b| start(a).total_cmp(&start(b)).then(a.end.total_cmp(&b.end)));
+        beats
             .windows(2)
             .filter(|pair| pair[1].transition_in)
             .map(|pair| End {
                 frame: (pair[0].end * meta.fps - 1e-6).ceil().max(0.0) as u64,
                 time: pair[0].end,
-                beat: &pair[1],
+                beat: pair[1],
                 frames: Vec::new(),
             })
             .filter(|e| looked_around(e.frame) && !beat_starts.iter().any(|(f, _)| *f == e.frame))

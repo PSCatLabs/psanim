@@ -334,7 +334,8 @@ impl Mix {
                 continue;
             }
             if !self.muted {
-                resolve(&name, &self.map).map_err(|e| format!("sound at {t} s: {e}"))?;
+                resolve(&name, &self.map)
+                    .map_err(|e| format!("sound at {} s: {e}", crate::seconds(t)))?;
             }
             *self.by_name.entry(name.clone()).or_insert(0) += 1;
             self.placed.push(Placed {
