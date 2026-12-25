@@ -417,7 +417,7 @@ end
 %   role's face at the largest size that fits the box's width; [ (text)
 %   << ... >> ], the same with options of its own; or a number, a slot in the
 %   stack that high (for a rule, a picture) and as wide as the lines stand
-%   together, whose line only has a /Box.
+%   together, whose line only has a /Box; [ number << /Gap g >> ] is one too.
 %   opts, all optional: /Role /display; /Size, the size to set a line at
 %   instead of fitting it (still made smaller if it is wider than the box);
 %   /Track 0, ems between letters; /Gap 3 vmin, above a line; /Align /left
@@ -428,8 +428,8 @@ end
 %   everything.
 %   Edges are the ink's, so lines of different sizes stand flush, and
 %   heights are the capitals'; an accent or a descender hangs in the gap,
-%   which opens when less than half of it would be left clear. An empty
-%   line takes no room.
+%   which opens when less than half of it would be left clear, and stays
+%   inside the box at its top and bottom. An empty line takes no room.
 % A line is a dictionary: /Text; /Box, the box its capitals cover; /Font;
 % /Size; /Track; and /.ink, how the text's reach follows its tracking, in
 % ems: [left, its growth, right, its growth, align (0 to 1)].
@@ -462,7 +462,7 @@ end
   dup type /stringtype eq { pop true } {
   dup type /arraytype ne { pop false } {
   dup length 2 ne { pop false } {
-    aload pop .tfopts? exch type /stringtype eq and
+    aload pop .tfopts? exch dup .num? { 0 ge } { type /stringtype eq } ifelse and
   } ifelse } ifelse } ifelse } ifelse
 } bind def
 % (str) .tfspaces -> before after      how many spaces it starts and ends with
@@ -484,13 +484,13 @@ end
       tf-hang null ne {
         /tf-g tf-r /Gap get tf-m mul def
         /tf-y tf-y  tf-g  tf-hang tf-r /Rise get tf-z mul add tf-g 2 div add  max add def
-      } if
+      } { /tf-y tf-r /Rise get tf-z mul def } ifelse
       tf-r /Top tf-y put  tf-r /Now tf-z put
       /tf-y tf-y tf-r /Cap get tf-z mul add def
       /tf-hang tf-r /Drop get tf-z mul def
     } { tf-r /Top tf-y put } ifelse
   } forall
-  tf-y
+  tf-y tf-hang null ne { tf-hang add } if
 } bind def
 % ems .tfpast -> ems      how far a line reaches past its capitals' box: a round
 %   letter's overshoot is not counted
@@ -621,11 +621,12 @@ end
   end
 } bind def
 % line placeline -> (text)     select a line's face, move to where it starts and
-%   leave its text: for `typewrite`, `charpath`, `partbox` ... `showline` and
-%   `kinetic` also space it by its /Track.
+%   leave its text: for `typewrite`, `charpath`, `partbox` ... These set it
+%   with no tracking, so it starts where that sits right for its /Align;
+%   `showline` and `kinetic` space it by its /Track.
 /placeline {
   dup .aline? not { /placeline errordict /typecheck get exec } if
-  dup /Track get .tfset
+  0 .tfset
 } bind def
 % line showline -     show a line of a `textflow` in its place
 /showline {

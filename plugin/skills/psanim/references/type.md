@@ -95,7 +95,8 @@ takes the capitals as 0.72 of the size, and comes out smaller.
 
 An item is a string, fitted to the width of the box; `[ (text) << ... >> ]`,
 with options of its own; or a number, an empty slot that high and as
-wide as the lines stand together. The options:
+wide as the lines stand together (`[ 0.8 vmin << /Gap 5 vmin >> ]`, with
+a gap of its own). The options:
 
 | key | default | |
 |---|---|---|
@@ -109,12 +110,17 @@ wide as the lines stand together. The options:
 
 `/VAlign` and `/OneSize` are the stack's; the others can be a line's own.
 When the stack is too tall, the fitted lines shrink together, so their
-edges still line up; a line with a `/Size` keeps it until the fitted ones
-are no larger than it. An empty string takes no room and keeps its place
+edges still line up, inside the box's sides; a line with a `/Size` keeps
+it until the fitted ones are no larger than it. That is what happens to
+short lines in a wide frame: the block is as tall as the box and
+narrower. Look at every shape, `/Align` it for that (`/center` in the
+middle of a wide frame), and to fill the width use fewer or longer lines
+or a smaller `/Gap`; `line /Box get 2 get` is how wide a line came out. An empty string takes no room and keeps its place
 in the list, so a language with no subtitle needs no other layout. The
 letters themselves stand flush, not their side bearings, and a descender
 or an accent hangs in the gap, which opens only when it would be more
-than half filled.
+than half filled; those of the first and the last line stay inside the
+box.
 
 Each line on its own time, with a rule that follows the first one:
 

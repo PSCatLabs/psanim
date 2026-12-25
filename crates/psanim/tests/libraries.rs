@@ -5192,6 +5192,13 @@ fn a_flows_options_are_the_stacks_or_a_lines_own() {
     assert_eq!((c[1][0], c[1][2]), (c[0][0], c[0][2]), "{c:?}");
     assert!((b[2][3] - 6.0).abs() < 0.01, "{b:?}");
     assert!(b[3][1].abs() < 0.01, "{b:?}");
+    // A slot with a gap of its own.
+    let c = flow_boxes(
+        600,
+        300,
+        "[ (A) [ 6 << /Gap 40 >> ] ] [ 0 0 600 300 ] << /Size 50 >> textflow",
+    );
+    assert!((c[0][1] - c[1][1] - 46.0).abs() < 0.01, "{c:?}");
     // Down the box: /VAlign.
     let at = |v: &str| {
         let b = flow_boxes(
@@ -5294,6 +5301,21 @@ fn a_fitted_line_changes_smoothly_as_its_box_and_neighbours_do() {
 
 #[test]
 fn accents_and_descenders_hang_in_the_gap_until_it_is_half_full() {
+    // Those of the first and the last line stay inside the box.
+    for valign in ["top", "middle", "bottom"] {
+        let mut m = sized(
+            600,
+            300,
+            &format!(
+                "/f [ (ÉTÉ) (gyp) ] [ 40 40 520 220 ] << /VAlign /{valign} >> textflow def /scene {{ f {{ showline }} forall }} def"
+            ),
+        );
+        let b = ink_box(&mut m, 0.0);
+        assert!(
+            b[1] >= 38.0 && b[3] <= 262.0 && b[3] - b[1] > 210.0,
+            "{valign}: {b:?}"
+        );
+    }
     let gap = |a: &str, b: &str, g: f64| {
         let b = flow_boxes(
             800,
@@ -5358,6 +5380,18 @@ fn tracked_kinetic_text_ends_as_the_line_and_starts_empty() {
             assert_eq!(m.take_output(), "", "{unit} {spec}");
         }
     }
+    // `placeline` leaves the text for words that do not track it, and places
+    // it for that: still about the line's middle.
+    let mut m = sized(
+        400,
+        240,
+        &format!("{flow} /scene {{ l placeline show }} def"),
+    );
+    let (b, i) = (ink_box(&mut plain, 0.0), ink_box(&mut m, 0.0));
+    assert!(
+        (b[0] + b[2] - i[0] - i[2]).abs() <= 2.0 && i[2] - i[0] < b[2] - b[0],
+        "{b:?} {i:?}"
+    );
     // Without tracking it is what it was: the same as the plain string.
     for unit in ["glyphs", "words", "whole"] {
         let scene = |spec: &str| {

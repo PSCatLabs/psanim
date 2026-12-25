@@ -575,7 +575,9 @@ size from parameters and check the other shapes:
 `psanim sheet film.ps --param w=1080 --param h=1920`. What breaks first
 is text fitted by width beside text placed by fraction: place a
 neighbour relative to the fitted line (`fontsize`, `textbox`), not at a
-fixed fraction of the page.
+fixed fraction of the page. For lines of type under one another
+`textflow` does that, with no layout per shape
+([type.md](type.md#a-stack-of-lines)).
 
 ## Which words restart the clock
 
