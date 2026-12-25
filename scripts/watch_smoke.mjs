@@ -37,7 +37,7 @@ const at = args.indexOf("--psanim");
 const root = fileURLToPath(new URL("..", import.meta.url));
 const psanim = at >= 0 ? args.splice(at, 2)[1] : join(root, "target/release/psanim");
 const names = args.filter((a) => !a.startsWith("--"));
-const WAIT = Number(process.env.WATCH_SMOKE_WAIT ?? (prove ? 5000 : 60_000));
+const WAIT = Number(process.env.WATCH_SMOKE_WAIT ?? (prove ? 15_000 : 60_000));
 
 const dir = mkdtempSync(join(tmpdir(), "psanim-watch-smoke-"));
 const started = performance.now();
@@ -123,12 +123,14 @@ function spy(fps) {
   // and when it starts, and at what frame the film will be then.
   window.__steps = [];
   window.__cut = 0;
-  // The round it is in: how often the slider has jumped back.
+  // The round it is in: how often the slider has gone back by half the
+  // film (at a stall it goes back a little).
   window.__round = 0;
   let last = 0;
   const look = () => {
-    const k = Number(document.getElementById("scrub")?.value ?? 0);
-    if (k < last) window.__round += 1;
+    const scrub = document.getElementById("scrub");
+    const k = Number(scrub?.value ?? 0);
+    if (last - k > Number(scrub?.max ?? 0) / 2) window.__round += 1;
     last = k;
     requestAnimationFrame(look);
   };
@@ -269,18 +271,20 @@ class Watched {
     return this.until("the sound begins", () => this.page.evaluate((when) => window.__player.currentTime > when, s.when));
   }
 
-  /** Play on from here until `count` sounds of the step have begun, with a
-   * pause of `rest` ms before each has begun, after each, and at the start
-   * of a round: those that began, each once and in order (`beats` of them in
-   * a round), whenever the pauses came. */
-  async pausing(count, beats, rest) {
+  /** Play from frame `k`, before the first sound of a round, until `count`
+   * sounds of the step have begun, with a pause of `rest` ms before each has
+   * begun, after each, and at the start of a round: they began each once
+   * and in order (`beats` of them in a round), whenever the pauses came. */
+  async pausing(k, count, beats, rest) {
     const attempt = () => this.page.evaluate(async ({ count, rest, wait }) => {
       const play = document.getElementById("play");
       const n = window.__steps.length;
       const from = performance.now();
       const paused = new Set();
+      const start = window.__round;
       let last = from;
       let gap = 0;
+      paused.add(`round ${start}`);
       play.click();
       for (;;) {
         const now = await new Promise(requestAnimationFrame);
@@ -292,11 +296,10 @@ class Watched {
         const s = window.__steps.slice(n).at(-1);
         const name = s && `${s.which} ${begun.includes(s) ? "after" : "before"}`;
         const round = `round ${window.__round}`;
-        if (paused.size === 0) paused.add(round);
         const why = [round, name].find((x) => x && !paused.has(x));
         if (!why && !enough && !late) continue;
         play.click();
-        if (enough || late) return { begun: window.__begun?.(n) ?? [], gap, paused: [...paused] };
+        if (enough || late) return { begun: window.__begun?.(n) ?? [], start, gap, paused: [...paused].slice(1) };
         paused.add(why);
         await new Promise((done) => setTimeout(done, rest));
         play.click();
@@ -304,13 +307,18 @@ class Watched {
       }
     }, { count, rest, wait: WAIT });
     // A page held up for half a second leaves sounds out: look again.
-    let r = await attempt();
-    for (let i = 0; i < 4 && r.gap > 300; i++) r = await attempt();
+    let r;
+    for (let i = 0; i < 5 && !(r?.gap < 300); i++) {
+      await this.scrub(k);
+      // The slider's own jump back is no round.
+      await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      r = await attempt();
+    }
     const all = JSON.stringify(r);
     must(r.begun.length >= count, `${r.begun.length} sounds, not ${count}: ${all}`);
-    const place = (s) => s.round * beats + s.which;
     for (const [i, s] of r.begun.entries()) {
-      must(i === 0 || place(s) === place(r.begun[i - 1]) + 1, `sound ${s.which} came after ${r.begun[i - 1]?.which}: ${all}`);
+      const place = (s.round - r.start) * beats + s.which;
+      must(place === i + 1, `sound ${place} began in place of ${i + 1}: ${all}`);
     }
     return r;
   }
@@ -635,15 +643,16 @@ Object.assign(CHECKS, {
     const text = `<< /Size [${FRAMES} 40] /Duration ${SECONDS} /FPS 2 /StepRate 60 >> animation
 /scene { 1 0 0 setrgbcolor 0 0 ${FRAMES} 40 rectfill 1 setgray now ${FPS} mul round 0 1 40 rectfill } def
 /n 0 def
-/step { n 30 mod 24 eq { /tone << /Gain n 24 sub 30 div 1 add 10 div /Length 0.05 >> sound } if /n n 1 add def } def
+/step { n 30 mod 24 eq n 180 lt and { /tone << /Gain n 24 sub 30 div 1 add 10 div /Length 0.05 >> sound } if /n n 1 add def } def
 `;
     return watching(browser, { text, edit }, async (w) => {
       await w.shows(RED);
       await w.scrub(1);
       await w.shows(RED, 15);
-      // Seven a round: the eighth would be after the last frame.
-      const { paused } = await w.pausing(10, 7, 60);
-      return `paused at: ${paused.slice(1).join(", ")}`;
+      // Six a round, the last well before the last frame: paused in that,
+      // the film would start again by Play and not by itself.
+      const { paused } = await w.pausing(1, 7, 6, 60);
+      return `paused at: ${paused.join(", ")}`;
     });
   },
 
@@ -683,8 +692,23 @@ Object.assign(CHECKS, {
       await w.scrub(0);
       await w.shows(RED, 0);
       // Long enough for the pictures to come up to the clock.
-      const { paused } = await w.pausing(8, 8, 300);
-      return `paused at: ${paused.slice(1).join(", ")}`;
+      const { paused } = await w.pausing(0, 8, 8, 300);
+      return `paused at: ${paused.join(", ")}`;
+    });
+  },
+
+  "a round does not begin before the last one's sounds are here": async (browser, edit) => {
+    // Slow in its last frames only, which sound.
+    const text = sounding(RED, { beats: [111, 112, 113, 114, 115, 116, 117, 118], step: "n 104 gt { 0 1 4000000 { pop } for } if" });
+    return watching(browser, { text, edit }, async (w) => {
+      await w.shows(RED);
+      await w.scrub(90);
+      await w.shows(RED, 90);
+      const n = (await w.steps()).length;
+      await w.page.locator("#play").click();
+      const eight = await w.until("eight sounds", async () => (await w.steps(n)).length >= 8 && (await w.steps(n)).slice(0, 8));
+      const heard = eight.map((s) => s.which).join();
+      must(heard === "1,2,3,4,5,6,7,8", `the sounds of the last frames: ${heard}`);
     });
   },
 
@@ -747,6 +771,7 @@ const MIDDLE = "a pause in the middle of a frame keeps the sounds still to come,
 const LATE = "sounds whose samples come late keep their distance";
 const ONCE = "a step's sounds play as the film comes to them, once a round";
 const AGAIN = "a step's sounds are not played again by a pause, the slider or a save";
+const LAST = "a round does not begin before the last one's sounds are here";
 const BEHIND = "a pause while the simulation is behind loses no sound";
 const SLOW = "a simulation slower than the film sounds with its pictures";
 
@@ -755,7 +780,7 @@ const SLOW = "a simulation slower than the film sounds with its pictures";
 const BREAKS = [
   { name: "the script does not parse", from: "// The page of `psanim watch`.", to: ") // ", fails: Object.keys(CHECKS) },
   { name: "the clock does not run", from: "base + (t - from) / 1000", to: "base", fails: ["the film plays by itself, and again from the start"] },
-  { name: "the film does not start again", from: "if (running() && t >= end) {", to: "if (false) {", fails: ["the film plays by itself, and again from the start"] },
+  { name: "the film does not start again", from: "if (t >= end && (running() || (playing && ready(last())))) {", to: "if (false) {", fails: ["the film plays by itself, and again from the start"] },
   { name: "the slider does nothing", from: '$("scrub").oninput = ', to: "const unused = ", fails: ["the slider and the keys go to a frame"] },
   { name: "a key steps the wrong way", from: "go(at + (e.shiftKey ? second : 1))", to: "go(at - (e.shiftKey ? second : 1))", fails: ["the slider and the keys go to a frame"] },
   { name: "a new version is not taken up", from: "if (s.film && s.film.gen !== film?.gen) newFilm(s.film);", to: "if (s.film && !film) newFilm(s.film);", fails: ["an edit shows where the playhead was, in the same page"] },
@@ -768,7 +793,7 @@ const BREAKS = [
   { name: "a stall waits for more frames than are asked for", from: "const list = wanted(at).filter((k) => k >= at);", to: "const list = Array.from({ length: 30 }, (_, j) => at + j);", fails: [STALL] },
   { name: "a player put to rest is not woken", from: "if (playing && atRest()) player.resume().catch(() => {});\n    };", to: "};", fails: [ONCE] },
   { name: "a step's sounds are not played", from: "  if (running()) sound(t);", to: "", fails: [ONCE, AGAIN, SLOW] },
-  { name: "a step's sounds do not come again in the next round", from: "    jump(t % end);\n    heard = -1;", to: "    seek(t % end);", fails: [ONCE] },
+  { name: "a step's sounds do not come again in the next round", from: "      jump(t % end);\n      heard = -1;", to: "      seek(t % end);", fails: [ONCE] },
   { name: "a step's sounds play again and again", from: "  heard = Math.max(heard, to);", to: "", fails: [ONCE, AGAIN, SLOW] },
   { name: "every voice has the same samples", from: "const v = voice(queue[0].id);", to: "const v = voices.values().next().value;", fails: [ONCE] },
   { name: "a step's sound rings on when paused", from: "  for (const r of ringing) fade(r);", to: "", fails: [AGAIN] },
@@ -780,7 +805,8 @@ const BREAKS = [
   { name: "a pause loses the sounds still to come", from: "  again.push(...cut, ...queue);", to: "", fails: [MIDDLE] },
   { name: "a pause plays the frame it is in again", from: "filter((r) => r.when > t)", to: "filter(() => true)", fails: [MIDDLE] },
   { name: "a pause passes over what the pictures are late with", from: "  again.push(...cut, ...queue);", to: "  again.push(...cut, ...queue);\n  heard = Math.max(heard, frameAt(base));", fails: [BEHIND] },
-  { name: "a round begins with the sounds of the last one played", from: "    jump(t % end);\n    heard = -1;", to: "    jump(t % end);\n    heard = -1;\n    done = { frame: last(), at: latest.at + end };", fails: [MIDDLE, AGAIN] },
+  { name: "a round begins with the sounds of the last one played", from: "      again = left;", to: "      again = left;\n      skip = latest.at + end - 0.5;", fails: [MIDDLE, AGAIN] },
+  { name: "the film starts again before its last sounds are here", from: "if (sounds && !said.has(last()) && !frames.has(last())) {", to: "if (false) {", fails: [LAST] },
   { name: "the sound plays on when paused", from: "  if (!running()) {\n    audio.pause();", to: "  if (!running()) {", fails: ["the soundtrack runs with the picture"] },
 ];
 
@@ -824,7 +850,16 @@ try {
     }
     say(`${name} ${browser.version()}`);
     if (prove) {
-      for (const b of BREAKS.filter((b) => b.name.includes(only))) {
+      // A check that fails by itself would see every break.
+      const list = BREAKS.filter((b) => b.name.includes(only));
+      for (const check of new Set(list.flatMap((b) => b.fails))) {
+        const { why } = await run(browser, check);
+        if (!why) continue;
+        ran += 1;
+        bad += 1;
+        say(`FAILED with nothing broken: ${check}\n    ${why}`);
+      }
+      for (const b of list) {
         for (const check of b.fails) {
           ran += 1;
           const { why } = await run(browser, check, broken(b));

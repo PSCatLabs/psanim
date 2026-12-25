@@ -91,7 +91,7 @@ function jump(t) {
 function afresh(t) {
   heard = frameAt(t) - 1;
   again = [];
-  done = { frame: -1, at: 0 };
+  played = skip = -Infinity;
 }
 
 /** Start or stop the clock and the sound, as `playing` and `waiting` say. */
@@ -279,18 +279,27 @@ function tick() {
   }
   let t = now();
   const end = film.movie.frames / film.movie.fps;
-  if (running() && t >= end) {
-    sound(t);
-    // What it still has to play is from before the start of this round.
-    for (const s of [...queue, ...ringing.map((r) => r.s)]) {
-      s.at -= end;
-      s.frame -= film.movie.frames;
+  if (t >= end && (running() || (playing && ready(last())))) {
+    // What the last pictures sound comes with them: wait for those.
+    if (sounds && !said.has(last()) && !frames.has(last())) {
+      waiting = true;
+      run();
+    } else {
+      waiting = false;
+      sound(t);
+      // What it still has to play is from before the start of this round.
+      const left = again;
+      for (const s of [...left, ...queue, ...ringing.map((r) => r.s)]) {
+        s.at -= end;
+        s.frame -= film.movie.frames;
+      }
+      latest = { at: latest.at - end, when: latest.when };
+      jump(t % end);
+      heard = -1;
+      again = left;
+      run();
+      t = base;
     }
-    latest = { at: latest.at - end, when: latest.when };
-    jump(t % end);
-    heard = -1;
-    run();
-    t = base;
   }
   const at = frameAt(t);
   const k = due(at);
@@ -333,11 +342,11 @@ let out = null; // its volume: 0 when muted
 /** Frame index to its sounds, each [frame, voice, seconds after it, gain,
  * pan]: of every frame the server has told of. */
 let said = new Map();
+let sounds = false; // whether the newest frame came with any word of them
 let heard = -1; // the last frame whose sounds were handed over
 let again = []; // of those, the ones a pause cut before they began
-/** Of the frames up to `frame`, what is before the film's time `at` was
- * played by the version before. */
-let done = { frame: -1, at: 0 };
+let played = -Infinity; // the last tick of this round whose sound was
+let skip = -Infinity; // the tick up to which another version has played
 /** A voice's number to its samples: { buffer, ready }. */
 const voices = new Map();
 let queue = []; // the sounds whose turn it is, in the film's order
@@ -348,18 +357,19 @@ let latest = NONE;
 let voiceFailed = null;
 
 /** Take in what the server says sounds in frame `k` and just before it. */
-function learn(k, sounds) {
-  if (!sounds) return;
+function learn(k, news) {
+  sounds = Boolean(news);
+  if (!news) return;
   const fresh = new Map();
-  for (let i = sounds.from; i <= k; i++) fresh.set(i, []);
-  for (const s of sounds.list) fresh.get(s[0]).push(s);
+  for (let i = news.from; i <= k; i++) fresh.set(i, []);
+  for (const s of news.list) fresh.get(s[0]).push(s);
   for (const [i, list] of fresh) if (list.length || !said.has(i)) said.set(i, list);
   // The most a film of a day gathers; frames come again with their sounds.
   for (const i of said.keys()) {
     if (said.size <= 50_000) break;
     said.delete(i);
   }
-  if (!sounds.list.length) return;
+  if (!news.list.length) return;
   if (!player) {
     try {
       player = new AudioContext();
@@ -378,7 +388,7 @@ function learn(k, sounds) {
     if (playing) run();
     label();
   }
-  for (const s of sounds.list) voice(s[1]);
+  for (const s of news.list) voice(s[1]);
 }
 
 /** The voice's samples, asked for once. */
@@ -439,17 +449,24 @@ function sound(t) {
   let to = frameAt(t + SOON + lag);
   while (to > heard && !said.has(to)) to--;
   if (to <= heard && !again.length) return;
-  // On its way to start: they keep their turn.
-  if (atRest() && !held()) return;
   const due = again;
   again = [];
   for (let k = heard + 1; k <= to; k++) {
     for (const s of said.get(k) ?? []) {
       const at = k / fps + s[2];
-      if (k > done.frame || at >= done.at) due.push({ frame: k, at, id: s[1], gain: s[3], pan: s[4] });
+      // The time of its tick, to within what is the same at any frame rate.
+      const tick = at - 1 / fps;
+      if (tick < skip) continue;
+      due.push({ frame: k, at, tick, id: s[1], gain: s[3], pan: s[4] });
+      played = Math.max(played, tick);
     }
   }
   heard = Math.max(heard, to);
+  // The player is on its way to start: they keep their turn.
+  if (atRest() && !held()) {
+    again = due.filter((s) => s.at > t - LATE);
+    return;
+  }
   if (!due.length || !player || atRest()) return;
   const late = Math.max(0, t + lag - Math.min(...due.map((s) => s.at)));
   const start = player.currentTime - t - lag + late;
@@ -507,17 +524,16 @@ function stopHere() {
 }
 
 /** Go on in a new version, the one before at `fps`. Its sounds are others:
- * those played already are known by their time. */
+ * those played already are known by their ticks. */
 function carry(fps) {
-  const [first] = again.filter((s) => s.frame >= 0);
+  const first = again.find((s) => s.frame >= 0);
   again = [];
   if (first) {
-    done = { frame: Math.max(heard, done.frame), at: first.at - 1e-6 };
-    heard = Math.min(heard, first.frame - 1);
+    played = first.tick - 2e-6;
+    heard = Math.min(heard, first.frame - 2);
   }
-  const same = (k) => Math.ceil(((k + 1) * film.movie.fps) / fps - 1e-6) - 1;
-  heard = same(heard);
-  done.frame = same(done.frame);
+  skip = played + 1e-6;
+  heard = Math.max(-1, Math.floor((heard * film.movie.fps) / fps + 1e-6));
 }
 
 /** Cut what rings, and what was to. */
@@ -580,7 +596,7 @@ function newFilm(f) {
   now();
   // Paused, it has stopped already.
   if (playing) stopHere();
-  const before = said.size ? film?.movie.fps : 0;
+  const before = film && sounds ? film.movie.fps : 0;
   film = f;
   said = new Map();
   voiceFailed = null;
