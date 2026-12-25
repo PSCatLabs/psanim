@@ -323,21 +323,19 @@ Cures, in order:
    cachedlayer` so its texture is built once (ink.md). Chalk Proof went
    from about 30 to about 4 ms a frame.
 
-## `check` warns that the code before `animation` runs twice
+## `check` notes that the code before `animation` runs twice
 
 The declaration is read by a first pass that runs the program up to
 `animation`, so everything above it runs twice: once to find the canvas,
-once for real. Definitions are free; a table built in a loop, a library
-`use`, or a `print` above `animation` is paid for twice (and `check`
-warns when that code prints or takes more than 50 ms). Move it below
-`animation`. Only what `/Duration` is computed from needs to be above it: a
-`storyboard`, the arrays `reelduration` reads, a component's instance, or a
-`paintplan` whose `/End` is the length (with the `use` and the lettering it
-needs: there the few milliseconds are the price, and a warning about them
-can be left). What it prints is shown once. A component's setup is the
-exception to the print rule: a movie whose length is `/c componentduration`
-must make the instance above `animation`, and what that setup prints (a
-debug report) is not warned about (its time still counts).
+once for real. Definitions are free, and what is printed there is shown
+once. A table built in a loop or a library's `use` is paid for twice, and
+`check` notes that code when it takes more than 50 ms.
+
+What the declaration is computed from has to be above it: a `storyboard`,
+the arrays `reelduration` reads, a component's instance
+(`/c componentduration`), or a `paintplan` whose `/End` is the length, with
+the `use` and the lettering it needs. Move the rest below `animation`; if
+nothing is left to move, the note is only the price of a computed length.
 
 ## `check` says cover 0 but the frame is not empty
 
