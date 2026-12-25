@@ -1812,15 +1812,21 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "pkchart",
+        "plotregion",
+        "[ x0 x1 ] [ y0 y1 ]  plotregion  box",
+        "The box on the canvas that a range of the data takes up, in the current plot frame: what `spotlight`, `lookat`, `circled` or `note` takes, said in data. `[2019 2021] [0 60] plotregion 0.6 spotlight`. Under `bars` in a frame with x range [0 n], bar i is [i i+1].",
+    ),
+    e(
+        "pkchart",
         "plotaxes",
         "opts  plotaxes  -",
-        "Draw the axes, ticks, labels and grid of the current plot frame. opts: << /Draw u (drawn on, 0..1) /YTicks 5 /XTicks 5 /Grid true /Decimals 0 /XDecimals 0 /XNames [ (a) ... ] (names under evenly spaced slots, for bars) /XValues [ ... ] /YValues [ ... ] (ticks exactly there) /Fade true (while the range moves, ticks cross-fade between round steps instead of jumping) /Suffix (%) /XLabel (text) /YLabel (text) /Size s >>. The plot frame's box is the data rectangle; labels and titles are drawn outside it, about three times /Size to the left and below, so inset the box from the page.",
+        "Draw the axes, ticks, labels and grid of the current plot frame. opts: << /Draw u (drawn on, 0..1) /YTicks 5 /XTicks 5 /Grid true /Decimals 0 /XDecimals 0 /XNames [ (a) ... ] (names under evenly spaced slots, for bars) /XValues [ ... ] /YValues [ ... ] (ticks exactly there) /Fade true (while the range moves, ticks cross-fade between round steps instead of jumping) /Suffix (%) /XLabel (text) /YLabel (text) (on its side; /YLabelAt /top writes it level, above the axis) /Size s >>. The plot frame's box is the data rectangle; labels and titles are drawn outside it, about three times /Size to the left and below, so inset the box from the page.",
     ),
     e(
         "pkchart",
         "bars",
         "[ v ... ] opts  bars  -",
-        "Columns across the plot frame, one per value, on the frame's y scale. opts: << /Grow u (bars rise one after another as u goes 0..1) /Stagger 0.6 /Ease /cubic-out (how each bar rises over its window: any `ease` name; /linear rises evenly, in step with a `barcues` glide; a curve that overshoots overshoots, and while one dips below 0, as /back-in does, the bar is not drawn) /Role /accent or /Roles [ ... ] /Dim [ i ... ] (draw these muted) /Accent [ i ... ] (draw all but these muted) /Gap 0.3 /Values true /Count false (true: labels count up with the bars; otherwise they show the true value) /Decimals 0 /Prefix () /Suffix () /Size s >>. To move between datasets, interpolate the values: `u A B between`.",
+        "Columns across the plot frame, one per value, on the frame's y scale. opts: << /Grow u (bars rise one after another as u goes 0..1) /Stagger 0.6 /Ease /cubic-out (how each bar rises over its window: any `ease` name; /linear rises evenly, in step with a `barcues` glide; a curve that overshoots overshoots, and while one dips below 0, as /back-in does, the bar is not drawn) /Role /accent or /Roles [ ... ] /Dim [ i ... ] (draw these muted) /Accent [ i ... ] (draw all but these muted) /Gap 0.3 /Values true /Count false (true: labels count up with the bars; otherwise they show the true value) /Decimals 0 /Prefix () /Suffix () /Size s >>. To move between datasets, interpolate the values: `u A B between`. **A bar of parts:** give an array of parts for each bar, [ [ a b c ] [ a b c ] ... ], and they stand side by side; with /Stack true they are stacked, those above zero up from it and those below zero down from it, and the bar grows as one, so its parts add up in every frame. Then /Roles is one per part (by default /accent /accent2 /accent3 /muted /good /bad), /Dim and /Accent still name bars (paled, so their parts still show), /Values writes each part's number (in a stack on the part, where it fits, the rest left out; side by side past its end, made small enough for the narrow bars, fading out as that nears 1.2 vmin unless /Values true or /Size is given), /Total true writes the sum past the end of a stack (= 7 when the parts lie on both sides of zero; false for shares of 100), and /Parts [ (name) ... ] names the parts right of the frame, level with the last stack's: inset the box to leave room. `between` moves whole charts of parts too. One bar of parts is [ [ a b c ] ]: /Stack or /Parts with a flat [ a b c ] is a typecheck.",
     ),
     e(
         "pkchart",
@@ -1832,7 +1838,7 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "hbars",
         "[ v ... ] opts  hbars  -",
-        "Rows down the plot frame, on the frame's x scale. opts as for `bars`, plus /Names [ (a) ... ] written left of the rows and /Ranks [ r ... ], the row each bar sits in: `u A ranks B ranks between` slides bars past each other as their order changes.",
+        "Rows down the plot frame, on the frame's x scale. opts as for `bars`, plus /Names [ (a) ... ] written left of the rows and /Ranks [ r ... ], the row each bar sits in: `u A ranks B ranks between` slides bars past each other as their order changes. Arrays of parts work as in `bars` (/Stack, /Total, /Parts; values below zero go left from it); there /Parts is a key in a row above the frame (where /YLabelAt /top would write a title: use one of them).",
     ),
     e(
         "pkchart",
@@ -1863,6 +1869,18 @@ pub const API: &[ApiEntry] = &[
         "donut",
         "[ v ... ] box opts  donut  -",
         "A ring of shares in a box, swept on clockwise from the top. opts: << /Grow u /Roles [ ... ] /Inner 0.62 /Gap 2 /Center (text) /CenterRole /fg >>.",
+    ),
+    e(
+        "pkchart",
+        "waffle",
+        "[ v ... ] box opts  waffle  -",
+        "Counted cells in the box, row by row from the top left: that many cells for each value, the rest left empty. Counting reads truer than comparing slices, and one cell can stand for one person. [ bool ... ] (flags) is a cell each, filled where true. opts: << /Cells 100 (how many in all; with flags, as many as the flags) /Cols 10 (in a row) /Each 1 (what a cell stands for; a value below zero, or more than /Cells of them, is a rangecheck) /Share false (true: the values are shares of their own sum, and fill the cells) /Roles [ ... ] (one per value; by default /accent /accent2 /accent3 /muted /good /bad) /Empty role (the cells left) /Parts [ (name) ... ] (written right of the cells, inside the box and in at most half its width, each level with its own; one name more than the values names the empty cells; flags are mixed, so theirs are a key half-way down: [ (open) (shut) ]) /Grow u (filled one after another; the empty cells fade in first, over the first fifth) /Stagger 4 /Ease /cubic-out /Shape /square (or /disc) /Gap 0.15 (of the step from one cell to the next) /Size 2.6 vmin (of the names) >>. Animate the values with `between`: each boundary between two values is their running sum rounded to a cell, so the cells always come to the right total, and a value that is not whole has its number of cells to within one.",
+    ),
+    e(
+        "pkchart",
+        "ruler",
+        "box [ v0 v1 ] opts  ruler  -",
+        "A number line in a box of its own, with no plot frame (the current one is left alone): the line along the box's top edge from v0 to v1, ticks and numbers under it (the end numbers, centred on the ends, stick out by half their width). opts: << /Vertical false (true: the line up the box's right edge, numbers left of it) /Ticks 5 (about how many round numbers) or /Values [ ... ] (exactly there) /Minor 0 (parts to cut each step into, by short ticks; not with /Fade) /Fade false (true: while [ v0 v1 ] moves, ticks cross-fade) /Draw u (drawn on from v0) /Decimals n (as many as the ticks have; with /Fade each tick its own) /Prefix () /Suffix () /Size s (half the box's height, or 0.3 of its width when vertical, up to 2.4 vmin) >>. Numbers are written without commas, as `fmtfixed` does, so years read as years. v is at x coordinate `v v0 v1 x x w add remap`, on the line `y h add`.",
     ),
     e(
         "pkchart",

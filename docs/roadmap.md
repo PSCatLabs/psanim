@@ -142,8 +142,8 @@ What psanim does not do today, stated plainly, and what would come next.
   size in every face (`capheight` and `textflow` measure it). A tracked
   line (`/Track`) goes to `showline` and `kinetic`; `typewrite` and
   `charpath`, after `placeline`, set it untracked.
-- pkchart has no stacked or grouped bars, no log scales, no unit charts,
-  and ticks re-pick abruptly while a range animates.
+- pkchart has no log scales. Ticks jump between round steps while a range
+  animates unless `plotaxes` is given `/Fade true`.
 - pkdiagram has no automatic layout: boxes are placed by the author.
 - A transition between storyboard beats (`[ /a 4 [0.6 /dissolve] /b 6 ]
   storyboard`) works as a reel's does, with the same conditions: each
@@ -191,10 +191,12 @@ agent with the report it came from (summarised in
    state. Done (#34): tracking in `kinetic`, a number that can change
    (`/Track`); `capheight`; and `textflow`, a stack of fitted lines that
    place their neighbours, each with the box its capitals cover.
-5. **Charts**: unit charts (a waffle of cells), stacked and grouped
-   bars, a ruler outside a plot frame. Done: names at line ends kept
-   clear of each other (`serieslabels`) and a tracer with its readout
-   (`tracer`, `lineat`), #105; cross-fading ticks (`plotaxes /Fade`).
+5. **Charts**: log scales. Done: names at line ends kept clear of each
+   other (`serieslabels`) and a tracer with its readout (`tracer`,
+   `lineat`), #105; cross-fading ticks (`plotaxes /Fade`); stacked and
+   grouped bars, counted cells (`waffle`), a number line outside a plot
+   frame (`ruler`), a level y title and a range of the data as a box
+   (`plotregion`), #35.
 6. **Diagrams**: a layered layout for graphs given as data; labels along
    curved edges. A section header or lower third needs no word of its own:
    `/name beatspan in out { } onstage` (#33).
