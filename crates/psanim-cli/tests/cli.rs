@@ -53,6 +53,58 @@ fn frame_json_says_when_output_was_cut() {
     assert_eq!(quiet["printed"], "hi\n");
 }
 
+/// The catalog's terminal types at its seed's pace, and its length is the
+/// session's: every command gives it the length of the seed asked for (#781).
+#[test]
+fn a_length_that_follows_the_seed_is_the_same_in_every_command() {
+    let terminal = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../psanim/catalog/terminal.ps"),
+    )
+    .unwrap();
+    let mut lengths = Vec::new();
+    for seed in ["1", "7"] {
+        let name = format!("terminal_seed_{seed}");
+        let of = |command: &[&str], ext: &str| {
+            let args = [command, &["--seed", seed]].concat();
+            run_json_as(&name, &terminal, &args, ext)
+        };
+        let info = of(&["info"], "png");
+        let check = of(&["check", "--count", "2", "--sweep", "1"], "png");
+        let render = of(&["render", "--width", "32", "--fps", "5"], "gif");
+        let movie = &info["movie"];
+        assert_eq!(movie["seed"].to_string(), seed);
+        assert_eq!(movie["duration"], check["movie"]["duration"], "{seed}");
+        assert_eq!(movie["frames"], check["movie"]["frames"], "{seed}");
+        let duration = movie["duration"].as_f64().unwrap();
+        assert_eq!(
+            render["frames"].as_u64().unwrap(),
+            (duration * 5.0 - 1e-9).ceil() as u64,
+            "{seed}: {render}"
+        );
+        lengths.push(movie["frames"].as_u64().unwrap());
+    }
+    assert_ne!(lengths[0], lengths[1]);
+}
+
+/// `check` says when a declared `/Seed` left the length behind (#781).
+#[test]
+fn check_notes_a_random_length_under_a_declared_seed() {
+    let src = "/len [3] hash01 1 add def
+        << /Size [64 48] /FPS 10 /Seed 7 /Duration len >> animation
+        /scene { 1 setgray now 10 mul 10 20 20 rectfill } def";
+    let noted = |args: &[&str]| {
+        let args = [&["check", "--sweep", "1"], args].concat();
+        let json = run_json("seeded_length", src, &args);
+        assert_eq!(json["ok"], true, "{json}");
+        json["notes"]
+            .to_string()
+            .contains("read at the default seed")
+    };
+    assert!(noted(&[]));
+    assert!(!noted(&["--seed", "7"]));
+    assert!(!noted(&["--seed", "8"]));
+}
+
 #[test]
 fn sheet_and_render_json_report_what_was_printed_and_when_it_was_cut() {
     // Setup's output once, then each frame's, in frame order: the same on any

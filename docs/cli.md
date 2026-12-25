@@ -60,6 +60,16 @@ is kept per command; past that the text ends with
 `--fps N`, `--duration S`, `--seed N`, `--motion-blur N` (0 turns
 declared blur off), `--shutter F`.
 
+`--seed` replaces the declared `/Seed` everywhere, the code before
+`animation` included, so a `/Duration` or `/Cues` computed from random
+numbers is that seed's, in every command. Without it that code is read for
+the declaration at seed 1, whatever `/Seed` the movie declares (it is not
+known until it has been read), and the frames use the declared one; `check`
+notes a movie whose declaration comes out otherwise there. PSCat's noise
+operators (`gnoise2` and its kin) are at 0 in that first reading, and at 1
+in the frames of a movie with no `/Seed`: for a length computed from them,
+give `--seed` or call `noiseseed` first.
+
 `sheet` and `check` default to small frames (320 px wide) because they
 are previews; `watch` fits the longest side into 960 px; `frame`, `render`
 and `bench` default to scale 1.

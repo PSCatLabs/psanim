@@ -294,8 +294,11 @@ one after another, given `/Write` and a `/Speed`.
 ```
 
 - **In setup, once.** `capture` measures and `paintplan` times; a frame
-  only looks up the strokes in progress. Lengths do not depend on the
-  output's scale, so the film is the same at every size. Both work before
+  only looks up the strokes in progress. The film has the same length at
+  every output size. The strokes' own times move with it in about the
+  sixth digit (Directions' `/End`, 43.439 s, by 0.00007 s between
+  `--scale 0.25` and 1), so a stroke that ends exactly on a frame boundary
+  can finish a frame earlier or later at another size. Both work before
   `animation`, which is how `/Duration` can come from `/End`: the one case
   where the `use`, the lettering and the plan belong above it.
 - **Pace.** `/Speed` is in the path's units a second, and longer strokes

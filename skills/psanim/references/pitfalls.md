@@ -337,6 +337,20 @@ the arrays `reelduration` reads, a component's instance
 the `use` and the lettering it needs. Move the rest below `animation`; if
 nothing is left to move, the note is only the price of a computed length.
 
+## `check` notes that the declaration was read at the default seed
+
+A `/Duration` (or `/Cues`, `/Cuts`, `/Bleed`, `/TypeFloor`) computed from
+random numbers (`rand`, `hash01`, a `sessionplan` seeded with `movieseed`)
+follows `--seed N`, which replaces any `/Seed` the movie declares. Without
+`--seed` the declaration is read at seed 1, because its `/Seed` is not
+known until it has been read; the frames then use that `/Seed`. So under
+`/Seed 7` a random length is seed 1's and the film can stop early or run
+on. Give the plan a seed written in the code (`session 7 << >>
+sessionplan`), or leave `/Seed` out and choose with `--seed`. For a length
+from PSCat's noise operators (`gnoise2`), call `noiseseed` yourself above
+`animation`: without `--seed` that first reading has them at 0, and
+`check` says nothing of it when there is no `/Seed`.
+
 ## `check` says cover 0 but the frame is not empty
 
 `cover` is the fraction of pixels that differ from the frame's most

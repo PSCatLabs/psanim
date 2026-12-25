@@ -477,12 +477,21 @@ Full reasoning in `docs/architecture.md`.
      `duration` and seed. Starting on defaults would change that, and a
      `playlist`, which takes the canvas's size where it is defined, shows it.
    - Reusing the pass instead of repeating it would compute the declaration
-     at the output's scale and seed. Directions' `/Duration plan /End get`
+     at the output's scale. Directions' `/Duration plan /End get`
      then moves by 0.00007 s between `--scale 0.25` and 1.5, so a length on
      a frame boundary could gain or lose a frame by the size it is shown at.
    - The pass costs 1.6 ms and the time of the code above `animation`: at
      most 32 ms in the 131 films, widgets, templates, examples and catalog
      elements timed.
+
+   The pass runs at scale 1, and at the seed asked for (`Options::seed`,
+   `--seed`), so a length computed from random numbers is the one the frames
+   need (#781). With none asked for it runs at seed 1 even when the program
+   declares a `/Seed`, which is not known until the pass has read it (and
+   PSCat's noise operators, `gnoise2` and its kin, at 0, a new
+   interpreter's state, though the frames use 1).
+   Reading it again at that seed would change the length of films rendered
+   without `--seed`; `check` notes it instead (`Movie::seed_note`).
 6. **`backdrop` respects the CTM and clip** so reels can wipe and push
    clips that start with one.
 7. **PSCat changes are general.** Nothing in `pscat::host` knows about

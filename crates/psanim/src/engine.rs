@@ -93,7 +93,8 @@ pub struct Options {
     pub fps: Option<f64>,
     /// Override the declared duration, in seconds.
     pub duration: Option<f64>,
-    /// Override the declared seed.
+    /// Override the declared seed, in the code before `animation` too: what
+    /// the declaration computes from random numbers follows it.
     pub seed: Option<i64>,
     /// Values for the program's `param` lookups.
     pub params: BTreeMap<String, Param>,
@@ -872,7 +873,7 @@ impl Movie {
         let signals = options.signals.view();
         // Pass 1, the probe: run just far enough to read the declaration,
         // which decides the canvas the real interpreter is built with.
-        let probed = probe(source, options, signals.clone())?;
+        let probed = probe(source, options, options.seed, signals.clone())?;
         let mut decl = Declaration::read(probed.decl.as_ref())?;
         if let Some(fps) = options.fps {
             decl.fps = fps;
@@ -968,12 +969,7 @@ impl Movie {
             .map_err(|e| Error::new(Phase::Load, "options", e.to_string()))?;
         // The page starts transparent; each frame paints its own ground.
         interp.set_transparent_background();
-        run(
-            &mut interp,
-            &ctx,
-            Phase::Setup,
-            &format!("{} srand {} noiseseed", decl.seed, decl.seed),
-        )?;
+        seed_random(&mut interp, &ctx, decl.seed)?;
         load_prelude(&mut interp, &ctx)?;
         load_movie(&mut interp, &ctx, source)?;
         let setup_steps = interp.steps_used();
@@ -1191,6 +1187,52 @@ impl Movie {
 
     pub fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    /// A remark for a movie that declares a `/Seed` and computes its
+    /// declaration from random numbers: the declaration was read at the default
+    /// seed, before that `/Seed` was known, and comes out otherwise at the seed the
+    /// frames use. `None` when it is the same, or when [`Options::seed`] was
+    /// given, which both take. Reads the declaration again to find out.
+    pub fn seed_note(&self) -> Option<String> {
+        let (source, options) = self.retrace.as_deref()?;
+        let seed = self.meta.seed;
+        if options.seed.is_some() || seed == 1 {
+            return None;
+        }
+        let there = catch_panic(Phase::Load, || {
+            let probed = probe(source, options, Some(seed), options.signals.view())?;
+            Declaration::read(probed.decl.as_ref())
+        });
+        let there = there.ok()?.ok()?;
+        let here = &self.meta;
+        let mut moved = Vec::new();
+        if options.duration.is_none() && there.duration != here.duration {
+            moved.push(format!(
+                "/Duration ({:.3} s, and {:.3} s at seed {seed})",
+                here.duration, there.duration
+            ));
+        }
+        for (key, same) in [
+            ("/Cuts", there.cuts == here.cuts),
+            ("/Cues", there.cues == here.cues),
+            ("/Bleed", there.bleed == here.bleed),
+            (
+                "/TypeFloor",
+                there.type_floor == here.type_floor
+                    && there.type_floor_spans == here.type_floor_spans,
+            ),
+        ] {
+            if !same {
+                moved.push(key.to_string());
+            }
+        }
+        (!moved.is_empty()).then(|| {
+            format!(
+                "the declaration depends on random numbers and was read at the default seed, before its /Seed {seed} was known, while the frames use seed {seed}. Different there: {}. `--seed {seed}` gives both the same seed; so does computing them from a seed written in the code, not from `movieseed` or `rand`",
+                moved.join(", ")
+            )
+        })
     }
 
     /// Interpreter steps the most recent frame took. Counted only when the
@@ -2683,6 +2725,16 @@ fn configure(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, options: &Options) -> 
     Ok(())
 }
 
+/// Start `rand` and the noise operators from `seed`, before the program runs.
+fn seed_random(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, seed: i64) -> Result<(), Error> {
+    run(
+        interp,
+        ctx,
+        Phase::Setup,
+        &format!("{seed} srand {seed} noiseseed"),
+    )
+}
+
 fn host_params(params: &BTreeMap<String, Param>) -> BTreeMap<String, Value> {
     params
         .iter()
@@ -2964,7 +3016,20 @@ struct Probed {
 /// Run the program in a throwaway interpreter until `animation` is called,
 /// and return the dictionary it was given. A program that never calls it
 /// runs to its end here and gets the defaults.
-fn probe(source: &str, options: &Options, signals: Signals) -> Result<Probed, Error> {
+///
+/// `seed` is the one asked for ([`Options::seed`]), so what the declaration
+/// computes from random numbers is what the film will draw (#781). With
+/// `None` the pass runs on a new interpreter's own state, whatever `/Seed`
+/// the program declares: it is not known until the pass has read it
+/// ([`Movie::seed_note`] says when that shows). That state is seed 1, but 0
+/// for PSCat's noise operators (`gnoise2`), whose frames then use 1; seeding
+/// them here would change the length of films rendered with no seed asked for.
+fn probe(
+    source: &str,
+    options: &Options,
+    seed: Option<i64>,
+    signals: Signals,
+) -> Result<Probed, Error> {
     let mut interp = Interp::with_page(64, 64).expect("a small page");
     let ctx = Rc::new(RefCell::new(Ctx::new()));
     {
@@ -2980,6 +3045,10 @@ fn probe(source: &str, options: &Options, signals: Signals) -> Result<Probed, Er
     interp
         .set_limits(options.budget.setup)
         .map_err(|e| Error::new(Phase::Load, "options", e.to_string()))?;
+    if let Some(seed) = seed {
+        ctx.borrow_mut().seed = seed;
+        seed_random(&mut interp, &ctx, seed)?;
+    }
     load_prelude(&mut interp, &ctx)?;
     let started = options.clock.map(|clock| clock());
     load_movie(&mut interp, &ctx, source)?;
