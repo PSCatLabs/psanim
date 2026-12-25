@@ -44,7 +44,7 @@ let rgba: &[u8] = frame.premultiplied;    // borrowed until the next render
 | Field | What it does |
 |---|---|
 | `scale` | `Factor(f)`, `Width(px)` or `Height(px)`: output pixels per canvas unit |
-| `fps`, `duration`, `seed` | override what the program declared |
+| `fps`, `duration`, `seed` | override what the program declared; `seed` also reaches the code before `animation`, so a length computed from random numbers follows it (`Movie::seed_note` says when a declared `/Seed` does not) |
 | `params` | values for the program's `param` (`Param::Number`, `Param::Text`) |
 | `signals` | a `Signals` set: sampled tracks and event times (`Signals::from_csv`) |
 | `budget` | `Budget { setup, frame }` of PSCat `Limits`; `Budget::untrusted()` is a preset |

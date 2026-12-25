@@ -584,6 +584,100 @@ fn code_before_animation_sees_the_declared_movie() {
     assert_eq!(m.take_output(), "[320.0 200.0 12.0 3.0 9]\n");
 }
 
+/// The declaration of a movie that computes `length` above `animation`, loaded
+/// with a `/Seed` of its own (or none) and with a seed asked for (or none).
+/// What the frames would get is `real`: the same expression, printed by the
+/// pass that draws them.
+fn seeded(length: &str, declared: Option<i64>, asked: Option<i64>) -> (Movie, f64) {
+    let declared = declared.map_or(String::new(), |s| format!("/Seed {s} "));
+    let src = format!(
+        "/len {length} def len =
+        << /Size [64 48] /FPS 10 /Duration len /Cues [ [len 2 div /tick] ] {declared}>> animation
+        /scene {{ }} def"
+    );
+    let opts = Options {
+        seed: asked,
+        ..Options::default()
+    };
+    let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{length}: {e}"));
+    let real = m.take_output().trim().parse().unwrap();
+    (m, real)
+}
+
+/// Lengths of 1 to 3 seconds from each source of randomness a program has.
+const RANDOM_LENGTHS: [&str; 4] = [
+    "movieseed 97 mod 97 div 2 mul 1 add",
+    "[3 4] hash01 2 mul 1 add",
+    "rand 1000 mod 500 div 1 add",
+    "(a line to type) movieseed << >> typingplan planlength",
+];
+const NOISE_LENGTH: &str = "3.7 1.3 gnoise2 2 add";
+
+/// A seed asked for reaches the declaration, a declared `/Seed` or not, so
+/// the film is as long as what its frames draw (#781).
+#[test]
+fn a_length_from_random_numbers_follows_the_seed_asked_for() {
+    for length in RANDOM_LENGTHS.into_iter().chain([NOISE_LENGTH]) {
+        let mut seen = Vec::new();
+        for seed in [1, 2, 7, 1234, -5] {
+            for declared in [None, Some(3)] {
+                let (m, real) = seeded(length, declared, Some(seed));
+                let meta = m.meta();
+                assert_eq!(meta.seed, seed);
+                assert!((meta.duration - real).abs() < 1e-4, "{length}, {seed}");
+                assert!((meta.cues[0].t - real / 2.0).abs() < 1e-4, "{length}");
+                assert_eq!(m.seed_note(), None, "{length}, {seed}");
+                seen.push(meta.duration);
+            }
+        }
+        seen.dedup();
+        assert_eq!(seen.len(), 5, "{length}: {seen:?}");
+    }
+}
+
+/// With no seed asked for, the declaration is read at seed 1 as it always
+/// was, a `/Seed` in it or not: it is not known before the pass has read it.
+#[test]
+fn without_a_seed_asked_for_the_declaration_is_read_at_seed_1() {
+    for length in RANDOM_LENGTHS {
+        let one = seeded(length, None, Some(1)).0.meta().clone();
+        let (plain, real) = seeded(length, None, None);
+        assert_eq!(*plain.meta(), one, "{length}");
+        assert!((one.duration - real).abs() < 1e-4, "{length}");
+        assert_eq!(plain.seed_note(), None, "{length}");
+
+        let (own, real) = seeded(length, Some(7), None);
+        assert_eq!(own.meta().seed, 7);
+        assert_eq!(own.meta().duration, one.duration, "{length}");
+        // Its frames use seed 7, and `check` says what that comes to.
+        assert!((one.duration - real).abs() > 0.02, "{length}");
+        let note = own.seed_note().expect(length);
+        assert!(
+            note.contains("/Seed 7")
+                && note.contains(&format!("{:.3} s, and {real:.3} s at seed 7", one.duration))
+                && note.contains("/Cues")
+                && !note.contains("/Cuts"),
+            "{length}, {real}: {note}"
+        );
+        let asked = seeded(length, Some(7), Some(7)).0;
+        assert!((asked.meta().duration - real).abs() < 1e-4, "{length}");
+    }
+    // A length that is not random has nothing to say, whatever the seed is.
+    assert_eq!(seeded("2.5", Some(7), None).0.seed_note(), None);
+}
+
+/// `reelduration` above `animation` reads clips whose lengths are random.
+#[test]
+fn a_reel_of_random_lengths_follows_the_seed_asked_for() {
+    let reel = "/r [ [ [5] hash01 1 add { } ] [ [6] hash01 1 add { } ] ] def r reelduration";
+    let at = |seed| {
+        let (m, real) = seeded(reel, None, Some(seed));
+        assert!((m.meta().duration - real).abs() < 1e-4);
+        m.meta().duration
+    };
+    assert_ne!(at(1), at(7));
+}
+
 /// A bad declaration fails there: nothing after it has run.
 #[test]
 fn a_bad_declaration_is_reported_before_the_code_after_it() {
