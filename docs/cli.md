@@ -255,14 +255,16 @@ them, since a range that stops early cuts it on purpose. A difference under
 a tenth of a second, or a frame and a half, is not one. A GIF or a PNG
 sequence has no sound, so `render` says nothing there.
 
-Nothing is said either where the film's length was worked out from the
-song: cut on one of its beats, or, for a film that goes on after it, from
-where it ends (four seconds after the last beat). A film cut on a beat the
-song does not have gets the note. To tell, the movie is loaded once more with
-the song's beats and onsets moved (for a film that outruns it, the last
-ones) and no levels. The length then differs, or the movie does not load. (That load is bounded, for
-a movie that waits in setup for a sound.) The song's length is its
-analysis's, so `check` needs no ffprobe for it.
+Nothing is said where the film stops in the silence after the song's last
+sound, nor where its length was worked out from the song: cut on one of its
+beats, or, for a film that goes on after it, from where it ends (four
+seconds after the last beat). A film cut on a beat the song does not have
+gets the note. To tell, the movie is loaded once more with the song a tenth
+slower (for a film that outruns it, with the last beat and onset later),
+and the length then differs. A movie that does not load with that song is
+tried with one more; if that fails too, or takes over ten seconds, nothing
+is said. The song's length is its analysis's, so `check` needs no ffprobe
+for it.
 
 Sync was measured on a movie that flashes white on every whole second,
 muxed with a WAV that clicks on every whole second (the test
@@ -496,7 +498,9 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
   3.00 s, 5.02 to 7.50 s`; the first eight, `--json` has them all). Silence is what the
   beats take for it: every band under -60 dB. On tones and noise between
   silences, loud and near that floor, the times were within 0.03 s. They
-  are not in the CSV, whose levels are 0 there.
+  are not in the CSV, whose levels are 0 there. A rest within a twentieth of
+  a second of two seconds may be left out: it is counted from when the
+  analysis window is clear of the sound before it.
 - **The file.** Its first line is a `#` line, which a `--signals` reader
   skips: the analyzer's version, the options, the SHA-256 of the sound
   file's bytes, the sample rate, channels and samples decoded, and the

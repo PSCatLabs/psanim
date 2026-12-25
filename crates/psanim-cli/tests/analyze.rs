@@ -1057,16 +1057,45 @@ fn check_notes_a_film_and_a_song_of_two_lengths() {
         "the song at 8.00 s",
     );
     // The song gave the length: a beat to cut on, some time after the last
-    // beat there is, or where the level falls. And a movie that waits for
-    // its sound ends the look without it.
+    // beat there is, or where the level falls.
     let beatat = "/audio.beat tempo /beatat { /audio.beat 1 index eventtime dup 1e5 gt { pop counts } { exch pop } ifelse } def /n 0 def { /audio.beat n eventtime 1e5 gt { exit } if /n n 1 add def } loop";
     let on = |name: &str, length: &str| film(name, beatat, length);
     none(&on("on_a_beat", "7 beatat 0.3 add"), &[]);
     none(&on("after_the_last", "n 1 sub beatat 4 add"), &[]);
-    let level = "/T 1 def 0 0.1 7 { dup /audio.level exch signalat 0 gt { /T exch def } { pop } ifelse } for";
+    let level = "/T 1 def 0 0.1 20 { dup /audio.level exch signalat 0 gt { /T exch def } { pop } ifelse } for";
     none(&film("by_the_level", level, "T 5 add"), &[]);
-    let waits = "/T 0 def { /T T 0.01 add def /audio.level T signalat 0.1 gt { exit } if } loop";
-    none(&film("waits", waits, "T 4 add"), &[]);
+    // One that never plays is said whatever gave the length.
+    one(
+        &on("at_its_tempo", "8 counts"),
+        &["--audio-offset", "20"],
+        "it starts at 20.00 s",
+    );
+    // A length of its own, in a movie that does not load with every other
+    // song: a last part that would be less than nothing, and a division by
+    // the loudest level.
+    let parts = |cut: &str, film: &str| {
+        format!("{beatat} /film {film} def [ /a {cut} /b film {cut} sub ] storyboard")
+    };
+    let peak = "/peak 0 def 0 0.1 5 { /audio.level exch signalat dup peak gt { /peak exch def } { pop } ifelse } for /norm 1 peak div def";
+    one(
+        &film("tight", &parts("14 beatat", "7.2"), "film"),
+        &[],
+        "the film ends at 7.20 s",
+    );
+    one(
+        &film("tight_after", &parts("n 1 sub beatat", "8.2"), "film"),
+        &[],
+        "the film ends at 8.20 s",
+    );
+    one(&film("peak", peak, "5"), &[], "the film ends at 5.00 s");
+    // Where only silence is cut there is nothing to say.
+    let mut tail = song.clone();
+    tail.resize(tail.len() + 3 * fx::RATE as usize, 0.0);
+    let quiet = d.join("quiet_end.wav");
+    std::fs::write(&quiet, fx::wav(&tail, fx::RATE)).unwrap();
+    let quiet = ["--audio", quiet.to_str().unwrap()];
+    assert!(notes(&film("to_the_sound", "", "8"), &quiet).is_empty());
+    assert_eq!(notes(&short, &quiet).len(), 1);
     // But not a beat the song does not have: the fallback made the length.
     one(
         &on("past_the_last", "28 beatat"),

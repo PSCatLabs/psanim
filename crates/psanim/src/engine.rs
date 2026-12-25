@@ -745,7 +745,7 @@ fn mod_of_a_real(kind: &str, command: Option<&str>, top: &[Value]) -> Option<Str
         _ => None,
     })?;
     Some(format!(
-        "`mod` takes two integers, and {real:?} here is a real, as `now`, `countnow` and most of what is worked out from them are. `fmod` is the remainder of reals (`countnow 4 fmod`); `floor cvi` before `mod` makes an integer, for `get` (`countnow floor cvi 4 mod`)."
+        "`mod` takes two integers, and {real:?} here is a real, as `now`, `countnow` and most of what is worked out from them are. `fmod` is the remainder of reals (`countnow 4 fmod`); `floor cvi` before `mod` makes an integer, for `get` (`countnow floor cvi 4 mod`, below 0 before the first beat)."
     ))
 }
 
