@@ -2085,6 +2085,18 @@ impl Movie {
         self.ctx.borrow().reel_joins.clone()
     }
 
+    /// For `psanim check`: where the transitions of those reels end, each
+    /// with its length and the clip it leads into (`/name`, or its place in
+    /// the reel), all in seconds, found as [`Movie::reel_joins`] are.
+    #[doc(hidden)]
+    pub fn reel_transitions(&self) -> Vec<(f64, f64, String)> {
+        let c = self.ctx.borrow();
+        c.reel_ends
+            .iter()
+            .map(|e| (e.end, e.length, e.clip.clone()))
+            .collect()
+    }
+
     /// The text the last frame drew, in drawing order, when
     /// [`Movie::set_text_check`] is on (empty otherwise): each string with
     /// its font, size and box in canvas units. For a stateful or persistent

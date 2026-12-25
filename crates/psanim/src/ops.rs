@@ -15,7 +15,8 @@ use pscat::{Interp, Page, PsError};
 
 use crate::contours;
 use crate::ctx::{
-    ClipMask, Ctx, FadeGroup, LayerEnd, MAX_LAYERS, MAX_SCOPES, Running, TimeScope, hash01, wiggle,
+    ClipMask, Ctx, FadeGroup, LayerEnd, MAX_LAYERS, MAX_SCOPES, ReelEnd, Running, TimeScope,
+    hash01, wiggle,
 };
 use crate::ease;
 use crate::groups::{groups_open, innermost_group};
@@ -1369,9 +1370,11 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             let end = clip.start + clip.dur;
             ctx.borrow().note_times(&[clip.start, end]);
         }
-        if s.live {
-            ctx.borrow_mut()
-                .note_reel_joins(t, plan.iter().skip(1).map(|c| c.start));
+        // For `psanim check` alone: a render leaves this off.
+        if s.live && ctx.borrow().record_joins {
+            let starts = plan.iter().skip(1).map(|c| c.start).collect();
+            let ends = reel_ends(&plan, s.dur);
+            ctx.borrow_mut().note_reel_joins(t, starts, ends);
         }
         for (k, clip) in plan.iter().enumerate() {
             // A transition into this clip covers [start, start + lead).
@@ -2823,6 +2826,29 @@ pub(crate) struct ReelClip<'a> {
     /// The transition that leads into this clip and how long it lasts; it
     /// overlaps the end of the previous clip.
     pub lead: Option<(String, f64)>,
+}
+
+/// Where the transitions of a reel end, on its clock, for `psanim check`:
+/// from there the clip each leads into draws alone. Not one that ends where
+/// the next clip starts (that clip never does), nor past the reel's scope,
+/// `within` seconds long.
+fn reel_ends(plan: &[ReelClip], within: f64) -> Vec<ReelEnd> {
+    plan.iter()
+        .enumerate()
+        .filter_map(|(k, clip)| {
+            let length = clip.lead.as_ref()?.1;
+            let end = clip.start + length;
+            let next = plan.get(k + 1).map_or(clip.start + clip.dur, |c| c.start);
+            (end + 1e-9 < within.min(next)).then(|| ReelEnd {
+                end,
+                length,
+                clip: match clip.body {
+                    Value::Name(n) => format!("/{n}"),
+                    _ => (k + 1).to_string(),
+                },
+            })
+        })
+        .collect()
 }
 
 /// A path with `.` and `name/..` folded out, by its text alone (the file

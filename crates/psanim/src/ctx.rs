@@ -24,6 +24,15 @@ pub(crate) struct TimeScope {
     pub live: bool,
 }
 
+/// The end of a transition in a reel: when, how long it is, and the clip it
+/// leads into (`/name`, or its place in the reel, from 1).
+#[derive(Clone, Debug)]
+pub(crate) struct ReelEnd {
+    pub end: f64,
+    pub length: f64,
+    pub clip: String,
+}
+
 impl TimeScope {
     /// A scope whose loop is its window, on the movie's clock.
     pub fn window(t: f64, dur: f64) -> Self {
@@ -223,14 +232,18 @@ pub(crate) struct Ctx {
     /// Where the reels drawn so far start their clips, in seconds of the
     /// movie's clock, when [`Ctx::record_joins`] is on (`psanim check`).
     pub reel_joins: Vec<f64>,
+    /// Where the transitions in those reels end, on the same clock and
+    /// under the same condition.
+    pub reel_ends: Vec<ReelEnd>,
     pub record_joins: bool,
     /// Keys where a `keyframes` track stops dead, when
     /// [`Ctx::record_stops`] is on (`psanim check`), each once.
     pub key_stops: Vec<crate::keystops::KeyStop>,
     pub record_stops: bool,
     /// Reels drawn but not yet confirmed: the offset of each one's clock
-    /// from the movie's, its clip starts, and the frame that drew it.
-    pub reel_offsets: Vec<(f64, Vec<f64>, i64)>,
+    /// from the movie's, its clip starts, its transitions' ends, and the
+    /// frame that drew it.
+    pub reel_offsets: Vec<(f64, Vec<f64>, Vec<ReelEnd>, i64)>,
 
     /// Components being set up or drawn, innermost last. Inside one, the
     /// movie-level facts (`globaltime`, `duration`, `movieseed`, `param`)
@@ -434,6 +447,7 @@ impl Ctx {
             base_dir: None,
             measured_reels: Vec::new(),
             reel_joins: Vec::new(),
+            reel_ends: Vec::new(),
             record_joins: false,
             key_stops: Vec::new(),
             record_stops: false,
@@ -739,23 +753,28 @@ impl Ctx {
         }
     }
 
-    pub fn note_reel_joins(&mut self, t: f64, starts: impl Iterator<Item = f64>) {
+    /// A reel drawn at `t` of its own clock, with the times on that clock
+    /// at which its clips after the first start and its transitions end.
+    /// Called only when [`Ctx::record_joins`] is on.
+    pub fn note_reel_joins(&mut self, t: f64, starts: Vec<f64>, ends: Vec<ReelEnd>) {
         if !self.record_joins || self.running != Running::Frame {
             return;
         }
         let offset = self.global_t - t;
-        let starts: Vec<f64> = starts.collect();
         if !offset.is_finite() {
             return;
         }
-        let same = |o: &(f64, Vec<f64>, i64)| {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let same = |o: &(f64, Vec<f64>, Vec<ReelEnd>, i64)| {
             (o.0 - offset).abs() < 1e-6
                 && o.1.len() == starts.len()
-                && o.1.iter().zip(&starts).all(|(a, b)| (a - b).abs() < 1e-9)
+                && o.1.iter().zip(&starts).all(|(a, b)| near(*a, *b))
+                && o.2.len() == ends.len()
+                && o.2.iter().zip(&ends).all(|(a, b)| near(a.end, b.end))
         };
         match self.reel_offsets.iter().position(same) {
             // Seen at this offset in another frame: its clip starts are real.
-            Some(k) if self.reel_offsets[k].2 != self.frame => {
+            Some(k) if self.reel_offsets[k].3 != self.frame => {
                 for s in &starts {
                     let at = offset + s;
                     if self.reel_joins.len() < 256
@@ -764,10 +783,18 @@ impl Ctx {
                         self.reel_joins.push(at);
                     }
                 }
+                for e in ends {
+                    let end = offset + e.end;
+                    if self.reel_ends.len() < 256
+                        && !self.reel_ends.iter().any(|j| (j.end - end).abs() < 1e-6)
+                    {
+                        self.reel_ends.push(ReelEnd { end, ..e });
+                    }
+                }
             }
             Some(_) => {}
             None if self.reel_offsets.len() < 256 => {
-                self.reel_offsets.push((offset, starts, self.frame));
+                self.reel_offsets.push((offset, starts, ends, self.frame));
             }
             None => {}
         }

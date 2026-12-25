@@ -1321,6 +1321,185 @@ fn a_blank_frame_after_a_short_transition_is_reported_once() {
     }
 }
 
+/// A film whose `/b` draws nothing for one frame, `gap` seconds into it.
+/// `rest` is the scene, after the storyboard and a `|` if there is one.
+fn gap_in_b(gap: &str, seconds: &str, step: bool, rest: &str) -> String {
+    let (key, word) = if step {
+        ("/Step /step", "/step { } def")
+    } else {
+        ("", "")
+    };
+    let (story, scene) = rest.split_once('|').unwrap_or(("", rest));
+    format!(
+        "{story} << /Size [640 360] /Duration {seconds} /FPS 30 {key} >> animation {word}
+        /paper {{ 0.05 0.05 0.1 setrgbcolor 0 0 640 360 rectfill 1 setgray }} def
+        /a {{ paper 40 40 now 40 mul 60 add 100 rectfill }} def
+        /c {{ paper 200 100 now 60 mul 60 add 100 rectfill }} def
+        /b {{ paper 0 {gap} 0.001 sub {{ 40 200 100 100 rectfill }} during
+             {gap} 0.03 add {{ 100 100 now 60 mul 60 add 100 rectfill }} after }} def
+        {scene}"
+    )
+}
+
+/// Where a reel's own transition ends, its next clip draws alone: a blank
+/// frame there is found without `--all`, as for a storyboard's (#764).
+#[test]
+fn a_blank_frame_where_a_reel_s_transition_ends_is_found_without_all() {
+    let plain = "/scene { [ [3 /a] [0.5 /dissolve] [4 /b] [2 /c] ] reel } def";
+    // (name, the gap in /b, length, scene, blank frame, clip named, ends)
+    let films = [
+        ("plain", "0.5", "8.5", plain, 90, "/b", 1),
+        // A clip written in place has no name: its place in the reel.
+        (
+            "in_place",
+            "0.5",
+            "8.5",
+            "/scene { [ [3 /a] [0.5 /dissolve] [4 { b }] [2 /c] ] reel } def",
+            90,
+            "2",
+            1,
+        ),
+        // A reel that is a clip of another, 0.8 s into the film.
+        (
+            "nested",
+            "0.5",
+            "8.8",
+            "/in { [ [2 /a] [0.5 /dissolve] [4 /b] ] reel } def
+             /scene { [ [1.2 /c] [0.4 /dissolve] [5 /in] [3 /c] ] reel } def",
+            84,
+            "/b",
+            2,
+        ),
+        // As long as the clip before it: both start together.
+        (
+            "whole_before",
+            "3",
+            "5",
+            "/scene { [ [3 /a] [3 /dissolve] [4 /b] [1 /c] ] reel } def",
+            90,
+            "/b",
+            1,
+        ),
+    ];
+    for (name, gap, seconds, scene, frame, clip, ends) in films {
+        for step in [false, true] {
+            let src = gap_in_b(gap, seconds, step, scene);
+            let json = run(&format!("reel_end_{name}_{step}"), &src, &[]);
+            let warnings = warned(&json);
+            assert_eq!(warnings.len(), 1, "{name} {step}: {json}");
+            let start = format!("blank frame [{frame}] ");
+            let at = format!("where the transition into a reel's clip {clip} ends, at ");
+            assert!(
+                warnings[0].starts_with(&start) && warnings[0].contains(&at),
+                "{name} {step}: {warnings:?}"
+            );
+            assert_eq!(
+                json["beat_scan"]["transition_ends"], ends,
+                "{name} {step}: {json}"
+            );
+        }
+    }
+    // A range that starts in the middle of the transition.
+    let src = gap_in_b("0.5", "8.5", false, plain);
+    let json = run("reel_end_from", &src, &["--from", "2.8", "--count", "3"]);
+    assert_eq!(json["beat_scan"]["transition_ends"], 1, "{json}");
+    assert_eq!(warned(&json).len(), 1, "{json}");
+    // Declared, it is a dip.
+    let src = gap_in_b("0.5", "8.5", false, plain).replace("/FPS 30", "/FPS 30 /Cuts [3]");
+    assert_eq!(check("reel_end_dip", &src, &[]), Vec::<String>::new());
+}
+
+/// A transition as long as the clip it leads into ends where the next clip
+/// starts, which is looked at as that clip's start; and one that ends on a
+/// beat's start or on the end of a storyboard's transition is looked at there.
+#[test]
+fn a_reel_s_transition_end_seen_elsewhere_is_looked_at_once() {
+    let src = gap_in_b(
+        "0",
+        "6",
+        false,
+        "/scene { [ [3 /a] [1 /dissolve] [1 /c] [3 /b] ] reel } def",
+    );
+    let json = run("reel_end_next_clip", &src, &[]);
+    let warnings = warned(&json);
+    assert_eq!(warnings.len(), 1, "{json}");
+    assert!(
+        warnings[0].contains("a reel's clip starts at 3.00s"),
+        "{warnings:?}"
+    );
+    assert_eq!(json["beat_scan"]["transition_ends"], 0, "{json}");
+    // The reel's transition ends at 3 s, and so does the story's, or a beat
+    // starts there.
+    for (name, story, ends) in [
+        ("end", "[ /p 3 [0.5 /dissolve] /q 4.5 ] storyboard|", 1),
+        ("start", "[ /p 3 /q 4 ] storyboard|", 0),
+    ] {
+        let rest =
+            format!("{story}/scene {{ [ [3 /a] [0.5 /dissolve] [4 /b] [0.5 /c] ] reel }} def");
+        let src = gap_in_b("0.5", "7", false, &rest);
+        let json = run(&format!("reel_end_story_{name}"), &src, &[]);
+        assert_eq!(warned(&json).len(), 1, "{name}: {json}");
+        assert_eq!(json["beat_scan"]["transition_ends"], ends, "{name}: {json}");
+    }
+}
+
+/// A reel first drawn by a sampled frame after its transition has ended: a
+/// pure movie goes back to the end, one with history cannot and says so.
+#[test]
+fn a_reel_s_transition_end_before_the_first_frame_that_draws_it() {
+    for step in [false, true] {
+        let scene = "/scene { [ [3 /a] [0.5 /dissolve] [4 /b] [2 /c] ] reel } def";
+        let src = gap_in_b("0.5", "8.5", step, scene);
+        // Samples at the start, where there is no reel, the middle and the end.
+        let src = src
+            .replace("/scene {", "/scene { now 0.2 lt { a } {")
+            .replace("reel } def", "reel } ifelse } def");
+        let json = run(
+            &format!("reel_end_late_{step}"),
+            &src,
+            &["--count", "3", "--sweep", "0"],
+        );
+        assert_eq!(json["beat_scan"]["transition_ends"], 1, "{json}");
+        assert_eq!(json["beat_scan"]["ends_skipped"], u64::from(step), "{json}");
+        assert_eq!(warned(&json).len(), usize::from(!step), "{json}");
+        assert_eq!(
+            strings(&json, "notes").iter().any(|n| n.starts_with(
+                "1 of the reels' transitions ended before the first sampled frame that drew its reel"
+            )),
+            step,
+            "{json}"
+        );
+    }
+}
+
+/// Slow frames: the ends of a storyboard's transitions and of a reel's take
+/// what the beat starts leave of one limit, and one note counts them.
+#[test]
+fn slow_frames_leave_out_a_reel_s_transition_ends_too() {
+    // Six starts at about 200 ms a frame, five frames each, on an M4: they
+    // alone are three times the 2 s.
+    // One of the reel's six ends is on a beat's start, and is that look's.
+    let src = format!(
+        "[ /a 2 /b 2 /c 2 /d 2 /e 2 [0.5 /dissolve] /f 2 /g 2 ] storyboard
+        << /Size [64 48] /Duration storylength /FPS 10 /Background [1 1 1] >> animation
+        /x {{ 0 setgray now 8 mul 40 fmod 10 8 8 rectfill }} def
+        /scene {{ 0 1 8000000 {{ pop }} for [ {} [2 /x] ] reel }} def",
+        "[2 /x] [0.3 /dissolve] ".repeat(6)
+    );
+    let timed = run("reel_ends_slow", &src, &["--count", "2"]);
+    assert_eq!(timed["beat_scan"]["transition_ends"], 6, "{timed}");
+    assert_eq!(timed["beat_scan"]["ends_skipped"], 6, "{timed}");
+    assert!(
+        strings(&timed, "notes")
+            .iter()
+            .any(|n| n.contains("around 6 of 6 transition ends unchecked")),
+        "{timed}"
+    );
+    let fixed = run("reel_ends_fixed", &src, &["--count", "2", "--sweep", "0"]);
+    assert_eq!(fixed["beat_scan"]["transition_ends"], 6, "{fixed}");
+    assert_eq!(fixed["beat_scan"]["ends_skipped"], 0, "{fixed}");
+}
+
 /// A transition as long as the beat before it: the two beats start together,
 /// and their names do not say which comes first.
 #[test]
@@ -1387,7 +1566,7 @@ fn slow_frames_leave_out_transition_ends_before_beat_starts() {
     assert!(
         strings(&timed, "notes")
             .iter()
-            .any(|n| n.contains("of 6 storyboard transition ends unchecked")),
+            .any(|n| n.contains("of 6 transition ends unchecked")),
         "{timed}"
     );
     let fixed = run("ends_fixed", &with, &["--count", "2", "--sweep", "0"]);
