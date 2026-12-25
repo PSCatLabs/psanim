@@ -267,9 +267,10 @@ the song some seconds later, and without its end. So a film that asks for a
 beat the song does not have gets the note, and one of a length that follows
 the song's beats, their number, its tempo (where the film ends first) or its
 last sound does not. Where the movie does not load with such a song, nor
-with one a hair from its own, or its setup takes more than ten seconds or
-200 million steps here, nothing is said. The song's length is its
-analysis's, so `check` needs no ffprobe for it.
+with one a hair from its own, nothing is said, nor where all this takes over
+ten seconds (a setup of more than about three) or a setup over 200 million
+steps. The song's length is its analysis's, so `check` needs no ffprobe for
+it.
 
 Sync was measured on a movie that flashes white on every whole second,
 muxed with a WAV that clicks on every whole second (the test
