@@ -611,8 +611,9 @@ built; `docs/roadmap.md` ranks it.
 - Motions rasterize what moves (soft at large scale-ups) and cost a
   layer each, about 1 to 1.5 ms at 720p, unless given the drawing's box
   (#37).
-- Cuts between storyboard beats leave single blank frames unless
-  something persists across them; only `check --all` sees them.
+- Cuts between storyboard beats that fade out and in leave a blank frame
+  unless a transition joins them or something persists across them; `check`
+  looks around each beat start for it.
 - `reelduration` cannot tell an undefined clip from an undefined
   transition when called before they are defined, so it takes built-in
   names and `t-...` for transitions. A custom transition with another name,

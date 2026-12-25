@@ -191,8 +191,9 @@ agent with the report it came from (summarised in
    bars, a ruler outside a plot frame. Done: names at line ends kept
    clear of each other (`serieslabels`) and a tracer with its readout
    (`tracer`, `lineat`), #105; cross-fading ticks (`plotaxes /Fade`).
-6. **Diagrams**: a layered layout for graphs given as data; a section
-   header / lower-third word; labels along curved edges.
+6. **Diagrams**: a layered layout for graphs given as data; labels along
+   curved edges. A section header or lower third needs no word of its own:
+   `/name beatspan in out { } onstage` (#33).
 7. **Motion**: a vector scale or turn without a box, and the drawing's
    own axes on the layer path. Done: per-contour `morphpath` (#17);
    vector motions, and motion along the drawing's own axes, for a motion

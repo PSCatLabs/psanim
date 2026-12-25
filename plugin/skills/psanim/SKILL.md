@@ -319,6 +319,7 @@ number still passes `check`). So:
 | put text in a box | `(text) box /c showin` (`/w` left, `/e` right), `(text) box /title fitface`, `(text) box << /Align /center >> paragraph`; join strings with `(a) (b) strcat` |
 | bring a thing on | `/pop { ... } entering` in a script step; `t /pop { ... } enters` at a time (inside, the clock starts from 0 at t) |
 | take it off | `/rise /fade { ... } staged` inside `thenfor` or `inbeat`; `a b /rise /fade { ... } onstage` |
+| title each beat | `/name beatspan in out { ... } onstage`, after the beats, with two masks for `in` and `out` ([storytelling.md](references/storytelling.md#carry-something-across-the-beats)) |
 | call attention | `t /shake { ... } emphasized`, `box amount spotlight`, `(text) box /ne u note`, `box circled 0 u trimpath stroke` |
 | one after another | `{ 0.6 { ... } then  0.3 wait  2 { ... } thenfor } script` |
 | a row, staggered | `boxes gap { /i exch def /b exch def /pop { ... } entering } cascade` |
