@@ -339,10 +339,10 @@ numbers inside the box; `v v0 v1 x x w add remap` is where v is on it.
 
 ```postscript
 ground
-[ 60 120 520 40 ] [1900 2000] << /Minor 5 /Draw 0.2 1.4 ramp >> ruler
-/x 1.6 2.6 /cubic-inout tween 1914 1969 between 1900 2000 60 580 remap def
-/accent ink x 160 7 disc
-/fg ink /title 18 face x 180 moveto (one lifetime) showcenter
+[ 60 120 520 40 ] [1900 2000] << /Minor 5 /Draw 0.2 1.2 ramp /Size 14 >> ruler
+/x 2 3 /cubic-inout tween 1914 1969 between 1900 2000 60 580 remap def
+1.2 1.6 ramp { /accent ink x 160 7 disc
+  /fg ink /title 18 face x 180 moveto (one lifetime) showcenter } faded
 ```
 
 To light one part of a chart, `[x0 x1] [y0 y1] plotregion` is the box on

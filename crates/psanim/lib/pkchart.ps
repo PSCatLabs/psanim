@@ -405,7 +405,15 @@
     /pb-roles pb-o /Roles known { pb-o /Roles get } { pb-o /Role .partroles .opt } ifelse def
     /pb-ranks pb-o /Ranks [ 0 1 pb-n 1 sub { } for ] .opt def
     /pb-parts pb-o /Parts [] .opt def pb-parts pb-word .strings
+    % the names of a stack's parts go level with the last one's, where it will
+    % stand, and come in as it rises
     /pb-key null def
+    0 1 pb-n 1 sub { /pb-i exch def
+      pb-v pb-i get length 0 gt {
+        /pb-key pb-v pb-i get 1 .stacked def
+        /pb-keyal pb-i pb-n pb-u pb-o /Stagger 0.6 .opt pb-o /Ease /cubic-out .opt .growth 0 1 clamp def
+      } if
+    } for
     % a b c t .. x y w h     from a to b along the values, t thick from c across them
     /pb-rect {
       /pb-t exch def /pb-c exch def /pb-b exch def /pb-a exch def
@@ -482,8 +490,6 @@
             [ pb-fg aload pop pb-al pb-nf
               pb-x pb-size 0.5 mul sub pb-s pb-nf .textwide sub pb-c0 pb-bt 2 div add pb-size 0.36 mul sub pb-s ]
           } if
-          % the last stack that is there: the names of the parts go level with it
-          /pb-key pb-e def /pb-keyal pb-al def
         } if
       } for
     ] def
