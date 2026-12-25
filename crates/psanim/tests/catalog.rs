@@ -1501,6 +1501,18 @@ fn a_time_series_makes_room_for_its_decimals_without_a_jump() {
     }
 }
 
+#[test]
+fn a_time_series_that_runs_down_has_the_margin_of_one_that_runs_up() {
+    for (up, down) in [("[0 1]", "[1 0]"), ("[0 1e-6]", "[1e-6 0]")] {
+        let right = |range: &str| {
+            let labels = y_labels(&[("Range", range)], None);
+            labels.iter().map(|l| l.1[2]).fold(0.0, f64::max)
+        };
+        let (u, d) = (right(up), right(down));
+        assert!((u - d).abs() < 1.0, "{up}: {u}, {down}: {d}");
+    }
+}
+
 // ---- /terminal ----------------------------------------------------------------
 
 #[test]

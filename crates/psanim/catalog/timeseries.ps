@@ -95,16 +95,17 @@ labels null eq {
   /mono fs face /yw hi dec null eq { 0 } { dec } ifelse fmtnum unit strcat stringwidth pop def
   /yl yw def
   dec null eq {
-    /ya hi lo sub 0.15 mul def
+    /y0 lo hi min def /y1 lo hi max def        % /Range may run down
+    /ya y1 y0 sub 0.15 mul def
     [ 0 ya ] { /ys exch def
-      /yt lo ys add hi ys add 4 fadeticks def
-      /yd yt lo hi null << /Fade true >> /Decimals .axisdecs def
+      /yt y0 ys add y1 ys add 4 fadeticks def
+      /yd yt y0 y1 null << /Fade true >> /Decimals .axisdecs def
       0 1 yd length 1 sub { /i exch def
         yd i get 0 ne {
           /yv yt i 2 mul get def
           yv yd i get /fmtnum load .ticklabel unit strcat stringwidth pop yw sub
           yt i 2 mul 1 add get 2 mul 1 min mul
-          yv hi gt { hi ya add yv sub ya div mul } if
+          yv y1 gt { y1 ya add yv sub ya div mul } if
           yw add yl max /yl exch def
         } if
       } for
