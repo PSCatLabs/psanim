@@ -842,8 +842,8 @@ become shorter goes to its last frame. Ctrl-C ends it.
 - **An error** is shown with its file, line, hint and backtrace over the
   last good picture, and goes when the file is mended. A save in several
   writes is waited for. A program that never ends is stopped by the next
-  save. The warnings that cost nothing (operands left in setup, a slow
-  preamble, a redefined word, text with no glyph) and what the program
+  save. The warnings that cost nothing (operands left in setup, a
+  redefined word, text with no glyph) and what the program
   printed are at the top right; `check` still looks for the rest.
 - **The sound** is the one `render` would mix: `--audio` with
   `--audio-offset` and `--audio-gain`, and the declaration's `/Cues`
