@@ -776,7 +776,9 @@ the config format and what was run. In short:
 
 - **Shape**: one `NSStatusItem` per widget, showing the frame. With
   `template: true` the frame is the button's image: brightness becomes
-  opacity and macOS tints it for a light or dark bar. Otherwise it is a
+  opacity (against the frame's brightest pixel, or as drawn with
+  `"brightness": "drawn"`, for the visualizers) and macOS tints it for a
+  light or dark bar. Otherwise it is a
   layer over the button, which spares AppKit a snapshot of the button
   for each of the item's off-screen replicants (#273). A click opens an `NSPopover` with the same
   widget at a larger size, on its own movie handle. Each handle has a

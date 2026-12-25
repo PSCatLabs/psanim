@@ -102,7 +102,7 @@ enum RenderOnce {
                             entry: program.entry, source: program.source,
                             params: w.params(for: surface), height: px, timeoutMs: w.timeoutMs)
                         var f = try frame(movie, meta)
-                        if template { f.pixels = Images.templatePixels(f) }
+                        if kind == .menubar { f.pixels = Images.barPixels(f, surface) }
                         image = Images.image(f)
                     } catch let e as MovieError {
                         error = e

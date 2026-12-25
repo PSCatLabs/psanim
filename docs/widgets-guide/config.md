@@ -221,7 +221,7 @@ desktop at once.
       "name": "visualizer",
       "source": "~/psanim/widgets/visualizers/bars.ps",
       "fps": 30,
-      "menubar": { "template": true, "params": { "Compact": 1 } },
+      "menubar": { "template": true, "brightness": "drawn", "params": { "Compact": 1 } },
       "panel": { "height": 180 },
       "signals": { "audio": { "feed": "audio", "file": "~/Music/song.m4a" } }
     }
@@ -234,6 +234,8 @@ hear. Leave `file` out to listen to the microphone: macOS
 asks once for permission. Or add `"source": "output"` to hear what the
 Mac itself plays (music in any app, through speakers or headphones)
 instead of the room. See [the audio feed](#audio-sound) below.
+`"brightness": "drawn"` lets a visualizer's menu-bar view look dimmer in
+a soft passage than in a loud one ([below](#a-widget)).
 
 ## Every key
 
@@ -249,7 +251,7 @@ instead of the room. See [the audio feed](#audio-sound) below.
 | `fps` | The most pictures a second to draw (never more than the program asks for). Lower is cheaper: a clock without seconds needs 2. |
 | `timeout_ms` | How long, in milliseconds, loading the program or drawing one picture may take before it counts as failed (default 1000). |
 | `place` | Where it shows: `"menubar"` (the default), `"desktop"` (on the desktop, below your windows), `"floating"` (above your windows), or a list such as `["menubar", "floating"]`. Not `desktop` and `floating` together. |
-| `menubar` | The menu-bar view: `height` in points (default: what fits the bar, at most 20), `params` added to the widget's, and `template` (below). |
+| `menubar` | The menu-bar view: `height` in points (default: what fits the bar, at most 20), `params` added to the widget's, `template` and `brightness` (both below). |
 | `panel` | The larger view a click opens: `height` in points (default 120) and `params` added to the widget's. |
 | `desktop` | The window on the desktop or floating (next table). |
 | `signals` | Where the widget's numbers come from: a name for each, and its feed (below). |
@@ -260,6 +262,17 @@ becomes a shape that macOS colours to suit the menu bar, dark on a light
 bar and light on a dark one, as it does for its own icons. Use it for a
 widget drawn in one colour, such as the clock. Leave it off for one whose
 colour means something, such as the build light.
+
+A template image has no colour, only how solid each point is.
+`"brightness"` says how that follows the picture:
+
+- `"relative"` (the default): the brightest point of each picture is
+  solid, whatever its colour, and the faint ones stay faint. Right for a
+  clock or a meter. A picture that is dimmer all over looks the same.
+- `"drawn"`: as bright as the program draws it, so white is solid and
+  half-bright is half solid. Right for the visualizers, which draw their
+  menu-bar view in white and dim it when the music is soft. A widget
+  drawn in a colour would look faint.
 
 **Sizes.** Heights are in points, as macOS measures windows. The width
 follows from the program's own shape.
