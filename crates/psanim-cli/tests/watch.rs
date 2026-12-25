@@ -366,6 +366,32 @@ fn the_last_good_film_is_of_one_version() {
     });
 }
 
+/// A file that changed though its size and time did not (a tool that keeps
+/// times put another there) is read by the next load, once.
+#[test]
+fn one_save_is_loaded_once() {
+    let d = scratch("once");
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let part = |ink: &str| {
+        let f = d.join("part.ps");
+        std::fs::write(&f, format!("/ink {{ {ink} }} def\n")).unwrap();
+        let f = std::fs::File::options().write(true).open(f).unwrap();
+        f.set_modified(old).unwrap();
+    };
+    part("1 0 0");
+    std::fs::write(d.join("a.ps"), film("ink", "(part.ps) run")).unwrap();
+    let w = Watch::start(&d, &["a.ps"]);
+    w.shows("the first film", RED);
+    std::thread::sleep(Duration::from_millis(500));
+    part("0 1 0");
+    std::fs::write(d.join("a.ps"), film("ink", "(part.ps) run ")).unwrap();
+    w.shows("the film saved", GREEN);
+    std::thread::sleep(Duration::from_secs(1));
+    // One at the start, one a file at most; a loop makes ten a second.
+    let loads = w.said.lock().unwrap().len();
+    assert!(loads <= 3, "{loads} loads");
+}
+
 #[test]
 fn a_film_that_does_not_load_at_first_is_waited_for() {
     let d = scratch("bad-first");

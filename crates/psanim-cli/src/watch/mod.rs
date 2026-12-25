@@ -309,12 +309,12 @@ fn open_browser(url: &str) {
 fn follow(hub: &Arc<Hub>) {
     let clock = Instant::now();
     let now = || clock.elapsed().as_millis() as u64;
-    let (mut watched, mut settle) = hub.load(now());
     let mut looker = Looker::default();
+    let (mut watched, mut settle) = hub.load(&mut looker, now());
     while !interrupt::caught() {
         std::thread::sleep(LOOK);
         if settle.look(looker.look(&watched), now()) {
-            (watched, settle) = hub.load(now());
+            (watched, settle) = hub.load(&mut looker, now());
         } else if settle.is_loaded() && settle.quiet(now()) >= ERROR_WAIT {
             hub.show_failure();
         }
@@ -326,7 +326,7 @@ impl Hub {
     /// Read the program and start to load it; returns the files to look at
     /// now, as they were before any of them was read, so that a change
     /// during the load is a change.
-    fn load(self: &Arc<Hub>, now: u64) -> (Vec<PathBuf>, Settle) {
+    fn load(self: &Arc<Hub>, looker: &mut Looker, now: u64) -> (Vec<PathBuf>, Settle) {
         let before = Sig::of(&self.file);
         let read = std::fs::read(&self.file);
         let mut watched = vec![self.file.clone()];
@@ -345,7 +345,10 @@ impl Hub {
             dirs.dedup();
             watched.extend(named_files(source, &dirs, &roots));
         }
-        let mut sigs = sign(&watched);
+        // By the same eyes as the looks that follow, which must agree on a
+        // file that did not change; and all read anew, as the movie does.
+        *looker = Looker::default();
+        let mut sigs = looker.look(&watched);
         sigs[0] = before;
         let made = Made {
             files: (watched[options..].iter().cloned())

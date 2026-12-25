@@ -229,7 +229,9 @@ pub fn named_files(source: &[u8], dirs: &[PathBuf], roots: &[PathBuf]) -> Vec<Pa
 /// look for `\\host\share\a.ps`, Windows would call on the host.
 fn is_local(name: &str) -> bool {
     let slash = |c: &char| matches!(c, '/' | '\\');
+    // The last is Windows' other way to write `\\?\`.
     name.chars().take_while(slash).count() < 2
+        && !name.trim_start_matches(['/', '\\']).starts_with("??")
 }
 
 /// Whether `path`, links followed, is in one of `roots`, or would be if it
@@ -411,7 +413,7 @@ mod tests {
         }
         let root = d.join("in");
         let src = format!(
-            r"({0}/out.ps) ({0}/soon.ps) (../out.ps) (//host/share/a.ps) (\\\\host\\share\\a.ps) ({0}/in/a.ps) (new/b.ps)",
+            r"({0}/out.ps) ({0}/soon.ps) (../out.ps) (//host/share/a.ps) (\\??\\UNC\\host\\share\\a.ps) (\\\\host\\share\\a.ps) ({0}/in/a.ps) (new/b.ps)",
             d.display().to_string().replace('\\', "/")
         );
         let got = named_files(
