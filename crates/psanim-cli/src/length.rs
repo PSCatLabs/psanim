@@ -92,8 +92,9 @@ fn silent_from(opts: &Options) -> f64 {
 enum Other {
     /// Played at this many times its times, and so many seconds later.
     Moved(f64, f64),
-    /// Over this many seconds sooner, without the last event of each track,
-    /// and at the tempo it had: beats are never quite even.
+    /// Over this many seconds sooner, without the events of that time (one
+    /// at least, and half of them at most), and at the tempo it had: beats
+    /// are never quite even.
     Cut(f64),
 }
 
@@ -119,7 +120,12 @@ impl Other {
                 }
                 for (_, times) in events {
                     let tempo = beat_length(times);
-                    times.pop();
+                    let Some(last) = times.last().copied() else {
+                        continue;
+                    };
+                    let before = times.partition_point(|t| *t < last - sooner);
+                    let left = before.max(times.len().div_ceil(2));
+                    times.truncate(left.min(times.len() - 1));
                     if let (Some(was), Some(is)) = (tempo, beat_length(times)) {
                         times.iter_mut().for_each(|t| *t *= was / is);
                     }
@@ -137,14 +143,14 @@ impl Other {
 /// its own is cut on the song's beats as well.)
 ///
 /// One that ends before the song may rest on any beat, or on the tempo: the
-/// song is played slower, and faster. One that outruns it, by `28 beatat` in
-/// a song of 20 beats, is as long as the tempo makes it, and that is no
-/// reason to say nothing. So all of the song comes later, which leaves every
-/// gap as it was; and then it is over sooner, for a movie that counts the
-/// beats or looks for the last sound no further than the song goes. (All of
-/// it is never taken away: the tempo of a movie with no beats, 120 a minute,
-/// may well be the song's.) The moves are uneven or long, so that a length
-/// rounded to a second, or a bar, changes too.
+/// song is played slower, faster, and later. One that outruns it, by `28
+/// beatat` in a song of 20 beats, is as long as the tempo makes it, and that
+/// is no reason to say nothing. So all of the song comes later, which leaves
+/// every gap as it was; and then it is over sooner, for a movie that counts
+/// the beats or looks for the last sound no further than the song goes. (All
+/// of it is never taken away: the tempo of a movie with no beats, 120 a
+/// minute, may well be the song's.) Each moves the length by more than a
+/// second, to which it may be rounded.
 ///
 /// A movie may not load with another song: the last part of a storyboard,
 /// `film 16 beatat sub`, may come out below 0. One a hair from its own song
@@ -152,13 +158,15 @@ impl Other {
 /// wrong note is worse than none.
 fn from_the_song(source: &str, opts: &Options, meta: &Meta, outruns: bool, over: f64) -> bool {
     use Other::{Cut, Moved};
-    // Each with a nearer one, for a movie that does not load with it.
+    // Each with the one a hair from the movie's own.
     let songs = if outruns {
-        [[Moved(1.0, 2.5), Moved(1.0, 0.01)], [Cut(2.5), Cut(0.4)]]
+        vec![[Moved(1.0, 2.5), Moved(1.0, 0.01)], [Cut(2.5), Cut(0.01)]]
     } else {
-        [
-            [Moved(1.1, 1.0), Moved(1.001, 0.0)],
-            [Moved(0.9, 0.0), Moved(0.999, 0.0)],
+        let by = (1.2 / meta.duration).clamp(0.1, 0.5);
+        vec![
+            [Moved(1.0 + by, 0.0), Moved(1.001, 0.0)],
+            [Moved(1.0 - by, 0.0), Moved(0.999, 0.0)],
+            [Moved(1.0, 1.2), Moved(1.0, 0.01)],
         ]
     };
     let began = Instant::now();

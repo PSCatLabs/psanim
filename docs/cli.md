@@ -261,11 +261,11 @@ Nothing is said where the film stops in the silence after the song's last
 sound, nor where its length was worked out from the song, or may have been:
 cut on one of its beats, or some time after one. To tell, the movie is
 loaded with other songs, and the note is printed only if its length stays
-the same with each. For a film that ends first they are the song a tenth
-slower and a second later, and a tenth faster; for one that outruns it, the
-song some seconds later, and without its end. So a film that asks for a beat
-the song does not have gets the note, and one of a length that follows the
-song's beats, their number, its tempo (where the film ends first) or its
+the same with each. For a film that ends first they are the song slower,
+faster and later, by a second or more of the film; for one that outruns it,
+the song some seconds later, and without its end. So a film that asks for a
+beat the song does not have gets the note, and one of a length that follows
+the song's beats, their number, its tempo (where the film ends first) or its
 last sound does not. Where the movie does not load with such a song, nor
 with one a hair from its own, or its setup takes more than ten seconds or
 200 million steps here, nothing is said. The song's length is its

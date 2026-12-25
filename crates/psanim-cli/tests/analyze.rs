@@ -1162,6 +1162,7 @@ fn the_note_on_two_lengths_holds_for_few_beats_and_few_frames() {
     };
     let swaying = sixteen("swaying", 0.5, 0.012);
     let fast = sixteen("fast", 0.2, 0.0);
+    let brisk = sixteen("brisk", 0.46, 0.0);
     let sixteen = sixteen("sixteen", 0.5, 0.0);
     // `n` is how many beats there are, found by asking for each.
     let head = "/audio.beat tempo /beatat { /audio.beat 1 index eventtime dup 1e5 gt { pop counts } { exch pop } ifelse } def /n 0 def { /audio.beat n eventtime 1e5 gt { exit } if /n n 1 add def } loop";
@@ -1191,6 +1192,17 @@ fn the_note_on_two_lengths_holds_for_few_beats_and_few_frames() {
         (&late, "n counts 4 add", false),
         (&swaying, "n counts 6 add", false),
         (&fast, "n counts 6 add", false),
+        // Rounded to a second: from the first beat to the last, and a
+        // storyboard that has little room.
+        (&sixteen, "n 2 sub beatat 0 beatat sub ceiling 4 add", false),
+        (&sixteen, "n counts round 3 add", false),
+        (&sixteen, "8 counts round", false),
+        (&sixteen, "2 beatat 4 add round", false),
+        (
+            &brisk,
+            "15 counts ceiling [ /a 15 beatat /b 15 counts ceiling 15 beatat sub ] storyboard",
+            false,
+        ),
         // Its own, with a last part of a tenth of a second.
         (
             &sixteen,
