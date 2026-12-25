@@ -125,9 +125,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 ctx,
                 "componentvalue",
                 PsError::Rangecheck,
-                format!(
-                    "the options are those `place` is given, /At a time in seconds and /Speed above 0"
-                ),
+                "the options are those `place` is given, /At a time in seconds and /Speed above 0"
+                    .into(),
             );
         };
         match placed(&v, at, speed) {
