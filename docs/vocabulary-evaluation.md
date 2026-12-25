@@ -99,7 +99,7 @@ column is what was done about it the same day.
 | a stroke scheduler for a persistent canvas (about 60 lines) | heron | built later: pkink's `paintplan` |
 | a camera inside a region under fixed furniture | how-it-works | documented: `lookat` inside `within` |
 | transitions between storyboard beats | birthday, circle-area, how-it-works | built later: `[seconds /transition]` between two beats of a `storyboard` (how-it-works now uses it) |
-| tracking, cap-height fitting, vertical text | fresh | cap-height fitting built later: `fitface`; tracking and vertical text **not built** |
+| tracking, cap-height fitting, vertical text | fresh | built later: `fitface`, then tracking and lines that stack by their own heights (`/Track`, `capheight`, `textflow`, #34); vertical text **not built** |
 | a tracer on a series, unit charts, cross-fading ticks | birthday | tracer and ticks built later: `tracer`, `plotaxes /Fade`; unit charts **not built** |
 
 The films were first left as their authors wrote them, hand-built

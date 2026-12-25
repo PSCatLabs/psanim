@@ -226,7 +226,7 @@ is too low: an entrance is three tweens, a diagram is arithmetic. The
 | (core) | `spec { ... } particles`: sparks, fireworks, confetti, snow; bursts and streams under gravity, drag and wind, every particle a function of time | [patterns.md](references/patterns.md#particles-without-state) |
 | (core) | `cellgrid`, `cellsteps`, `cellrows`, `cellcolors`: cellular automata (Life, Brian's Brain, Rule 30) run natively, in a pure movie; the `/automaton` catalog entry | [modes.md](references/modes.md#cellular-automata-a-simulation-that-stays-pure) |
 | (core) | `playlist`, `playlistduration`, `weektime`: a screen that cycles through scenes for ever, with transitions, a schedule and a safe area | [signage.md](references/signage.md) |
-| `pktype` | text in boxes, wrapping, `kinetic` type, counters, captions, end credits, lines of maths (displayed formulas from mathkit as `[/tex ...]` terms) and one equation becoming the next (`morphruns`) | [type.md](references/type.md) |
+| `pktype` | text in boxes, a title block that fits any frame (`textflow`), wrapping, `kinetic` type, tracking, counters, captions, end credits, lines of maths (displayed formulas from mathkit as `[/tex ...]` terms) and one equation becoming the next (`morphruns`) | [type.md](references/type.md) |
 | `pkdiagram` | `node`, `edge` (with flowing pulses), `group`, `note`, `circled` | [explain.md](references/explain.md) |
 | `pkcode` | `codeblock` (typing, focus), `codediff` | [explain.md](references/explain.md) |
 | `pkchart` | `plotframe`, `plotaxes`, `bars`, `barcues` (a chart you can hear), `hbars`, `plotline`, `serieslabels`, `tracer`, `donut`; dashboards: `stattile`, `dial`, `horizon`, `sparkline`, `heatmap`, `statuslight` | [explain.md](references/explain.md) |
@@ -325,6 +325,7 @@ number still passes `check`). So:
 | a row, staggered | `boxes gap { /i exch def /b exch def /pop { ... } entering } cascade` |
 | animate a number | `a b /cubic-out tween v0 v1 between` (inside a step, a and b count from the step's start) |
 | type that moves | `(TEXT) box /c placetext (TEXT) /glyphs 0.05 /mask-up kinetic` |
+| a title of several lines | `/title [ (BIG) (WORDS) ] box << /Gap 4 vmin >> textflow def`; then `title { showline } forall`, or `title 0 get /glyphs 0.05 /mask-up kinetic` |
 | a diagram | `(label) box /surface node`, `boxA boxB << /Draw u /Label (x) /Pulse u >> edge` |
 | a chart | `box [x0 x1] [y0 y1] plotframe`, `<< >> plotaxes`, `[v ...] << /Grow u >> bars`, `pts plotline 0 u trimpath stroke`, `lines names << /Draw u >> serieslabels`, `pts x << >> tracer`, `x y << /Label (x) >> plotmark` |
 | a dashboard | the `/dashboard` grid of catalog panels `/stat` `/gauge` `/horizon` `/timeseries` `/status` `/counter` reading `/Signal /cpu` from `--signals day.csv`; by hand `v box << /Thresholds [/good 70 /warn 90 /bad] >> stattile`, `/cpu 3 60 signalseries` |

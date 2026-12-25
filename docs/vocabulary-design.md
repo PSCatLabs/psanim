@@ -160,7 +160,7 @@ for the common case.
 | core additions | `within`, `fitted`, `script`/`then`, `storyboard`, `tempo`/`counts`, `cascade`, `onpath`, `taperpath`, `straightenpath`, `smoothkeys`, `valueat`, `fmtnum`, `codetokens` ... | Rust + prelude |
 | `pkstage` | boxes, themes, `lookat`, `spotlight` | PostScript |
 | `pkmotion` | `enters`, `leaves`, `onstage`, `emphasized`, `motion`, `echoed`, `rank` | native layer placement |
-| `pktype` | `showin`, `placetext`, `fitface`, `paragraph`, `kinetic`, `marker`, `typewrite`, `captions`, `credits`, `sym`, run lists (`showruns`, `morphruns`, mathkit formulas as `[/tex ...]` terms) | pkstage, pkmotion |
+| `pktype` | `showin`, `placetext`, `fitface`, `textflow`, `paragraph`, `kinetic`, `marker`, `typewrite`, `captions`, `credits`, `sym`, run lists (`showruns`, `morphruns`, mathkit formulas as `[/tex ...]` terms) | pkstage, pkmotion |
 | `pkdiagram` | `node`, `edge`, `connect`, `arrow`, `pulse`, `group`, `note`, `circled` | pktype |
 | `pkcode` | `codeblock`, `codelinebox`, `codediff` | native tokenizer and diff |
 | `pkchart` | `plotframe`, `plotaxes`, `bars`, `hbars`, `plotline`, `plotmark`, `plotrule`, `serieslabels`, `tracer`, `dots`, `donut`; for dashboards `stattile`, `dial`, `horizon`, `sparkline`, `heatmap`, `statuslight`, `panel`, `thresholdrole` | pktype |
@@ -236,6 +236,34 @@ libraries are about 2,000 lines of PostScript.
   roll's offset to a whole device pixel through the current
   transformation: the one place a library word looks at device space,
   because shimmer is a property of pixels.
+
+### Why a stack of lines is not a list of boxes
+
+Everything else that lays out returns boxes. `textflow` (#34) returns
+lines, which are dictionaries with a `/Box` in them, because a box does
+not say what was decided: the size and the tracking. An author given
+boxes would call `fitface` on each to get the size back, and `fitface`
+takes a capital as 0.72 of the size for every face, where a Helvetica
+capital is 0.69 and a Courier one 0.66: the type would come out up to a
+tenth smaller than the box that was measured for it. So a line carries
+its text, face, size and tracking, and the words that use one
+(`showline`, `placeline`, `kinetic`) need nothing repeated. It is a
+value, computed from its operands and kept nowhere, like a motion's
+dictionary.
+
+`fitface`, `showin`, `placetext` and `textlayout` keep their 0.72.
+Measuring there would be more exact and would move the type of every
+film already made; `capheight` gives the measured height to who wants it.
+
+`/Track` is a number the caller computes, as `/Draw` and `/Grow` are, so
+tracking out is that number changing. Rejected: a motion named
+`/track-out` (a motion places a finished drawing and cannot reach the
+letters in it, so the name would work in `kinetic` and nowhere else, and
+would fix the two trackings and the time); `/Track` for `showin`,
+`placetext` and `fitface` (a line of one item says it once, where they
+would each have to be told, and one forgotten puts the line off centre);
+and a word that runs a procedure with every `show` tracked (it would have
+to redefine `show` and `stringwidth` for code it did not write).
 
 ## What was deliberately not built
 

@@ -5019,3 +5019,484 @@ fn hbars_take_the_same_ease_and_any_curve_draws() {
         }
     }
 }
+
+// --- tracking, the height of capitals, and lines stacked by textflow (#34) ---
+
+/// A movie of `w` by `h` that draws in white.
+fn sized(w: u32, h: u32, body: &str) -> Movie {
+    Movie::load(
+        &format!(
+            "<< /Size [{w} {h}] /Duration 4 /FPS 30 /Background [0 0 0] >> animation /pktype use\n{}",
+            body.replace("/scene {", "/scene { 1 1 1 setrgbcolor")
+        ),
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// What `expr` prints in setup, on a canvas of `w` by `h`.
+fn printed(w: u32, h: u32, expr: &str) -> String {
+    sized(w, h, &format!("{expr}\n/scene {{ }} def")).take_output()
+}
+
+/// The ink of a frame in canvas units, y up: left, bottom, right, top.
+fn ink_box(m: &mut Movie, t: f64) -> [f64; 4] {
+    let f = m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+    let h = f64::from(f.height);
+    let (x0, y0, x1, y1, _) = ink(&f).expect("something is drawn");
+    [
+        f64::from(x0),
+        h - f64::from(y1),
+        f64::from(x1),
+        h - f64::from(y0),
+    ]
+}
+
+#[test]
+fn capheight_is_the_height_the_capitals_are_drawn_at() {
+    for face in [
+        "Helvetica-Bold",
+        "Times-Roman",
+        "Courier-Bold",
+        "Bookman-Demi",
+        "AvantGarde-Demi",
+    ] {
+        let set = format!("/{face} 200 face");
+        let cap = nums(&printed(400, 300, &format!("{set} capheight ==")))[0];
+        let mut m = sized(
+            400,
+            300,
+            &format!("/scene {{ {set} 50 50 moveto (H) show }} def"),
+        );
+        let b = ink_box(&mut m, 0.0);
+        assert!((b[3] - 50.0 - cap).abs() <= 1.0, "{face}: {cap} but {b:?}");
+    }
+    // Whatever the coordinates are turned or scaled by, and it leaves the
+    // font, the current point and the path as they were.
+    let out = printed(
+        400,
+        300,
+        "/Helvetica 50 face capheight 30 rotate 3 1 scale capheight sub abs 0.001 lt ==
+         7 8 moveto capheight pop currentpoint == == fontsize 50 sub abs 0.001 lt ==",
+    );
+    let v: Vec<&str> = out.split_whitespace().collect();
+    assert_eq!((v[0], v[3]), ("true", "true"), "{out}");
+    assert!((v[1].parse::<f64>().unwrap() - 8.0).abs() < 0.01, "{out}");
+    // A face without outlines: the 0.72 the boxed words use.
+    let out = eval_at(
+        "/bits << /FontType 3 /FontMatrix [0.001 0 0 0.001 0 0] /FontBBox [0 0 0 0]
+           /Encoding 256 array 0 1 255 { 1 index exch /.notdef put } for
+           /BuildChar { pop pop 500 0 0 0 500 500 setcachedevice 0 0 500 500 rectfill } >> def
+         /Bits bits definefont pop",
+        "/Bits findfont 50 scalefont setfont capheight ==",
+        0.0,
+    );
+    assert!((nums(&out)[0] - 36.0).abs() < 0.01, "{out}");
+}
+
+#[test]
+fn a_lines_box_is_what_its_capitals_cover_whatever_its_side_and_tracking() {
+    // Round letters at the ends, whose bearings differ from the straight ones.
+    for align in ["left", "center", "right"] {
+        for (text, size, track) in [
+            ("OTTO", "", 0.0),
+            ("OTTO", "", 0.3),
+            ("HO", "/Size 60", 0.0),
+            ("JAZZ", "/Size 40", 0.5),
+            ("  OTTO ", "/Size 60", 0.25),
+            ("TIGHT", "", -0.06),
+        ] {
+            let flow = format!(
+                "/l [ ({text}) ] [ 40 30 320 240 ] << /Align /{align} /Track {track} {size} >> textflow 0 get def"
+            );
+            let b = nums(&printed(400, 300, &format!("{flow} l /Box get ==")));
+            let mut m = sized(400, 300, &format!("{flow} /scene {{ l showline }} def"));
+            let i = ink_box(&mut m, 0.0);
+            let why = format!("({text}) {align} {track}: box {b:?}, ink {i:?}");
+            assert!((b[0] - i[0]).abs() <= 1.0, "{why}");
+            assert!((b[0] + b[2] - i[2]).abs() <= 1.0, "{why}");
+            // The bowl of an O or a J goes a little past the line and the capitals.
+            let over = 0.02 * b[3] + 1.0;
+            assert!((b[1] - i[1]).abs() <= over, "{why}");
+            assert!((b[1] + b[3] - i[3]).abs() <= over, "{why}");
+            let side = match align {
+                "left" => b[0] - 40.0,
+                "right" => b[0] + b[2] - 360.0,
+                _ => b[0] + b[2] / 2.0 - 200.0,
+            };
+            assert!(side.abs() < 0.01, "{why}");
+        }
+    }
+}
+
+/// The boxes of a flow, one per line.
+fn flow_boxes(w: u32, h: u32, flow: &str) -> Vec<Vec<f64>> {
+    printed(w, h, &format!("{flow} {{ /Box get == }} forall"))
+        .lines()
+        .map(nums)
+        .collect()
+}
+
+#[test]
+fn a_flow_stacks_lines_by_the_gap_and_fits_any_box() {
+    for (w, h) in [(1280, 720), (1080, 1080), (1080, 1920), (300, 1200)] {
+        let page = [30.0, 20.0, f64::from(w) - 60.0, f64::from(h) - 40.0];
+        let b = flow_boxes(
+            w,
+            h,
+            "[ (WE MAKE) (THINGS) (THAT MOVE) ] canvasbox 30 20 insetxy << /Gap 24 >> textflow",
+        );
+        assert_eq!(b.len(), 3);
+        for (k, l) in b.iter().enumerate() {
+            // Fitted lines are one block: the same edges, all the way down.
+            assert!((l[0] - page[0]).abs() < 0.01, "{w}x{h}: {b:?}");
+            assert!((l[2] - b[0][2]).abs() < 0.01, "{w}x{h}: {b:?}");
+            assert!(l[2] <= page[2] + 0.01, "{w}x{h}: {b:?}");
+            if k > 0 {
+                let gap = b[k - 1][1] - (l[1] + l[3]);
+                assert!((gap - 24.0).abs() < 0.01, "{w}x{h}: gap {gap}");
+            }
+        }
+        assert!((b[0][1] + b[0][3] - page[1] - page[3]).abs() < 0.01);
+        assert!(b[2][1] >= page[1] - 0.01, "{w}x{h}: {b:?}");
+        // It fills one way or the other.
+        let full = (b[0][2] - page[2]).abs() < 0.01 || (b[2][1] - page[1]).abs() < 0.01;
+        assert!(full, "{w}x{h}: {b:?}");
+    }
+}
+
+#[test]
+fn a_flows_options_are_the_stacks_or_a_lines_own() {
+    // A slot keeps its height, a line with a /Size its size, while fitted
+    // lines give way; a line's own option beats the stack's.
+    let b = flow_boxes(
+        600,
+        300,
+        "[ (BIG) [ (small print) << /Role /body /Size 20 /Gap 5 /Align /right >> ] 6 (WORDS) ]
+         [ 0 0 600 300 ] << /Gap 12 >> textflow",
+    );
+    let cap = nums(&printed(600, 300, "/body 20 face capheight =="))[0];
+    assert!((b[1][3] - cap).abs() < 0.01, "{b:?}");
+    assert!((b[1][0] + b[1][2] - 600.0).abs() < 0.01, "{b:?}");
+    assert!((b[0][1] - b[1][1] - b[1][3] - 5.0).abs() < 0.01, "{b:?}");
+    assert_eq!((b[2][0], b[2][2]), (0.0, 600.0), "{b:?}");
+    assert!((b[2][3] - 6.0).abs() < 0.01, "{b:?}");
+    assert!(b[3][1].abs() < 0.01, "{b:?}");
+    // Down the box: /VAlign.
+    let at = |v: &str| {
+        let b = flow_boxes(
+            600,
+            300,
+            &format!("[ (A) (B) ] [ 0 0 600 300 ] << /Size 40 /Gap 10 /VAlign /{v} >> textflow"),
+        );
+        (300.0 - b[0][1] - b[0][3], b[1][1])
+    };
+    let (top, middle, bottom) = (at("top"), at("middle"), at("bottom"));
+    assert!(top.0.abs() < 0.01 && bottom.1.abs() < 0.01);
+    assert!((middle.0 - middle.1).abs() < 0.01, "{middle:?}");
+    // One size for all the fitted lines: that of the widest.
+    let s = nums(&printed(
+        600,
+        300,
+        "[ (NO) (YESTERDAY) ] [ 0 0 600 300 ] << /OneSize true >> textflow { /Size get == } forall
+         [ (YESTERDAY) ] [ 0 0 600 300 ] /display textflow 0 get /Size get ==",
+    ));
+    assert!(
+        (s[0] - s[1]).abs() < 1e-6 && (s[1] - s[2]).abs() < 1e-6,
+        "{s:?}"
+    );
+}
+
+#[test]
+fn a_flow_copes_with_empty_long_and_crowded_lines() {
+    // An empty line keeps its place in the list and takes no room.
+    let full = flow_boxes(
+        600,
+        600,
+        "[ (ONE) (TWO) ] [ 0 0 600 600 ] /display textflow",
+    );
+    let gone = flow_boxes(
+        600,
+        600,
+        "[ () (ONE) (  ) (TWO) () ] [ 0 0 600 600 ] /display textflow",
+    );
+    assert_eq!((&gone[1], &gone[3]), (&full[0], &full[1]));
+    assert_eq!((gone[0][2], gone[2][3]), (0.0, 0.0));
+    let mut m = sized(
+        600,
+        600,
+        "/f [ () 20 ( ) ] [ 0 0 600 600 ] /display textflow def
+         /scene { f { showline } forall f { /glyphs 0.1 /pop kinetic } forall f { placeline show } forall } def",
+    );
+    assert!(ink_at(&mut m, 1.0).is_none());
+    assert_eq!(
+        printed(9, 9, "[ ] canvasbox /display textflow length =="),
+        "0\n"
+    );
+    // A box closed to nothing (one that opens, on its first frame).
+    for b in ["[ 0 0 0 0 ]", "[ 0 0 100 0 ]", "[ 0 0 0 100 ]"] {
+        let mut m = sized(
+            60,
+            60,
+            &format!(
+                "/scene {{ [ (A) [ (B) << /Size 9 >> ] 4 ] {b} /display textflow {{ showline }} forall }} def"
+            ),
+        );
+        m.render_at(0.0).unwrap_or_else(|e| panic!("{b}: {e}"));
+    }
+    // A line with a /Size that is too long for the box is made to fit it.
+    let b = flow_boxes(
+        200,
+        600,
+        "[ (a line much too long at this size) ] [ 10 0 180 600 ] << /Size 40 >> textflow",
+    );
+    assert!((b[0][2] - 180.0).abs() < 0.01, "{b:?}");
+    // One letter does not take the whole stack's height from the rest.
+    let b = flow_boxes(
+        600,
+        300,
+        "[ (I) (REMEMBER) ] [ 0 0 600 300 ] /display textflow",
+    );
+    assert!(b[1][3] > 40.0, "{b:?}");
+    // More than fits at any proportion: everything gives way together, inside.
+    let s = "[ (A) (B) (C) (D) (E) ] [ 0 0 600 100 ] << /Size 60 /Gap 20 >> textflow";
+    let b = flow_boxes(600, 100, s);
+    assert!(b[4][1].abs() < 0.01 && b[4][3] > 5.0, "{b:?}");
+}
+
+#[test]
+fn a_fitted_line_changes_smoothly_as_its_box_and_neighbours_do() {
+    // The three ways a stack is made to fit meet without a jump.
+    let out = printed(
+        600,
+        600,
+        "0 1 200 { /i exch def
+           [ (HEAD) [ (label) << /Size 30 >> ] (MORE) ] [ 0 0 600 600 i 2.9 mul sub ] << /Gap 10 >> textflow
+           { /Size get == } forall } for",
+    );
+    let v = nums(&out);
+    for w in v.windows(6) {
+        assert!(w[3] <= w[0] + 1e-6, "never larger in a lower box: {w:?}");
+        assert!((w[3] - w[0]).abs() < 9.0, "a jump: {w:?}");
+    }
+    assert!(v[v.len() - 1] > 0.0);
+}
+
+#[test]
+fn accents_and_descenders_hang_in_the_gap_until_it_is_half_full() {
+    let gap = |a: &str, b: &str, g: f64| {
+        let b = flow_boxes(
+            800,
+            2000,
+            &format!("[ ({a}) ({b}) ] [ 0 0 800 2000 ] << /Size 100 /Gap {g} >> textflow"),
+        );
+        b[0][1] - b[1][1] - b[1][3]
+    };
+    assert!((gap("HAND", "HOT", 10.0) - 10.0).abs() < 0.01);
+    // A round letter's overshoot, and a descender in a wide gap, move nothing.
+    assert!((gap("OOO", "OOO", 10.0) - 10.0).abs() < 0.01);
+    assert!((gap("gyp", "HOT", 60.0) - 60.0).abs() < 0.01);
+    // A descender over an accent in a narrow one: kept half the gap apart.
+    let g = gap("gyp", "ÉTÉ", 10.0);
+    assert!(g > 30.0, "{g}");
+    let mut m = sized(
+        800,
+        400,
+        "/f [ (gyp) (ÉTÉ) ] [ 20 20 760 360 ] << /Size 100 /Gap 10 >> textflow def /scene { f { showline } forall } def",
+    );
+    let f = m.render_at(0.0).unwrap();
+    let rows: Vec<bool> = (0..f.height)
+        .map(|y| (0..f.width).any(|x| f.premultiplied[((y * f.width + x) * 4) as usize] > 8))
+        .collect();
+    let first = rows.iter().position(|r| *r).unwrap();
+    // The first clear rows below the descenders: the next are the accent's own.
+    let below = &rows[first..];
+    let down = below.iter().position(|r| !*r).unwrap();
+    let clear = below[down..].iter().position(|r| *r).unwrap();
+    assert!((4..=6).contains(&clear), "{clear} clear rows");
+}
+
+#[test]
+fn tracked_kinetic_text_ends_as_the_line_and_starts_empty() {
+    let flow = "/l [ (MANY O WORDS) ] [ 20 20 360 200 ] << /Track 0.18 /Align /center >> textflow 0 get def";
+    let mut plain = sized(400, 240, &format!("{flow} /scene {{ l showline }} def"));
+    let rest = pixels(&mut plain, 0.0);
+    for unit in ["glyphs", "words", "whole"] {
+        for spec in [
+            "[/mask-up 0.4]",
+            "/pop",
+            "<< /Motion /pop /Vector true >>",
+            "<< /Motion /spin /Vector true /Track 0.18 >>",
+        ] {
+            let mut m = sized(
+                400,
+                240,
+                &format!(
+                    "{flow} /scene {{ l /{unit} 0.05 {spec} kinetic count 0 ne {{ (left) print }} if }} def"
+                ),
+            );
+            assert!(ink_at(&mut m, 0.0).is_none(), "{unit} {spec}");
+            assert!(ink_at(&mut m, 0.2).is_some(), "{unit} {spec}");
+            let f = m.render_at(3.0).unwrap();
+            let far = f
+                .premultiplied
+                .iter()
+                .zip(&rest)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(far <= Some(1), "{unit} {spec}: {far:?}");
+            assert_eq!(m.take_output(), "", "{unit} {spec}");
+        }
+    }
+    // Without tracking it is what it was: the same as the plain string.
+    for unit in ["glyphs", "words", "whole"] {
+        let scene = |spec: &str| {
+            format!(
+                "/scene {{ /Helvetica 30 face 20 50 moveto (plain and simple) /{unit} 0.05 {spec} kinetic }} def"
+            )
+        };
+        let mut a = sized(400, 240, &scene("/rise"));
+        let mut b = sized(400, 240, &scene("<< /Motion /rise /Track 0 >>"));
+        assert!(pixels(&mut a, 0.4) == pixels(&mut b, 0.4), "{unit}");
+    }
+}
+
+#[test]
+fn a_tracked_paragraph_is_wrapped_and_aligned_with_its_tracking() {
+    for (align, side) in [("left", 0), ("right", 2)] {
+        let mut m = sized(
+            400,
+            400,
+            &format!(
+                "/scene {{ /Helvetica-Bold 20 face
+                   (HHHH HHH HHHHH HH HHHH HHHHH HHH HH HHHH HHHHH) [ 50 20 300 360 ] /{align}
+                   /lines 0.1 << /Motion /fade /Track 0.4 >> kineticparagraph }} def"
+            ),
+        );
+        let b = ink_box(&mut m, 3.0);
+        assert!(b[0] >= 49.0 && b[2] <= 351.0, "{align}: {b:?}");
+        let edge = [50.0, 0.0, 350.0][side];
+        assert!((b[side] - edge).abs() <= 3.0, "{align}: {b:?}");
+    }
+}
+
+#[test]
+fn a_line_that_tracks_out_keeps_its_size_and_its_middle_and_never_steps_back() {
+    let scene = |align: &str| {
+        format!(
+            "/l [ (HORIZON) ] [ 40 40 560 100 ] << /Size 36 /Align /{align} >> textflow 0 get def
+             /scene {{ l /whole 0 << /Motion /fade /Track 0 3 /cubic-inout tween 0.02 0.5 between >> kinetic }} def"
+        )
+    };
+    // The left and right edges of the ink to a fraction of a pixel, by how
+    // much of the outermost columns is covered.
+    let edges = |f: &Frame| {
+        let col = |x: u32| -> f64 {
+            (0..f.height)
+                .map(|y| f64::from(f.premultiplied[((y * f.width + x) * 4) as usize]))
+                .sum()
+        };
+        let cols: Vec<f64> = (0..f.width).map(col).collect();
+        // H and N end in full-height stems: a covered column is the maximum.
+        let peak = cols.iter().copied().fold(0.0, f64::max);
+        let l = cols.iter().position(|c| *c > 0.5).unwrap();
+        let r = cols.iter().rposition(|c| *c > 0.5).unwrap();
+        (
+            l as f64 + 1.0 - (cols[l] / peak).min(1.0),
+            r as f64 + (cols[r] / peak).min(1.0),
+        )
+    };
+    for align in ["left", "center", "right"] {
+        let mut m = sized(640, 200, &scene(align));
+        let mut last: Option<(f64, f64)> = None;
+        for k in 20..90 {
+            let f = m.render_at(f64::from(k) / 30.0).unwrap();
+            let (_, y0, _, y1, _) = ink(&f).unwrap();
+            assert!((26..=28).contains(&(y1 - y0)), "{align}: {} tall", y1 - y0);
+            let (l, r) = edges(&f);
+            match align {
+                "left" => assert!((l - 40.0).abs() < 0.3, "{l}"),
+                "right" => assert!((r - 600.0).abs() < 0.3, "{r}"),
+                _ => assert!(((l + r) / 2.0 - 320.0).abs() < 0.3, "{l} {r}"),
+            }
+            if let Some((l0, r0)) = last {
+                assert!(r - l >= r0 - l0 - 0.1, "{align}: narrower at frame {k}");
+            }
+            last = Some((l, r));
+        }
+    }
+}
+
+#[test]
+fn the_flow_words_check_their_operands_and_leave_no_dictionary_open() {
+    let line = "[ (A) ] canvasbox /display textflow 0 get";
+    let cases = [
+        ("[ /name ] canvasbox /display textflow".to_string(), 3),
+        ("[ -3 ] canvasbox /display textflow".into(), 3),
+        ("[ [ (A) ] ] canvasbox /display textflow".into(), 3),
+        (
+            "[ [ (A) << /Size (x) >> ] ] canvasbox /display textflow".into(),
+            3,
+        ),
+        ("(A) canvasbox /display textflow".into(), 3),
+        ("[ (A) ] [ 0 0 9 ] /display textflow".into(), 3),
+        ("[ (A) ] canvasbox 3 textflow".into(), 3),
+        ("[ (A) ] canvasbox << /Size 0 >> textflow".into(), 3),
+        ("[ (A) ] canvasbox << /Align /centre >> textflow".into(), 3),
+        ("[ (A) ] canvasbox << /Trak 0.1 >> textflow".into(), 3),
+        ("(A) showline".into(), 1),
+        ("1 dict showline".into(), 1),
+        ("1 dict placeline".into(), 1),
+        ("1 dict /glyphs 0.1 /rise kinetic".into(), 4),
+        (
+            "(A) /glyphs 0.1 << /Motion /rise /Track (x) >> kinetic".into(),
+            4,
+        ),
+        (
+            format!("{line} /glyphs 0.1 << /Motion /rise /Track (x) >> kinetic"),
+            4,
+        ),
+        (
+            "(A) canvasbox /left /lines 0.1 << /Motion /rise /Track (x) >> kineticparagraph".into(),
+            6,
+        ),
+    ];
+    for (call, operands) in cases {
+        let out = eval_at(
+            "",
+            &format!(
+                "/Helvetica 20 face 20 60 moveto countdictstack == mark (S) {{ {call} }} stopped == counttomark == countdictstack == cleartomark $error /errorname get =="
+            ),
+            0.0,
+        );
+        let v: Vec<&str> = out.lines().collect();
+        assert_eq!(v[1], "true", "`{call}` fails");
+        assert_eq!(v[0], v[3], "`{call}` leaves a dictionary open");
+        assert_eq!(v[2], (1 + operands).to_string(), "`{call}`: operands");
+        assert_eq!(v[4], "/typecheck", "`{call}`");
+    }
+}
+
+#[test]
+fn a_flow_is_pure_and_leaves_the_graphics_state_alone() {
+    let flow = "[ (ONE) [ (two) << /Size 9 /Track 0.1 >> ] 4 ] canvasbox /display textflow";
+    let out = printed(
+        300,
+        200,
+        &format!(
+            "/Courier 17 face 30 rotate 3 4 moveto {flow} fontsize == currentpoint exch == == count ==
+             {{ /Box get == }} forall initmatrix {flow} {{ /Box get == }} forall"
+        ),
+    );
+    let v: Vec<Vec<f64>> = out.lines().map(nums).collect();
+    let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+    assert!(
+        near(&v[0], &[17.0]) && near(&v[1], &[3.0]) && near(&v[2], &[4.0]),
+        "{out}"
+    );
+    assert_eq!(v[3], [1.0], "{out}");
+    assert_eq!(v.len(), 10, "{out}");
+    for k in 4..7 {
+        assert!(near(&v[k], &v[k + 3]), "{out}");
+    }
+}
