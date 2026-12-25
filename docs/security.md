@@ -45,6 +45,28 @@ psanim render stranger.ps -o out.mp4 --untrusted
 psanim check  stranger.ps --max-steps 5e7 --max-seconds 5 --max-memory-mb 512
 ```
 
+## The page of `psanim watch`
+
+`watch` serves its page over HTTP, and any site open in the browser can
+send requests to this machine. So:
+
+- It listens on `127.0.0.1` only: nothing on the network reaches it.
+- A request must name that address (or `localhost`) and the port as its
+  `Host`, so a site whose name is made to point at this machine (DNS
+  rebinding) is refused.
+- One a browser marks as another site's (`Origin`, `Sec-Fetch-Site`) is
+  refused, except to open the page. No answer allows another origin to
+  read it, and none may be framed or embedded.
+- A path is compared with the few names the server has. Nothing in a
+  request reaches the file system, and nothing it can ask for changes
+  anything but which frame is drawn.
+- The page loads nothing from elsewhere, and shows the program's text
+  (titles, errors, output) as text.
+
+Every program on this machine, and every user of it, can open the page
+while `watch` runs. The program itself runs under the same limits as with
+the other commands: give `--untrusted` for one you did not write.
+
 ## What is not guaranteed
 
 Be precise about these before hosting psanim for others:

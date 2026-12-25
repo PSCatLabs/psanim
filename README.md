@@ -88,7 +88,8 @@ when it arrives and by what motion.
   `morphpath`), layers (`faded`, `glowing`, `blurred`), reels with
   transitions, text helpers. One table in the source generates the
   reference, `psanim api`, and the agent skill.
-- **A CLI** (`crates/psanim-cli`): `info`, `check`, `frame`, `sheet`,
+- **A CLI** (`crates/psanim-cli`): `info`, `check`, `watch` (a live
+  preview that follows the file), `frame`, `sheet`,
   `render` (MP4, WebM, GIF, PNG sequence), `analyze` (a sound file),
   `bench`, `api`. Everything has
   `--json`. `psanim mcp` serves them as MCP tools for agents.

@@ -145,24 +145,26 @@ INPUTS
                       (audio.level, audio.band.*, audio.onset, audio.beat) as signals,
                       unless --signals gives audio.*: FILE.csv beside it when it is
                       current, else a cached one, else made now
-                                               (info, frame, sheet, check, render)
+                                        (info, frame, sheet, check, watch, render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays
                       (default 0; negative skips into the file)
-                                               (info, frame, sheet, check, render)
-  --audio-gain DB     the soundtrack's level under the movie's sounds       (render)
+                                        (info, frame, sheet, check, watch, render)
+  --audio-gain DB     the soundtrack's level under the movie's sounds (render, watch)
   --audio-title T, --audio-artist A, --audio-licence L, --audio-source S
                       the soundtrack's credit, written into the film; each one
                       left out comes from the file's tags          (render, info)
   --loudness LUFS     bring the film's sound to this loudness (e.g. -14) with
                       ffmpeg's loudnorm; --json measures it either way    (render)
   --no-sounds         leave out the sounds the movie makes (`sound`, /Cues): the
-                      film has only --audio, if any                         (render)
+                      film has only --audio, if any                  (render, watch)
+  --sounds MAP.json   sound files by name, looked up before the built-in voices:
+                      {\"c4\": \"c4.wav\", \"thud\": {\"file\": \"t.wav\", \"gain\": 0.8}}
+                                                             (render, check, watch)
+
+THE PAGE OF watch
   --port N            the port on 127.0.0.1 to serve the page on (default 7726, or
                       the next one free; 0 for any)                         (watch)
   --open              open the page in the browser                          (watch)
-  --sounds MAP.json   sound files by name, looked up before the built-in voices:
-                      {\"c4\": \"c4.wav\", \"thud\": {\"file\": \"t.wav\", \"gain\": 0.8}}
-                                                                    (render, check)
 
 OUTPUT
   -o, --output PATH   where to write

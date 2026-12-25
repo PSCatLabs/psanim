@@ -16,7 +16,7 @@ For how to *write* an animation see the [authoring guide](authoring.md).
    signals,         │    raster / pathmath / ease / signals   pure building blocks                    │
    budget)          │    render      frame ranges on worker threads      sheet   contact sheets       │
                     │                                                                                 │
-                    │  psanim-cli  info check frame sheet render analyze ... ── ffmpeg (a subprocess) │
+                    │  psanim-cli  info check watch frame sheet render ... ── ffmpeg (a subprocess)   │
                     │  psanim-wasm C ABI for the browser ── web/psanim.js ── <psanim-player>          │
                     └───────────────────────────────────────┬─────────────────────────────────────────┘
                                                             │ Rust API, in process

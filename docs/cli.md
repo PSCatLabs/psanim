@@ -15,6 +15,7 @@ working directory.
 |---|---|
 | `info` | Prints what the program declares: canvas, output size, duration, frames, mode, seed, parameters. |
 | `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
+| `watch` | Shows the movie in a page on this machine that follows the file: save, and the new version is drawn where the old one was ("`watch`, in detail", below). |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
 | `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs; the sounds a simulation's step makes and the declaration's `/Cues` are mixed in, from the built-in voices or a `--sounds` map of files ("Sounds a movie makes"). |
@@ -26,8 +27,8 @@ working directory.
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
 Every command except `mcp` (and `help`) takes `--json` for a machine-readable result on stdout.
-Errors are JSON too in that mode, with `"ok": false`. The result is
-written as the command ends, so a caller reads stdout as it comes, or
+Errors are JSON too in that mode, with `"ok": false`. The result (but for
+`watch`, which writes a line as each thing happens) is written as the command ends, so a caller reads stdout as it comes, or
 sends it to a file: one that waits for psanim to exit before it reads a
 pipe can wait forever, since psanim's last write waits for room in the
 pipe (on the Mac where #629 measured it, a pipe nobody reads holds 512
@@ -60,7 +61,8 @@ is kept per command; past that the text ends with
 declared blur off), `--shutter F`.
 
 `sheet` and `check` default to small frames (320 px wide) because they
-are previews; `frame`, `render` and `bench` default to scale 1.
+are previews; `watch` fits the longest side into 960 px; `frame`, `render`
+and `bench` default to scale 1.
 
 ## Inputs
 
@@ -753,6 +755,64 @@ set the bounds one by one; `--read-root DIR` allows reads under DIR
 (cannot write, ffmpeg missing or failed); 141 the reader of stdout went
 away early, as in `psanim api | head`: the run stops quietly, the status
 a shell gives a command killed by SIGPIPE.
+
+## `watch`, in detail
+
+```sh
+psanim watch film.ps --open                      # and edit film.ps
+psanim watch film.ps --audio song.ogg            # with the soundtrack, in step
+psanim watch gallery/trailer/trailer.ps --read-root gallery --width 640
+```
+
+`watch` serves one page on `127.0.0.1` and prints its address on stdout;
+`--open` opens it in the browser. The page plays the film, and when a file
+it is made from is saved, shows the new version at the same moment of the
+film, playing or paused as it was, at the same zoom. A film that has
+become shorter goes to its last frame. Ctrl-C ends it.
+
+- **The picture** is drawn by the engine in the command, as `render` draws
+  it, and sent to the page as it is. A pure film that draws too slowly to
+  play skips frames. A simulation or a persistent film cannot: it plays
+  slower than its clock, sound included, and after a save it runs from its
+  start to the playhead again, so keep the playhead early while you
+  edit a heavy one. `--width` makes the preview smaller.
+- **What is watched**: the program, the `--signals`, `--audio` and
+  `--sounds` files, and every file the program names in a string
+  (`(scenes/intro.ps) run`), those files' own included, whether it is
+  there yet or not. A name the program puts together as it runs is not
+  seen: save the program to load the film again.
+- **An error** is shown with its file, line, hint and backtrace over the
+  last good picture, and goes when the file is mended. A save in several
+  writes is waited for. A program that never ends is stopped by the next
+  save. The warnings that cost nothing (operands left in setup, a slow
+  preamble, a redefined word, text with no glyph) and what the program
+  printed are at the top right; `check` still looks for the rest.
+- **The sound** is the one `render` would mix: `--audio` with
+  `--audio-offset` and `--audio-gain`, and the declaration's `/Cues`
+  (`--sounds`, `--no-sounds`). The picture follows its clock. A soundtrack
+  needs ffmpeg; without it the film plays silent and the page says why.
+  What a simulation's step sounds (`sound`) is not played. A browser wants
+  one click or key in a page before it plays sound.
+- **Keys**: space plays and pauses, the arrows step a frame (with shift, a
+  second), Home and End, `m` mutes, `0` fits the picture to the window and
+  `1`, `2` and `4` are 100, 200 and 400%.
+- **The port** is 7726, or the first free one of the next nine, or any;
+  `--port N` is that port or an error (exit 3), and `--port 0` any. A page
+  left open finds `watch` again when it is started on the same port.
+- It takes the size, timing, input and safety options above, but no
+  stdin. Who can reach the page: [security](security.md), "The page of
+  `psanim watch`".
+
+With `--json` it writes one line at a time (Experimental: the lines may
+change): `{"event": "serving", "url", "port", "file"}`, then for each
+version `{"event": "loaded", "gen", "load_ms", "warnings", "movie"}` or
+`{"event": "error", "ok": false, "gen", "error"}`.
+
+From a save to the new picture in the page took a median of 0.10 to 0.13 s
+on an Apple M4 (Fresh, Tesseract and Neon at 960 px, headless Chromium),
+most of it to see that the file has settled. Murmuration, a
+heavy simulation, took 1.6 s with the playhead at 1 s, nearly all of it to
+run to the playhead.
 
 ## `check`, in detail
 
