@@ -29,7 +29,11 @@
 //! - Files are written only where a call names an `out_path`: inside the
 //!   output root, with the tool's extension, never into a dot-directory,
 //!   and by rename from a temporary file beside it, so a symlink at the
-//!   destination is replaced, not followed.
+//!   destination is replaced, not followed. The one file written
+//!   unasked is the analysis of an `audio` file, kept in the user's cache
+//!   folder as the command line keeps it (`analyze.rs`, "The cache"):
+//!   numbers made from the sound, under its hash, so the next still does
+//!   not analyse it again.
 //! - Each call has a wall-clock limit (`--timeout`), each render job its
 //!   own (`--job-timeout`); frames and sheets are bounded in pixels
 //!   (`--max-pixels`, found by loading the movie with `info` first), and
@@ -630,7 +634,8 @@ fn instructions(cfg: &Config) -> String {
          (errors, blank or static frames, pops; fix what it reports), look at a `sheet` \
          (a contact sheet of frames: judge motion and layout from it), look closer with \
          `frame` at a time t, then `start_render` to an .mp4, .webm, .gif, .apng or .webp and poll \
-         `render_status` / `render_result`. `api` lists the vocabulary or explains one word. \
+         `render_status` / `render_result`. A film with a soundtrack: pass `audio` to every one of \
+         them, so the stills are the film's. `api` lists the vocabulary or explains one word. \
          Pass the program as `source` (its text) or `path` (a file). Each call is limited to \
          {}s; a render job to {}s. The image you get back is seen by you, not necessarily the \
          user: to show them, pass out_path and name the file in the `wrote <path>` line. {}",
@@ -756,6 +761,14 @@ fn program_schema() -> Map<String, Value> {
         "texts".into(),
         json!({"type": "object", "maxProperties": MAX_TEXTS, "description": "Text signals for `textsignal`, by name: the command line's --text NAME=VALUE, set for the whole movie over a signals CSV's text column of the same name. A name is 1 to 128 bytes with no `=` or NUL; a text at most 512 bytes of UTF-8 with no NUL, of which the engine keeps 256; all of them together at most about 12 KB.", "additionalProperties": {"type": "string"}}),
     );
+    m.insert(
+        "audio".into(),
+        json!({"type": "string", "description": "The film's soundtrack, inside the read roots. The movie reads its analysis as the `audio.*` signals, unless `signals` gives them; start_render also muxes it into an .mp4, a .webm, ProRes or FFV1."}),
+    );
+    m.insert(
+        "audio_offset".into(),
+        json!({"type": "number", "description": "Movie time at which the soundtrack's first sample plays."}),
+    );
     m
 }
 
@@ -851,8 +864,6 @@ fn tool_list(cfg: &Config) -> Value {
                 "scale": {"type": "number", "exclusiveMinimum": 0, "maximum": 16, "description": "Pixels per canvas unit, instead of width."},
                 "fps": {"type": "number", "minimum": 1, "maximum": 120, "description": "Override the frame rate."},
                 "crf": {"type": "integer", "minimum": 0, "maximum": 51, "description": "Video quality, lower is better."},
-                "audio": {"type": "string", "description": "A soundtrack inside the read roots, muxed into an .mp4, a .webm, ProRes or FFV1."},
-                "audio_offset": {"type": "number", "description": "Movie time at which the soundtrack's first sample plays."},
                 "audio_gain": {"type": "number", "description": "The soundtrack's level in dB, -60 to 60, before the movie's sounds are mixed over it (the command line's --audio-gain)."},
                 "loudness": {"type": "number", "description": "Bring the film's whole sound to this integrated loudness in LUFS, -70 to -5 (-14 is usual for streaming), with ffmpeg's loudnorm (the command line's --loudness). The result's `loudness` says what the film measures."},
                 "no_sounds": {"type": "boolean", "description": "Leave out the sounds the movie makes (`sound` and `/Cues`): they are counted, never made or mixed (the command line's --no-sounds)."},
@@ -925,7 +936,16 @@ fn reject_unknown(args: &Value, schema_props: &[&str]) -> Result<(), ToolError> 
     Ok(())
 }
 
-const PROGRAM_KEYS: [&str; 6] = ["source", "path", "params", "seed", "signals", "texts"];
+const PROGRAM_KEYS: [&str; 8] = [
+    "source",
+    "path",
+    "params",
+    "seed",
+    "signals",
+    "texts",
+    "audio",
+    "audio_offset",
+];
 
 /// At most this many `texts`, each at most this many bytes: the engine
 /// keeps 256 bytes of a text, and the rest only lengthens the child's
@@ -945,6 +965,11 @@ fn num_arg(n: f64) -> String {
     }
 }
 
+/// Whether `real`, a canonical path, is inside one of the read roots.
+fn in_read_roots(cfg: &Config, real: &Path) -> bool {
+    cfg.read_roots.iter().any(|r| real.starts_with(r))
+}
+
 /// `p` inside one of the read roots, resolved: symlinks followed, `..`
 /// folded. Relative paths start at the first root.
 fn confine_read(cfg: &Config, raw: &str, what: &str) -> Result<PathBuf, ToolError> {
@@ -961,7 +986,7 @@ fn confine_read(cfg: &Config, raw: &str, what: &str) -> Result<PathBuf, ToolErro
         }
     };
     let real = canonicalize(&full).map_err(|e| ToolError(format!("{what} {raw}: {e}")))?;
-    if !cfg.read_roots.iter().any(|r| real.starts_with(r)) {
+    if !in_read_roots(cfg, &real) {
         return Err(format!(
             "{what} {raw} is outside the read roots ({}); the server's --allow-read adds one",
             cfg.read_roots
@@ -984,7 +1009,8 @@ struct Prog {
     arg: String,
     stdin: Option<Vec<u8>>,
     /// `--json --untrusted ...`, read roots, limits, params, seed, signals,
-    /// texts.
+    /// texts, audio: on every command that loads the movie, `info` too, so
+    /// the size checked against `--max-pixels` is the size drawn.
     flags: Vec<String>,
 }
 
@@ -1095,6 +1121,27 @@ fn program(cfg: &Config, args: &Value) -> Result<Prog, ToolError> {
             .into());
         }
     }
+    let audio = opt_str(args, "audio")?;
+    if let Some(a) = audio {
+        let file = confine_read(cfg, a, "audio")?;
+        self_contained_audio(&file, a)?;
+        // The command reads the analysis kept beside the sound itself.
+        let beside = crate::analyze::sidecar(&file);
+        if canonicalize(&beside).is_ok_and(|real| !in_read_roots(cfg, &real)) {
+            return Err(format!(
+                "audio {a}: {} beside it leads outside the read roots (through a symlink)",
+                beside.file_name().unwrap_or_default().to_string_lossy()
+            )
+            .into());
+        }
+        flags.extend(["--audio".to_string(), file.to_string_lossy().into_owned()]);
+    }
+    if let Some(o) = opt_num(args, "audio_offset", -1e6, 1e6)? {
+        if audio.is_none() {
+            return Err("audio_offset needs audio".into());
+        }
+        flags.extend(["--audio-offset".to_string(), num_arg(o)]);
+    }
     Ok(Prog { arg, stdin, flags })
 }
 
@@ -1188,8 +1235,13 @@ fn run_child(
         if started.elapsed() > limit {
             group.kill(&mut child);
             break Err(ToolError(format!(
-                "stopped after the server's {}s limit (--timeout, --job-timeout); render less (fewer frames, a smaller size, a shorter range) or ask whoever started the server for more",
-                limit.as_secs()
+                "stopped after the server's {}s limit (--timeout, --job-timeout); render less (fewer frames, a smaller size, a shorter range) or ask whoever started the server for more{}",
+                limit.as_secs(),
+                if args.iter().any(|a| a == "--audio") {
+                    "; the first analysis of an audio file counts too, unless `psanim analyze FILE` has written one beside it"
+                } else {
+                    ""
+                }
             )));
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -1759,8 +1811,6 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
                 "format",
                 "gif_colors",
                 "gif_dither",
-                "audio",
-                "audio_offset",
                 "audio_gain",
                 "loudness",
                 "no_sounds",
@@ -1811,19 +1861,8 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
             .map_err(|e| ToolError(e.replace("--gif-dither", "gif_dither")))?;
         more.extend(["--gif-dither".to_string(), d.to_string()]);
     }
-    if let Some(a) = opt_str(args, "audio")? {
-        let file = confine_read(cfg, a, "audio")?;
-        self_contained_audio(&file, a)?;
-        more.extend(["--audio".to_string(), file.to_string_lossy().into_owned()]);
-    }
-    if let Some(o) = opt_num(args, "audio_offset", -1e6, 1e6)? {
-        if !more.iter().any(|a| a == "--audio") {
-            return Err("audio_offset needs audio".into());
-        }
-        more.extend(["--audio-offset".to_string(), num_arg(o)]);
-    }
     if let Some(g) = opt_num(args, "audio_gain", -60.0, 60.0)? {
-        if !more.iter().any(|a| a == "--audio") {
+        if opt_str(args, "audio")?.is_none() {
             return Err("audio_gain needs audio".into());
         }
         more.extend(["--audio-gain".to_string(), num_arg(g)]);

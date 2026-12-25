@@ -86,7 +86,7 @@ without one, quotes are characters like any other. `--text NAME=VALUE`
 same name: `--text 'now.playing=Maple Leaf Rag'`. A text is cut to 256
 bytes of UTF-8. `--audio FILE` and
 `--audio-offset S` give `render` a soundtrack ("A soundtrack", below),
-and give `frame`, `sheet`, `check` and `render` the file's analysis as
+and give `info`, `frame`, `sheet`, `check` and `render` the file's analysis as
 signals ("`psanim analyze`", below);
 `--audio-gain`, `--loudness` and the `--audio-title`,
 `--audio-artist`, `--audio-licence` and `--audio-source` credit set its
@@ -436,7 +436,11 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
 
 **`--audio FILE`** on `frame`, `sheet`, `check` and `render` puts the
 file's analysis among the signals, unless `--signals` already gives one
-of the contract's names (then nothing is analysed). It reads, in order:
+of the contract's names (then nothing is analysed). So does `info`, whose
+facts are then those of the movie the others load (setup may read the
+sound, for a length or a size); there an analysis that cannot be made is
+a warning, not an error. The MCP tools' `audio` is this flag
+(`plugin/README.md`, "Films with a soundtrack"). It reads, in order:
 
 1. the sidecar, `FILE` with `.csv` for its extension (what `analyze`
    writes by default), if its `#` line names this analyzer's version and
@@ -458,7 +462,7 @@ not written into it). A GIF or PNG sequence has no sound, but the
 analysis is still read. It is the file's own sound that is analysed:
 `--audio-gain` and `--loudness` change what the film plays, not the
 signals. An analysis that cannot be made stops the
-command: a usage error for the file's fault (exit 2), exit 3 for the
+command (but `info`): a usage error for the file's fault (exit 2), exit 3 for the
 machine's (no ffmpeg).
 
 ### `psanim voice`
