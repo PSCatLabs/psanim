@@ -654,6 +654,7 @@
       [ wf-q aload pop wf-a
         wf-disc { wf-cx wf-cy wf-kk null } { wf-cx wf-kk sub wf-cy wf-kk sub wf-kk 2 mul dup } ifelse ]
     } def
+    /wf-px wf-s 2 div .unitlen mul 1 max def   % half a cell in pixels, one at least
     /wf-marks [
       wf-u 0 gt {
         /wf-in wf-u 5 mul 1 min def
@@ -665,7 +666,9 @@
             /wf-ui wf-r wf-f wf-u wf-o /Stagger 4 .opt wf-o /Ease /cubic-out .opt .growth 0 max def
             /wf-r wf-r 1 add def
           } if
-          wf-ui 1 lt { wf-empty wf-in wf-ii 1 wf-cell } if
+          % the backing of a growing cell, fading as its rim gets thinner than a
+          % pixel: at the fill's edge a trace of it would go at once with it
+          wf-ui 1 lt { wf-empty wf-in 1 wf-ui sub wf-px mul 1 min mul wf-ii 1 wf-cell } if
           wf-ui 0 gt { wf-rgb wf-j get 1 wf-ii wf-ui wf-cell } if
         } for
         wf-parts length 0 gt {
@@ -683,7 +686,14 @@
         } if
       } if
     ] def
-    gsave wf-marks .drawmarks grestore
+    % A growing cell's fill lies on its backing. Anything but opaque, the marks
+    % are drawn as one group, or the backing would show through the fill until
+    % the cell is full.
+    gsave
+      currentalpha 1 lt currentblendmode /Normal ne or {
+        << >> begingroup { wf-marks .drawmarks } stopped endgroup { stop } if
+      } { wf-marks .drawmarks } ifelse
+    grestore
   end
 } bind def
 
