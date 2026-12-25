@@ -5639,6 +5639,8 @@ fn a_lines_box_holds_overhanging_and_pixel_letters() {
         ("Times-Italic", "Wolf!", "-0.1"),
         ("Phosphor", "READY", "0"),
         ("Phosphor", "READY", "0.2"),
+        ("Helvetica", "OTTO\u{a0}", "0"),
+        ("Helvetica", "\u{a0}OTTO \u{2003}", "0.1"),
         ("Helvetica-Bold", "GO \u{1F389}", "0"),
         ("Helvetica-Bold", "GO \u{1F389}", "0.1"),
     ] {

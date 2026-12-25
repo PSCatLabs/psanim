@@ -510,17 +510,20 @@ end
 % ems .tfpast -> ems      how far a line reaches past its capitals' box: a round
 %   letter's overshoot is not counted
 /.tfpast { dup 0.03 lt { pop 0 } if } bind def
-% (str) .tfchars -> [ i l r ... ]     each character with ink: its number, and
-%   how far it reaches left and right from the start of the line, untracked,
-%   in ems. For a face at 100 units, in an unscaled space.
+% (str) bool .tfchars -> [ i l r ... ]     each character with ink: its number,
+%   and how far it reaches left and right from the start of the line,
+%   untracked, in ems. For a face at 100 units, in an unscaled space. The
+%   bool says whether the string has outlines: a character without one is then
+%   a space of some kind; in a pixel face it takes its whole advance.
 /.tfchars {
+  /tf-ol exch def
   /tf-of 1 index .fontoffsets def
   /tf-cs exch def
   [ 0 1 tf-of length 2 sub {
     /tf-k exch def
     /tf-c tf-cs tf-of tf-k .charat def
-    tf-c .inkext { pop exch pop true } {              % no outline: a space, or
-      tf-c ( ) eq { false } { 0 tf-c stringwidth pop true } ifelse     % all its advance
+    tf-c .inkext { pop exch pop true } {
+      tf-ol tf-c ( ) eq or { false } { 0 tf-c stringwidth pop true } ifelse
     } ifelse {
       /tf-cr exch def /tf-cl exch def
       /tf-cx tf-cs tf-of tf-k .charpre stringwidth pop def
@@ -581,9 +584,9 @@ end
         /tf-ib 0 def /tf-it 0 def /tf-re [ ] def
         tf-none not {
           matrix currentmatrix matrix setmatrix
-          tf-s .inkext not { 0 0 0 tf-cap 100 mul } if
+          tf-s .inkext dup /tf-ol exch def not { 0 0 0 tf-cap 100 mul } if
           100 div /tf-it exch def pop 100 div /tf-ib exch def pop
-          /tf-re tf-s .tfchars def
+          /tf-re tf-s tf-ol .tfchars def
           setmatrix
         } if
         /tf-iw tf-re tf-t .tfreach exch sub 0.001 max def
