@@ -139,6 +139,27 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// These options with `signals` in place of their own, which are not
+    /// copied on the way.
+    fn reading(&self, signals: Signals) -> Options {
+        Options {
+            scale: self.scale,
+            fps: self.fps,
+            duration: self.duration,
+            seed: self.seed,
+            params: self.params.clone(),
+            signals,
+            budget: self.budget,
+            motion_blur: self.motion_blur,
+            read_roots: self.read_roots.clone(),
+            base_dir: self.base_dir.clone(),
+            interrupt: self.interrupt.clone(),
+            clock: self.clock,
+        }
+    }
+}
+
 /// How a movie's frames depend on each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -845,9 +866,13 @@ impl Movie {
     /// `stackleft` names the one that returned what was left (see
     /// [`Movie::culprit`]). Only that second pass does.
     fn load_unguarded(source: &str, options: &Options, trace: bool) -> Result<Movie, Error> {
+        // The movie reads the copy of the signals that every movie of these
+        // options shares (#775). Here, before a memory limit starts to
+        // count: a movie is not charged for making it.
+        let signals = options.signals.view();
         // Pass 1, the probe: run just far enough to read the declaration,
         // which decides the canvas the real interpreter is built with.
-        let probed = probe(source, options)?;
+        let probed = probe(source, options, signals.clone())?;
         let mut decl = Declaration::read(probed.decl.as_ref())?;
         if let Some(fps) = options.fps {
             decl.fps = fps;
@@ -916,7 +941,7 @@ impl Movie {
             c.duration = decl.duration;
             c.seed = decl.seed;
             c.px_scale = scale;
-            c.signals = options.signals.clone();
+            c.signals = signals.clone();
             c.params = host_params(&options.params);
             c.base_dir = options.base_dir.clone();
             c.running = Running::Setup;
@@ -1138,7 +1163,7 @@ impl Movie {
             poisoned: None,
             contained: None,
             last_drawn: None,
-            retrace: (!trace).then(|| Box::new((source.to_string(), options.clone()))),
+            retrace: (!trace).then(|| Box::new((source.to_string(), options.reading(signals)))),
             tracing: trace,
             culprits: Vec::new(),
             setup_left,
@@ -1904,9 +1929,8 @@ impl Movie {
 
     fn look_for_culprit(&self, index: u64, time: f64, e: &Error) -> Option<String> {
         let (source, options) = self.retrace.as_deref()?;
-        let mut options = options.clone();
         // A live host's signals, as they are now.
-        options.signals = self.ctx.borrow().signals.clone();
+        let options = options.reading(self.ctx.borrow().signals.clone());
         let mut traced = catch_panic(Phase::Load, || {
             Movie::load_unguarded(source, &options, true)
         })
@@ -2927,7 +2951,7 @@ struct Probed {
 /// Run the program in a throwaway interpreter until `animation` is called,
 /// and return the dictionary it was given. A program that never calls it
 /// runs to its end here and gets the defaults.
-fn probe(source: &str, options: &Options) -> Result<Probed, Error> {
+fn probe(source: &str, options: &Options, signals: Signals) -> Result<Probed, Error> {
     let mut interp = Interp::with_page(64, 64).expect("a small page");
     let ctx = Rc::new(RefCell::new(Ctx::new()));
     {
@@ -2935,7 +2959,7 @@ fn probe(source: &str, options: &Options) -> Result<Probed, Error> {
         c.probing = true;
         c.running = Running::Probe;
         c.params = host_params(&options.params);
-        c.signals = options.signals.clone();
+        c.signals = signals;
         c.base_dir = options.base_dir.clone();
         c.begin_moment(0, 0.0, 1.0 / 30.0);
     }
@@ -3667,5 +3691,45 @@ mod tests {
         stop.store(false, Ordering::SeqCst);
         assert!(pixels(&mut m, 6) == want[0]);
         assert!(pixels(&mut m, 9) == want[1]);
+    }
+
+    /// #775: the movies of one render, each on its own thread, read one copy
+    /// of the signals, and so does the load that would find a movie's
+    /// `stackleft` or replay it for its silent tracks. A live host's write
+    /// is its movie's alone.
+    #[test]
+    fn movies_loaded_from_the_same_options_share_the_signals() {
+        const READS: &str = "<< /Size [8 8] /Duration 4 /FPS 2 >> animation
+            /scene { /level signal setgray 0 0 8 8 rectfill } def";
+        let options = Options {
+            signals: Signals::from_csv("t,level\n0,0\n4,1\n").unwrap(),
+            ..Options::default()
+        };
+        let base = |m: &Movie| m.ctx.borrow().signals.base().cloned();
+        // At once, so that they meet at making it.
+        let shared: Vec<_> = std::thread::scope(|s| {
+            let loads: Vec<_> = (0..4)
+                .map(|_| s.spawn(|| base(&Movie::load(READS, &options).unwrap()).unwrap()))
+                .collect();
+            loads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        let same = |s: &Arc<Signals>| Arc::ptr_eq(s, &shared[0]);
+        assert!(shared.iter().all(same));
+
+        let mut live = Movie::load(READS, &options).unwrap();
+        let mut other = Movie::load(READS, &options.clone()).unwrap();
+        assert!(same(&base(&live).unwrap()) && same(&base(&other).unwrap()));
+        let (_, again) = live.retrace.as_deref().unwrap();
+        assert!(same(again.signals.view().base().unwrap()));
+        let grey = |m: &mut Movie| m.render_at(2.0).unwrap().premultiplied[0];
+        let half = grey(&mut other);
+        assert_eq!(grey(&mut live), half);
+        live.record_signal("level", 1.0, 0.0);
+        live.set_signal("level", 1.0);
+        assert_eq!(grey(&mut live), 255);
+        assert!(base(&live).is_none());
+        assert_eq!(grey(&mut other), half);
+        assert!((100..160).contains(&half));
+        assert_eq!(options.signals.value("level", 2.0), Some(0.5));
     }
 }

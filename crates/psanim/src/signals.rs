@@ -14,6 +14,7 @@
 //! the difference, which is the point.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 pub use crate::pace::beat_length;
 
@@ -95,7 +96,12 @@ impl TextTrack {
 }
 
 /// The signals and event tracks a movie can read, by name.
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// The movies loaded from one [`Options`](crate::Options), or from clones
+/// of it made after the first of them, share one copy of its signals,
+/// however many threads they render on. A movie whose host sets or records
+/// a signal takes a copy of its own at that first write.
+#[derive(Clone, Debug, Default)]
 pub struct Signals {
     pub tracks: BTreeMap<String, Track>,
     /// Event times in seconds, ascending.
@@ -123,6 +129,42 @@ pub struct Signals {
     /// there, in place of a million: how `Movie::silent_tracks` finds the
     /// times that rest on it.
     pub(crate) stand_in: Option<(String, f64)>,
+    /// Only in the signals a movie holds ([`Signals::view`]): the shared
+    /// ones it reads, its own maps being empty, until it writes
+    /// ([`Signals::own`]). So code in this crate reads the maps through
+    /// [`Signals::data`].
+    base: Option<Arc<Signals>>,
+    /// The copy the movies loaded from these signals share.
+    shared: SharedCopy,
+}
+
+/// The copy of some [`Signals`] that movies share, once one was made. A
+/// clone of the signals keeps it, and so shares it too.
+#[derive(Debug, Default)]
+struct SharedCopy(Mutex<Option<Arc<Signals>>>);
+
+impl SharedCopy {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Arc<Signals>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Clone for SharedCopy {
+    fn clone(&self) -> Self {
+        SharedCopy(Mutex::new(self.lock().clone()))
+    }
+}
+
+/// The same signals and events; what is remembered of reading them aside.
+impl PartialEq for Signals {
+    fn eq(&self, other: &Self) -> bool {
+        let (a, b) = (self.data(), other.data());
+        a.tracks == b.tracks
+            && a.events == b.events
+            && a.dropped == b.dropped
+            && a.texts == b.texts
+            && self.stand_in == other.stand_in
+    }
 }
 
 /// The oldest events of a live event track, no longer kept one by one.
@@ -213,9 +255,122 @@ fn split_quoted(line: &str) -> Result<Vec<Cell>, String> {
     }
 }
 
+/// Whether two maps have the same keys and, by `same`, the same values.
+fn maps_same<T>(
+    a: &BTreeMap<String, T>,
+    b: &BTreeMap<String, T>,
+    same: impl Fn(&T, &T) -> bool,
+) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((ka, va), (kb, vb))| ka == kb && same(va, vb))
+}
+
 impl Signals {
+    /// The signals whose maps hold what these read: the shared ones, or
+    /// these themselves.
+    pub(crate) fn data(&self) -> &Signals {
+        self.base.as_deref().unwrap_or(self)
+    }
+
+    /// These signals for one movie to hold: they read the shared copy, and
+    /// what they remember of reading it is the movie's own (another thread
+    /// reads at other times, so it could not go on from there).
+    pub(crate) fn view(&self) -> Signals {
+        Signals {
+            base: self.shared(),
+            stand_in: self.stand_in.clone(),
+            ..Signals::default()
+        }
+    }
+
+    /// The copy the movies loaded from these signals share, made at the
+    /// first; `None` when there is nothing to share. The maps are public
+    /// and may have been edited since it was made, so it is compared, and
+    /// made again when it no longer holds the same.
+    fn shared(&self) -> Option<Arc<Signals>> {
+        if self.base.is_some() {
+            return self.base.clone();
+        }
+        let Signals {
+            tracks,
+            events,
+            dropped,
+            texts,
+            ..
+        } = self;
+        if tracks.is_empty() && events.is_empty() && dropped.is_empty() && texts.is_empty() {
+            return None;
+        }
+        // Compared without the lock, so that threads do not wait for each
+        // other's look.
+        let made = self.shared.lock().clone();
+        if made.as_ref().is_some_and(|s| s.holds_the_same(self)) {
+            return made;
+        }
+        drop(made);
+        let mut shared = self.shared.lock();
+        // Another thread may have made it meanwhile.
+        if !shared.as_ref().is_some_and(|s| s.holds_the_same(self)) {
+            *shared = None;
+            *shared = Some(Arc::new(Signals {
+                tracks: tracks.clone(),
+                events: events.clone(),
+                dropped: dropped.clone(),
+                texts: texts.clone(),
+                ..Signals::default()
+            }));
+        }
+        shared.clone()
+    }
+
+    /// Whether the maps of `self` and `other` are the same bit for bit (a
+    /// NaN is itself, 0 is not -0).
+    fn holds_the_same(&self, other: &Signals) -> bool {
+        let same = |a: &f64, b: &f64| a.to_bits() == b.to_bits();
+        maps_same(&self.tracks, &other.tracks, |a, b| {
+            a.interpolation == b.interpolation
+                && a.samples.len() == b.samples.len()
+                && a.samples
+                    .iter()
+                    .zip(&b.samples)
+                    .all(|(a, b)| same(&a.0, &b.0) && same(&a.1, &b.1))
+        }) && maps_same(&self.events, &other.events, |a, b| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+        }) && maps_same(&self.dropped, &other.dropped, |a, b| {
+            a.count == b.count && same(&a.last, &b.last)
+        }) && maps_same(&self.texts, &other.texts, |a, b| {
+            a.samples.len() == b.samples.len()
+                && a.samples
+                    .iter()
+                    .zip(&b.samples)
+                    .all(|(a, b)| same(&a.0, &b.0) && a.1 == b.1)
+        })
+    }
+
+    /// About to be written: hold the maps here, not shared. They are moved
+    /// when nothing else reads them, else copied, once.
+    fn own(&mut self) {
+        let Some(base) = self.base.take() else {
+            return;
+        };
+        let base = Arc::try_unwrap(base).unwrap_or_else(|shared| Signals::clone(&shared));
+        self.tracks = base.tracks;
+        self.events = base.events;
+        self.dropped = base.dropped;
+        self.texts = base.texts;
+    }
+
+    /// The shared signals these read, if they do.
+    #[cfg(test)]
+    pub(crate) fn base(&self) -> Option<&Arc<Signals>> {
+        self.base.as_ref()
+    }
+
     /// Set `name` to a constant: what a live host does before each frame.
     pub fn set(&mut self, name: &str, value: f64) {
+        self.own();
         if name == crate::audio::LEVEL || name.starts_with("audio.band.") {
             self.scan_memo = Default::default();
         }
@@ -235,6 +390,7 @@ impl Signals {
     }
 
     fn record_capped(&mut self, name: &str, t: f64, value: f64, cap: usize) {
+        self.own();
         // A level or band reading at or before the newest one changes
         // readings the beat scan may have decided on: it starts again.
         let again = self
@@ -307,13 +463,13 @@ impl Signals {
     }
 
     pub fn value(&self, name: &str, t: f64) -> Option<f64> {
-        self.tracks.get(name).map(|tr| tr.at(t))
+        self.data().tracks.get(name).map(|tr| tr.at(t))
     }
 
     /// `n` readings of `name` evenly spaced from `t0` to `t1` inclusive;
     /// `None` when there is no such signal.
     pub fn series(&self, name: &str, t0: f64, t1: f64, n: usize) -> Option<Vec<f64>> {
-        let tr = self.tracks.get(name)?;
+        let tr = self.data().tracks.get(name)?;
         Some(match n {
             0 => Vec::new(),
             1 => vec![tr.at(t1)],
@@ -341,13 +497,14 @@ impl Signals {
     /// [`Signals::last_event`]: before the latest of them, the answer is
     /// that latest one.
     pub(crate) fn last_event_at(&self, name: &str, t: f64) -> (Option<f64>, usize) {
-        let dropped = self.dropped.get(name);
-        let kept = self
+        let data = self.data();
+        let dropped = data.dropped.get(name);
+        let kept = data
             .events
             .get(name)
             .map_or(0, |times| times.partition_point(|e| *e <= t));
         match (kept.checked_sub(1), dropped) {
-            (Some(i), d) => (Some(self.events[name][i]), kept + d.map_or(0, |d| d.count)),
+            (Some(i), d) => (Some(data.events[name][i]), kept + d.map_or(0, |d| d.count)),
             (None, Some(d)) => (Some(d.last), d.count),
             (None, None) => (None, 0),
         }
@@ -371,6 +528,7 @@ impl Signals {
     /// starts over (a looping widget) calls [`Signals::clear_events`] as it
     /// does.
     pub fn push_event(&mut self, name: &str, t: f64) {
+        self.own();
         if let Some(d) = self.dropped.get_mut(name)
             && t <= d.last
         {
@@ -398,6 +556,7 @@ impl Signals {
     /// Forget every event of the track `name` (a live host whose clock
     /// starts over, as a looping widget's does).
     pub fn clear_events(&mut self, name: &str) {
+        self.own();
         if name == crate::audio::ONSET {
             self.scan_memo = Default::default();
         }
@@ -511,6 +670,7 @@ impl Signals {
     /// It replaces a track the signal had (from a CSV), as [`Signals::set`]
     /// does for a number.
     pub fn set_text(&mut self, name: &str, text: Option<&str>) {
+        self.own();
         match text {
             Some(t) => {
                 let t = Self::cut_text(t);
@@ -538,11 +698,13 @@ impl Signals {
 
     /// The text signal `name` at time `t`, if it has one then.
     pub fn text(&self, name: &str, t: f64) -> Option<&str> {
-        self.texts.get(name).and_then(|tr| tr.at(t))
+        self.data().texts.get(name).and_then(|tr| tr.at(t))
     }
 
     /// Merge `other` into this set; its entries replace same-named ones.
-    pub fn extend(&mut self, other: Signals) {
+    pub fn extend(&mut self, mut other: Signals) {
+        self.own();
+        other.own();
         self.scan_memo = Default::default();
         self.phase_memo = Default::default();
         self.peak_memo = Default::default();
@@ -895,5 +1057,95 @@ mod tests {
         assert_eq!(s.value("a", 1.0), Some(2.0));
         assert_eq!(s.value("b", 0.5), Some(8.0));
         assert_eq!(s.value("c", 0.5), None);
+    }
+
+    fn a_ramp() -> Signals {
+        Signals::from_csv("t,level,odd,beat!,title$\n0,0.0,NaN,x,One\n1,0.5,1,x,\n2,1.0,2,,Two\n")
+            .unwrap()
+    }
+
+    /// #775: every movie reads one copy, a NaN in it or not, and the
+    /// answers are those of the signals themselves.
+    #[test]
+    fn views_of_the_same_signals_share_one_copy() {
+        let s = a_ramp();
+        let (a, b) = (s.view(), s.view());
+        let base = a.base().unwrap();
+        assert!(Arc::ptr_eq(base, b.base().unwrap()));
+        assert!(a.tracks.is_empty() && a.events.is_empty() && a.texts.is_empty());
+        // A clone made since shares it, and so do a view's own copies.
+        let mut stopped = s.clone();
+        stopped.stand_in = Some(("beat".into(), 5.0));
+        for v in [stopped.view(), a.clone(), a.view()] {
+            assert!(Arc::ptr_eq(base, v.base().unwrap()));
+        }
+        assert_eq!(stopped.view().stand_in, stopped.stand_in);
+        assert_eq!(a.value("level", 1.5), Some(0.75));
+        assert_eq!(a.series("level", 0.0, 2.0, 3), Some(vec![0.0, 0.5, 1.0]));
+        assert_eq!(a.last_event("beat", 1.5), (Some(0.5), 2));
+        assert_eq!(a.text("title", 3.0), Some("Two"));
+        // The copy shares nothing on, so none outlives its movies.
+        assert!(base.shared.lock().is_none());
+        // Nothing to share: nothing is made.
+        assert!(Signals::default().view().base().is_none());
+    }
+
+    /// The maps are public: a movie loaded after one was edited reads the
+    /// edit, and one loaded before does not.
+    #[test]
+    fn signals_edited_after_a_view_are_shared_anew() {
+        let mut s = a_ramp();
+        let old = s.view();
+        s.tracks.get_mut("level").unwrap().samples[1].1 = 0.25;
+        let new = s.view();
+        assert_eq!(old.value("level", 1.0), Some(0.5));
+        assert_eq!(new.value("level", 1.0), Some(0.25));
+        let edits: [fn(&mut Signals); 6] = [
+            |s| s.tracks.get_mut("level").unwrap().interpolation = Interpolation::Step,
+            |s| s.tracks.get_mut("level").unwrap().samples[0].1 = -0.0,
+            |s| s.events.get_mut("beat").unwrap()[0] = 0.5,
+            |s| s.texts.get_mut("title").unwrap().samples[0].1.push('!'),
+            |s| s.dropped.entry("beat".into()).or_default().count = 3,
+            |s| drop(s.tracks.remove("odd")),
+        ];
+        for edit in edits {
+            let before = s.view();
+            edit(&mut s);
+            let after = s.view();
+            assert!(!Arc::ptr_eq(before.base().unwrap(), after.base().unwrap()));
+            assert!(after.base().unwrap().holds_the_same(&s));
+        }
+    }
+
+    /// A live host's writes stay in its movie, and copy the shared signals
+    /// once at most: not at all when no one else reads them.
+    #[test]
+    fn a_write_leaves_the_shared_copy_as_it_was() {
+        let writes: [fn(&mut Signals); 7] = [
+            |s| s.set("level", 9.0),
+            |s| s.record("level", 3.0, 9.0),
+            |s| s.record_bank("bank", 3.0, &[9.0]),
+            |s| s.push_event("beat", 3.0),
+            |s| s.clear_events("beat"),
+            |s| s.set_text("title", None),
+            |s| s.extend(Signals::from_csv("t,level\n0,9\n").unwrap()),
+        ];
+        for write in writes {
+            let mut plain = a_ramp();
+            let s = a_ramp();
+            let (mut live, other) = (s.view(), s.view());
+            write(&mut live);
+            write(&mut plain);
+            assert!(live.base().is_none());
+            assert!(live.holds_the_same(&plain), "the rest is kept");
+            assert!(other.data().holds_the_same(&a_ramp()));
+            assert!(s.holds_the_same(&a_ramp()));
+        }
+        let s = a_ramp();
+        let mut last = s.view();
+        let at = last.data().tracks["level"].samples.as_ptr();
+        drop(s);
+        last.push_event("beat", 3.0);
+        assert_eq!(last.tracks["level"].samples.as_ptr(), at, "moved");
     }
 }
