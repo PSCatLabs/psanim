@@ -1064,6 +1064,16 @@ fn check_notes_a_film_and_a_song_of_two_lengths() {
     none(&on("after_the_last", "n 1 sub beatat 4 add"), &[]);
     let level = "/T 1 def 0 0.1 20 { dup /audio.level exch signalat 0 gt { /T exch def } { pop } ifelse } for";
     none(&film("by_the_level", level, "T 5 add"), &[]);
+    // As long as the song and no longer, with sound up to its end.
+    let tone: Vec<f32> = (0..4 * fx::RATE)
+        .map(|i| (f64::from(i) * 0.05).sin() as f32 * 0.5)
+        .collect();
+    let full = d.join("full.wav");
+    std::fs::write(&full, fx::wav(&tone, fx::RATE)).unwrap();
+    let scan = level.replace("0 0.1 20", "0 0.1 4");
+    let by_its_end = film("by_its_end", &scan, "T 4 add");
+    assert!(notes(&by_its_end, &["--audio", full.to_str().unwrap()]).is_empty());
+    none(&on("rounded", "12 beatat round"), &[]);
     // One that never plays is said whatever gave the length.
     one(
         &on("at_its_tempo", "8 counts"),
@@ -1079,6 +1089,14 @@ fn check_notes_a_film_and_a_song_of_two_lengths() {
     let peak = "/peak 0 def 0 0.1 5 { /audio.level exch signalat dup peak gt { /peak exch def } { pop } ifelse } for /norm 1 peak div def";
     one(
         &film("tight", &parts("14 beatat", "7.2"), "film"),
+        &[],
+        "the film ends at 7.20 s",
+    );
+    let both = format!(
+        "{beatat} /film 7.2 def [ /a 3.4 /b 7 beatat 3.4 sub /c 7 beatat /d film 14 beatat sub ] storyboard"
+    );
+    one(
+        &film("tight_both_ways", &both, "film"),
         &[],
         "the film ends at 7.20 s",
     );

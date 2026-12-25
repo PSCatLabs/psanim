@@ -259,12 +259,13 @@ Nothing is said where the film stops in the silence after the song's last
 sound, nor where its length was worked out from the song: cut on one of its
 beats, or, for a film that goes on after it, from where it ends (four
 seconds after the last beat). A film cut on a beat the song does not have
-gets the note. To tell, the movie is loaded once more with the song a tenth
-slower (for a film that outruns it, with the last beat and onset later),
-and the length then differs. A movie that does not load with that song is
-tried with one more; if that fails too, or takes over ten seconds, nothing
-is said. The song's length is its analysis's, so `check` needs no ffprobe
-for it.
+gets the note. To tell, the movie is loaded again with the song a tenth
+slower and a tenth faster (for a film that outruns it, with its end moved):
+a length worked out from the song changes, unless it is rounded to a whole
+second that stays the same. If the movie loads with no such song, or its
+setup takes more than ten seconds or 200 million steps here, nothing is
+said. The song's length is its analysis's, so `check` needs no ffprobe for
+it.
 
 Sync was measured on a movie that flashes white on every whole second,
 muxed with a WAV that clicks on every whole second (the test
