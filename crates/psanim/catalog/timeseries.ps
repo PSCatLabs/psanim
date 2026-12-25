@@ -89,18 +89,25 @@ labels null eq {
   } ifelse
   /hi exch def /lo exch def
   % room for the y labels: the top of the range, and any label with decimals
-  % (0.25 beside 1), let in as far as it is shown so that the plot glides
+  % (0.25 beside 1), let in as far as it is shown, and before it comes in at
+  % the top, so that the plot glides
   /mono fs face /yw hi dec null eq { 0 } { dec } ifelse fmtnum unit strcat stringwidth pop def
   /yl yw def
   dec null eq {
-    /yt lo hi 4 fadeticks def
-    /yd yt lo hi null << /Fade true >> /Decimals .axisdecs def
-    0 1 yd length 1 sub { /i exch def
-      yd i get 0 ne {
-        yt i 2 mul get yd i get /fmtnum load .ticklabel unit strcat stringwidth pop yw sub
-        yt i 2 mul 1 add get 2 mul 1 min mul yw add yl max /yl exch def
-      } if
-    } for
+    /ya hi lo sub 0.15 mul def
+    [ hi hi ya add ] { /yh exch def
+      /yt lo yh 4 fadeticks def
+      /yd yt lo yh null << /Fade true >> /Decimals .axisdecs def
+      0 1 yd length 1 sub { /i exch def
+        yd i get 0 ne {
+          /yv yt i 2 mul get def
+          yv yd i get /fmtnum load .ticklabel unit strcat stringwidth pop yw sub
+          yt i 2 mul 1 add get 2 mul 1 min mul
+          yv hi gt { hi ya add yv sub ya div mul } if
+          yw add yl max /yl exch def
+        } if
+      } for
+    } forall
   } if
   /yl yl fs 1.2 mul add def
   /plot [ bx yl add by fs 2.4 mul add bw yl sub bh fs 2.4 mul sub fs 1.6 mul sub ] def
