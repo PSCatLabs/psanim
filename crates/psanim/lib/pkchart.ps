@@ -437,9 +437,9 @@
         100 div pb-pitch 0.94 mul exch div
       } ifelse pb-size min
     } ifelse def
-    /pb-values pb-o /Values true .opt pb-stack pb-o /Size known or pb-o /Values known or /pb-asked 1 index def pb-nsize 1.1 vmin gt or and def
+    /pb-values pb-o /Values true .opt pb-stack pb-o /Size known or pb-o /Values known or /pb-asked 1 index def pb-nsize 1.2 vmin gt or and def
     % too small to read, they are left out, and fade on the way there
-    /pb-nal pb-asked { 1 } { pb-nsize 1.1 vmin sub 0.2 vmin div 0 1 clamp } ifelse def
+    /pb-nal pb-asked { 1 } { pb-nsize 1.2 vmin sub 0.2 vmin div 0 1 clamp } ifelse def
     /pb-total pb-stack pb-o /Total pb-o /Values true .opt .opt and def
     /pb-font /title pb-nsize .fontof def
     /pb-fg [ /fg rgbof ] def
@@ -715,7 +715,7 @@
     % [v al ...] .. n     as many decimals as the ticks have, up to 6. Ticks that
     % cross-fade have their own each, or all would change when some have gone.
     /ru-decs { 0 { dup 6 ge { exit } if
-      true 0 2 3 index length 1 sub { 3 index exch get 2 index 10 exch exp mul dup round sub abs 1e-6 lt and } for
+      true 0 2 4 index length 1 sub { 3 index exch get 2 index 10 exch exp mul dup round sub abs 1e-6 lt and } for
       { exit } if 1 add } loop exch pop } def
     /ru-dec ru-o /Decimals known { ru-o /Decimals get } { ru-o /Fade false .opt { null } { ru-tk ru-decs } ifelse } ifelse def
     % v len alpha .. mark     a tick, there once the line has been drawn past it
