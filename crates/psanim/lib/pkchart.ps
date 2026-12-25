@@ -14,37 +14,159 @@
 %   [v ...] box << /Grow u >> donut
 %   [v ...] box << >> waffle           counted cells
 %   box [v0 v1] << >> ruler            a number line, with no plot frame
+%
+% A range is [lo hi], or [lo hi /log] for a logarithmic scale.
 /pkstage use /pkmotion use /pktype use /pkdiagram use
 
-/.plot << /x 0 /y 0 /w 100 /h 100 /x0 0 /x1 1 /y0 0 /y1 1 >> def
+% x0 x1 and y0 y1 are the ranges as given; on a log axis (xl, yl) lx0 .. ly1
+% are their logarithms
+/.plot << /x 0 /y 0 /w 100 /h 100 /x0 0 /x1 1 /y0 0 /y1 1 /xl false /yl false /lx0 0 /lx1 1 /ly0 0 /ly1 1 >> def
 /chartroles [ /accent /accent2 /accent3 /good /bad /muted ] def
 /.chartrole { chartroles exch chartroles length mod get } bind def
 
-% box [x0 x1] [y0 y1] plotframe -
+% v /word .nolog -     stop: v is not above zero, so a log scale has no place for it
+/.nolog {
+  64 string cvs (: ) strcat exch 64 string cvs strcat
+  ( has no place on a log axis: it takes values above zero) strcat raise
+} bind def
+% v /word .onlog -> v
+/.onlog { 1 index 0 gt { pop } { .nolog } ifelse } bind def
+% range /word .range -> lo hi log?     [lo hi], or [lo hi /log]
+/.range {
+  1 index length 2 eq { pop aload pop false } {
+    1 index dup length 3 eq { 2 get /log eq } { pop false } ifelse {
+      exch aload pop pop 2 index .onlog exch 2 index .onlog exch 3 -1 roll pop true
+    } {
+      64 string cvs (: a range is [lo hi], or [lo hi /log] for a log scale) strcat
+      exch dup length 3 eq { 2 get 64 string cvs (, not [lo hi ) exch strcat (]) strcat strcat } { pop } ifelse raise
+    } ifelse
+  } ifelse
+} bind def
+% range /word .flatrange -> lo hi     for a word that has no log scale
+/.flatrange { dup 3 1 roll .range { pop pop 64 string cvs (: no log scale here, only [lo hi]) strcat raise } { 3 -1 roll pop } ifelse } bind def
+
+% box [x0 x1] [y0 y1] plotframe -     either range may be [lo hi /log]
 /plotframe {
-  aload pop /.plot .mine /y1 3 -1 roll put /.plot .mine /y0 3 -1 roll put
-  aload pop /.plot .mine /x1 3 -1 roll put /.plot .mine /x0 3 -1 roll put
-  aload pop /.plot .mine /h 3 -1 roll put /.plot .mine /w 3 -1 roll put /.plot .mine /y 3 -1 roll put /.plot .mine /x 3 -1 roll put
+  /plotframe .range 4 -1 roll /plotframe .range 7 -1 roll aload pop
+  /.plot .mine begin
+    /h exch def /w exch def /y exch def /x exch def
+    /xl exch def /x1 exch def /x0 exch def /yl exch def /y1 exch def /y0 exch def
+    xl { /lx0 x0 ln def /lx1 x1 ln def } if
+    yl { /ly0 y0 ln def /ly1 y1 ln def } if
+  end
 } bind def
 /plotbox { .plot begin [ x y w h ] end } bind def
 % x y plotpoint -> X Y     data to canvas
 /plotpoint {
   .plot begin
-    y0 sub y1 y0 sub div h mul y add exch
-    x0 sub x1 x0 sub div w mul x add exch
+    yl { dup 0 le { end /plotpoint .nolog } if ln ly0 sub ly1 ly0 sub div } { y0 sub y1 y0 sub div } ifelse h mul y add exch
+    xl { dup 0 le { end /plotpoint .nolog } if ln lx0 sub lx1 lx0 sub div } { x0 sub x1 x0 sub div } ifelse w mul x add exch
   end
+} bind def
+% x .plotx -> X, y .ploty -> Y     one axis alone, for a word that has no value on the other
+/.plotx { .plot begin xl { ln lx0 sub lx1 lx0 sub div } { x0 sub x1 x0 sub div } ifelse w mul x add end } bind def
+/.ploty { .plot begin yl { ln ly0 sub ly1 ly0 sub div } { y0 sub y1 y0 sub div } ifelse h mul y add end } bind def
+% [ [x y] ... ] /word .onplot -     stop at a value a log axis has no place for,
+%   before the word has begun to draw. On linear axes it looks at nothing.
+/.onplot {
+  .plot /xl get .plot /yl get or {
+    exch { .plot /xl get { dup 0 get 2 index .onlog pop } if
+           .plot /yl get { dup 1 get 2 index .onlog pop } if pop } forall pop
+  } { pop pop } ifelse
+} bind def
+% /word .nobase -     stop: a bar's length says something only from zero
+/.nobase {
+  64 string cvs (: a log axis has no zero for a bar to start from, so its length would say nothing; mark the values with dots or plotline) strcat raise
 } bind def
 % [x0 x1] [y0 y1] plotregion -> box     the part of the canvas that range of
 %   the data takes up, for a word that takes a box: `spotlight`, `lookat`
 /plotregion { 2 array astore { aload pop .plotregion } /plotregion .guarded } bind def
 /.plotregion {
   2 /plotregion .sized exch 2 /plotregion .sized exch
+  [ 2 index 0 get 2 index 0 get 2 array astore 3 index 1 get 3 index 1 get 2 array astore ] /plotregion .onplot
   aload pop 3 -1 roll aload pop        % y0 y1 x0 x1
   exch 4 -1 roll plotpoint             % y1 x1 X0 Y0
   4 2 roll exch plotpoint              % X0 Y0 X1 Y1
   6 dict begin
     /rg-y1 exch def /rg-x1 exch def /rg-y0 exch def /rg-x0 exch def
     [ rg-x0 rg-x1 min rg-y0 rg-y1 min rg-x1 rg-x0 sub abs rg-y1 rg-y0 sub abs ]
+  end
+} bind def
+% v tol .owndecs -> n     as many decimals as v has, up to 12, to within tol of itself
+/.owndecs { exch abs 0 { dup 12 ge { exit } if 2 copy 10 exch exp mul dup round 1 index sub abs exch 4 index mul le { exit } if 1 add } loop 3 1 roll pop pop } bind def
+% v decimals short? given? .ticktext -> (text)     a tick's number with its own
+%   decimals, or more if asked: on a log axis 0.01 and 100 stand together, and
+%   0.01 is not 0. A value the caller gave may be a computed one: to a thousandth.
+%   One below a millionth is written 5e-12: its zeros could not be counted.
+/.ticktext {
+  8 dict begin
+    { 1e-3 } { 1e-6 } ifelse /tt-tol exch def /tt-s exch def /tt-d exch def /tt-v exch def
+    /tt-n tt-v tt-tol .owndecs def
+    tt-v abs dup 0 gt exch 0.999999e-6 lt and {                 % fmtfixed stops at nine decimals
+      /tt-k tt-v abs log 1e-9 add floor cvi def
+      tt-v 10 tt-k exp div dup tt-tol .owndecs fmtfixed (e) strcat tt-k 8 string cvs strcat
+    } {
+      tt-s {
+        tt-v dup abs { dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div exit } loop
+        tt-tol .owndecs tt-d max fmtshort
+      } { tt-v tt-n tt-d max fmtnum } ifelse
+    } ifelse
+  end
+} bind def
+% x a b .ease01 -> 0..1     0 up to a, 1 from b, smooth between
+/.ease01 { 1 index sub 3 1 roll sub exch div 0 1 clamp dup dup mul exch 2 mul 3 exch sub mul } bind def
+% lo hi n fade? .logticks -> [ v alpha ... ]     about n ticks for a log axis:
+%   round steps while it spans less than a decade or so, then 1 2 5, the
+%   decades, every second one, every fourth, ... A tick's alpha moves
+%   continuously with the range; without fade? it is there or not.
+/.logticks {
+  16 dict begin
+    /lt-f exch def /lt-n exch 1 max def 2 copy max /lt-hi exch def min /lt-lo exch def
+    /lt-d lt-hi lt-lo div log def
+    /lt-w lt-f { {} } { { 0.5 ge { 1 } { 0 } ifelse } } ifelse def
+    % count .lt-room: how far a set of that many is shown: all of it up to 1.3 n, gone by 1.7 n
+    /lt-room { lt-n div 1.3 1.7 .ease01 1 exch sub lt-w } def
+    /lt-s 1 lt-d 0.75 0.95 .ease01 sub lt-w def                 % the round steps' part
+    % the other sets are all there before the round steps begin to go
+    /lt-o lt-f { lt-d 0.6 0.75 .ease01 } { 1 lt-s sub } ifelse def
+    /lt-two lt-d 3 mul lt-room lt-o mul def                     % 2 and 5 of each decade
+    /lt-steps lt-s 0 gt { lt-lo lt-hi lt-n lt-f { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse } { [] } ifelse def
+    /lt-in { dup lt-lo 0.999999999 mul ge exch lt-hi 1.000000001 mul le and } def
+    /lt-put {                                                   % v alpha ..  v alpha, or nothing
+      /lt-a exch def /lt-v exch def
+      lt-v lt-in {
+        0 2 lt-steps length 1 sub { /lt-i exch def
+          lt-steps lt-i get lt-v div 1 sub abs 1e-6 lt { /lt-a lt-a lt-steps lt-i 1 add get lt-s mul max def lt-steps lt-i 1 add 0 put } if
+        } for
+        lt-a 0 gt { lt-v lt-a } if
+      } if
+    } def
+    [
+      lt-lo log 1e-9 sub floor cvi 1 lt-hi log 1e-9 add floor cvi { /lt-k exch def
+        % the widest spacing of decades (1, 2, 4, ...) this one is part of
+        /lt-m 1 def { lt-m 512 ge lt-k lt-m 2 mul mod 0 ne or { exit } if /lt-m lt-m 2 mul def } loop
+        /lt-t 10 lt-k exp def
+        lt-t lt-d lt-m div lt-room lt-o mul lt-put
+        lt-t 2 mul lt-two lt-put  lt-t 5 mul lt-two lt-put
+      } for
+      0 2 lt-steps length 1 sub { /lt-i exch def
+        lt-steps lt-i 1 add get lt-s mul dup 0 gt { lt-steps lt-i get exch } { pop } ifelse
+      } for
+    ]
+  end
+} bind def
+% lo hi n .logminor -> [ v alpha ... ]     2 to 9 of each decade, for lines with no
+%   number: they crowd towards the next decade, which is how a log axis is told.
+%   They fade out as the decades shown pass 0.8 n, the ticks asked for.
+/.logminor {
+  8 dict begin
+    1 max /lm-n exch def 2 copy max /lm-hi exch def min /lm-lo exch def
+    /lm-a 1 lm-hi lm-lo div log lm-n div 0.8 1.6 .ease01 sub def
+    [ lm-a 0 gt {
+        lm-lo log floor cvi 1 lm-hi log floor cvi { 10 exch exp /lm-t exch def
+          2 1 9 { lm-t mul dup lm-lo ge 1 index lm-hi le and { lm-a } { pop } ifelse } for
+        } for
+      } if ]
   end
 } bind def
 % The box given to plotframe is the data rectangle: tick labels and axis
@@ -55,9 +177,14 @@
 %    /XValues [ ... ] /YValues [ ... ]   ticks exactly here instead of round numbers
 %    /XNames [ (a) (b) ... ]   names under evenly spaced slots instead of numbers
 %    /XLabel (text) /YLabel (text) /Size s
-%    /YLabelAt /top   the y title level, above the axis, instead of on its side >> plotaxes -
+%    /YLabelAt /top   the y title level, above the axis, instead of on its side
+%    /Short true   y ticks as 5k, 2M; /XShort true the same for x >> plotaxes -
+% On a log axis ticks are decades (.logticks), each with the decimals it needs;
+% /Grid adds faint lines at 2 to 9 of each, and upright ones for a log x axis.
 /plotaxes {
-  24 dict begin
+  .plot /yl get 1 index /YValues known and { dup /YValues get { /plotaxes .onlog pop } forall } if
+  .plot /xl get 1 index /XValues known and { dup /XValues get { /plotaxes .onlog pop } forall } if
+  32 dict begin
     /ax-o exch def
     /ax-u ax-o /Draw 1 .opt 0 1 clamp def
     /ax-al currentalpha def /ax-ua ax-u ax-al mul def   % the caller's opacity; the names' and ticks'
@@ -67,16 +194,39 @@
     ax-u 0 gt {
       gsave
         theme /stroke get 0.6 mul setlinewidth /body ax-size face
+        /ax-yl .plot /yl get def /ax-xl .plot /xl get def
+        ax-o /Grid true .opt {
+          ax-yl {
+            .plot /y0 get .plot /y1 get ax-o /YTicks 5 .opt .logminor /ax-tk exch def
+            gsave /line ink
+              0 2 ax-tk length 1 sub { /ax-i exch def
+                0.13 ax-tk ax-i 1 add get mul ax-ua mul setalpha
+                newpath ax-x ax-tk ax-i get .ploty moveto ax-w ax-u mul 0 rlineto stroke
+              } for
+            grestore
+          } if
+          ax-xl {
+            .plot /x0 get .plot /x1 get ax-o /XTicks 5 .opt .logminor /ax-tk exch def
+            gsave /line ink
+              0 2 ax-tk length 1 sub { /ax-i exch def
+                0.13 ax-tk ax-i 1 add get mul ax-ua mul setalpha
+                newpath ax-tk ax-i get .plotx ax-y moveto 0 ax-h ax-u mul rlineto stroke
+              } for
+            grestore
+          } if
+        } if
         % y ticks and grid
         % [ v alpha ... ]: fixed ticks, round ones, or (/Fade) round ones that cross-fade
         ax-o /YValues known { [ ax-o /YValues get { 1 } forall ] } {
           /.plot .mine /y0 get /.plot .mine /y1 get ax-o /YTicks 5 .opt
-          ax-o /Fade false .opt { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse
+          ax-yl { ax-o /Fade false .opt .logticks } {
+            ax-o /Fade false .opt { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse
+          } ifelse
         } ifelse
         /ax-tk exch def
         0 2 ax-tk length 1 sub { /ax-i exch def
           /ax-v ax-tk ax-i get def /ax-a ax-tk ax-i 1 add get ax-ua mul def
-          0 ax-v plotpoint /ax-ty exch def pop
+          /ax-ty ax-v .ploty def
           ax-o /Grid true .opt {
             gsave /line ink 0.28 ax-a mul setalpha
               newpath ax-x ax-ty moveto ax-w ax-u mul 0 rlineto stroke
@@ -84,7 +234,9 @@
           } if
           /muted ink ax-a setalpha
           ax-x ax-size 0.6 mul sub ax-ty ax-size 0.34 mul sub moveto
-          ax-v ax-o /Decimals 0 .opt fmtnum ax-o /Suffix () .opt strcat showright
+          ax-v ax-o /Decimals 0 .opt
+          ax-yl ax-o /Short false .opt or { ax-o /Short false .opt ax-o /YValues known .ticktext } { fmtnum } ifelse
+          ax-o /Suffix () .opt strcat showright
         } for
         % x names or ticks
         ax-o /XNames known {
@@ -98,15 +250,23 @@
           ax-o /XTicks 5 .opt 0 gt ax-o /XValues known or {
             ax-o /XValues known { [ ax-o /XValues get { 1 } forall ] } {
               /.plot .mine /x0 get /.plot .mine /x1 get ax-o /XTicks 5 .opt
-              ax-o /Fade false .opt { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse
+              ax-xl { ax-o /Fade false .opt .logticks } {
+                ax-o /Fade false .opt { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse
+              } ifelse
             } ifelse
             /ax-tk exch def
             0 2 ax-tk length 1 sub { /ax-i exch def
               /ax-v ax-tk ax-i get def
-              ax-v 0 plotpoint pop /ax-tx exch def
+              /ax-tx ax-v .plotx def
+              ax-xl ax-o /Grid true .opt and {
+                gsave /line ink 0.28 ax-tk ax-i 1 add get mul ax-ua mul setalpha
+                  newpath ax-tx ax-y moveto 0 ax-h ax-u mul rlineto stroke
+                grestore
+              } if
               /muted ink ax-tk ax-i 1 add get ax-ua mul setalpha
               ax-tx ax-y ax-size 1.5 mul sub moveto
-              ax-v ax-o /XDecimals 0 .opt fmtfixed showcenter
+              ax-v ax-o /XDecimals 0 .opt
+              ax-xl ax-o /XShort false .opt or { ax-o /XShort false .opt ax-o /XValues known .ticktext } { fmtfixed } ifelse showcenter
             } for
           } if
         } ifelse
@@ -154,7 +314,7 @@
 %      /Count true   value labels count up as the bars grow (by default they
 %                    show the true value, fading in) >>
 %   [ [part ...] ... ] opts bars -   a bar of parts for each: see .partbars
-/bars { 1 index .parted { /bars .partbars } { /bars .flatonly .plainbars } ifelse } bind def
+/bars { .plot /yl get { /bars .nobase } if 1 index .parted { /bars .partbars } { /bars .flatonly .plainbars } ifelse } bind def
 /.plainbars {
   32 dict begin
     /bs-o exch def /bs-v exch def
@@ -164,14 +324,14 @@
     plotbox aload pop /bs-h exch def /bs-w exch def /bs-y exch def /bs-x exch def
     /bs-slot bs-w bs-n 1 max div def
     /bs-bw bs-slot 1 bs-o /Gap 0.3 .opt sub mul def
-    0 /.plot .mine /y0 get max 0 exch plotpoint /bs-base exch def pop
+    /bs-base 0 /.plot .mine /y0 get max .ploty def
     /bs-size bs-o /Size 2.2 vmin .opt def
     gsave
       0 1 bs-n 1 sub { /bs-i exch def
         /bs-ui bs-i bs-n bs-u bs-o /Stagger 0.6 .opt bs-o /Ease /cubic-out .opt .growth def
         bs-ui 0 gt {
           /bs-val bs-v bs-i get def
-          0 bs-val bs-ui mul plotpoint /bs-top exch def pop
+          /bs-top bs-val bs-ui mul .ploty def
           /bs-bx bs-x bs-i bs-slot mul add bs-slot bs-bw sub 2 div add def
           bs-o /Roles known { bs-o /Roles get } { bs-o /Role /accent .opt } ifelse bs-i .pickrole
           false bs-o /Dim [] .opt { bs-i eq or } forall { pop /line } if
@@ -193,7 +353,9 @@
 %   << /Time [t0 t1]   required: the seconds over which the bars' /Grow goes
 %                      0 to 1, evenly (`/Grow t0 t1 ramp`)
 %      /Stagger 0.6    as given to `bars`, so each cue starts as its bar does
-%      /Range [lo hi]  the values heard from /Low up (the plot frame's y range)
+%      /Range [lo hi]  the values heard from /Low up (the plot frame's y range);
+%                      [lo hi /log]: even ratios are even steps of pitch, for
+%                      marks on a log axis (`dots` rise with /Stagger 1)
 %      /Low 220 /Octaves 2   the pitch at lo, and how far hi is above it:
 %                      even steps of value are even steps of pitch
 %      /Voice /glide   a glide from /Low up to the bar's pitch while it rises,
@@ -210,13 +372,18 @@
 %   /step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi
 %                  frame eq { sound } { pop pop } ifelse } forall } def
 /barcues {
+  dup /Range known { dup /Range get } {
+    .plot /yl get { [ .plot /y0 get .plot /y1 get /log ] } { [ .plot /y0 get .plot /y1 get ] } ifelse
+  } ifelse /barcues .range                                      % values opts lo hi log?
+  dup { 4 index { /barcues .onlog pop } forall } if
   24 dict begin
+    /bc-log exch def /bc-hi exch def /bc-lo exch def
     /bc-o exch def /bc-v exch def /bc-n bc-v length def
     bc-o /Time known not { /barcues cvx /undefined signalerror } if
     bc-n 64 gt { /barcues cvx /limitcheck signalerror } if      % `sound` takes at most 64 a tick
     bc-o /Time get aload pop /bc-t1 exch def /bc-t0 exch def
     /bc-s bc-o /Stagger 0.6 .opt 0 max def
-    bc-o /Range [ /.plot .mine /y0 get /.plot .mine /y1 get ] .opt aload pop /bc-hi exch def /bc-lo exch def
+    bc-log { /bc-hi bc-hi ln def /bc-lo bc-lo ln def } if
     /bc-span bc-hi bc-lo sub dup 0 eq { pop 1 } if def
     /bc-low bc-o /Low 220 .opt 20 max 20000 min def
     /bc-oct bc-o /Octaves 2 .opt def
@@ -228,7 +395,7 @@
     /bc-hold bc-o /Hold 0.45 .opt 0 max 10 bc-len sub min def
     [ 0 1 bc-n 1 sub { /bc-i exch def
         /bc-at bc-t1 bc-t0 sub bc-s mul bc-i mul bc-n 1 sub 1 max div 1 bc-s add div bc-t0 add def
-        /bc-f bc-v bc-i get bc-lo sub bc-span div 0 max 1 min bc-oct mul 2 exch exp bc-low mul 20 max 20000 min def
+        /bc-f bc-v bc-i get bc-log { ln } if bc-lo sub bc-span div 0 max 1 min bc-oct mul 2 exch exp bc-low mul 20 max 20000 min def
         bc-voice /glide eq
           { [ bc-at bc-lead add /glide << /From bc-low /Pitch bc-f /Length bc-len /Hold bc-hold /Gain bc-gain >> ] }
           { [ bc-at bc-rise add bc-voice << /Pitch bc-f /Gain bc-gain >> ] } ifelse
@@ -242,7 +409,7 @@
 %      /Ranks [r ...]   the row each bar sits in (fractions slide between
 %                       rows): `values ranks` orders them largest first >>
 %   [ [part ...] ... ] opts hbars -   a row of parts for each: see .partbars
-/hbars { 1 index .parted { /hbars .partbars } { /hbars .flatonly .plainhbars } ifelse } bind def
+/hbars { .plot /xl get { /hbars .nobase } if 1 index .parted { /hbars .partbars } { /hbars .flatonly .plainhbars } ifelse } bind def
 /.plainhbars {
   32 dict begin
     /bs-o exch def /bs-v exch def
@@ -260,7 +427,7 @@
         /bs-ui bs-i bs-n bs-u bs-o /Stagger 0.6 .opt bs-o /Ease /cubic-out .opt .growth def
         bs-ui 0 gt {
           /bs-val bs-v bs-i get def
-          bs-val bs-ui mul 0 plotpoint pop /bs-end exch def
+          /bs-end bs-val bs-ui mul .plotx def
           /bs-by bs-y bs-h add bs-ranks bs-i get 1 add bs-slot mul sub bs-slot bs-bh sub 2 div add def
           bs-o /Roles known { bs-o /Roles get } { bs-o /Role /accent .opt } ifelse bs-i .pickrole
           ink bs-x bs-by bs-end bs-x sub 0 max bs-bh rectfill
@@ -420,7 +587,7 @@
       0 ge { pb-base 0 lt { pop pb-base } { pb-base max } ifelse }
            { pb-base 0 gt { pop pb-base } { pb-base min } ifelse } ifelse
     } def
-    /pb-at pb-hz { { 0 plotpoint pop } } { { 0 exch plotpoint exch pop } } ifelse def
+    /pb-at pb-hz { { .plotx } } { { .ploty } } ifelse def
     /pb-text { pb-o /Prefix () .opt exch pb-o /Decimals 0 .opt fmtnum strcat pb-o /Suffix () .opt strcat } def
     /pb-size pb-o /Size pb-hz { pb-bt 0.5 mul 3 vmin min } { 2.2 vmin } ifelse .opt def
     % side by side: each part's place in the bar, and numbers no wider than it
@@ -701,16 +868,21 @@
 
 % box [v0 v1] opts ruler -     a number line in a box of its own: the line along
 %   the box's top edge from v0 to v1, its ticks and numbers under it. It
-%   leaves the plot frame alone; v is at `v v0 v1 x x w add remap`.
+%   leaves the plot frame alone; v is at `v v0 v1 x x w add remap`. [v0 v1 /log]:
+%   a log one, v at `v log v0 log v1 log x x w add remap`.
 %   << /Vertical false (true: up the box's right edge, numbers left of it)
 %      /Ticks 5 (about how many) or /Values [ ... ] (exactly there)
 %      /Minor 0 (parts to cut each step into, by shorter ticks; not with /Fade)
 %      /Fade false (true: while the range moves, ticks cross-fade)
-%      /Draw u /Decimals (as many as the ticks have; with /Fade each its own) /Prefix () /Suffix () /Size s >>
+%      /Draw u /Decimals (as many as the ticks have; with /Fade, or a log
+%      scale, each its own) /Short false (true: 5k, 2M) /Prefix () /Suffix () /Size s >>
+%      On a log scale any /Minor above 1 is ticks at 2 to 9 of each decade.
 /ruler { 3 array astore { aload pop .ruler } /ruler .guarded } bind def
 /.ruler {
   40 dict begin
-    /ru-o exch def 2 /ruler .sized aload pop /ru-v1 exch def /ru-v0 exch def
+    /ru-o exch def
+    dup type /arraytype eq { dup length 3 eq } { false } ifelse { /ruler .range } { 2 /ruler .sized aload pop false } ifelse
+    /ru-log exch def /ru-v1 exch def /ru-v0 exch def
     4 /ruler .sized aload pop /ru-h exch def /ru-w exch def /ru-y exch def /ru-x exch def
     ru-v0 ru-v1 eq { /ruler errordict /rangecheck get exec } if
     /ru-vt ru-o /Vertical false .opt def
@@ -722,16 +894,19 @@
     /ru-font /body ru-size .fontof def
     /ru-line [ /line rgbof ] def /ru-ink [ /muted rgbof ] def
     /ru-tk ru-o /Values known { [ ru-o /Values get { 1 } forall ] } {
-      ru-lo ru-hi ru-o /Ticks 5 .opt ru-o /Fade false .opt { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse
+      ru-lo ru-hi ru-o /Ticks 5 .opt ru-o /Fade false .opt
+      ru-log { .logticks } { { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse } ifelse
     } ifelse def
+    ru-log { 0 2 ru-tk length 1 sub { ru-tk exch get /ruler .onlog pop } for } if
+    /ru-short ru-o /Short false .opt def
     % [v al ...] .. n     as many decimals as the ticks have, up to 6. Ticks that
     % cross-fade have their own each, or all would change when some have gone.
     /ru-decs { 0 { dup 6 ge { exit } if
       true 0 2 4 index length 1 sub { 3 index exch get 2 index 10 exch exp mul dup round sub abs 1e-6 lt and } for
       { exit } if 1 add } loop exch pop } def
-    /ru-dec ru-o /Decimals known { ru-o /Decimals get } { ru-o /Fade false .opt { null } { ru-tk ru-decs } ifelse } ifelse def
+    /ru-dec ru-o /Decimals known { ru-o /Decimals get } { ru-o /Fade false .opt ru-log or ru-short or { null } { ru-tk ru-decs } ifelse } ifelse def
     % v len alpha .. mark     a tick, there once the line has been drawn past it
-    /ru-frac { ru-v0 sub ru-v1 ru-v0 sub div } def
+    /ru-frac ru-log { { ru-v0 div ln ru-v1 ru-v0 div ln div } } { { ru-v0 sub ru-v1 ru-v0 sub div } } ifelse def
     /ru-in { ru-frac ru-u 1.08 mul exch sub 0.08 div 0 1 clamp } def
     /ru-tick {
       /ru-a exch def /ru-l exch def /ru-v exch def
@@ -745,7 +920,11 @@
         [ ru-line aload pop 1 ru-vt { ru-x ru-w add ru-lw sub ru-y ru-lw ru-len ru-u mul } { ru-x ru-y ru-h add ru-lw sub ru-len ru-u mul ru-lw } ifelse ]
         /ru-m ru-o /Minor 0 .opt cvi def
         /ru-n ru-tk length 2 idiv def
-        ru-m 1 gt ru-n 2 ge and ru-o /Fade false .opt not and {
+        ru-m 1 gt ru-log and {
+          /ru-mn ru-lo ru-hi ru-o /Ticks 5 .opt .logminor def
+          0 2 ru-mn length 1 sub { dup ru-mn exch get exch 1 add ru-mn exch get ru-size 0.35 mul exch ru-tick } for
+        } if
+        ru-log not ru-m 1 gt and ru-n 2 ge and ru-o /Fade false .opt not and {
           % between each two ticks, and on past the first and the last
           -1 1 ru-n 1 sub { /ru-i exch def
             /ru-k ru-i 0 max ru-n 2 sub min def
@@ -758,7 +937,8 @@
           /ru-t ru-tk ru-i get def /ru-al ru-tk ru-i 1 add get def
           ru-t ru-holds {
             ru-t ru-size 0.65 mul ru-al ru-tick
-            /ru-s ru-o /Prefix () .opt ru-t ru-dec null eq { [ ru-t 1 ] ru-decs } { ru-dec } ifelse fmtfixed strcat ru-o /Suffix () .opt strcat def
+            /ru-s ru-o /Prefix () .opt ru-t
+              ru-log ru-short or { ru-dec null eq { 0 } { ru-dec } ifelse ru-short ru-o /Values known .ticktext } { ru-dec null eq { [ ru-t 1 ] ru-decs } { ru-dec } ifelse fmtfixed } ifelse strcat ru-o /Suffix () .opt strcat def
             /ru-tw ru-s ru-font .textwide def
             [ ru-ink aload pop ru-al ru-t ru-in mul ru-font
               ru-vt { ru-x ru-w add ru-size sub ru-tw sub ru-y ru-t ru-frac ru-len mul add ru-size 0.36 mul sub }
@@ -773,13 +953,14 @@
 
 % [ [x y] ... ] plotline -     the current path becomes the line through the
 %                              data points. `0 u trimpath stroke` draws it on.
-/plotline {
+/plotline { dup /plotline .onplot .plotline } bind def
+/.plotline {
   newpath
   0 exch { aload pop plotpoint 3 -1 roll dup 0 eq { pop moveto } { pop lineto } ifelse 1 } forall pop
 } bind def
 % [ y ... ] seriesline -       the same for values evenly spaced across the
 %                              frame's x range
-/seriesline { .aspoints plotline } bind def
+/seriesline { .aspoints dup /seriesline .onplot .plotline } bind def
 % [ y ... ] or [ [x y] ... ] .aspoints -> [ [x y] ... ]    values become points
 %   spread evenly across the frame's x range; points stay as they are
 /.aspoints {
@@ -787,7 +968,11 @@
     4 dict begin
       /sl-v exch def /sl-n sl-v length def
       [ 0 1 sl-n 1 sub { /sl-i exch def
-        [ /.plot .mine /x0 get /.plot .mine /x1 get /.plot .mine /x0 get sub sl-i sl-n 1 sub 1 max div mul add  sl-v sl-i get ]
+        [ /.plot .mine /xl get {                                % evenly across the frame, so in even ratios
+            2.718281828459045 .plot /lx1 get .plot /lx0 get sub sl-i sl-n 1 sub 1 max div mul .plot /lx0 get add exp
+          } {
+            /.plot .mine /x0 get /.plot .mine /x1 get /.plot .mine /x0 get sub sl-i sl-n 1 sub 1 max div mul add
+          } ifelse  sl-v sl-i get ]
       } for ]
     end
   } if } if
@@ -795,8 +980,8 @@
 % X Y .plotdata -> x y     canvas to data: plotpoint undone
 /.plotdata {
   .plot begin
-    y sub h div y1 y0 sub mul y0 add exch
-    x sub w div x1 x0 sub mul x0 add exch
+    y sub h div yl { ly1 ly0 sub mul ly0 add 2.718281828459045 exch exp } { y1 y0 sub mul y0 add } ifelse exch
+    x sub w div xl { lx1 lx0 sub mul lx0 add 2.718281828459045 exch exp } { x1 x0 sub mul x0 add } ifelse exch
   end
 } bind def
 % [ operands ] proc /name .guarded -> results     run proc on a word's
@@ -808,6 +993,7 @@
   countdictstack /.gs 5 -2 roll stopped {
     { /.gs eq { exit } if } loop
     { countdictstack 1 index gt { end } { exit } ifelse } loop pop
+    $error /command get /raise load eq { pop stop } if           % it says what is wrong itself
     errordict $error /errorname get get exec
   } {
     0 { dup 1 add index /.gs eq { exit } if 1 add } loop
@@ -817,13 +1003,15 @@
 % [ [x y] ... ] x lineat -> y     the line through the points, read at data
 %   x: straight between points, the end value beyond either end. The
 %   points must be in increasing x (equal x is a step), and there must be
-%   at least one: otherwise it is a rangecheck.
+%   at least one: otherwise it is a rangecheck. Straight is as the plot frame
+%   draws it, so that a reading is on the line: on a log axis, in even ratios.
 /lineat { 2 array astore { aload pop .lineat } /lineat .guarded } bind def
 /.lineat {
   8 dict begin
     /la-x exch def /la-p exch .aspoints def
     /la-n la-p length def
     la-n 0 eq { /lineat errordict /rangecheck get exec } if
+    la-p /lineat .onplot
     1 1 la-n 1 sub { /la-i exch def
       la-p la-i get 0 get la-p la-i 1 sub get 0 get lt { /lineat errordict /rangecheck get exec } if
     } for
@@ -837,7 +1025,8 @@
             pop
             la-p la-i 1 sub get aload pop /la-ya exch def /la-xa exch def
             la-p la-i get aload pop /la-yb exch def /la-xb exch def
-            la-x la-xa sub la-xb la-xa sub div la-yb la-ya sub mul la-ya add
+            .plot /xl get { la-x la-xa div ln la-xb la-xa div ln div } { la-x la-xa sub la-xb la-xa sub div } ifelse
+            .plot /yl get { la-yb la-ya div exch exp la-ya mul } { la-yb la-ya sub mul la-ya add } ifelse
             exit
           } if
         } for
@@ -854,6 +1043,7 @@
 % [ [x y] ... ] u radius dots -     a dot at each point, popping in one
 %                                   after another as u goes 0 to 1
 /dots {
+  2 index /dots .onplot
   8 dict begin
     /dt-r exch def /dt-u exch def /dt-p exch def
     0 1 dt-p length 1 sub { /dt-i exch def
@@ -905,6 +1095,8 @@
 % << /Y v (or /X v) /Label (text) /Draw u /Dash true /Role /muted /Size s >> plotrule -
 %                      a reference line across the frame at a data value
 /plotrule {
+  dup /Y known { .plot /yl get { dup /Y get /plotrule .onlog pop } if }
+               { .plot /xl get { dup /X get /plotrule .onlog pop } if } ifelse
   16 dict begin
     /pr-o exch def
     /pr-u pr-o /Draw 1 .opt 0 1 clamp def
@@ -936,6 +1128,7 @@
 %   the axes, and a label on a leader.
 %   << /Label (text) /Side /ne /Draw u /Drop true /Role /accent /Radius r /Size s >>
 /plotmark {
+  [ 3 index 3 index 2 array astore ] /plotmark .onplot
   16 dict begin
     /pm-o exch def /pm-y exch def /pm-x exch def
     /pm-u pm-o /Draw 1 .opt 0 1 clamp def
@@ -1021,7 +1214,7 @@
       le-span 0 gt {
         /le-x le-x le-a 0 get max le-z 0 get min def
         [ le-x le-p le-x .lineat plotpoint ]
-        le-x le-a 0 get sub le-span div
+        .plot /xl get { le-x le-a 0 get div ln le-z 0 get le-a 0 get div ln div } { le-x le-a 0 get sub le-span div } ifelse
       } {
         [ le-z aload pop plotpoint ] le-x le-a 0 get ge { 1 } { 0 } ifelse
       } ifelse
@@ -1030,7 +1223,7 @@
       le-u 1e-6 le { [ le-a aload pop plotpoint ] } {
         le-u 1 ge { [ le-z aload pop plotpoint ] } {
           % a path of no length keeps no point when trimmed: it is its start
-          le-p plotline 0 le-u trimpath
+          le-p .plotline 0 le-u trimpath
           { currentpoint } stopped { [ le-a aload pop plotpoint ] } { [ 3 1 roll ] } ifelse
           newpath
         } ifelse
@@ -1073,6 +1266,7 @@
       lb-s lb-i get .aspoints length 0 gt {
         lb-on lb-i true put
         lb-names lb-i get type /stringtype ne { /serieslabels errordict /typecheck get exec } if
+        lb-s lb-i get .aspoints /serieslabels .onplot
         lb-rgb lb-i
           [ lb-roles dup type /arraytype eq { dup 0 get type /nametype eq 1 index 0 get type /arraytype eq or { lb-i 1 index length mod get } if } if rgbof ]
         put
@@ -1133,6 +1327,7 @@
   32 dict begin
     /tr-o exch def /tr-x exch def /tr-p exch .aspoints def
     /tr-u tr-o /Draw 1 .opt 0 1 clamp def
+    tr-p /tracer .onplot
     tr-p length 0 gt tr-u 0 gt and {
       % everything that can fail happens here, before anything is drawn
       tr-o /Along false .opt {
@@ -1220,6 +1415,7 @@
 %      box's width; outside the box is clipped: for a window read on a fixed
 %      grid that slides by part of a step) >>
 /sparkline {
+  dup /Range known { dup /Range get /sparkline .flatrange pop pop } if
   20 dict begin
     /sk-o exch def /sk-b exch def /sk-v exch def
     sk-v length 2 ge {
@@ -1300,15 +1496,21 @@
 } bind def
 % [[v ...] ...] box opts heatmap -     a matrix of cells, first row at the
 %   top, coloured from the low role to the high one.
-%   << /Range [lo hi] (the data's) /Roles [ /surface /accent ] (low high, or
+%   << /Range [lo hi] (the data's; [lo hi /log] colours by even ratios, for
+%      values above zero) /Roles [ /surface /accent ] (low high, or
 %      low mid high) /Gap g /Draw u (columns brought in from the left) >>
 /heatmap {
-  24 dict begin
+  dup /Range known {
+    dup /Range get /heatmap .range 3 1 roll pop pop
+    dup { 3 index { { /heatmap .onlog pop } forall } forall } if
+  } { false } ifelse
+  25 dict begin
+    /hm-log exch def
     /hm-o exch def /hm-b exch def /hm-m exch def
     /hm-nr hm-m length def
     /hm-nc 0 hm-m { length max } forall def
     hm-nc 0 gt {
-      hm-o /Range known { hm-o /Range get aload pop } {
+      hm-o /Range known { hm-o /Range get /heatmap .range { ln exch ln exch } if } {
         % over the rows that have cells: an empty row draws nothing
         /hm-lo null def /hm-hi null def
         hm-m { dup length 0 gt {
@@ -1329,7 +1531,7 @@
         0 1 hm-row length 1 sub { /hm-c exch def
           /hm-a hm-u hm-nc mul hm-c sub 0 1 clamp def
           hm-a 0 gt {
-            hm-row hm-c get hm-lo sub hm-hi hm-lo sub 1e-9 max div 0 1 clamp
+            hm-row hm-c get hm-log { ln } if hm-lo sub hm-hi hm-lo sub 1e-9 max div 0 1 clamp
             hm-roles length 3 ge {
               dup 0.5 lt { 2 mul hm-roles 0 get hm-roles 1 get 3 -1 roll }
                          { 0.5 sub 2 mul hm-roles 1 get hm-roles 2 get 3 -1 roll } ifelse
@@ -1396,6 +1598,7 @@
 %      /DeltaSuffix (%) /DownIsGood false  /Spark [v ...] /SparkRange [lo hi] /SparkFrom 0 /SparkTo 1 (see sparkline's /From /To)
 %      /Fill /surface, or /threshold to colour the card instead of the number >>
 /stattile {
+  dup /SparkRange known { dup /SparkRange get /stattile .flatrange pop pop } if
   24 dict begin
     /st-o exch def /st-b exch def /st-v exch def
     /st-role st-o /Thresholds known { st-v st-o /Thresholds get thresholdrole } { /fg } ifelse def
@@ -1443,6 +1646,7 @@
 %      /Thick 0.17 (of the radius) /Unit (%) /Decimals 0 /Short false /Label (text)
 %      /Track /line >>
 /dial {
+  dup /Range known { dup /Range get /dial .flatrange pop pop } if
   28 dict begin
     /dl-o exch def /dl-b exch def /dl-v exch def
     dl-o /Range [0 100] .opt aload pop /dl-hi exch def /dl-lo exch def

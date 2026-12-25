@@ -327,7 +327,7 @@ number still passes `check`). So:
 | type that moves | `(TEXT) box /c placetext (TEXT) /glyphs 0.05 /mask-up kinetic` |
 | a title of several lines | `/title [ (BIG) (WORDS) ] box << /Gap 4 vmin >> textflow def`; then `title { showline } forall`, or `title 0 get /glyphs 0.05 /mask-up kinetic` |
 | a diagram | `(label) box /surface node`, `boxA boxB << /Draw u /Label (x) /Pulse u >> edge` |
-| a chart | `box [x0 x1] [y0 y1] plotframe`, `<< >> plotaxes`, `[v ...] << /Grow u >> bars`, `[[a b] ...] << /Stack true /Parts [(a) (b)] >> bars`, `[37] box << >> waffle`, `pts plotline 0 u trimpath stroke`, `lines names << /Draw u >> serieslabels`, `pts x << >> tracer`, `x y << /Label (x) >> plotmark` |
+| a chart | `box [x0 x1] [y0 y1] plotframe`, `<< >> plotaxes`, `[v ...] << /Grow u >> bars`, `[[a b] ...] << /Stack true /Parts [(a) (b)] >> bars`, `[37] box << >> waffle`, `pts plotline 0 u trimpath stroke`, `lines names << /Draw u >> serieslabels`, `pts x << >> tracer`, `x y << /Label (x) >> plotmark`; a log axis: `[1 1e6 /log]` as the range |
 | a dashboard | the `/dashboard` grid of catalog panels `/stat` `/gauge` `/horizon` `/timeseries` `/status` `/counter` reading `/Signal /cpu` from `--signals day.csv`; by hand `v box << /Thresholds [/good 70 /warn 90 /bad] >> stattile`, `/cpu 3 60 signalseries` |
 | code | `/src (...) /rust codetokens def` in setup, `src box << /Reveal u /Focus [2] >> codeblock` |
 | a sign, a word in another language, emoji | type it: a `face` font reads UTF-8 (`(2πr → 👋🏽 Grüße)`); `/pi sym` for Symbol's design. Korean, Japanese, Chinese, Thai, Arabic and Indic scripts draw empty boxes, and `check` names them |
