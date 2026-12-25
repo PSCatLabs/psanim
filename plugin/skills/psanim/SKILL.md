@@ -288,7 +288,8 @@ number still passes `check`). So:
    clock starts from 0, so `entering`, `0 0.6 tween` and `edge /Draw` are
    written from zero. For a long film, a `storyboard` of named beats,
    each beat a script. The only absolute times should be things that
-   belong to the whole film (the title, a closing `spotlight`).
+   belong to the whole film (the title, a closing `spotlight`). A film
+   cut to a song is timed by its beat numbers instead (audio.md).
 2. **Never copy a time that depends on another.** Name the gap (`/gap 0.5
    def`) and derive: `slots gap cascadespan` is how long a cascade takes
    to start its last item, `3 gap mul` when item 3 starts.

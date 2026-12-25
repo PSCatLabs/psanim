@@ -1,0 +1,28 @@
+%!PS
+% A song on one picture: its beats, numbered, and how loud each of its 16
+% bands is, the lowest at the bottom.
+%   psanim frame song-map.ps --audio song.ogg --param len=34 -o map.png
+% len is how many seconds to draw (psanim analyze prints the song's
+% length), from the second to begin at. Up to about 40 s reads well.
+/len /len 30 param def
+/from /from 0 param def
+<< /Size [1600 700] /Duration 1 /Background [1 1 1] >> animation
+/x { from sub len div 1540 mul 50 add } def             % a time, across the page
+/scene {
+  /Helvetica 13 selectfont
+  0 1 4000 { /k exch def /t /audio.beat k eventtime def
+    t from len add ge { exit } if
+    t from ge {
+      k 4 mod 0 eq { 0.9 0.4 0.3 } { 0.85 dup dup } ifelse setrgbcolor
+      t x 26 1 664 rectfill
+      k 4 mod 0 eq { t x 3 sub 10 moveto k 5 string cvs show } if } if
+  } for
+  0.2 0.35 0.6 setrgbcolor
+  0 1 15 { /b exch def /y 30 b 41 mul add def
+    /n b 3 string cvs def
+    8 y moveto n show
+    /i 0 def
+    (audio.band.) n strcat cvn from from len add 1540 signalbetween {
+      i 50 add y 1 4 -1 roll 38 mul rectfill /i i 1 add def } forall
+  } for
+} def

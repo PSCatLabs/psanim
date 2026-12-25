@@ -2,7 +2,7 @@
 """The song the skill's audio chapter is written to: 13 s at 100 bpm, synthesized.
 
     python3 scripts/make_audio_example.py out/song.wav
-    psanim analyze out/song.wav --rate 20 -o skills/psanim/references/song.csv
+    psanim analyze out/song.wav --rate 20 -o skills/psanim/references/example-song.csv
     scripts/sync_plugin_skill.sh
 
 The chapter's examples (skills/psanim/references/audio.md) are run by

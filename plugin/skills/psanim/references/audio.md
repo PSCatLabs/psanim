@@ -20,10 +20,10 @@ beat and every level is 0, so you would be judging another film. `render`
 also puts the sound into the file. (A WAV needs no ffmpeg to be read;
 anything else does.)
 
-The examples here run on [song.csv](song.csv), the analysis of 13 seconds of
-drums and bass at 100 beats a minute: half a second of silence, 20 beats,
-and the hats and claps come in at beat 8. Their `% Signals: song.csv` line
-is for psanim's own tests; your film needs only `--audio`.
+The examples here run on [example-song.csv](example-song.csv), the analysis
+of 13 seconds of drums and bass at 100 beats a minute: half a second of
+silence, 20 beats, and the hats and claps come in at beat 8. Their
+`% Signals:` line is for psanim's own tests; your film needs only `--audio`.
 
 ## Look at the song first
 
@@ -32,56 +32,39 @@ psanim analyze song.ogg       # ... 20 beats at 100.0 bpm, the first at 0.50 s; 
 ```
 
 That line has what you plan with: the length, the tempo, the first beat.
-(It also writes `song.csv`, which `--audio` reads from then on.) Then draw
-the whole song on one picture. Save this as `map.ps`, with the song's length:
-
-```postscript
-%!PS
-% Signals: song.csv
-/len /len 13 param def                                  % the song's length: --param len=...
-<< /Size [1600 460] /Duration 1 /Background [1 1 1] >> animation
-/x { len div 1540 mul 50 add } def                      % a time, across the page
-/scene {
-  /Helvetica 14 selectfont
-  0 1 999 { /k exch def /t /audio.beat k eventtime def  % the beats, numbered from 0
-    t len ge { exit } if
-    k 4 mod 0 eq { 0.9 0.4 0.3 } { 0.88 dup dup } ifelse setrgbcolor
-    t x 30 1 420 rectfill
-    k 4 mod 0 eq { t x 3 sub 12 moveto k 4 string cvs show } if
-  } for
-  /y 350 def
-  [ [(all) /audio.level] [(bass) /audio.band.1] [(mid) /audio.band.7] [(high) /audio.band.13] ] {
-    aload pop /name exch def
-    0 setgray 8 y moveto show
-    0.2 0.35 0.6 setrgbcolor
-    /i 0 def
-    name 0 len 1540 signalbetween { i 50 add y 1 4 -1 roll 90 mul rectfill /i i 1 add def } forall
-    /y y 105 sub def
-  } forall
-} def
-```
+(It also writes `song.csv` beside the song, which `--audio` reads from then
+on.) Then draw the song on one picture, with [song-map.ps](../examples/song-map.ps)
+from this skill:
 
 ```sh
-psanim frame map.ps --audio song.ogg --param len=13 -o map.png
+psanim frame song-map.ps --audio song.ogg --param len=30 -o map.png     # from=30: the next 30 s
 ```
 
-Read the parts off it: where a row starts, stops or changes its pattern,
-the song changes, and that beat is a place to cut. Write them down as beat
-numbers. A red line every fourth beat is only a count from beat 0. psanim
-finds no bars, so look which beats are the strong ones.
+Its rows are the song's 16 bands, the lowest at the bottom, and its lines
+are the beats, by number. Read off it, and write down as beat numbers:
+
+- **The parts.** Where a row starts, stops or changes its pattern, the song
+  changes: a place to cut. A long tail in the top rows is a crash cymbal,
+  which often opens a part.
+- **The instruments.** The bottom rows are the kick and the bass. A burst
+  through the middle and the top on every second beat is the clap or snare.
+  Short marks in the top rows, between the beats, are the hats. So you can
+  give each its own thing on the screen.
+- **The strong beats.** psanim finds no bars. The red line every fourth
+  beat is only a count from beat 0: look whether the parts start on it.
 
 **A part of a long song:** `--audio-offset -30` starts the film 30 seconds
-into the song (`render` cuts the end at the film's, with a short fade). The
-beats keep the song's numbers, so beat 64 on the map is still beat 64.
+into the song (`render` cuts the end at the film's). The beats keep the
+song's numbers, so beat 64 on the map is still beat 64.
 
 ## Cut to the track
 
 Write times as beat numbers and ask the track when each falls. Music
-drifts, so a time worked out from the tempo is late by the end of the song.
+drifts, so a time worked out from the tempo is off by the end of the song.
 
 ```postscript
 %!PS
-% Signals: song.csv
+% Signals: example-song.csv
 /audio.beat tempo                                       % kick and countnow follow the track
 % k beatat: when beat k falls. Without --audio, a steady 120 a minute.
 /beatat { /audio.beat 1 index eventtime dup 1e5 gt { pop counts } { exch pop } ifelse } def
@@ -116,11 +99,25 @@ drifts, so a time worked out from the tempo is late by the end of the song.
   the beat the film is on (below 0 before the first), so `countnow 4 mod`
   is the place in a group of four. `2 counts` is how *long* two beats last.
   The rest of the beat words: [stage.md](stage.md#the-beat-of-a-real-track).
+- **A step on every beat** (a needle, a counter, a sun that climbs) should
+  arrive with the beat too, so move in the last part of the beat before:
+
+  ```postscript partial
+  /stepped { countnow 0 max dup floor exch 1 index sub     % which beat, and how far through it
+    0.6 sub 0.4 div 0 max dup mul add } def                % still, then quickly to the next
+  stepped 45 mul neg rotate
+  ```
+
 - **Not every beat.** At 120 a minute a cut on every beat is two a second.
   Cut where the song changes, bring things on every second or fourth beat,
   and let `kick` carry the rest.
-- **End with the song or before it.** psanim does not compare the two
-  lengths ([pitfalls](pitfalls.md#the-film-and-the-song-are-not-the-same-length)).
+- **A song that starts at 0 s** has its beat 0 on the first frame. Nothing
+  can arrive there: open on a picture that is already whole.
+- **End where a part of the song ends**, on the finished picture, and hold
+  it. A film shorter than the song cuts it off in a twentieth of a second,
+  which sounds like a fault unless the cut is on a rest or the part's last
+  beat: fade the song in its file, and mind a film longer than the song
+  ([pitfalls](pitfalls.md#the-film-and-the-song-are-not-the-same-length)).
 
 ## Which entrances land on the beat
 
@@ -139,6 +136,13 @@ Measured with `check --sync` at 30 frames a second, each 0.3 s long:
 So for a hit, **start early and ease in**, or cut. The default easings start
 fast and settle, which is right for calm things: start those on the beat.
 
+- **Finish one before the next beat.** A move that is still large at the
+  next beat hides what happens there.
+- **`check` calls a hard stop "abrupt",** and `check --all` more often: that
+  is what you made. Declare those times with the cuts, in the animation
+  dictionary, and only the pops you did not mean are left:
+  `/Cuts [ 8 beatat 16 beatat ]`.
+
 ## React to a band
 
 `16 bandsheld` and `k steps dt bandheld` (pkaudio) are bands that rise at
@@ -146,7 +150,7 @@ once and fall in time. Raw readings (`/audio.band.1 signal`) flicker.
 
 ```postscript
 %!PS
-% Signals: song.csv
+% Signals: example-song.csv
 << /Size [640 360] /Duration 13 /FPS 30 /Background [0.05 0.05 0.08] >> animation
 /pkaudio use
 /scene {
@@ -182,7 +186,7 @@ their times out above `animation`, from the same names the scene uses.
 
 ```postscript
 %!PS
-% Signals: song.csv
+% Signals: example-song.csv
 /beatat { /audio.beat 1 index eventtime dup 1e5 gt { pop counts } { exch pop } ifelse } def
 /lands [ 8 10 12 14 ] def                               % the beats the cards land on
 << /Size [640 360] /Duration 13 /FPS 30
@@ -215,8 +219,12 @@ psanim sheet film.ps --audio song.ogg --from 5.0 --to 5.8 --count 24 --cols 6 -o
 ```
 
 1. **`check --sync`** says where the picture changes most near each beat,
-   and what is typical. A film that uses only some beats has beats with "no
-   clear change", which is fine. Look at the ones you meant.
+   and what is typical. **Anything that pulses on every beat (`kick`) makes
+   every beat read "on it"**, whatever your entrances do. So give the pulse a
+   switch, `/pulse /pulse 1 param def` and `kick pulse mul`, and measure with
+   `--param pulse=0`. A beat you did not use then has "no clear change",
+   which is fine. Look at the ones you meant. The text shows the first 24
+   beats; `--json` has them all, in `sync.looks`.
 2. **The sheet** shows every frame around one hit with the sound under it:
    the red line is the beat, the arrows are the frames. The hit is right
    when the frame on the red line is the first of the new picture (a cut) or
@@ -244,7 +252,7 @@ one, so the same movie renders to a film.
 
 ```postscript
 %!PS
-% Signals: song.csv
+% Signals: example-song.csv
 << /Size [360 180] /Duration 13 /FPS 30 /Background [0.05 0.05 0.08] >> animation
 /pkaudio use
 /scene {

@@ -7,7 +7,7 @@
 //! the body of a scene on a 640x360 canvas, 4 seconds long, with every
 //! psanim library loaded. A fence marked
 //! `postscript partial` is not run. A fence may name a recording beside its
-//! Markdown file, as `% Signals: song.csv`.
+//! Markdown file, as `% Signals: example-song.csv`.
 
 use std::path::{Path, PathBuf};
 
@@ -219,13 +219,19 @@ fn the_audio_chapters_films_hear_its_song() {
     let dir = root().join("skills/psanim/references");
     let text = std::fs::read_to_string(dir.join("audio.md")).unwrap();
     let films = fences(&text);
-    assert!(films.len() >= 5, "only {} films", films.len());
+    assert!(films.len() >= 4, "only {} films", films.len());
+    // The chapter's map of a song is a file of the skill's.
+    let map = std::fs::read_to_string(dir.join("../examples/song-map.ps")).unwrap();
+    let heard = recordings("map", "% Signals: example-song.csv", &dir).unwrap();
+    let map_with = |signals| exercise("song-map.ps", &map, None, signals);
+    map_with(heard).unwrap();
+    map_with(psanim::Signals::default()).unwrap();
     for (line, source) in films {
         let what = format!("audio.md:{line}");
         let song = recordings(&what, &source, &dir).unwrap();
         assert!(
             song.events.get("audio.beat").is_some_and(|b| b.len() == 20),
-            "{what}: no `% Signals: song.csv` line"
+            "{what}: no `% Signals: example-song.csv` line"
         );
         let frames = |signals: psanim::Signals| -> Vec<Vec<u8>> {
             let options = Options {
