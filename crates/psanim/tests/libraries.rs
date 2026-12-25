@@ -3789,6 +3789,89 @@ fn a_rulers_ticks_cross_fade_while_its_range_moves() {
 }
 
 #[test]
+fn a_waffle_fades_as_one_picture_and_no_cell_jumps_when_it_is_full() {
+    // One cell, 20 to 80, its backing red and its fill blue.
+    let frame = |before: &str, options: &str| {
+        let mut m = load(&format!(
+            "/scene {{ {before} [ 1 ] [ 20 20 60 60 ] << /Cells 1 /Gap 0 /Role [0 0 1]
+               /Empty [1 0 0] /Stagger 0 /Ease /linear {options} >> waffle }} def"
+        ));
+        pixels(&mut m, 0.0)
+    };
+    let middle = |f: &[u8]| {
+        let at = 4 * (50 * 200 + 50);
+        f[at..at + 4].to_vec()
+    };
+    let ground = pixels(&mut load("/scene { } def"), 0.0);
+    let half = "0.5 setalpha";
+    let multiply = "0.6 0.8 0.7 setrgbcolor 0 0 100 100 rectfill /Multiply setblendmode";
+    for shape in ["/square", "/disc"] {
+        // The middle is the fill's colour alone, as the cell fills and once it has.
+        for before in [half, multiply] {
+            let [a, b] = ["0.999", "1"]
+                .map(|u| middle(&frame(before, &format!("/Shape {shape} /Grow {u}"))));
+            assert_eq!(a, b, "{shape} {before}: just before full, and full");
+        }
+        // Half there, the whole frame is halfway from the ground to the frame
+        // drawn in full; /back-out passes its full size and comes back.
+        for grow in [
+            "/Grow 0.1",
+            "/Grow 0.5",
+            "/Grow 0.999",
+            "/Grow 1",
+            "/Ease /back-out /Grow 0.4",
+            "/Ease /back-out /Grow 0.7",
+        ] {
+            let options = format!("/Shape {shape} {grow}");
+            let (full, faded) = (frame("", &options), frame(half, &options));
+            for (i, (&f, &g)) in full.iter().zip(&ground).enumerate() {
+                let want = (f64::from(f) + f64::from(g)) / 2.0;
+                let got = f64::from(faded[i]);
+                assert!(
+                    (got - want).abs() <= 2.0,
+                    "{options}: byte {i} is {got}, not {want}"
+                );
+            }
+        }
+    }
+    // Nor at the edges, where a box off the pixels' grid leaves a trace of the
+    // backing: the last step is like the one before it, over the whole frame.
+    for shape in ["/square", "/disc"] {
+        for alpha in ["0.5", "1"] {
+            let [a, b, c] = ["0.998", "0.999", "1"].map(|u| {
+                let mut m = load(&format!(
+                    "/scene {{ {alpha} setalpha [ 1 ] [ 20.3 20.6 79.5 79.5 ] << /Cells 1 /Gap 0
+                       /Shape {shape} /Role [0 0 1] /Empty [1 0 0] /Stagger 0 /Ease /linear
+                       /Grow {u} >> waffle }} def"
+                ));
+                pixels(&mut m, 0.0)
+            });
+            let step = |x: &[u8], y: &[u8]| x.iter().zip(y).map(|(p, q)| p.abs_diff(*q)).max();
+            let (before, last) = (step(&a, &b).unwrap(), step(&b, &c).unwrap());
+            assert!(
+                last <= before + 4,
+                "{shape} at {alpha}: the last step is {last}, the one before it {before}"
+            );
+        }
+    }
+    // Cells under two pixels wide have their whole backing until they grow.
+    let tiny = |options: &str| {
+        let mut m = load(&format!(
+            "/scene {{ [ 0 ] [ 20 20 20 20 ] << /Cells 400 /Cols 20 /Gap 0 /Empty [1 0 0] {options} >> waffle }} def"
+        ));
+        pixels(&mut m, 0.0)[4 * (90 * 200 + 30)]
+    };
+    assert_eq!(tiny(""), 255);
+    // The caller's opacity and blend mode are as they were.
+    let after = eval_at(
+        "",
+        "0.5 setalpha /Multiply setblendmode [ 1 ] [ 20 20 60 60 ] << >> waffle currentalpha == currentblendmode ==",
+        0.0,
+    );
+    assert_eq!(after.trim(), "0.5\n/Multiply");
+}
+
+#[test]
 fn a_waffle_has_the_right_cells_at_every_moment() {
     // Shares of a moving dataset: always all the cells, each value within
     // one of its exact share.
