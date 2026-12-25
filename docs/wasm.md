@@ -239,14 +239,27 @@ headless Chromium 159 and WebKit 27.2 on a Mac. The frame drawn trailed
 the sound by about 2 ms on the page's thread and 31 ms in a Worker
 (Chromium; in WebKit only on the page's thread, since it gives the page
 no pixels of a Worker's canvas), and Playwright's WebKit played on at
-its own rate whatever `playbackRate` said. In two of seven WebKit runs in
-a Worker its `<audio>` element, a few loops in, said the sound was
-0.0003 s long and stopped (not seen in Chromium; on 24 December, over 9 s
-runs, in 4 of 40, on the page's thread too); the player then went on with
-the frame clock, silent, as past any sound's end. CI runs it in Chromium (its
-WebKit step runs the playground only); it was not run in Firefox or
-Safari. Headless browsers play nothing aloud, so whether the picture and
+its own rate whatever `playbackRate` said. CI runs it in Chromium (its
+WebKit step runs the playground and the exports); it was not run in
+Firefox or Safari. Headless browsers play nothing aloud, so whether the picture and
 the sound are together to the ear is a person's check, not yet made.
+
+**A soundtrack that stopped for good at a loop** (#729). In WebKit, an
+`<audio>` moved back to its start at its end, before the browser had told
+that end (`ended`), took the end for one at the new place: it said it was
+0.0003 s long and stopped, and the film went on in silence. So at a loop
+the player now waits for the end to be told, the film holding its last
+frame for those few milliseconds (100 at most), and both start together,
+the next round's cues with them. A
+page that moves `player.audioElement` itself can still set it off: the
+player sees that the length is shorter than what has been played, loads the
+file again, and the sound joins the film where it is; the film goes on
+meanwhile. On 24 December 2026, in Playwright's headless WebKit 27.2 on a
+Mac, alternated runs of `web/test/player-audio.html` for 12 s went silent
+for good in 14 of 60 before this and in none of 60 with it, nor in 12 of a
+minute (648 loops in all; the reload was needed at 3 of them); a stall set
+off on purpose was over in 66 to 89 ms, 8 times of 8. Not run in Safari
+itself.
 
 ## Saving a video
 
@@ -317,6 +330,17 @@ makes it:
   it, though an `<audio>` plays it without them; the error says so. To
   save such a film without its soundtrack, take the `audio` attribute
   off. A `sounds` file that cannot be read is an error if the movie plays it.
+- A cue whose name is neither in `sounds` nor a built-in voice is an error
+  before the first frame, as in `render` (#729). A simulation's `sound` is
+  known only when its step runs, so a wrong name there stops the export at
+  that frame, with nothing saved. It is an error also where the browser
+  could not encode the sound; `sound: false` saves the film without its own
+  sounds.
+- An MP3's sound starts where `render` has it, by the encoder's tag in the
+  file (LAME's and ffmpeg's write one). An MP3 **without** that tag does not say how much
+  silence its encoder put before the sound: Chromium leaves it all in, as
+  `render` does (25 ms at 44.1 kHz), and WebKit on a Mac 12 ms less of it. For sound
+  on the frame, use a WAV, M4A or Ogg, or an MP3 with the tag.
 - Where the browser cannot encode the format's sound the file has no
   soundtrack: `audio` is `null`, as above, and the console says so. The
   default format is one that carries sound where there is one.
@@ -402,9 +426,20 @@ on another origin were refused before the first frame, as was a cue's
 missing file, and a stop stopped it. Against `psanim render`'s own files, with 1.2 and 3 s of music
 under the 2 s film, WAV, MP3, M4A and Ogg Opus: the sounds lined up to the
 sample in Chromium and in WebKit's MP4, with the same cut, fade and
-silence. In WebKit an **MP3** came 13 ms late (its `decodeAudioData`
-keeps the MP3 encoder's delay), and its WebMs' Opus 1 to 2 ms early by
-cross-correlation, and a little quieter.
+silence. WebKit's WebMs' Opus came 1 to 2 ms early by cross-correlation,
+and a little quieter.
+
+WebKit's own `decodeAudioData` heeds an MP3's tag in some files only: of 13
+made by ffmpeg and LAME (mono and stereo, 22.05, 44.1 and 48 kHz, constant
+and variable rate), on a Mac, six came 576 of the file's samples late (12 to
+26 ms) and one, stereo at 48 kHz, 24 ms early. Without the tag's frame every
+one started 576 samples in. WebKit on Linux (CI's) did not heed ffmpeg's tags:
+25 ms late at 44.1 kHz. So the player takes the tag's frame off, in every
+browser, and reads the tag itself (#729); what the decoder adds of its own it
+measures once, with a small built-in MP3. Then all 13, and six more with other
+delays written in the tag, started at the sample where ffmpeg's decoding does,
+in Chromium and in WebKit on a Mac. The smoke test checks four of these kinds
+in each browser, on Linux too.
 
 CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
 #691's runs: **Linux Chromium 159** offered `mp4` without sound (it has no
