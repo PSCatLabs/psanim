@@ -348,6 +348,38 @@ fn type_too_small_to_read_is_reported_and_growing_type_is_not() {
     );
 }
 
+/// A tracked line is one string to `check`, at its tracked width: judged for
+/// its size and its place once it holds, not while it tracks out (#34).
+#[test]
+fn a_tracked_line_is_judged_as_one_string() {
+    let src = |size: f64, x: f64, track: &str| {
+        format!(
+            "<< /Size [320 180] /Duration 3 /FPS 30 /Background [0 0 0] >> animation /pktype use
+             /l [ (SPACED) ] [ {x} 80 300 40 ] << /Size {size} >> textflow 0 get def
+             /scene {{ 1 1 1 setrgbcolor l /whole 0 << /Motion /fade /Track {track} >> kinetic }} def"
+        )
+    };
+    let text = |w: Vec<String>| -> Vec<String> {
+        w.into_iter().filter(|w| w.contains("(SPACED)")).collect()
+    };
+    let small = text(check("tracked-small", &src(2.0, 20.0, "0.4"), &[]));
+    assert_eq!(small.len(), 1, "{small:?}");
+    assert!(small[0].starts_with("type too small"), "{small:?}");
+    // 24 units a letter, some 105 wide as it is: only the tracking takes it
+    // past the right edge.
+    let cut = text(check("tracked-cut", &src(24.0, 180.0, "1.2"), &[]));
+    assert_eq!(cut.len(), 1, "{cut:?}");
+    assert!(cut[0].contains("the right edge"), "{cut:?}");
+    let fits = text(check("tracked-fits", &src(24.0, 180.0, "0"), &[]));
+    assert!(fits.is_empty(), "{fits:?}");
+    let moving = text(check(
+        "tracked-moving",
+        &src(24.0, 180.0, "now 0.6 mul"),
+        &[],
+    ));
+    assert!(moving.is_empty(), "{moving:?}");
+}
+
 #[test]
 fn text_clipped_away_is_not_judged() {
     // Drawn half off the right edge, but clipped to a band it is not in:

@@ -1440,6 +1440,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "pktype",
+        "capheight",
+        "-  capheight  h",
+        "How tall the current font's capitals are, measured from the face: about 0.69 of the size in Helvetica, 0.66 in Times and Courier, 0.74 in AvantGarde. For a rule level with the top of a title, or the box a line covers: `[ x y (TITLE) stringwidth pop capheight ]`. `textflow` stacks by it; `fitface`, `showin`, `placetext` and `textlayout` take 0.72 of the size for every face.",
+    ),
+    e(
+        "pktype",
         "showright",
         "(text)  showright  -",
         "Show the string so that it ends at the current point: right-aligned, which keeps a changing number steady.",
@@ -1520,7 +1526,7 @@ pub const API: &[ApiEntry] = &[
         "pktype",
         "fitface",
         "(text) box /role  fitface  -    or  runs box /role  fitface  -",
-        "Select the role's font (or any font name) at the largest size at which the string's width fits the box's width and its capital height the box's height: a headline that fills its column whatever the words. A run list fits by its width and its whole height.",
+        "Select the role's font (or any font name) at the largest size at which the string's width fits the box's width and its capital height the box's height: a headline that fills its column whatever the words. For lines stacked by their real heights, see `textflow`. A run list fits by its width and its whole height.",
     ),
     e(
         "pktype",
@@ -1584,6 +1590,24 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "pktype",
+        "textflow",
+        "[ item ... ] box /role|opts  textflow  [ line ... ]",
+        "Stack lines of type from the top of a box down, each placed by the one above it: a title block that holds at any aspect ratio. An item is (text), set at the largest size that fits the box's width; [ (text) << ... >> ], with options of its own; or a number, an empty slot that high and as wide as the lines stand together (for a rule or a picture; [ number << /Gap g >> ] with a gap of its own). Returns one line for each item, in order: show it with `showline`, bring it in with `kinetic`, or read its /Box, the box its capitals cover, to place something by it. Compute it in setup or in the scene; it draws nothing. opts, all optional: /Role /display (a theme role or a font name); /Size, set lines at this size instead of fitting them (smaller only if the box is too narrow); /Track 0, extra space between letters in ems (0.1 is loose capitals); /Gap, the space above a line (3 vmin); /Align /left /center /right; for the whole stack only, /VAlign /top /middle /bottom and /OneSize true, one size for all the fitted lines. If the stack is too tall for the box the fitted lines shrink together, and only when they are down to the size of the largest line with a /Size does everything shrink. Lines stand flush by their ink (a very short one is held to 8 times the size of the smallest fitted one, and may not reach the others' edge), a descender or an accent hangs in the gap (which opens if it would fill more than half of it) and stays inside the box, and an empty string takes no room.",
+    ),
+    e(
+        "pktype",
+        "showline",
+        "line  showline  -",
+        "Show a line of a `textflow` in its place, in its own face, size and tracking, in the current colour: `title { showline } forall`. It leaves the line's font selected.",
+    ),
+    e(
+        "pktype",
+        "placeline",
+        "line  placeline  (text)",
+        "Select the face of a line of a `textflow`, move to where it starts and leave its text, for whatever takes a string at the current point: `line placeline 0 2 ramp typewrite`, `line placeline true charpath`. These set it untracked, and it is placed for that; `showline` and `kinetic` keep the line's /Track.",
+    ),
+    e(
+        "pktype",
         "eachword",
         "(text) proc  eachword  -",
         "Like `eachglyph`, by words: proc runs once per word with `(word) i` on the stack and the current point at the word's origin.",
@@ -1591,14 +1615,14 @@ pub const API: &[ApiEntry] = &[
     e(
         "pktype",
         "kinetic",
-        "(text) /unit gap spec  kinetic  -",
-        "Show text at the current point with each /glyphs, /words or the /whole entering by a motion, gap seconds apart: `(MOVE) /glyphs 0.05 /mask-up kinetic`. A spec dictionary with /Vector true gives each unit its own /Box, the ink box of its outline where it is shown, so every unit moves sharp, about its own centre: `(MOVE) /glyphs 0.05 << /Motion /pop /Vector true >> kinetic`. Its clock is the current scope's: wrap it in `after` or `then` to start it later, in `leaving` to take it away.",
+        "(text) /unit gap spec  kinetic  -    or  line /unit gap spec  kinetic  -",
+        "Show text at the current point with each /glyphs, /words or the /whole entering by a motion, gap seconds apart: `(MOVE) /glyphs 0.05 /mask-up kinetic`. A spec dictionary with /Vector true gives each unit its own /Box, the ink box of its outline where it is shown, so every unit moves sharp, about its own centre: `(MOVE) /glyphs 0.05 << /Motion /pop /Vector true >> kinetic`. In a spec dictionary /Track sets the text looser by that many ems between letters (tighter below 0); give it a number that changes and the line tracks out or in: `<< /Motion /fade /Track 0 3 /cubic-out tween 0.05 0.4 between >>`. A line of a `textflow` goes in place of the text: its face, place and tracking are used, and with a /Track in the spec it opens from the side it is aligned by, or from its middle, at the same size. Its clock is the current scope's: wrap it in `after` or `then` to start it later, in `leaving` to take it away.",
     ),
     e(
         "pktype",
         "kineticparagraph",
         "(text) box opts /unit gap spec  kineticparagraph  -",
-        "A wrapped paragraph whose /glyphs, /words or /lines enter one after another by a motion. opts as for `textlayout`.",
+        "A wrapped paragraph whose /glyphs, /words or /lines enter one after another by a motion. opts as for `textlayout`; a /Track in a spec dictionary, as for `kinetic`, is counted in the wrapping.",
     ),
     e(
         "pktype",

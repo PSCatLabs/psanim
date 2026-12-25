@@ -11,8 +11,10 @@ Scene bodies below run on a 640x360 canvas, 4 seconds, libraries loaded.
 ## Contents
 
 - [Text in a box](#text-in-a-box)
+- [A stack of lines](#a-stack-of-lines)
 - [Paragraphs](#paragraphs)
 - [Kinetic type](#kinetic-type)
+- [Tracking](#tracking)
 - [Marking a word](#marking-a-word)
 - [Numbers that count](#numbers-that-count)
 - [Typing](#typing)
@@ -57,7 +59,86 @@ ground
 
 `(text) textbox` is the box a string would cover at the current point,
 and `(text) (part) partbox` the box of one word of it: targets for
-plates, markers, notes and camera moves.
+plates, markers, notes and camera moves. `capheight` is how tall the
+capitals of the current font are, measured from the face.
+
+## A stack of lines
+
+A title of several lines, each as large as its column allows, is
+`textflow`: it stacks lines from the top of a box down, each placed by
+the one above it, so the block holds together in any shape of frame.
+Rows cut at fixed fractions of the page (`rows`, `subbox`) do not: a
+short word fitted to a wide row is as tall as the row lets it be, and
+the space around it changes with the frame.
+
+```postscript
+ground
+/title [ (WE MAKE) (THINGS) [ (that move) << /Role /body /Size 5 vmin >> ] ]
+       canvasbox 8 vmin inset << /Role /display /Gap 4 vmin >> textflow def
+/fg ink title { showline } forall
+```
+
+You get a list of lines back, one for each item, in order. Compute it in
+setup when the words and the frame are fixed. A line is used in one of
+three ways:
+
+- `line showline` shows it, in its face, size and place.
+- `line /glyphs 0.05 /mask-up kinetic` brings it in: a line goes where
+  `kinetic` takes a string. (By `/words`, as always, spaces at the start
+  are dropped and several in a row are one.)
+- `line placeline` selects its face, moves to its start and leaves its
+  text, for any word that starts at the current point:
+  `line placeline 0 1 ramp typewrite`, `line placeline true charpath`.
+
+`line /Box get` is the box its capitals cover: hang a rule, a note or a
+picture on it. Do not call `fitface` on it to set the line again: that
+takes the capitals as 0.72 of the size, and comes out smaller.
+
+An item is a string, fitted to the width of the box; `[ (text) << ... >> ]`,
+with options of its own; or a number, an empty slot that high and as
+wide as the lines stand together (`[ 0.8 vmin << /Gap 5 vmin >> ]`, with
+a gap of its own). The options:
+
+| key | default | |
+|---|---|---|
+| `/Role` | `/display` | a theme role or a font name |
+| `/Size` | fitted | set the line at this size (smaller only if the box is too narrow for it) |
+| `/Track` | 0 | extra space between letters, in ems ([Tracking](#tracking)) |
+| `/Gap` | `3 vmin` | the space above the line |
+| `/Align` | `/left` | or `/center`, `/right` |
+| `/VAlign` | `/top` | or `/middle`, `/bottom`: the stack in the box |
+| `/OneSize` | `false` | `true`: all the fitted lines at the size of the widest |
+
+`/VAlign` and `/OneSize` are the stack's; the others can be a line's own.
+When the stack is too tall, the fitted lines shrink together, so their
+edges still line up, inside the box's sides; a line with a `/Size` keeps
+it until the fitted ones are no larger than it. The one fitted line that
+does not reach the others' edges is a very short one over a long one
+(`(I)` over `(REMEMBER)`): it is held to 8 times the size of the
+smallest, in every frame. That is what happens to
+short lines in a wide frame: the block is as tall as the box and
+narrower. Look at every shape, `/Align` it for that (`/center` in the
+middle of a wide frame), and to fill the width use fewer or longer lines
+or a smaller `/Gap`; `line /Box get 2 get` is how wide a line came out. An empty string takes no room and keeps its place
+in the list, so a language with no subtitle needs no other layout. The
+letters themselves stand flush, not their side bearings, and a descender
+or an accent hangs in the gap, which opens only when it would be more
+than half filled; those of the first and the last line stay inside the
+box.
+
+Each line on its own time, with a rule that follows the first one:
+
+```postscript
+/rows [ (BIG IDEAS) 0.8 vmin (IN SMALL STEPS) ]
+      canvasbox 8 vmin inset << /Align /center /VAlign /middle /Gap 5 vmin >> textflow def
+ground /fg ink
+rows 0 get /glyphs 0.05 /mask-up kinetic
+0.6 [/unroll 0.5] { /accent ink rows 1 get /Box get boxpath fill } enters
+1 { rows 2 get /words 0.15 /rise kinetic } after
+```
+
+The same for a list of any length: `title 0.3 { pop /glyphs 0.03 /rise
+kinetic } cascade`.
 
 ## Paragraphs
 
@@ -120,6 +201,45 @@ ground /title 40 face
   i 4 /center rank 0.25 { /pop { /accent2 ink w show } entering } staggered
 } eachword
 ```
+
+## Tracking
+
+Space between the letters is `/Track`, in ems, so it holds at any size:
+0.05 to 0.2 for a line of capitals, a little below 0 (-0.02) for a very
+large one. It is an option of a `textflow` line and of `kinetic`, where
+it goes in the motion's dictionary:
+
+```postscript
+ground
+/label [ (A SPACED LABEL) ] canvasbox 10 vmin inset
+       << /Role /body /Size 5 vmin /Track 0.18 /Align /center /VAlign /middle >> textflow 0 get def
+/muted ink label showline
+/body 18 face /accent ink
+40 40 moveto (from the current point) /glyphs 0.03 << /Motion /rise /Track 0.1 >> kinetic
+```
+
+There is no gap after the last letter, so a centred or right-aligned line
+is where it looks.
+
+**Tracking out** (or in) is a `/Track` that changes. The line opens from
+the side it is aligned by, or from its middle with `/Align /center`, and
+its letters keep their size:
+
+```postscript
+/l [ (HORIZON) ] canvasbox 10 vmin inset
+   << /Size 9 vmin /Align /center /VAlign /middle >> textflow 0 get def
+ground /fg ink
+l /whole 0 << /Motion /fade /Seconds 1 /Track 0 4 /cubic-out tween 0.05 0.5 between >> kinetic
+```
+
+Give the number to `kinetic`, not to `textflow`: a fitted line whose
+`/Track` changes there is fitted again on every frame, and shrinks as it
+opens. To end exactly as wide as the box, fit the line with the final
+`/Track` and let `kinetic` count up to it. Type that tracks for longer
+than it takes to read should do it slowly: 0.1 em a second is a drift.
+
+In your own loops, `(text) track { ... } eachspaced` and `spacedwidth`
+do the same in canvas units.
 
 ## Marking a word
 
