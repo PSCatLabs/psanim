@@ -225,6 +225,12 @@ libraries are about 2,000 lines of PostScript.
   time scope, script or signal.
 - Library words that run a caller's procedure never leave a dictionary
   open around it; private names carry a dot or a prefix.
+- A word draws at the caller's opacity and leaves it as it was.
+  `setalpha` sets, it does not multiply, so a word reads `currentalpha`
+  before its first mark, multiplies its own fades by it and never ends a
+  mark with `1 setalpha` (#758). The marks that make a mask are the
+  exception: they are not seen. A test draws the words that fade
+  something at opacity 0 and looks for ink.
 - Names are checked by a test against every PSCat library and against
   each other.
 - `credits` lives in pktype because it is set type measured with the

@@ -119,7 +119,7 @@
           /.lit World .i worldpocketage 0.6 lt World .i worldpocketcount 0 gt and def
           .lit { /lit } { .p /Role get /start eq { /start } { /cup } ifelse } ifelse .pc
           newpath .x 10 sub .y 16 add moveto .x 7 sub .y lineto .x 7 add .y lineto .x 10 add .y 16 add lineto
-          closepath .lit { fill } { 0.25 setalpha fill 1 setalpha } ifelse
+          closepath .lit { fill } { currentalpha dup 0.25 mul setalpha fill setalpha } ifelse
           2 setlinewidth newpath .x 10 sub .y 16 add moveto .x 7 sub .y lineto .x 7 add .y lineto
           .x 10 add .y 16 add lineto stroke
           /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
@@ -156,17 +156,18 @@
     .pkd begin /.ag exch def /.ny exch def /.nx exch def
     .ag 0.3 lt {                                             % struck: a soft amber glow, feathered so
       /.g 1 .ag 0.3 div sub def                              % it reads as light, not a ring or a coin,
-      1 0.68 0.25 setrgbcolor 0.2 .g mul setalpha            % brightest at the nail and falling off fast,
+      /.al currentalpha def
+      1 0.68 0.25 setrgbcolor 0.2 .g mul .al mul setalpha    % brightest at the nail and falling off fast,
       1 1 4 { .g 1.4 mul mul 2 add .nx .ny 3 -1 roll 0 360 arc fill } for   % shrinking as it fades
-      1 setalpha
+      .al setalpha
     } if
     0.36 0.25 0.1 setrgbcolor .nx .ny 2.3 0 360 arc fill
     0.86 0.66 0.3 setrgbcolor .nx 0.25 sub .ny 0.25 add 1.75 0 360 arc fill
     1 0.95 0.75 setrgbcolor .nx 0.7 sub .ny 0.7 add 0.6 0 360 arc fill
     .ag 0.3 lt {                                             % and the head itself white-hot
-      1 .ag 0.3 div sub setalpha
+      1 .ag 0.3 div sub .al mul setalpha
       1 0.93 0.7 setrgbcolor .nx .ny 2 0 360 arc fill
-      1 1 0.95 setrgbcolor .nx .ny 1.1 0 360 arc fill 1 setalpha
+      1 1 0.95 setrgbcolor .nx .ny 1.1 0 360 arc fill .al setalpha
     } if
     end
   } bind
@@ -188,8 +189,8 @@
       1 index begin
         aload pop pop pop /.vy exch def /.vx exch def /.y exch def /.x exch def
         .vx dup mul .vy dup mul add 160000 gt {              % a streak behind a fast ball
-          0.6 0.7 0.95 setrgbcolor 0.35 setalpha 5 setlinewidth 1 setlinecap
-          .x .y moveto .x .vx 0.025 mul sub .y .vy 0.025 mul sub lineto stroke 1 setalpha
+          0.6 0.7 0.95 setrgbcolor currentalpha dup 0.35 mul setalpha 5 setlinewidth 1 setlinecap
+          .x .y moveto .x .vx 0.025 mul sub .y .vy 0.025 mul sub lineto stroke setalpha
         } if
         .x .y
       end
@@ -202,7 +203,7 @@
         /.v 1 .u sub def
         /.x .v .v mul .ox mul 2 .u .v mul mul .ox mul add .u .u mul 180 mul add def
         /.y .v .v mul .oy mul 2 .u .v mul mul 112 mul add .u .u mul 88 mul add def
-        1 0.8 0.3 setrgbcolor 0.3 setalpha .x .y 5.5 0 360 arc fill 1 setalpha
+        1 0.8 0.3 setrgbcolor currentalpha dup 0.3 mul setalpha .x .y 5.5 0 360 arc fill setalpha
         .x .y
       end
       2 index /Skin get /ball get exec

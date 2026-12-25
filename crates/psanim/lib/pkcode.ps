@@ -60,9 +60,9 @@
   gsave /surface ink newpath cb-b theme /corner get roundpath fill grestore
   cb-bar 0 gt {
     gsave
-      /line ink 0.5 setalpha
+      /line ink cb-base 0.5 mul setalpha
       newpath cb-x cb-y cb-h add cb-bar sub moveto cb-w 0 rlineto theme /stroke get 0.5 mul setlinewidth stroke
-      1 setalpha
+      cb-base setalpha
       0 1 2 { /cb-k exch def
         [/bad /accent /good] cb-k get ink
         cb-x cb-pad add cb-k cb-bar 0.42 mul mul add  cb-y cb-h add cb-bar 2 div sub  cb-bar 0.13 mul disc

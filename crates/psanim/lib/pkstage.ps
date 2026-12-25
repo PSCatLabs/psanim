@@ -305,7 +305,7 @@
       { theme /corner get 2 mul roundpath } ifelse
     << /Feather .so /Feather 0 .dget /Ragged .so /Ragged 0 .dget
        /Seed .so /Seed 0 .dget /Outside true >>
-    [ /bg /ink cvx .so /Amount 0.5 .dget /setalpha cvx
+    [ /bg /ink cvx .so /Amount 0.5 .dget currentalpha mul /setalpha cvx
       /newpath cvx /visiblebox cvx /boxpath cvx /fill cvx ] cvx
   end
   softclip
@@ -313,13 +313,12 @@
 } bind def
 /.spothard {
   gsave
-    /bg ink setalpha
+    /bg ink currentalpha mul setalpha
     newpath
     visiblebox boxpath
     dup 0 get type /arraytype eq
       { { theme /corner get 2 mul roundpath } forall }
       { theme /corner get 2 mul roundpath } ifelse
     eofill
-    1 setalpha
   grestore
 } bind def
