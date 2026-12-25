@@ -831,9 +831,10 @@ the movie may provide for a missing track: a tempo of its own (`90 tempo
 /audio.beat tempo`), or an `eventtime` whose million it replaces
 (`dup 1e5 gt { pop 16 counts } if`). `check` cannot see the replacing,
 only a million that reaches the declaration, the storyboard, a time
-window, a `tween`, a `reel` or a component's `/At`. One given to
-`keyframes`, or compared with `now`, gets the note, and so does a program
-that writes a number near a million itself.
+window, a `tween`, a `reel` or a component's `/At`; it tells one from a
+large number of the movie's own by loading the movie again with another
+answer in its place. One given to `keyframes`, or compared with `now`,
+gets the note.
 
 Nothing is said of a track read only with `sinceevent` or `eventcount`, of
 `pkaudio`'s own beats, or in a movie that speaks to a live host in a frame

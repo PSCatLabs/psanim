@@ -1638,6 +1638,30 @@ fn a_million_of_the_movies_own_is_not_a_missing_event() {
         let (w, n) = silent(name, &src, extra);
         assert_eq!((w.len(), n.len()), (0, 1), "{name}: {w:?} {n:?}");
     }
+    // Nor does such a number hide one that is.
+    let src = format!(
+        "[ /intro /audio.beat 16 eventtime /drop 4 ] storyboard
+         << /Size [64 48] /Duration storylength /FPS 10 >> animation
+         /scene {{ {DOT} 2500000 1e6 div pop 0 1e6 {{ }} during }} def"
+    );
+    let w = only_warning("own_beside", &src, &[], "audio.beat");
+    assert!(w.contains("/Cues rest on it"), "{w}");
+    let src = format!(
+        "{SHORT}/scene {{ {DOT} 0 1e6 {{ }} during now 1 gt {{ /audio.beat 1 eventtime 0.3 sub {{ }} after }} if }} def"
+    );
+    let w = only_warning("own_beside_wait", &src, &[], "audio.beat");
+    assert!(w.contains("never comes"), "{w}");
+    // Of two tracks, the one that is not provided for is warned about.
+    let src =
+        format!("{SHORT}{guard} /scene {{ {DOT} T {{ }} after /hit 1 eventtime {{ }} after }} def");
+    let (w, n) = silent("own_two", &src, &[]);
+    assert_eq!((w.len(), n.len()), (1, 1), "{w:?} {n:?}");
+    assert!(w[0].contains("`/hit`") && n[0].contains("`/audio.beat`"));
+    // In a simulation's step too.
+    let src = format!(
+        "{SHORT}/step {{ now 1 gt {{ /hit 1 eventtime {{ }} after }} if }} def /scene {{ {DOT} }} def"
+    );
+    only_warning("own_step", &src, &[], "hit");
     // A live widget with a long clock is still left alone.
     let src = format!(
         "<< /Size [64 48] /Duration 2592000 /FPS 1 >> animation /T /click 0 eventtime 1 min def /scene {{ {DOT} 1 steadyfor }} def"
@@ -1657,4 +1681,11 @@ fn what_is_said_of_made_up_tracks_is_bounded() {
     let size: usize = n.iter().map(String::len).sum();
     assert!(size < 10_000, "{size}");
     assert!(!n.concat().contains(char::is_control));
+    // A warning is not among those left out.
+    let src = format!(
+        "{SHORT}/s 1 string def 97 1 110 {{ s exch 0 exch put s cvn 0 eventtime pop }} for /snare tempo /scene {{ {DOT} }} def"
+    );
+    let (w, n) = silent("made_up_snare", &src, &[]);
+    assert!(w.len() == 1 && w[0].contains("`/snare`"), "{w:?}");
+    assert_eq!(n.len(), 8, "{n:?}");
 }

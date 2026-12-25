@@ -577,7 +577,7 @@ impl Ctx {
     /// own reads of its clock count. Anywhere else it is a read of the
     /// innermost clock.
     pub fn scope_within(&self, a: f64, b: f64) -> (TimeScope, bool) {
-        self.silent.note_window(a, b);
+        self.note_times(&[a, b]);
         if self.scopes.len() <= 1 && self.comps.is_empty() {
             let s = self.top_scope();
             let within = self.reads.ask(
@@ -622,6 +622,15 @@ impl Ctx {
     pub fn global_time(&self) -> f64 {
         self.reads.note_time();
         self.global_t
+    }
+
+    /// The movie uses `times` as moments of its own, for `check` to tell
+    /// one that was a missing event's (`Movie::silent_tracks`).
+    pub fn note_times(&self, times: &[f64]) {
+        match &self.signals.stand_in {
+            Some((_, t)) => self.silent.note_stand_in(times, *t),
+            None => self.silent.note_times(times, self.global_t),
+        }
     }
 
     /// `steadyfor`: the frame promises its picture holds for `d` more

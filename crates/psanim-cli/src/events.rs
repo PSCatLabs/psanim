@@ -2,7 +2,7 @@
 //! `sheet --events NAME` and `check --sync NAME` take; and what `check` says
 //! of a track a movie follows that has none.
 
-use psanim::{Meta, Movie, Signals, audio, is_never};
+use psanim::{Meta, Movie, Signals, SilentTrack, audio};
 
 /// The movie's own sounds as one track: every entry of `/Cues`.
 pub const CUES: &str = "cues";
@@ -64,52 +64,25 @@ const MOST: usize = 8;
 /// What `check` says of the event tracks `movie` follows that have no
 /// events (#447), once its frames are drawn: a warning for each it does not
 /// provide for, a note for one it may (a tempo of its own, or an
-/// `eventtime` of a million that was not seen used as a time). `source` is
-/// the program, `length_given` whether its length came from `--duration`.
+/// `eventtime` of a million that was not seen used as a time).
 pub fn silent(
     movie: &Movie,
-    source: &str,
     signals: &Signals,
-    length_given: bool,
     warnings: &mut Vec<String>,
     notes: &mut Vec<String>,
 ) {
     let mut tracks = movie.silent_tracks();
-    if tracks.is_empty() {
-        return;
-    }
-    let meta = movie.meta();
-    // A movie that writes such a number (`1e6` for "until the end") may use
-    // that one: then a time near it says nothing of the track.
-    let own = writes_never(source);
-    let late = !own
-        && ((!length_given && is_never(meta.duration))
-            || meta
-                .beats
-                .iter()
-                .any(|b| is_never(b.start) || is_never(b.end))
-            || meta.cuts.iter().any(|t| is_never(*t))
-            || meta.cues.iter().any(|c| is_never(c.t)));
     // The host sends the events, but none before setup is over: only a
     // timeline built on one is wrong there too.
-    tracks.retain(|t| !t.hosted || (t.asked && late));
-    let asked: Vec<String> = tracks
-        .iter()
-        .filter(|t| t.asked)
-        .take(MOST)
-        .map(|t| format!("`/{}`", short(&t.name)))
-        .collect();
-    let of = if asked.len() > 1 {
-        format!(" (of {})", asked.join(", "))
-    } else {
-        String::new()
-    };
+    tracks.retain(|t| !t.hosted || t.timeline);
+    let provided =
+        |t: &SilentTrack| !t.timeline && !t.waited && (t.asked || (t.own_tempo && !t.counts));
+    // The warnings first, so that none is among those left out.
+    tracks.sort_by_key(provided);
     for track in tracks.iter().take(MOST) {
         let name = short(&track.name);
-        let timed = track.asked && late;
-        let waited = track.waited && !own;
         let pass = what_to_pass(&track.name, signals);
-        if !timed && !waited && (track.asked || (track.own_tempo && !track.counts)) {
+        if provided(track) {
             let still = if track.beats {
                 ": `countnow` and `kick` are 0 throughout"
             } else {
@@ -131,13 +104,13 @@ pub fn silent(
             );
         }
         let mut fallback = String::new();
-        if timed || waited {
+        if track.timeline || track.waited {
             then.push(format!(
-                "`eventtime` is a million where there is no such event{of}, {}",
-                if timed {
+                "`eventtime` is a million where there is no such event, {}",
+                if track.timeline {
                     format!(
                         "and the movie's length, storyboard, /Cuts or /Cues rest on it (it is {} s long)",
-                        meta.duration
+                        movie.meta().duration
                     )
                 } else {
                     "so what is timed by it never comes".to_string()
@@ -153,20 +126,11 @@ pub fn silent(
         ));
     }
     if tracks.len() > MOST {
+        let more = tracks.len() - MOST;
         notes.push(format!(
-            "{} more event tracks the movie asks for have no events here",
-            tracks.len() - MOST
+            "event tracks with no events here that the movie asks for, besides these: {more}"
         ));
     }
-}
-
-/// Whether the program has a number near a million, outside its comments.
-fn writes_never(source: &str) -> bool {
-    source
-        .split(['\n', '\r'])
-        .map(|l| l.split('%').next().unwrap_or(l))
-        .flat_map(|l| l.split(|c: char| c.is_whitespace() || "[]{}()<>/".contains(c)))
-        .any(|w| w.parse().is_ok_and(is_never))
 }
 
 /// A track's name as a message shows it: a program can make one of any

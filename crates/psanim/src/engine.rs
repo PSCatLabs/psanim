@@ -2033,8 +2033,20 @@ impl Movie {
     /// events when it asked: a soundtrack's beats without the soundtrack.
     /// `sinceevent` and `eventcount` do not count, since no event yet is
     /// their ordinary answer.
+    ///
+    /// Where a time of a million may be a missing event's, the movie is
+    /// loaded again, with the signals it was first loaded with, and up to
+    /// eight of its frames drawn, once for each track asked (eight at most).
     pub fn silent_tracks(&self) -> Vec<SilentTrack> {
-        self.ctx.borrow().silent.tracks()
+        let again = self.retrace.as_deref();
+        let c = self.ctx.borrow();
+        crate::silent::look(self, &c.silent, again.map(|(s, o)| (s.as_str(), o)))
+    }
+
+    /// On a second look (`crate::silent::look`): whether a frame drawn so
+    /// far used what stands in for a million as a time.
+    pub(crate) fn rests_on_stand_in(&self) -> bool {
+        self.ctx.borrow().silent.rests.get()
     }
 
     /// The film times, in seconds, at which a reel drawn by the frames

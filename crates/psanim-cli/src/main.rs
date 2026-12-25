@@ -2483,14 +2483,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
     warnings.extend(movie.key_warnings());
     warnings.extend(movie.setup_warnings());
-    events::silent(
-        &movie,
-        &source,
-        &opts.signals,
-        c.duration.is_some(),
-        &mut warnings,
-        &mut notes,
-    );
+    events::silent(&movie, &opts.signals, &mut warnings, &mut notes);
     let synced = match sync_track {
         Some(track) => {
             let all = c.has("all");

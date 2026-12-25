@@ -1147,7 +1147,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".delayed", |i, ctx| {
         let body = pop_proc(i, ctx, "delayed")?;
         let d = i.pop_f64()?;
-        ctx.borrow().silent.note_window(d, d);
+        ctx.borrow().note_times(&[d]);
         let s = ctx.borrow().scope_unread();
         push_scope(
             ctx,
@@ -1367,7 +1367,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         };
         for clip in &plan {
             let end = clip.start + clip.dur;
-            ctx.borrow().silent.note_window(clip.start, end);
+            ctx.borrow().note_times(&[clip.start, end]);
         }
         if s.live {
             ctx.borrow_mut()
@@ -1450,7 +1450,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, "tween", |i, ctx| {
         let name = i.pop_name()?;
         let (b, a) = (i.pop_f64()?, i.pop_f64()?);
-        ctx.borrow().silent.note_window(a, b);
+        ctx.borrow().note_times(&[a, b]);
         let t = ctx.borrow().scope().t;
         let u = if b > a {
             (t - a) / (b - a)
@@ -1465,7 +1465,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     reg(interp, ctx, "ramp", |i, ctx| {
         let (b, a) = (i.pop_f64()?, i.pop_f64()?);
-        ctx.borrow().silent.note_window(a, b);
+        ctx.borrow().note_times(&[a, b]);
         let t = ctx.borrow().scope().t;
         let u = if b > a {
             ((t - a) / (b - a)).clamp(0.0, 1.0)
@@ -1589,9 +1589,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "sincelast takes an array of times: [1.2 2.5 4] sincelast",
             );
         };
-        for x in &times {
-            ctx.borrow().silent.note_window(*x, *x);
-        }
+        ctx.borrow().note_times(&times);
         let t = ctx.borrow().scope().t;
         // "Long ago" when none has passed, as `sinceevent` says it.
         let last = times
@@ -2423,7 +2421,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let dur = i.pop_f64()?;
         let speed = i.pop_f64()?;
         let at = i.pop_f64()?;
-        ctx.borrow().silent.note_window(at, at);
+        ctx.borrow().note_times(&[at]);
         let placing = Placing {
             at,
             speed,
