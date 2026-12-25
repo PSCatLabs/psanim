@@ -344,7 +344,7 @@ class Watched {
     }, { count, beats, rest, every: every === Infinity ? 1e9 : every, wait: WAIT });
     // A page held up for half a second leaves sounds out: look again.
     let r;
-    for (let i = 0; i < 5 && !(r?.gap < 300); i++) {
+    for (let i = 0; i < 5 && !(r?.gap < 200); i++) {
       await this.scrub(k);
       // The slider's own jump back is no round.
       await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -982,6 +982,8 @@ const run = async (browser, name, edit) => {
   try {
     return { said: await CHECKS[name](browser, edit) };
   } catch (e) {
+    // That says nothing of the page, broken or not.
+    if (!browser.isConnected()) throw new Error(`the browser is gone: ${e.message}`);
     return { why: e.message };
   }
 };

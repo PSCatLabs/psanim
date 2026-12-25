@@ -486,7 +486,9 @@ function sound(t) {
   next = { t: endOf(to), n: 0 };
   reached = -Infinity;
   if (!due.length || !player || atRest()) return;
-  const late = Math.max(0, t + lag - due[0].at);
+  // No more behind than LATE, however long the player took to wake: those
+  // after it would be too.
+  const late = Math.min(LATE, Math.max(0, t + lag - due[0].at));
   const start = player.currentTime - t - lag + late;
   for (const s of due) queue.push(Object.assign(s, { wish: start + s.at }));
   ring();
@@ -522,13 +524,14 @@ function ringOne(buffer, s) {
   source.onended = () => (ringing = ringing.filter((r) => r !== one));
   source.start(when);
   ringing.push(one);
-  // Not one that has yet to begin.
-  while (ringing[RINGING]?.when <= player.currentTime) fade(ringing.shift());
+  // As this one begins, the one so many before it ends.
+  const oldest = ringing[ringing.length - 1 - RINGING];
+  if (oldest) fade(oldest, when);
 }
 
-function fade({ source, level }) {
-  level.gain.setTargetAtTime(0, player.currentTime, 0.005);
-  source.stop(player.currentTime + 0.03);
+function fade({ source, level }, at = player.currentTime) {
+  level.gain.setTargetAtTime(0, at, 0.005);
+  source.stop(at + 0.03);
 }
 
 /** Cut what rings, the film going on from here later, or in another
@@ -540,9 +543,10 @@ function stopHere() {
   const first = ringing.find((r) => r.when > t)?.s ?? queue[0];
   if (first) {
     reached = Math.max(reached, next.t);
-    // The first of its tick: from just after the tick before.
-    const before = first.t - 1 / film.movie.tick_rate + 2e-6;
-    next = first.n > 0 ? { t: first.t, n: first.n } : { t: before, n: 0 };
+    // The first of its tick: from just after the tick before, if the round
+    // has one.
+    const leads = first.n === 0 && Math.abs(first.t) > 1e-6;
+    next = leads ? { t: first.t - 1 / film.movie.tick_rate + 2e-6, n: 0 } : { t: first.t, n: first.n };
   }
   hush();
 }
