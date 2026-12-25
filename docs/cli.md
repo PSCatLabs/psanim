@@ -831,8 +831,21 @@ become shorter goes to its last frame. Ctrl-C ends it.
   needs ffmpeg, as for `render`: without it a WAV file's film plays silent
   and the page says why, and another format is an error. A film over 20
   minutes long plays silent too.
-  What a simulation's step sounds (`sound`) is not played. A browser wants
-  one click or key in a page before it plays sound.
+- **What a step sounds** (`sound`) is played as the film comes to it, where
+  `render` places it, in step with the soundtrack, from the built-in voices
+  and the `--sounds` map (a file of the map needs ffmpeg). It plays once
+  each time the film plays past it: not for a frame you drag or step to,
+  and not again after a pause or a save, which cut what is ringing. A
+  simulation that cannot keep up plays its sounds with its pictures, late
+  as they are: none is left out, and those of frames passed over keep their
+  distance, so they end at most about a quarter of a second after the
+  picture. Only when the page was held up for half a second or more, or was
+  out of sight, are the sounds it missed left out. At most 32 ring at once.
+  `render` turns the mix down where it would clip, and the page does not:
+  many loud sounds at once may crackle here and not in the film. A name
+  that nothing is called stops a `render`; here it is a warning.
+- **A click first**: a browser wants one click or key in a page before it
+  plays sound. The page says so when it does.
 - **Keys**: space plays and pauses, the arrows step a frame (with shift, a
   second), Home and End, `m` mutes, `0` fits the picture to the window and
   `1`, `2` and `4` are 100, 200 and 400%.

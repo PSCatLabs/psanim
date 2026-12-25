@@ -189,7 +189,7 @@ fn resolve_path(file: &str, base: &Path) -> PathBuf {
 
 /// Whether a sound's name can be made: a name in the sound map (#194),
 /// else a built-in voice (`psanim::voice`).
-fn resolve(name: &str, map: &SoundMap) -> Result<(), String> {
+pub fn resolve(name: &str, map: &SoundMap) -> Result<(), String> {
     if map.entries.contains_key(name) || voice::info(name).is_some() {
         return Ok(());
     }
@@ -216,7 +216,7 @@ fn resolve(name: &str, map: &SoundMap) -> Result<(), String> {
 
 /// A sound's samples at `/Gain 1` (the mix applies its gain, a plain
 /// scale, so one waveform serves every gain).
-fn synthesize(name: &str, opts: &SoundOpts, rate: u32) -> Result<Vec<f32>, String> {
+pub fn synthesize(name: &str, opts: &SoundOpts, rate: u32) -> Result<Vec<f32>, String> {
     let o = VoiceOptions {
         gain: None,
         pitch: opts.pitch,
@@ -228,6 +228,36 @@ fn synthesize(name: &str, opts: &SoundOpts, rate: u32) -> Result<Vec<f32>, Strin
     voice::render(name, &o, rate).map_err(|e| format!("/{name}: {e}"))
 }
 
+/// The file of map entry `name`, as [`Mix::load_files`] says.
+pub fn read_entry(
+    name: &str,
+    e: &MapEntry,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Vec<f32>, String> {
+    // A little over the cut, so that `cut_file` sees a file cut.
+    let mut x = crate::encode::decode_mono(&e.file, RATE, FILE_SECONDS + 0.1, stopped)
+        .map_err(|m| format!("--sounds /{name}: {m}"))?;
+    cut_file(&mut x, e.gain);
+    Ok(x)
+}
+
+/// Scale a file's samples by its entry's gain, and fade them out if
+/// [`FILE_SECONDS`] cut them.
+fn cut_file(x: &mut Vec<f32>, gain: f64) {
+    let full = (FILE_SECONDS * f64::from(RATE)) as usize;
+    let cut = x.len() > full;
+    x.truncate(full);
+    let fade = (FADE * f64::from(RATE)).round() as usize;
+    let n = x.len();
+    for (i, v) in x.iter_mut().enumerate() {
+        let mut g = gain;
+        if cut && i + fade >= n {
+            g *= (n - i) as f64 / fade as f64;
+        }
+        *v = (f64::from(*v) * g) as f32;
+    }
+}
+
 /// The most samples the waveform cache keeps (64 MB): past it the cache
 /// starts again, so a step whose pitch never repeats costs time, not
 /// memory.
@@ -235,9 +265,9 @@ const CACHE_SAMPLES: usize = 16 << 20;
 
 /// A sound's name and the options its samples depend on (not `/Gain` or
 /// `/Pan`, which the mix applies), as a key for samples made once.
-type Key = (String, [u64; 5]);
+pub type Key = (String, [u64; 5]);
 
-fn key(name: &str, o: &SoundOpts) -> Key {
+pub fn key(name: &str, o: &SoundOpts) -> Key {
     let bits = |v: Option<f64>| v.map_or(u64::MAX, f64::to_bits);
     (
         name.to_string(),
@@ -349,10 +379,8 @@ impl Mix {
             .map(|(n, e)| (n.clone(), e.clone()))
             .collect();
         for (name, e) in wanted {
-            // A little over the cut, so that `set_file` sees a file cut.
-            let mut x = crate::encode::decode_mono(&e.file, RATE, FILE_SECONDS + 0.1, stopped)
-                .map_err(|m| format!("--sounds /{name}: {m}"))?;
-            self.set_file(&name, &mut x, e.gain);
+            let x = read_entry(&name, &e, stopped)?;
+            self.files.insert(name, x);
         }
         Ok(())
     }
@@ -372,24 +400,6 @@ impl Mix {
             crate::encode::probe_mono(&e.file).map_err(|m| format!("--sounds /{name}: {m}"))?;
         }
         Ok(())
-    }
-
-    /// Keep a map name's decoded samples, scaled by its gain and faded out
-    /// if [`FILE_SECONDS`] cut them.
-    fn set_file(&mut self, name: &str, x: &mut Vec<f32>, gain: f64) {
-        let full = (FILE_SECONDS * f64::from(RATE)) as usize;
-        let cut = x.len() > full;
-        x.truncate(full);
-        let fade = (FADE * f64::from(RATE)).round() as usize;
-        let n = x.len();
-        for (i, v) in x.iter_mut().enumerate() {
-            let mut g = gain;
-            if cut && i + fade >= n {
-                g *= (n - i) as f64 / fade as f64;
-            }
-            *v = (f64::from(*v) * g) as f32;
-        }
-        self.files.insert(name.to_string(), std::mem::take(x));
     }
 
     /// How many sounds were placed.
@@ -752,7 +762,8 @@ mod tests {
         // The file's samples, at the map's gain, from the cue's time less
         // the start, centred.
         let mut x = vec![0.5f32; 100];
-        m.set_file("bell", &mut x, 0.5);
+        cut_file(&mut x, 0.5);
+        m.files.insert("bell".into(), x);
         let out = m.render(1.0, None, &|| false).unwrap();
         let c = std::f64::consts::FRAC_1_SQRT_2;
         assert_eq!(out[1], out[0]);
@@ -770,14 +781,16 @@ mod tests {
         let mut m = Mix::default();
         let n = (FILE_SECONDS * f64::from(RATE)) as usize;
         let mut long = vec![1.0f32; n + 500];
-        m.set_file("long", &mut long, 1.0);
+        cut_file(&mut long, 1.0);
+        m.files.insert("long".into(), long);
         let x = &m.files["long"];
         assert_eq!(x.len(), n);
         assert_eq!(x[0], 1.0);
         assert!(x[n - 1] < 0.001 && x[n - 1200] < 0.51 && x[n - 1200] > 0.49);
         // A shorter one is kept as it is, at its gain.
         let mut short = vec![1.0f32; 10];
-        m.set_file("short", &mut short, 0.25);
+        cut_file(&mut short, 0.25);
+        m.files.insert("short".into(), short);
         assert_eq!(m.files["short"], vec![0.25f32; 10]);
     }
 
