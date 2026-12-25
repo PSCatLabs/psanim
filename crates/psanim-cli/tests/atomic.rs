@@ -472,13 +472,19 @@ fn ctrl_break_part_way_through_a_render_leaves_the_old_output() {
 /// pass on an ignored one, which psanim leaves ignored, and wait for ever.
 #[cfg(unix)]
 fn default_signals(c: &mut Command) -> &mut Command {
+    signals(c, libc::SIG_DFL)
+}
+
+/// The child starts with `action` for SIGHUP, SIGINT and SIGTERM.
+#[cfg(unix)]
+fn signals(c: &mut Command, action: libc::sighandler_t) -> &mut Command {
     use std::os::unix::process::CommandExt;
     // SAFETY: only `signal`, which is async-signal-safe, runs between fork
     // and exec.
     unsafe {
-        c.pre_exec(|| {
+        c.pre_exec(move || {
             for s in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
-                libc::signal(s, libc::SIG_DFL);
+                libc::signal(s, action);
             }
             Ok(())
         })
@@ -1059,43 +1065,89 @@ fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
 #[cfg(unix)]
 #[test]
 fn ctrl_c_while_the_program_is_read_from_stdin_ends_the_run() {
+    use std::io::Write;
     use std::os::unix::process::ExitStatusExt;
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let d = scratch("stdin-interrupt");
-    let out = d.join("f.png");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_psanim"))
-        .args(["frame", "-", "-q", "-o"])
-        .arg(&out)
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // The pipe stays open: the run waits for the program. Give it time to
-    // get there (a signal before then ends it by default anyway).
-    let stdin = child.stdin.take();
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(child.try_wait().unwrap().is_none(), "it ended early");
-    let killed = Command::new("kill")
-        .arg("-INT")
-        .arg(child.id().to_string())
-        .status()
-        .unwrap();
-    assert!(killed.success());
-    let started = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().unwrap() {
-            break s;
-        }
-        if started.elapsed() > Duration::from_secs(10) {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("one Ctrl-C did not end a run reading stdin");
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    let mut child = default_signals(
+        Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .args(["frame", "-", "-q", "-o"])
+            .arg(d.join("f.png"))
+            .stdin(Stdio::piped()),
+    )
+    .spawn()
+    .unwrap();
+    // More than a pipe holds (1 MiB at most): once it is written, the run
+    // is reading. The pipe stays open, so it goes on waiting for the rest.
+    let mut stdin = child.stdin.take().unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let wrote = stdin.write_all(&b"% a comment\n".repeat(400_000));
+        let _ = tell.send((wrote, stdin));
+    });
+    let Ok((wrote, stdin)) = told.recv_timeout(Duration::from_secs(60)) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("it does not read its program");
     };
+    wrote.expect("it ended early");
+    let status = signal_and_wait(&mut child, "INT", "frame - reading stdin");
     drop(stdin);
     assert_eq!(status.signal(), Some(2), "{status:?}");
     assert!(listing(&d).is_empty(), "{:?}", listing(&d));
+}
+
+/// A signal the run was started with ignored stays ignored, as `nohup` and
+/// a script's background job (`&`) ask: the run goes on and its output is
+/// whole.
+#[cfg(unix)]
+#[test]
+fn a_signal_ignored_at_the_start_does_not_end_the_run() {
+    use std::io::Read;
+    let d = scratch("ignored-signals");
+    // Noise, so that the picture is more than a pipe holds.
+    let noise = d.join("noise.ps");
+    fs::write(
+        &noise,
+        "<< /Size [800 800] /Duration 1 /FPS 10 >> animation\n\
+         /scene { 0 2 798 { /y exch def 0 2 798 { rand 255 mod 255 div\n\
+         rand 255 mod 255 div rand 255 mod 255 div setrgbcolor\n\
+         y 2 2 rectfill } for } for } def\n",
+    )
+    .unwrap();
+    let plain = d.join("plain.png");
+    ok(&psanim(&[&"frame", &noise, &"-o", &plain]));
+    let plain = fs::read(&plain).unwrap();
+    assert!(plain.len() > 300_000, "{} bytes", plain.len());
+    let fifo = d.join("f.png");
+    mkfifo(&fifo);
+    let mut child = signals(
+        Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .args(["frame", "-q", "-o"])
+            .arg(&fifo)
+            .arg(&noise),
+        libc::SIG_IGN,
+    )
+    .spawn()
+    .unwrap();
+    // With a byte of the picture here the run is in its write, long after
+    // it would have caught the signals, and waits for the rest to be read.
+    let mut reader = fs::File::open(&fifo).unwrap();
+    let mut got = vec![0];
+    reader.read_exact(&mut got).unwrap();
+    for signal in ["HUP", "INT", "TERM"] {
+        let sent = Command::new("kill")
+            .arg(format!("-{signal}"))
+            .arg(child.id().to_string())
+            .status()
+            .unwrap();
+        assert!(sent.success());
+    }
+    reader.read_to_end(&mut got).unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    assert!(got == plain, "{} of {} bytes", got.len(), plain.len());
 }
 
 /// The old file is held open for reading while a new one replaces it, as a
