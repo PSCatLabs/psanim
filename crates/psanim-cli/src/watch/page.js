@@ -131,6 +131,7 @@ function keep(k, f) {
 
 async function ask(k, seeking) {
   const of = film;
+  let came = false;
   asked.set(k, performance.now());
   try {
     const r = await fetch(`frame?gen=${of.gen}&k=${k}${seeking ? "&seek=1" : ""}`);
@@ -145,6 +146,7 @@ async function ask(k, seeking) {
       image.facts = facts;
       cost += (facts.ms - cost) * 0.2;
       keep(k, image);
+      came = true;
       // A drag has moved on: show the frame it asked for all the same.
       if (!playing && !frames.has(frameAt(base))) draw(k);
     } else if (r.status === 200) {
@@ -162,7 +164,11 @@ async function ask(k, seeking) {
     // The server has gone, or this answer was cut off: not at once again.
     await new Promise((done) => setTimeout(done, 300));
   } finally {
-    if (of === film) asked.delete(k);
+    if (of === film) {
+      asked.delete(k);
+      // The next at once, not when the screen is next drawn.
+      if (came && playing) request();
+    }
   }
 }
 
@@ -179,7 +185,9 @@ function request() {
     return;
   }
   const s = stride();
-  const most = film.movie.mode === "pure" ? Math.max(2, film.workers) : 2;
+  // Of a simulation one at a time: two requests may arrive in either
+  // order, and the earlier frame would then be run to again.
+  const most = film.movie.mode === "pure" ? Math.max(2, film.workers) : 1;
   const size = film.movie.pixel_width * film.movie.pixel_height * 4;
   const room = Math.max(3, Math.floor(KEEP / 2 / size));
   const span = Math.min(film.movie.frames, s * Math.min(room, Math.max(3, Math.ceil((AHEAD * film.movie.fps) / s))));
@@ -270,15 +278,33 @@ function ready(at) {
 
 // --- What the server says ---
 
-const stream = new EventSource("events");
-stream.onmessage = (m) => {
+let stream = null;
+
+/** Listen while the page can be seen: a browser opens six connections to
+ * one address, for all its tabs, and each listening tab holds one. */
+function listen() {
+  stream?.close();
+  stream = null;
+  if (document.hidden) return;
+  stream = new EventSource("events");
+  stream.onmessage = hear;
+  stream.onerror = () => {
+    connected = false;
+    asked.clear();
+    // Refused, not cut off: the browser would not try again by itself.
+    if (stream?.readyState === EventSource.CLOSED) setTimeout(listen, 1000);
+  };
+}
+document.addEventListener("visibilitychange", listen);
+
+function hear(m) {
   const s = JSON.parse(m.data);
   connected = true;
   if (s.server !== server) {
     // Another run of psanim on this address: nothing here is its.
     server = s.server;
     film = null;
-    audioId = null;
+    newSound(null);
   }
   if (s.loading && !(state && state.loading)) since = performance.now();
   state = s;
@@ -289,11 +315,7 @@ stream.onmessage = (m) => {
   showError();
   showNotes();
   label();
-};
-stream.onerror = () => {
-  connected = false;
-  asked.clear();
-};
+}
 
 function newFilm(f) {
   const first = film === null && shown === -1 && picture.width === 1;
@@ -319,6 +341,7 @@ function newSound(s) {
   const id = s?.id ?? null;
   if (id === audioId) return;
   audioId = id;
+  soundFailed = null;
   if (id === null) {
     now();
     audio?.pause();
@@ -343,7 +366,6 @@ function newSound(s) {
     if (audioId === id) soundFailed = "this browser could not play the sound";
     showNotes();
   });
-  soundFailed = null;
 }
 let soundFailed = null;
 
@@ -494,6 +516,7 @@ function pick(z) {
   $("zoom").value = z;
   zoom();
 }
+listen();
 // The click or key a browser wants before it plays sound.
 for (const kind of ["pointerup", "keyup"]) {
   addEventListener(kind, () => {

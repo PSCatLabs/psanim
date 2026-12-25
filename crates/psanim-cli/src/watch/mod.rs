@@ -35,8 +35,8 @@ use serde_json::{Value, json};
 
 use crate::args::{self, Common};
 use crate::{Fail, analyze, interrupt, usage};
-use files::{Settle, Sig, named_files, sign};
-use film::{Drawn, Film, Stop};
+use files::{Looker, Settle, Sig, named_files, sign};
+use film::{Drawn, Film, Made, Stop};
 use http::{Refusal, Request, answer, refuse, stream_head};
 
 /// The port asked for when none is named (P S A N on a telephone), and how
@@ -146,7 +146,7 @@ struct Hub {
     /// The preview scale the last version came out at.
     guess: Mutex<Option<Scale>>,
     /// Held while a sound is made: one at a time.
-    sounding: Mutex<()>,
+    sounding: Arc<Mutex<()>>,
     /// Threads that may have an ffmpeg running.
     helpers: AtomicUsize,
     connections: AtomicUsize,
@@ -250,7 +250,7 @@ pub fn run(rest: &[String]) -> Result<(), Fail> {
         changed: Condvar::new(),
         options: Mutex::default(),
         guess: Mutex::default(),
-        sounding: Mutex::default(),
+        sounding: Arc::default(),
         helpers: AtomicUsize::new(0),
         connections: AtomicUsize::new(0),
         lines: write_lines(),
@@ -285,6 +285,11 @@ fn open_browser(url: &str) {
     } else {
         Command::new("xdg-open")
     };
+    // Ctrl-C here is not for the browser, which this may become.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0000_0200); // CREATE_NEW_PROCESS_GROUP
     cmd.arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -305,9 +310,10 @@ fn follow(hub: &Arc<Hub>) {
     let clock = Instant::now();
     let now = || clock.elapsed().as_millis() as u64;
     let (mut watched, mut settle) = hub.load(now());
+    let mut looker = Looker::default();
     while !interrupt::caught() {
         std::thread::sleep(LOOK);
-        if settle.look(sign(&watched), now()) {
+        if settle.look(looker.look(&watched), now()) {
             (watched, settle) = hub.load(now());
         } else if settle.is_loaded() && settle.quiet(now()) >= ERROR_WAIT {
             hub.show_failure();
@@ -327,8 +333,9 @@ impl Hub {
         let c = &self.c;
         watched.extend(self.option_files());
         watched.extend(sound::inputs(c));
-        // An untrusted program reads no files.
-        if let (Ok(source), false) = (&read, c.untrusted && c.read_roots.is_empty()) {
+        let options = watched.len();
+        let roots = c.may_read().unwrap_or_default();
+        if let (Ok(source), false) = (&read, roots.is_empty()) {
             let here = match self.file.parent() {
                 Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
                 _ => PathBuf::from("."),
@@ -336,10 +343,16 @@ impl Hub {
             let mut dirs = vec![here, PathBuf::from(".")];
             dirs.extend(c.read_roots.iter().cloned());
             dirs.dedup();
-            watched.extend(named_files(source, &dirs));
+            watched.extend(named_files(source, &dirs, &roots));
         }
         let mut sigs = sign(&watched);
         sigs[0] = before;
+        let made = Made {
+            files: (watched[options..].iter().cloned())
+                .zip(sigs[options..].iter().cloned())
+                .collect(),
+            sounding: self.sounding.clone(),
+        };
         let stop = Arc::new(Stop::default());
         let gen_ = {
             let mut s = lock(&self.state);
@@ -354,7 +367,7 @@ impl Hub {
         let hub = self.clone();
         std::thread::spawn(move || {
             let read = read.map_err(|e| usage(format!("cannot read {}: {e}", hub.file.display())));
-            if let Err(f) = read.and_then(|b| hub.try_film(gen_, b, &stop)) {
+            if let Err(f) = read.and_then(|b| hub.try_film(gen_, b, made, &stop)) {
                 hub.fail(gen_, Failure::new(&f));
             }
         });
@@ -363,22 +376,39 @@ impl Hub {
 
     /// Load the film and, if it is still the newest, show it and draw its
     /// frames until it is retired.
-    fn try_film(self: &Arc<Hub>, gen_: u64, source: Vec<u8>, stop: &Arc<Stop>) -> Result<(), Fail> {
+    fn try_film(
+        self: &Arc<Hub>,
+        gen_: u64,
+        source: Vec<u8>,
+        made: Made,
+        stop: &Arc<Stop>,
+    ) -> Result<(), Fail> {
         let started = Instant::now();
         let source: Arc<str> = args::program_text(source).into();
         let options = self.engine_options()?;
         let sized = self.c.scale.is_some();
-        let (mut movie, options) = film::load(&source, options, sized, &self.guess, stop)?;
+        let load = || film::load(&source, options.clone(), sized, &self.guess, stop);
+        let (mut movie, options) = match load() {
+            // As for a frame: the last version's sound may be on the way.
+            Err(Fail::Program(e)) if e.limit == Some("memory") => {
+                drop(lock(&self.sounding));
+                load()?
+            }
+            loaded => loaded?,
+        };
         let ms = started.elapsed().as_secs_f64() * 1e3;
-        let film = Arc::new(Film::new(
+        let threads = self.c.threads;
+        let mut film = Film::new(
             gen_,
             &mut movie,
             source,
             options,
+            made,
             stop.clone(),
-            self.c.threads,
-            ms,
-        ));
+            threads,
+        );
+        film.load_ms = ms;
+        let film = Arc::new(film);
         if self.show(&film) {
             let (hub, of) = (self.clone(), film.clone());
             std::thread::spawn(move || hub.sound(&of));

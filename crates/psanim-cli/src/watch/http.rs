@@ -134,8 +134,15 @@ impl Request {
     /// Whether this server, on `port`, answers this request at all (the
     /// module's "Who may ask").
     pub fn admit(&self, port: u16) -> Result<(), Refusal> {
-        let ours = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-        let is_ours = |h: &str| ours.iter().any(|o| o.eq_ignore_ascii_case(h));
+        // A browser leaves out the port that http has by default.
+        let end = format!(":{port}");
+        let is_ours = |h: &str| {
+            let name = match h.strip_suffix(&end) {
+                None if port == 80 => h,
+                name => name.unwrap_or_default(),
+            };
+            name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+        };
         let mut hosts = self.headers.iter().filter(|(n, _)| n == "host");
         match (hosts.next(), hosts.next()) {
             (Some((_, h)), None) if is_ours(h) => {}
@@ -298,6 +305,11 @@ mod tests {
         assert_eq!(door("/", ""), 403, "no Host");
         let two = "Host: 127.0.0.1:7726\r\nHost: evil.example\r\n";
         assert_eq!(door("/", two), 403, "two Hosts");
+        // A browser says no port when it is the one http has by default.
+        for (host, ours) in [("127.0.0.1", true), ("localhost:80", true), ("evil", false)] {
+            let text = format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+            assert_eq!(read(&text).unwrap().admit(80).is_ok(), ours, "{host}");
+        }
     }
 
     #[test]

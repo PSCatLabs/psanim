@@ -3,6 +3,7 @@
 //! one, and retires this one whatever it is doing.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -11,6 +12,7 @@ use std::time::Instant;
 use psanim::{Meta, Mode, Movie, Options, Scale, raster};
 use serde_json::{Value, json};
 
+use super::files::{Sig, sign};
 use super::lock;
 use crate::Fail;
 
@@ -53,6 +55,10 @@ impl Stop {
     /// order matters: a retirement in between is seen by the check.
     fn go_on(&self) -> bool {
         self.interrupt.store(false, Ordering::SeqCst);
+        if self.is_retired() {
+            // Raised again: another thread may be in a frame that never ends.
+            self.interrupt.store(true, Ordering::SeqCst);
+        }
         !self.is_retired()
     }
 }
@@ -65,6 +71,14 @@ pub enum Drawn {
     Failed(Value),
     /// None: another frame is wanted more, or a newer version is shown.
     Stale,
+}
+
+/// What a film was made from besides its text, and shares with the sound.
+pub struct Made {
+    /// The files the program names, as they were when it was loaded.
+    pub files: Vec<(PathBuf, Sig)>,
+    /// Held while a sound is made.
+    pub sounding: Arc<Mutex<()>>,
 }
 
 struct Job {
@@ -91,6 +105,7 @@ pub struct Film {
     pub load_ms: f64,
     source: Arc<str>,
     options: Options,
+    made: Made,
     pub stop: Arc<Stop>,
     queue: Mutex<Queue>,
     wake: Condvar,
@@ -136,9 +151,9 @@ impl Film {
         movie: &mut Movie,
         source: Arc<str>,
         options: Options,
+        made: Made,
         stop: Arc<Stop>,
         threads: usize,
-        load_ms: f64,
     ) -> Film {
         let meta = movie.meta().clone();
         let mut warnings = movie.setup_warnings();
@@ -157,9 +172,10 @@ impl Film {
             gen_,
             warnings,
             printed: movie.take_printed().text,
-            load_ms,
+            load_ms: 0.0,
             source,
             options,
+            made,
             stop,
             queue: Mutex::default(),
             wake: Condvar::new(),
@@ -229,8 +245,12 @@ impl Film {
         let film = self.clone();
         std::thread::spawn(move || {
             // The first thread's movie has loaded and serves. One that
-            // cannot load again (a file it reads is being saved) is left.
-            if let Ok(movie) = Movie::load(&film.source, &film.options) {
+            // cannot load again is left, and so is one that may have read a
+            // file saved since: its frames would be of another version.
+            let (files, sigs): (Vec<_>, Vec<_>) = film.made.files.iter().cloned().unzip();
+            if let Ok(movie) = Movie::load(&film.source, &film.options)
+                && sign(&files) == sigs
+            {
                 film.serve(movie);
             }
         });
@@ -258,15 +278,16 @@ impl Film {
                     q = self.wake.wait(q).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let started = Instant::now();
-            let drawn = match movie.render_frame(job.index) {
-                Ok(f) => {
-                    let mut pixels = Vec::new();
-                    raster::flatten_onto(f.premultiplied, matte, &mut pixels);
-                    let mut facts = json!({
-                        "k": job.index, "t": f.time, "w": f.width, "h": f.height,
-                        "ms": started.elapsed().as_secs_f64() * 1e3,
-                    });
+            let mut drawn = draw(&mut movie, job.index, matte);
+            // A memory limit counts the whole process, a sound being made
+            // too: a frame it stops is drawn again once that is done.
+            if drawn.as_ref().is_err_and(|e| e.limit == Some("memory")) {
+                drop(lock(&self.made.sounding));
+                let _ = movie.take_printed();
+                drawn = draw(&mut movie, job.index, matte);
+            }
+            let drawn = match drawn {
+                Ok((mut facts, pixels)) => {
                     facts["printed"] = json!(movie.take_printed().text);
                     let mut warnings = movie.text_warnings();
                     sounded |= !movie.take_sounds().list.is_empty();
@@ -292,6 +313,23 @@ impl Film {
     }
 }
 
+/// Draw frame `index`: its facts and its pixels.
+fn draw(
+    movie: &mut Movie,
+    index: u64,
+    matte: [u8; 3],
+) -> Result<(Value, Vec<u8>), Box<psanim::Error>> {
+    let started = Instant::now();
+    let f = movie.render_frame(index)?;
+    let mut pixels = Vec::new();
+    raster::flatten_onto(f.premultiplied, matte, &mut pixels);
+    let facts = json!({
+        "k": index, "t": f.time, "w": f.width, "h": f.height,
+        "ms": started.elapsed().as_secs_f64() * 1e3,
+    });
+    Ok((facts, pixels))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,7 +345,11 @@ mod tests {
         let t = std::thread::spawn(move || {
             let (mut m, o) = load(&source, Options::default(), false, &Mutex::new(None), &stop)
                 .unwrap_or_else(|f| panic!("{}", crate::failure(&f).1));
-            let f = Arc::new(Film::new(1, &mut m, source, o, stop, 0, 0.0));
+            let made = Made {
+                files: Vec::new(),
+                sounding: Arc::default(),
+            };
+            let f = Arc::new(Film::new(1, &mut m, source, o, made, stop, 0));
             tx.send(f.clone()).unwrap();
             f.serve(m);
         });

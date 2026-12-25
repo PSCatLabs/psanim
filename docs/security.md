@@ -65,7 +65,8 @@ send requests to this machine. So:
 
 Every program on this machine, and every user of it, can open the page
 while `watch` runs. The program itself runs under the same limits as with
-the other commands: give `--untrusted` for one you did not write.
+the other commands: give `--untrusted` for one you did not write. The files
+it names are looked at for changes only where it may read them.
 
 ## What is not guaranteed
 

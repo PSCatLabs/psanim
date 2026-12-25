@@ -11,10 +11,10 @@
 //! the files it names. A name put together while the program runs is not
 //! seen (`docs/cli.md`, "`watch`, in detail").
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// Files up to this many bytes are compared by their bytes; a longer one
 /// (a soundtrack, its analysis) by its size and time.
@@ -94,6 +94,46 @@ pub fn sign(files: &[PathBuf]) -> Vec<Sig> {
     files.iter().map(|f| Sig::of(f)).collect()
 }
 
+/// A file whose time is older than this is read again only once its size or
+/// its time changes. A younger one may be written again within one tick of
+/// a coarse clock (2 s on FAT).
+const FRESH: Duration = Duration::from_secs(3);
+
+/// [`sign`], many times a second: what has not changed for a while is not
+/// read again.
+#[derive(Default)]
+pub struct Looker {
+    old: HashMap<PathBuf, (u64, SystemTime, Sig)>,
+}
+
+impl Looker {
+    pub fn look(&mut self, files: &[PathBuf]) -> Vec<Sig> {
+        files.iter().map(|f| self.of(f)).collect()
+    }
+
+    fn of(&mut self, path: &Path) -> Sig {
+        let stat = std::fs::metadata(path)
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| Some((m.len(), m.modified().ok()?)));
+        if let (Some((len, time)), Some((was, then, sig))) = (stat, self.old.get(path))
+            && (len, time) == (*was, *then)
+        {
+            return sig.clone();
+        }
+        let sig = Sig::of(path);
+        self.old.remove(path);
+        if let Some((len, time)) = stat
+            && !sig.is_gone()
+            && time.elapsed().is_ok_and(|age| age > FRESH)
+        {
+            self.old
+                .insert(path.to_path_buf(), (len, time, sig.clone()));
+        }
+        sig
+    }
+}
+
 /// When a change has settled: a machine with no clock of its own, `now` in
 /// ms from any fixed start.
 pub struct Settle {
@@ -146,19 +186,22 @@ impl Settle {
 /// folder, which `loadcomponent` reads from, and the working directory,
 /// which `run` does), and those the files found name in turn. A name with
 /// an extension is watched though no file is there yet, so that the film
-/// recovers when it appears.
-pub fn named_files(source: &[u8], dirs: &[PathBuf]) -> Vec<PathBuf> {
+/// recovers when it appears. A file outside `roots`, the folders the program
+/// may read from, is left alone.
+pub fn named_files(source: &[u8], dirs: &[PathBuf], roots: &[PathBuf]) -> Vec<PathBuf> {
+    let roots: Vec<PathBuf> = roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
     let mut found: BTreeSet<PathBuf> = BTreeSet::new();
     let mut missing: BTreeSet<PathBuf> = BTreeSet::new();
     let mut todo: Vec<Vec<u8>> = vec![source.to_vec()];
     while let Some(text) = todo.pop() {
-        for name in strings(&text) {
+        for name in strings(&text).into_iter().filter(|n| is_local(n)) {
             for path in dirs.iter().map(|d| d.join(&name)) {
                 if found.len() >= MAX_FILES {
                     return found.into_iter().collect();
                 }
                 let meta = std::fs::metadata(&path).ok();
                 match meta {
+                    Some(_) if !is_inside(&path, &roots) => {}
                     Some(m) if m.is_file() => {
                         if found.insert(path.clone())
                             && m.len() <= COMPARED
@@ -169,7 +212,7 @@ pub fn named_files(source: &[u8], dirs: &[PathBuf]) -> Vec<PathBuf> {
                         }
                     }
                     Some(_) => {}
-                    None if looks_like_a_file(&name) => {
+                    None if looks_like_a_file(&name) && is_inside(&path, &roots) => {
                         missing.insert(path);
                     }
                     None => {}
@@ -180,6 +223,21 @@ pub fn named_files(source: &[u8], dirs: &[PathBuf]) -> Vec<PathBuf> {
     let room = MAX_FILES - found.len();
     found.extend(missing.into_iter().take(room));
     found.into_iter().collect()
+}
+
+/// Whether a name may be looked for at all: not one of another machine. To
+/// look for `\\host\share\a.ps`, Windows would call on the host.
+fn is_local(name: &str) -> bool {
+    let slash = |c: &char| matches!(c, '/' | '\\');
+    name.chars().take_while(slash).count() < 2
+}
+
+/// Whether `path`, links followed, is in one of `roots`, or would be if it
+/// were there.
+fn is_inside(path: &Path, roots: &[PathBuf]) -> bool {
+    path.ancestors()
+        .find_map(|p| p.canonicalize().ok())
+        .is_some_and(|real| roots.iter().any(|r| real.starts_with(r)))
 }
 
 /// `scenes/intro.ps`, not `Hello, world.`: an extension of up to five
@@ -315,6 +373,66 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_rests_is_not_read_again_until_its_time_changes() {
+        let d = dir("looker");
+        let f = d.join("a.ps");
+        let files = [f.clone()];
+        let write = |text: &str, time: SystemTime| {
+            std::fs::write(&f, text).unwrap();
+            let o = std::fs::File::options().write(true).open(&f).unwrap();
+            o.set_modified(time).unwrap();
+        };
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        let mut l = Looker::default();
+        // Young: read at every look, so a save within a tick is seen.
+        let now = SystemTime::now();
+        write("1 0 0", now);
+        assert_eq!(l.look(&files), [bytes("1 0 0")]);
+        write("0 1 0", now);
+        assert_eq!(l.look(&files), [bytes("0 1 0")]);
+        // Old: read once. (What it holds now is not seen, which shows it.)
+        write("1 0 0", old);
+        assert_eq!(l.look(&files), [bytes("1 0 0")]);
+        write("0 1 0", old);
+        assert_eq!(l.look(&files), [bytes("1 0 0")]);
+        write("0 0 1", old + Duration::from_secs(5));
+        assert_eq!(l.look(&files), [bytes("0 0 1")]);
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(l.look(&files), [Sig::Missing]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn files_the_program_may_not_read_are_left_alone() {
+        let d = dir("roots");
+        std::fs::create_dir_all(d.join("in")).unwrap();
+        for f in ["out.ps", "in/a.ps"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let root = d.join("in");
+        let src = format!(
+            r"({0}/out.ps) ({0}/soon.ps) (../out.ps) (//host/share/a.ps) (\\\\host\\share\\a.ps) ({0}/in/a.ps) (new/b.ps)",
+            d.display().to_string().replace('\\', "/")
+        );
+        let got = named_files(
+            src.as_bytes(),
+            std::slice::from_ref(&root),
+            std::slice::from_ref(&root),
+        );
+        let got: BTreeSet<_> = got.iter().map(|p| p.strip_prefix(&root).unwrap()).collect();
+        assert_eq!(
+            got,
+            BTreeSet::from([Path::new("a.ps"), Path::new("new/b.ps")])
+        );
+        assert!(named_files(src.as_bytes(), std::slice::from_ref(&root), &[]).is_empty());
+        // `component` reads `../neon/neon.ps` from the film's folder, when
+        // that is inside a root.
+        let up = named_files(b"(../out.ps) component", &[root], std::slice::from_ref(&d));
+        assert_eq!(up, [d.join("in/../out.ps")]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn the_strings_of_a_program_are_found() {
         let text = br"%!PS (not.ps) in a comment
             (a.ps) run /x (say \(hi\) (nested) there) def (line
@@ -343,7 +461,7 @@ break) (C:\\films\\b.ps) () <48> (50% off.ps) show";
         std::fs::write(d.join("photo"), [0u8, 1, 2]).unwrap();
         let src = b"(lib/part.ps) run (photo) pop (lib) pop (Hello, world.) (Fin.) \
                     (3.14) (soon.ps) run (no-extension) pop";
-        let got = named_files(src, std::slice::from_ref(&d));
+        let got = named_files(src, std::slice::from_ref(&d), std::slice::from_ref(&d));
         let mut want = vec![
             d.join("film.ps"),
             d.join("lib/deep.ps"),

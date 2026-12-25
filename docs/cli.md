@@ -779,7 +779,7 @@ become shorter goes to its last frame. Ctrl-C ends it.
 - **What is watched**: the program, the `--signals`, `--audio` and
   `--sounds` files, and every file the program names in a string
   (`(scenes/intro.ps) run`), those files' own included, whether it is
-  there yet or not. A name the program puts together as it runs is not
+  there yet or not, in the folders it may read from. A name the program puts together as it runs is not
   seen: save the program to load the film again.
 - **An error** is shown with its file, line, hint and backtrace over the
   last good picture, and goes when the file is mended. A save in several
@@ -790,8 +790,9 @@ become shorter goes to its last frame. Ctrl-C ends it.
 - **The sound** is the one `render` would mix: `--audio` with
   `--audio-offset` and `--audio-gain`, and the declaration's `/Cues`
   (`--sounds`, `--no-sounds`). The picture follows its clock. A soundtrack
-  needs ffmpeg; without it, and for a film over 20 minutes long, it plays
-  silent and the page says why.
+  needs ffmpeg, as for `render`: without it a WAV file's film plays silent
+  and the page says why, and another format is an error. A film over 20
+  minutes long plays silent too.
   What a simulation's step sounds (`sound`) is not played. A browser wants
   one click or key in a page before it plays sound.
 - **Keys**: space plays and pauses, the arrows step a frame (with shift, a
@@ -799,7 +800,9 @@ become shorter goes to its last frame. Ctrl-C ends it.
   `1`, `2` and `4` are 100, 200 and 400%.
 - **The port** is 7726, or the first free one of the next nine, or any;
   `--port N` is that port or an error (exit 3), and `--port 0` any. A page
-  left open finds `watch` again when it is started on the same port.
+  left open finds `watch` again when it is started on the same port. More
+  than five windows of one browser showing the page at once is more than
+  the browser has connections for; tabs behind others do not count.
 - It takes the size, timing, input and safety options above, but no
   stdin. Who can reach the page: [security](security.md), "The page of
   `psanim watch`".
@@ -809,10 +812,10 @@ change): `{"event": "serving", "url", "port", "file"}`, then for each
 version `{"event": "loaded", "gen", "load_ms", "warnings", "movie"}` or
 `{"event": "error", "ok": false, "gen", "error"}`.
 
-From a save to the new picture in the page took a median of 0.10 to 0.13 s
+From a save to the new picture in the page took a median of 0.10 to 0.15 s
 on an Apple M4 (Fresh, Tesseract and Neon at 960 px, headless Chromium),
 most of it to see that the file has settled. Murmuration, a
-heavy simulation, took 1.6 s with the playhead at 1 s, nearly all of it to
+heavy simulation, took 1.5 s with the playhead at 1 s, nearly all of it to
 run to the playhead.
 
 ## `check`, in detail

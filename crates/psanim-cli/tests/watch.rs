@@ -339,6 +339,33 @@ fn an_error_keeps_the_last_good_film_until_it_is_mended() {
     assert_eq!(w.frame(4).picture().1[..3], RED);
 }
 
+/// The last good film stays the last good film: the threads added to draw
+/// it do not take in a file saved since.
+#[test]
+fn the_last_good_film_is_of_one_version() {
+    let d = scratch("one-version");
+    let f = d.join("a.ps");
+    std::fs::write(d.join("part.ps"), "/ink { 1 0 0 } def\n").unwrap();
+    std::fs::write(&f, film("ink", "(part.ps) run")).unwrap();
+    let w = Watch::start(&d, &["a.ps"]);
+    w.shows("the first film", RED);
+    std::fs::write(d.join("part.ps"), "/ink { 0 1 0 } def\n").unwrap();
+    std::fs::write(&f, film("ink", "(part.ps) run nosuchword")).unwrap();
+    w.state_when("the error", |s| s["error"].is_object());
+    // Several frames at once are what brings more threads.
+    std::thread::scope(|t| {
+        for n in 0..4 {
+            let w = &w;
+            t.spawn(move || {
+                for k in 0..10 {
+                    let (_, px) = w.frame((n * 5 + k) % 20).picture();
+                    assert_eq!(px[..3], RED);
+                }
+            });
+        }
+    });
+}
+
 #[test]
 fn a_film_that_does_not_load_at_first_is_waited_for() {
     let d = scratch("bad-first");
@@ -399,6 +426,9 @@ fn a_program_that_never_ends_is_stopped_by_the_next_save() {
     let gen_ = s["film"]["gen"].as_u64().unwrap();
     std::thread::scope(|t| {
         let waits = t.spawn(|| w.get(&format!("/frame?gen={gen_}&k=0")).json());
+        // Time for the frame to be begun, so that it is what the save stops.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!waits.is_finished(), "an endless frame was answered");
         std::fs::write(&f, film("0 0 1", "")).unwrap();
         assert_eq!(waits.join().unwrap()["stale"], true);
     });
@@ -800,7 +830,11 @@ mod unix {
         std::fs::write(d.join("a.ps"), film("1 0 0", "")).unwrap();
         let bin = d.join("bin");
         for name in ["open", "xdg-open"] {
-            script(&bin, name, "echo \"$@\" > opened.tmp; mv opened.tmp opened");
+            script(
+                &bin,
+                name,
+                "echo \"$@\" > opened.tmp; ps -o pgid= -p $$ > group; mv opened.tmp opened",
+            );
         }
         let mut c = Watch::command(&d, &["a.ps"]);
         with_path(&mut c, &bin);
@@ -815,6 +849,11 @@ mod unix {
             std::fs::read_to_string(d.join("opened")).ok()
         });
         assert_eq!(url.trim(), format!("http://127.0.0.1:{}/", w.port));
+        // Ctrl-C in the terminal goes to psanim's group: not to a browser.
+        let group = std::fs::read_to_string(d.join("group")).unwrap();
+        let group: i32 = group.trim().parse().unwrap();
+        // SAFETY: only asks for the group of this test's own child.
+        assert_ne!(group, unsafe { libc::getpgid(w.child.id() as i32) });
     }
 }
 
