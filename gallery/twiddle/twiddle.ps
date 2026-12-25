@@ -23,7 +23,7 @@
 /beats 0 { dup /audio.beat exch eventtime 1e5 lt { 1 add } { exit } ifelse } loop def
 /off heard { /audio.beat beats 1 sub eventtime 0.9 counts add } { tuned } ifelse def   % the last beat rings, and the set is switched off
 /total off 5.5 add def
-/soft 0.53 def /loud 0.72 def                            % audio.level in the quiet phrase, and in the loud strain
+/soft 0.53 def /loud 0.78 def                            % audio.level in the quiet phrase, and in the loud strain
 
 << /Size [1280 720] /Duration total /FPS 30
    /Background [0.075 0.05 0.045]
@@ -170,7 +170,7 @@
   /hop 0 def
   k 0 ge {
     /born /audio.onset k eventtime def
-    /ld /audio.level born 0.05 add now min signalat soft sub loud soft sub div 0.45 sub 0.55 div 0 max 1 min def
+    /ld /audio.level born 0.05 add now min signalat soft sub loud soft sub div 0.6 sub 0.4 div 0 max 1 min def
     /u now born sub 0.2 div def
     u 1 lt { /hop u 1 u sub mul 4 mul ld mul def } if
   } if
@@ -195,7 +195,7 @@
 /scene {
   gsave
     % a slow push toward the two of them while the band plays, and back once he sleeps
-    tuned off /sine-inout tween  off 0.6 add off 3 add /cubic-inout tween 1 exch sub mul 0.13 mul 1 add
+    heard { tuned off /sine-inout tween  off 0.6 add off 3 add /cubic-inout tween 1 exch sub mul 0.13 mul 1 add } { 1 } ifelse
     640 300 translate dup scale -640 -300 translate
     kitchen
     gsave -360 0 translate radio cup notes grestore

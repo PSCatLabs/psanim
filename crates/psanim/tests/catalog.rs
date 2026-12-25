@@ -377,6 +377,15 @@ fn twiddle_range_spreads_a_songs_narrow_level_over_his_steps() {
         "with /Range the difference is larger: {quiet_ranged} to {loud_ranged}, \
          against {quiet} to {loud}"
     );
+    // A /Range he cannot use is an error that says what it should be.
+    for bad in ["[0.7 0.5]", "[0.5 0.5]", "[0.5]", "0.5", "[/a 1]"] {
+        let mut m = twiddle(
+            &format!("/Beat /beat /Level /level /Range {bad}"),
+            Some(csv.as_str()),
+        );
+        let e = m.render_at(0.5).map(|_| ()).expect_err(bad).to_string();
+        assert!(e.contains("/Range is [low high]"), "{bad}: {e}");
+    }
     // A step keeps the loudness its beat had: what the level does later in
     // the beat changes nothing.
     let dips =

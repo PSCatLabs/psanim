@@ -17,11 +17,11 @@ once, and the machine signs off: la la la.
 
 ## What it is for
 
-Every sound is a letter on the page. One table, `score`, made from the
+Every note of the tune is a letter on the page. One table, `score`, made from the
 words, holds each letter's line, column and string. The scene draws from it,
 and the film's `/Cues` are made from the same table and the same storyboard
-beats, so a sound and its letter cannot come apart. Change a line and the
-tune changes with it:
+beats, so a sound and its letter cannot come apart. Change one of the first five
+lines and the tune changes with it ("la la la." is timed by hand, in `lakeys`):
 
 ```postscript partial
 /words [ (a typewriter cannot sing.)  ... ] def
@@ -33,6 +33,7 @@ tune changes with it:
 | t, k, p, b, d, g | a knock, once the consonants keep time |
 | the other letters, the comma and the full stop | a tick |
 | any key in the first three lines | a click, with a tick under it |
+| the key on each beat, once the consonants keep time | a thud under it |
 | the end of a line | the bell (`/chime`) and the carriage's ratchet |
 
 The five notes are a pentatonic scale, which has no half steps, so the five

@@ -17,7 +17,7 @@ placed once, as a component, and told what to listen to:
 ```postscript partial
 /audio.beat tempo
 /tw /twiddle << /Params << /Beat /audio.beat /Period 1 counts
-  /Level /audio.level /Range [0.53 0.72] >> >> instance
+  /Level /audio.level /Range [0.53 0.78] >> >> instance
 ```
 
 Nothing in the film is a list of beats. `sunflower.csv` is what
@@ -33,7 +33,7 @@ is his rule: nothing may look like a reaction to music unless it is one.
   and the film ends 5.5 seconds later. Without the recording it still
   loads: he sleeps through it.
 - **A song keeps to a part of the level's scale.** `audio.level` is on a
-  decibel scale, and this song moves between about 0.53 and 0.72. `/Range`
+  decibel scale, and this song moves between about 0.53 and 0.78 on its beats. `/Range`
   stretches that part over the whole of his step.
 - **A height per beat.** The catalog entry reads the level just after each
   beat and holds it for the step, so a hop does not shrink in the air as
