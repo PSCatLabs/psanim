@@ -571,9 +571,9 @@ analysis that needs more than that is refused with an error that says so
 (exit 2; `info` warns). Ten minutes of 48 kHz stereo WAV fit in 64 MiB and
 an hour in 320 MiB. The copies of the signals that the movie itself holds,
 one or two for each thread that renders, come on top and are not counted:
-an hour rendered on 4 threads took 0.9 GB in all. For a longer one, raise the limit, or run `psanim
-analyze FILE --rate 10` once: its smaller CSV beside the sound is read
-first.
+an hour rendered on 4 threads took 0.9 GB in all. For a longer one, raise
+the limit, or run `psanim analyze FILE --rate 10` once: its smaller CSV
+beside the sound is read first.
 
 `--audio-offset S` moves the signals with the soundtrack: its first
 sample, and the analysis's time 0, are at movie time `S`. Before the

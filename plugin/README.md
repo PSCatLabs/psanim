@@ -43,7 +43,7 @@ measures how many frames early or late the picture changes
   command line keeps it (`docs/cli.md`, "`psanim analyze`", has the
   folders). With no home folder nothing is kept, and each call analyses
   again (twice for all but `check`, which need the movie's size first). A
-  10-minute stereo file took 1.2 s as a WAV and 2.0 s as Opus the first
+  10-minute stereo file took 1.5 s as a WAV and 2.3 s as Opus the first
   time, 0.1 s from the cache (Apple M4, one run each). For a sound too long
   for one call, run `psanim analyze FILE` in a shell once: the CSV it
   writes beside the sound is read first.
