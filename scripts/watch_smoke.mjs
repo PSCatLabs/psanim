@@ -16,7 +16,7 @@
 //
 // `--prove` tests the test: it breaks the page's script in one place at a
 // time (BREAKS below), on its way to the browser, and expects the checks
-// named there to fail. It takes some MINUTES minutes (`--only` takes the
+// named there to fail. It takes some ten minutes (`--only` takes the
 // breaks whose names hold a text); run it after changing either.
 //
 // Every wait is for something to come true, for up to WAIT ms: nothing
@@ -841,18 +841,25 @@ ${film(colour).split("\n").slice(2).join("\n")}/n 0 def
       await w.scrub(6);
       await w.shows(RED, 90);
       const n = (await w.steps()).length;
-      await w.page.evaluate(async () => {
+      const round = await w.page.evaluate(async () => {
         const play = document.getElementById("play");
+        const round = window.__round;
         play.click();
         const from = performance.now();
         while (document.getElementById("scrub").value !== "7" && performance.now() - from < 5000) await new Promise(requestAnimationFrame);
         play.click();
+        return round;
       });
       w.save(text(GREEN, 30));
       await w.shows(GREEN);
       const { frame } = await w.picture();
       const gap = frame > 107 ? 1e9 : await w.playTo(n, 4, true);
-      return { frame, gap, heard: await w.heard(n) };
+      // In this round: lost, they would come in the next.
+      const heard = await w.page.evaluate(({ from, round }) => {
+        const list = window.__begun?.(from) ?? [];
+        return list.filter((s) => s.round === round).map((s) => s.which).join();
+      }, { from: n, round });
+      return { frame, gap, heard };
     });
     // Paused too late in it: look again.
     let r;
