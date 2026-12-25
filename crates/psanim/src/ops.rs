@@ -983,6 +983,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     crate::terminal::install(interp, ctx);
     crate::particles::install(interp, ctx);
     crate::playlist::install(interp, ctx);
+    crate::options::install(interp, ctx);
     crate::publish::install(interp, ctx);
     crate::ca::install(interp, ctx);
     crate::physics::install(interp, ctx);

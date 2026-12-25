@@ -271,6 +271,14 @@ It runs once, when the setup ends, with the component's own names:
 | /Before | /hide, or /hold its first frame before /At | /hide |
 | /After | /hide, /hold its last frame, /loop, or /run (its time runs on past its end, as a live host runs a movie's clock: for a visualizer, which reads the past at its own `now`) | /loop if it declared /Loop true, else /hide |
 
+An option that is not in the table is an error naming it, so a misspelt
+`/at` cannot leave a part at its default. The same goes for `instance`
+(/Seed and /Params) and for the keys of a component's declaration. A name
+inside /Params is not checked: a component gives the default for each one
+it reads and says nothing about the others, so when a parameter seems to
+do nothing, compare its name with the entry's table in
+[catalog.md](catalog.md).
+
 `place` is itself drawing: wrap it in `faded`, `blurred`, a motion from
 pkmotion or a camera like any other drawing. It respects the time scope it
 is called in, so `2 { /flame << >> place } delayed` starts the flame two

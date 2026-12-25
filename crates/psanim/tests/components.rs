@@ -754,13 +754,113 @@ fn only_times_move_to_another_clock() {
     let e = load_err(&format!(
         "{PUBLISHER}/pub /Hits << /at 1 >> componentvalue /scene {{ }} def"
     ));
-    assert!(e.contains("unknown option /at"), "{e}");
+    assert!(e.contains("in `componentvalue`"), "{e}");
+    assert!(e.contains("unknown option /at: did you mean /At?"), "{e}");
     for opts in ["/Speed 0", "/Speed -1", "/Speed (2)", "/At /x"] {
         let e = load_err(&format!(
             "{PUBLISHER}/pub /Hits << {opts} >> componentvalue /scene {{ }} def"
         ));
         assert!(e.contains("/Speed above 0"), "{opts}: {e}");
     }
+}
+
+/// The error of the frame at time 0, when setup went well.
+fn frame_err(body: &str) -> String {
+    match load(body).render_at(0.0) {
+        Ok(_) => panic!("expected an error"),
+        Err(e) => format!("{e}"),
+    }
+}
+
+/// #788: `/at 5` started the part at 0 and said nothing.
+#[test]
+fn an_option_place_does_not_take_is_named() {
+    let finale = "/finale /fireworks << /Params << /Style /finale >> >> instance";
+    let e = frame_err(&format!(
+        "{finale} /scene {{ /finale << /at 5 >> place }} def"
+    ));
+    assert!(e.contains("in `place`"), "{e}");
+    assert!(
+        e.contains(
+            "unknown option /at: did you mean /At? The options are /At /Speed /Box /Before /After"
+        ),
+        "{e}"
+    );
+    // Nothing close: the list alone. Of several, always the same one.
+    let e = frame_err(&format!(
+        "{finale} /scene {{ /finale << /At 1 /Zoom 2 /Start 5 >> place }} def"
+    ));
+    assert!(
+        e.contains("unknown option /Start. The options are /At"),
+        "{e}"
+    );
+    // No options, or the operands the wrong way round.
+    for scene in ["/finale place", "<< /At 5 >> /finale place"] {
+        let e = frame_err(&format!("{finale} /scene {{ {scene} }} def"));
+        assert!(e.contains("typecheck in `place`"), "{scene}: {e}");
+        assert!(e.contains("/name << /At 2 >> place"), "{scene}: {e}");
+    }
+    // Every option it has.
+    load(&format!(
+        "{finale} /scene {{ /finale << /At 0 /Speed 2 /Box [0 0 9 9] /Before /hold /After /run >> place }} def"
+    ))
+    .render_at(0.0)
+    .unwrap();
+}
+
+#[test]
+fn an_option_instance_does_not_take_is_named() {
+    let e = load_err("/g /fireworks << /Style /finale >> instance /scene { } def");
+    assert!(e.contains("in `instance`"), "{e}");
+    assert!(
+        e.contains("unknown option /Style. The options are /Seed /Params"),
+        "{e}"
+    );
+    assert!(e.contains("inside /Params"), "{e}");
+    let e = load_err("/g /fireworks << /seed 2 >> instance /scene { } def");
+    assert!(e.contains("did you mean /Seed?"), "{e}");
+    let e = load_err("/g /fireworks instance /scene { } def");
+    assert!(e.contains("typecheck in `instance`"), "{e}");
+}
+
+#[test]
+fn a_components_declaration_is_checked_as_a_movies_is() {
+    let e = load_err("/g << /Duraton 4 /Scene { } >> component /scene { } def");
+    assert!(
+        e.contains("the dictionary of component /g has an unknown key /Duraton"),
+        "{e}"
+    );
+    assert!(e.contains("did you mean /Duration?"), "{e}");
+    assert!(e.contains("/Setup"), "{e}");
+    // A key that only a movie may have is refused for that, not as unknown.
+    let e = load_err("/g << /Step { } /Scene { } >> component /scene { } def");
+    assert!(e.contains("a component cannot have a /Step"), "{e}");
+    assert!(!e.contains("unknown"), "{e}");
+    // Every key a movie's declaration may have and a component's does not
+    // use: a component's file is a movie too.
+    load(
+        "/g << /Size [9 9] /Duration 2 /FPS 30 /Seed 3 /Background [0 0 0] /Title (t)
+               /Description (d) /Loop true /Cuts [1] /Cues [] /TypeFloor 9 /Bleed 0
+               /StepRate 30 /MotionBlur 2 /Shutter 0.5 /Publish << >> /Setup { } /Scene { } >> component
+         /scene { /g << >> place } def",
+    )
+    .render_at(0.0)
+    .unwrap();
+}
+
+/// A dictionary was taken for the instance itself: ``undefined name `dur` ``.
+#[test]
+fn a_components_length_and_size_take_only_its_name() {
+    let finale = "/finale /fireworks << >> instance /scene { } def";
+    let e = load_err(&format!("{finale} /finale << /At 5 >> componentduration"));
+    assert!(e.contains("typecheck in `componentduration`"), "{e}");
+    assert!(e.contains("it takes only a name"), "{e}");
+    assert!(e.contains("/At + duration / /Speed"), "{e}");
+    let e = load_err(&format!(
+        "{finale} /finale << /Box [0 0 9 9] >> componentsize"
+    ));
+    assert!(e.contains("typecheck in `componentsize`"), "{e}");
+    assert!(e.contains("it takes only a name"), "{e}");
 }
 
 #[test]

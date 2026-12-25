@@ -3023,7 +3023,7 @@ struct Declaration {
     motion_blur: Option<MotionBlur>,
 }
 
-const DECLARATION_KEYS: &[&str] = &[
+pub(crate) const DECLARATION_KEYS: &[&str] = &[
     "Size",
     "Duration",
     "FPS",

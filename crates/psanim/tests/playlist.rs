@@ -281,6 +281,24 @@ fn a_catalog_entry_and_a_procedure_are_scenes() {
     assert_ne!(a, b);
 }
 
+/// A scene's options hold the playlist's own beside `instance`'s two, and
+/// `instance` refuses any other (#788).
+#[test]
+fn a_scenes_own_options_do_not_reach_instance() {
+    let mut m = load(
+        "/named << /Size [20 10] /Scene { /N 0 param == } >> component
+         /show [ [2 /spinner << /Params << /Style /dots >> /Seed 4 /Fill true /Background [0 0 0]
+                    /Days /daily /From 0 /To 24 /Orientation /landscape /Continue true >>]
+                 [2 /named << /Params << /N 7 >> /Days /daily /From 0 /To 24 /Background [0 0 0] >>]
+                 [2 << /Size [20 10] /Scene { /N 0 param == } >> << /Params << /N 8 >> /Continue true /Fill true >>] ]
+           << /Transition [0 /cut] >> playlist
+         /scene { /show << >> place } def",
+    );
+    m.render_at(1.0).unwrap();
+    assert_eq!(printed(&mut m, 3.0), "7");
+    assert_eq!(printed(&mut m, 5.0), "8");
+}
+
 #[test]
 fn a_live_host_can_supply_the_time() {
     let src = "/clock << /Size [10 10] /Duration 100 /Scene { weektime == } >> component
