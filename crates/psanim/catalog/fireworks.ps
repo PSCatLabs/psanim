@@ -2,9 +2,9 @@
 % Catalog entry: fireworks. Shells rise on trails and burst into stars
 % behind a message, which arrives with the first burst and pulses on each.
 % In a movie:  /cheer /fireworks component   then   /cheer << /Box [x y w h] >> place
-% The burst times are an event track: pass your own /Bursts and react to
-% the same array with `sincelast` (inside `a { ... } delayed` for an
-% instance placed at /At a).
+% The burst times are an event track: the style's, or your own /Bursts. To
+% react to them, read them on your movie's clock with the options you place
+% it with:  /cheer /Bursts << /At a >> componentvalue sincelast
 % A name given as text (`--param Palette=dusk`) is read as a name; an array comes as one (`--param Bursts='[1 2]'`).
 /astext { dup type /stringtype eq { cvn } if } bind def
 /Style /show param astext /style exch def                        % /show (six shells), /single (one, for a small success), /finale (a crescendo)
@@ -22,7 +22,7 @@ bursts null eq {
    /Duration lastburst 3.1 add 3.5 max
    /Background /transparent
    /Publish <<
-     /Bursts bursts                               % [t ...]: when each shell bursts, the last the end of the show
+     /Bursts bursts                               % [t ...]: when each shell bursts
    >>
    /Title (Fireworks)
    /Description (Shells rise on trails and burst into glowing stars that fall and fade behind a message, which arrives with the first burst and pulses on every one. Styles: a show, a single shell for a small success, a finale. It lasts until the last stars are gone (6.9 s for the show); place it with /After /hold to keep the message up after that. /Seed on the instance changes the shells.)

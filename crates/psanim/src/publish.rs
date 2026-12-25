@@ -41,9 +41,7 @@ fn unfit(v: &Value) -> Option<&'static str> {
 fn placed(v: &Value, at: f64, speed: f64) -> Result<Value, &'static str> {
     Ok(match v {
         Value::Null => Value::Null,
-        Value::Int(_) | Value::Real(_) => {
-            Value::Real(at + v.as_f64().unwrap_or_default() / speed)
-        }
+        Value::Int(_) | Value::Real(_) => Value::Real(at + v.as_f64().unwrap_or_default() / speed),
         Value::Array(a) => Value::Array(
             a.iter()
                 .map(|v| placed(v, at, speed))
@@ -159,10 +157,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "{who} publishes no {key}: it publishes nothing (a component lists what a movie may read under /Publish in its `animation` dictionary)"
             )
         } else {
-            format!(
-                "{who} publishes no {key}: it publishes {}",
-                names.join(" ")
-            )
+            format!("{who} publishes no {key}: it publishes {}", names.join(" "))
         };
         fail_as(ctx, "componentvalue", PsError::Rangecheck, has)
     });

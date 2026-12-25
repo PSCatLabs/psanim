@@ -3,8 +3,9 @@
 % flipping over, so they flash), sway and flutter down around a message,
 % which arrives with the first blast and pulses on each.
 % In a movie:  /yay /confetti component   then   /yay << /Box [x y w h] >> place
-% The blast times are an event track: pass your own /Bursts and react to
-% the same array with `sincelast`.
+% The blast times are an event track: the style's, or your own /Bursts. To
+% react to them, read them on your movie's clock with the options you place
+% it with:  /yay /Bursts << /At a >> componentvalue sincelast
 % A name given as text (`--param Palette=dusk`) is read as a name; an array comes as one (`--param Bursts='[1 2]'`).
 /astext { dup type /stringtype eq { cvn } if } bind def
 /Style /cannons param astext /style exch def                     % /cannons (from both bottom corners), /burst (from behind the message), /rain (a steady fall)

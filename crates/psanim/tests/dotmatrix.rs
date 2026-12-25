@@ -440,3 +440,39 @@ fn a_fresh_page_edge_feeds_out_after_the_last_tear_when_asked() {
     assert!(page > sliver + 20_000, "{sliver} then {page}");
     assert!(at(&mut fed, d6).ink().is_empty(), "the new page is blank");
 }
+
+#[test]
+fn the_times_it_publishes_are_when_the_picture_shows_them() {
+    let p = format!("{RED} /Text () /Banner (HI) /PageLines 18 /Tear /end /Speed 60");
+    let nums = |key: &str| -> Vec<f64> {
+        eval(&p, &format!("/x /{key} componentvalue =="))
+            .split(|c: char| c == '[' || c == ']' || c == ' ')
+            .filter_map(|w| w.parse().ok())
+            .collect()
+    };
+    let (print, tears) = (nums("BannerPrint"), nums("Tears"));
+    assert_eq!((print.len(), tears.len()), (2, 2), "{print:?} {tears:?}");
+    let mut m = movie(&p);
+    let mut ink = |t: f64| at(&mut m, t).ink().len();
+    assert_eq!(ink(print[0] - 0.01), 0, "nothing before the letters print");
+    assert!(ink(print[0] + 0.05) > 0, "the first letter has begun");
+    assert!(
+        ink(print[1]) > ink(print[1] - 0.05),
+        "the last letter is still printing until the end"
+    );
+    assert!(print[1] < tears[0], "{print:?} {tears:?}");
+    assert!(ink(tears[0]) > 0, "the page is there as it starts to tear");
+    assert_eq!(ink(tears[1]), 0, "and gone at the end");
+}
+
+#[test]
+fn a_printer_with_nothing_to_tear_or_no_banner_publishes_none() {
+    let both = "/x /Tears componentvalue == /x /BannerPrint componentvalue ==";
+    assert_eq!(eval("/Tear /none", both), "[]\nnull");
+    assert_eq!(eval("/Sheet true /Banner (HI)", both), "[]\nnull");
+    let each = eval(
+        "/Banner (HH) /PageLines 18 /Tear /each",
+        "/x /Tears componentvalue length ==",
+    );
+    assert_eq!(each, "3");
+}

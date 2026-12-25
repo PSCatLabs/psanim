@@ -614,3 +614,169 @@ fn a_radius_times_unitscale_blurs_with_the_picture() {
     assert!(plain.iter().any(|&v| v > 0 && v < 255), "no soft edge");
     assert_eq!(zoomed, plain);
 }
+
+/// A component that publishes a track, a dictionary, parts and some text,
+/// and prints its own copies of the first two when it is drawn.
+const PUBLISHER: &str = "/pub << /Size [50 40] /Duration 4
+    /Setup { /Gap 1 param /gap exch def
+             /hits [ 1 1 3 { gap mul } for ] def /marks << /go 0.5 >> def }
+    /Publish { << /Hits hits /Marks marks /Parts [ [0 1] [1 2.5] ]
+                  /Note (hi) /Wide width /None null >> }
+    /Scene { [ hits aload pop marks /go get ] == } >> component\n";
+
+#[test]
+fn a_movie_reads_what_each_instance_publishes_as_soon_as_it_is_made() {
+    // Before the movie's own `animation`, so /Duration can come from it.
+    let m = Movie::load(
+        &format!(
+            "{PUBLISHER}/slow /pub << /Params << /Gap 2 >> >> instance
+             << /Size [200 100] /Duration /slow /Hits componentvalue 2 get >> animation
+             /scene {{ }} def"
+        ),
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.meta().duration, 6.0);
+    // In setup, and in a scene inside a time scope, where the answer is the
+    // same. /Publish saw the component's own canvas, not the movie's.
+    let mut m = load(&format!(
+        "{PUBLISHER}/slow /pub << /Params << /Gap 2 >> >> instance
+         /early /pub /Hits componentvalue def
+         /scene {{ 1 {{ [ early /slow /Hits componentvalue /pub /Wide componentvalue
+                       /pub /Note componentvalue /pub /None componentvalue ] == }} delayed }} def"
+    ));
+    assert_eq!(printed(&mut m, 1.5), "[[1 2 3] [2 4 6] 50.0 (hi) null]");
+}
+
+#[test]
+fn published_times_come_back_on_the_clock_the_instance_is_placed_on() {
+    let mut m = load(&format!(
+        "{PUBLISHER}/on << /At 3 /Speed 2 /Box [0 0 50 40] >> def
+         /scene {{ [ /pub /Hits on componentvalue /pub /Parts on componentvalue
+                   /pub /Marks on componentvalue /go get /pub /None on componentvalue
+                   /pub /Hits << >> componentvalue ] == }} def"
+    ));
+    assert_eq!(
+        printed(&mut m, 0.0),
+        "[[3.5 4.0 4.5] [[3.0 3.5] [3.5 4.25]] 3.25 null [1.0 2.0 3.0]]"
+    );
+    // It is what `place` does with the same options: at each time given
+    // back, the instance's own clock reads the time it published.
+    let mut m = load(
+        "/c << /Duration 4 /Publish << /T [0.5 1.25 3] >> /Scene { now == } >> component
+         /on << /At 0.75 /Speed 1.6 >> def
+         /scene { /c on place } def",
+    );
+    for t in [0.5, 1.25, 3.0] {
+        let own: f64 = printed(&mut m, 0.75 + t / 1.6).parse().unwrap();
+        assert!((own - t).abs() < 1e-9, "{own} at {t}");
+    }
+}
+
+#[test]
+fn changing_what_was_read_changes_nothing_in_the_component() {
+    let mut m = load(&format!(
+        "{PUBLISHER}/h /pub /Hits componentvalue def h 0 99 put
+         /pub /Marks componentvalue /go 99 put
+         /pub /Parts componentvalue 0 get 0 99 put
+         /pub /Note componentvalue 0 65 put
+         /scene {{ /pub << >> place
+                  [ /pub /Hits componentvalue /pub /Marks componentvalue /go get
+                    /pub /Parts componentvalue /pub /Note componentvalue ] == }} def"
+    ));
+    assert_eq!(
+        printed(&mut m, 0.0),
+        "[1 2 3 0.5]\n[[1 2 3] 0.5 [[0 1] [1 2.5]] (hi)]"
+    );
+    // Nor the other way: what the component does to its own later.
+    let mut m = load(
+        "/c << /Setup { /a [1 2] def } /Publish { << /A a >> } /Scene { a 0 7 put } >> component
+         /scene { /c << >> place /c /A componentvalue == } def",
+    );
+    assert_eq!(printed(&mut m, 0.0), "[1 2]");
+}
+
+#[test]
+fn a_component_publishes_what_its_own_component_does() {
+    let mut m = load(
+        "/outer << /Duration 5
+           /Setup { /inner << /Publish << /T [1 2] >> /Scene { } >> component /in << /At 0.5 >> def }
+           /Publish { << /T /inner /T in componentvalue >> }
+           /Scene { /inner in place } >> component
+         /scene { /outer /T << /At 10 >> componentvalue == } def",
+    );
+    assert_eq!(printed(&mut m, 0.0), "[11.5 12.5]");
+    // The movie does not see into it.
+    let e = load_err(
+        "/outer << /Setup { /inner << /Publish << /T 1 >> /Scene { } >> component } /Scene { } >> component
+         /inner /T componentvalue /scene { } def",
+    );
+    assert!(e.contains("no component named /inner"), "{e}");
+}
+
+#[test]
+fn reading_what_is_not_published_names_the_instance_and_what_is() {
+    let e = load_err(&format!(
+        "{PUBLISHER}/two /pub << >> instance /two /hits componentvalue /scene {{ }} def"
+    ));
+    assert!(
+        e.contains("/two publishes no /hits: it publishes /Hits /Marks /None /Note /Parts /Wide"),
+        "{e}"
+    );
+    assert!(e.contains("in `componentvalue`"), "{e}");
+    let e = load_err(
+        "/x << /Setup { /n 1 def } /Scene { } >> component /x /n componentvalue /scene { } def",
+    );
+    assert!(
+        e.contains("/x publishes no /n: it publishes nothing"),
+        "{e}"
+    );
+    // A playlist is a component that publishes nothing.
+    let e = load_err(
+        "/a << /Scene { } >> component /pl [ [1 /a] ] << >> playlist
+         /pl /T componentvalue /scene { } def",
+    );
+    assert!(e.contains("/pl publishes no /T"), "{e}");
+}
+
+#[test]
+fn only_times_move_to_another_clock() {
+    let e = load_err(&format!(
+        "{PUBLISHER}/pub /Note << /At 1 >> componentvalue /scene {{ }} def"
+    ));
+    assert!(e.contains("/pub /Note holds text"), "{e}");
+    for opts in ["/Speed 0", "/Speed -1", "/Speed (2)", "/At /x"] {
+        let e = load_err(&format!(
+            "{PUBLISHER}/pub /Hits << {opts} >> componentvalue /scene {{ }} def"
+        ));
+        assert!(e.contains("/Speed above 0"), "{opts}: {e}");
+    }
+}
+
+#[test]
+fn what_cannot_be_published_is_refused_where_it_is_published() {
+    for (publish, why) in [
+        ("<< /P { 1 } >>", "/P holds a procedure"),
+        ("<< /P [ 1 [ { } ] ] >>", "/P holds a procedure"),
+        ("<< /P << 1 2 >> >>", "keys are numbers"),
+        ("<< /P 1 dict dup dup /me exch put >>", "inside itself"),
+        ("[ 1 2 ]", "/Publish is a dictionary"),
+        ("{ 3 }", "/Publish is a dictionary"),
+        ("{ }", "leaves one dictionary"),
+        ("{ 1 << >> }", "leaves one dictionary"),
+    ] {
+        let e = load_err(&format!(
+            "/x << /Publish {publish} /Scene {{ }} >> component /scene {{ }} def"
+        ));
+        assert!(e.contains(why), "{publish}: {e}");
+        // The same file on its own says so too, so `check` on it is enough.
+        let alone = format!("<< /Publish {publish} >> animation /scene {{ }} def");
+        let e = match Movie::load(&alone, &Options::default()) {
+            Ok(_) => panic!("{publish}: expected an error"),
+            Err(e) => format!("{e}"),
+        };
+        assert!(e.contains(why), "alone, {publish}: {e}");
+    }
+    // Names such as /inf and /nan are names, not numbers.
+    load("/x << /Publish << /P << /inf 1 /nan 2 >> >> /Scene { } >> component /scene { } def");
+}

@@ -6,8 +6,9 @@
 % The session is data (see `psanim api sessionplan`); everything on screen is a
 % pure function of the time, so any frame can be drawn alone. The typing follows
 % the instance's /Seed. To act on the session from the movie (start a progress
-% bar when it reaches a mark), make the plan in the movie, pass it as /Plan, and
-% ask it: `plan /tested planmark`. Place it with /After /hold to keep the last screen
+% bar when it reaches a mark), read its marks: `/tty /Marks componentvalue
+% /tested get`. A movie that needs the plan before the terminal, or shows it
+% twice, makes it with sessionplan and passes it as /Plan. Place it with /After /hold to keep the last screen
 % (with /PowerOff that is a dark tube: the set has been switched off).
 
 /demo [
@@ -36,7 +37,7 @@
 /Hold 1.5 param /hold exch def                  % seconds to rest on the last screen
 /PowerOn 0 param /poweron exch def              % seconds the tube takes to warm up at the start (a bright line opening to the screen); 0 for none
 /PowerOff 0 param /poweroff exch def            % seconds the tube takes to switch off at the end, after /Hold (the picture squeezes to a bright line, then a dot, and goes dark); 0 for none. The entry lasts that much longer, and its last frame is a dark screen
-/Plan null param /plan0 exch def                % a plan made in the movie with sessionplan, used instead of Session (so the movie can read its marks)
+/Plan null param /plan0 exch def                % a plan made in the movie with sessionplan, used instead of Session (to show one session on two terminals)
 
 /phosphors << /green [0.3 1 0.5] /amber [1 0.7 0.14] /white [0.85 0.93 1] >> def
 /pc phos type /nametype eq { phosphors phos get } { phos } ifelse def

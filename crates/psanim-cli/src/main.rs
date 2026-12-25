@@ -3259,7 +3259,9 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
             }
             let published = psanim::catalog::publish_notes(src);
             if !published.is_empty() {
-                outln!("| Published | What a movie reads with `/x /Name componentvalue` |\n|---|---|");
+                outln!(
+                    "| Published | What a movie reads with `/x /Name componentvalue` |\n|---|---|"
+                );
                 for (k, note) in &published {
                     outln!("| /{k} | {note} |");
                 }

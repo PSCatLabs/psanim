@@ -362,6 +362,28 @@ What makes a component more than a procedure is isolation:
   `theme`, pkchart's current plot) do it through `.mine`, which inside a
   component gives a private copy made on first use.
 
+- **What it publishes** (#74). The one way out of the namespace:
+  `/Publish` in the declaration, read with `componentvalue`. Films had
+  copied a celebration's burst times, or read a printer's plan with a debug
+  copy and typed the numbers in. The dictionary is in the declaration
+  because it is a promise, like /Size: a name that is not there cannot be
+  read, so an entry can still change everything else. A value is copied
+  when setup ends and again at each read, so a film that sorts or scales
+  what it got changes nothing inside. (A read-only reference would be
+  cheaper, but would turn that into an error, and some of what is
+  published is what the component draws from.)
+  Times are published on the component's own clock, because an instance has
+  no other: where it stands in the film is said at each `place`, and it may
+  be placed twice. So the conversion takes `place`'s own dictionary. A word
+  of its own for the conversion was not needed, and publishing lengths was
+  avoided (a length is not moved by /At): a part that lasts publishes
+  `[start end]`. Rejected names: `published`, `componentmarks` (not only
+  marks), `instancevalue` (the neighbours are `componentduration` and
+  `componentsize`), `placedtimes` (the second word), /Exports and /Outputs
+  for the key. A key per value in the declaration (/Marks, /Bursts) was
+  rejected because every new one would be vocabulary. Also rejected:
+  reading any name of the namespace (a debugger, not a contract).
+
 Rejected: running each instance in its own interpreter (cost, and the
 drawing must land in the host's page); a `/Params` key in the declaration
 (the movie's own `param` defaults already say it, and keep a component
