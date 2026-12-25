@@ -127,7 +127,8 @@ pub struct Steps {
     fps: f64,
     tick_rate: f64,
     persistent: bool,
-    by_tick: BTreeMap<u64, Vec<Sound>>,
+    /// Each tick's sounds, with their place in all the tick made.
+    by_tick: BTreeMap<u64, Vec<(usize, Sound)>>,
     held: usize,
     /// What `render` would stop at: a name nothing is called, by name.
     unknown: BTreeMap<String, String>,
@@ -153,13 +154,15 @@ impl Steps {
             self.by_tick.clear();
             self.held = 0;
         }
-        let mut last = None;
+        let (mut last, mut place) = (None, 0);
         for s in sounds.list {
             let tick = (s.t * self.tick_rate).round() as u64;
             if last != Some(tick) {
                 self.held -= self.by_tick.remove(&tick).map_or(0, |of| of.len());
+                place = 0;
             }
             last = Some(tick);
+            place += 1;
             if let Err(e) = mix::resolve(&s.name, &self.making.map) {
                 if self.unknown.len() < 8 && !self.unknown.contains_key(&s.name) {
                     let said = format!("sound at {} s: {e}; `render` stops there", s.t);
@@ -168,7 +171,7 @@ impl Steps {
                 continue;
             }
             self.held += 1;
-            self.by_tick.entry(tick).or_default().push(s);
+            self.by_tick.entry(tick).or_default().push((place - 1, s));
         }
     }
 
@@ -186,7 +189,9 @@ impl Steps {
 
     /// The sounds of frame `k` and of the frames up to [`LATE`] before it:
     /// `from`, the first of those, and a list of `[frame, voice, seconds
-    /// after the frame, gain, pan]`.
+    /// after the frame, gain, pan, its tick's time, its place in the tick]`.
+    /// The last two are the sound's own whatever the frame rate, by which a
+    /// page knows it again in another version of the film.
     pub fn with(&self, k: u64) -> Value {
         let from = k.saturating_sub((LATE * self.fps).ceil() as u64);
         let mut list = Vec::new();
@@ -197,12 +202,12 @@ impl Steps {
         };
         for f in from..=k {
             let by = self.ticks_by(f);
-            for s in self.by_tick.range(ran..by).flat_map(|(_, of)| of) {
+            for (place, s) in self.by_tick.range(ran..by).flat_map(|(_, of)| of) {
                 let shown = f as f64 / self.fps;
                 let (fps, rate) = (self.fps, self.tick_rate);
                 let after = mix::place(s.t, shown, shown, fps, rate, self.persistent);
                 let (gain, pan) = (s.opts.gain.unwrap_or(1.0), s.opts.pan.unwrap_or(0.0));
-                list.push(json!([f, self.voice(s), after, gain, pan]));
+                list.push(json!([f, self.voice(s), after, gain, pan, s.t, place]));
             }
             ran = by;
         }
@@ -311,6 +316,33 @@ mod tests {
             let (mut m, mut s) = movie(30.0, 60.0, persistent);
             for k in [100, 100, 7, 8, 9, 60, 0, 1, 119, 100, 60] {
                 assert_eq!(draw(&mut m, &mut s, k).len(), all[k as usize].len(), "{k}");
+            }
+        }
+    }
+
+    /// What a page knows a sound by is the same at any frame rate, also of
+    /// a persistent movie, whose ticks are its frames; and a name nothing
+    /// is called keeps its place.
+    #[test]
+    fn a_sound_is_known_by_its_tick_at_any_frame_rate() {
+        for persistent in [false, true] {
+            for fps in [10, 15, 30, 60] {
+                let body = "now 1 eq now 2 eq or { /tick sound /nosuch sound /thud sound } if";
+                let words = if persistent {
+                    format!("/Persist true >> animation /scene {{ {body} }} def")
+                } else {
+                    format!("/StepRate 30 >> animation /step {{ {body} }} def /scene {{ }} def")
+                };
+                let text = format!("<< /Size [8 8] /Duration 4 /FPS {fps} {words}");
+                let mut m = Movie::load(&text, &Options::default()).unwrap();
+                let (_, mut s) = movie(1.0, 1.0, false);
+                s = Steps::new(s.making.clone(), m.meta());
+                let said: Vec<_> = (0..m.meta().frames)
+                    .flat_map(|k| draw(&mut m, &mut s, k))
+                    .map(|x| (x[5].as_f64().unwrap(), x[6].as_u64().unwrap()))
+                    .collect();
+                let want = [(1.0, 0), (1.0, 2), (2.0, 0), (2.0, 2)];
+                assert_eq!(said, want, "{fps} fps, {persistent}");
             }
         }
     }
