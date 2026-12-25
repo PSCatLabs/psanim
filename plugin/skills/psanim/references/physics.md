@@ -166,14 +166,16 @@ without jitter. A sleeping ball wakes when:
 - it is struck at `/WakeSpeed` or faster;
 - the ball under it draws away faster than twice the speed gravity adds
   in one `/Step` (about 8 units a second with the defaults);
-- a ball under it or beside it leaves it, at any speed, and nothing else
-  holds it up. Two balls touch while the gap between them is under a
-  tenth of `/Radius`. Something straight under a ball holds it up, and so
-  do things on both sides of it that wedge it;
+- a ball under it or beside it leaves it, or goes from under it to beside
+  it, at any speed, and nothing else holds it up. Two balls touch while
+  the gap between them is under a tenth of `/Radius`. Something straight
+  under a ball holds it up, and so do things on both sides of it that are
+  too close together for it to drop between;
 - a ball it touches drops into a pocket or leaves the bounds;
 - the ball it rests on wakes: a stack wakes from its foot up.
 
-So what a ball holds up falls when it goes, and a heap whose balls only
+Without gravity nothing is under anything, and only a strike, a pocket or
+the bounds wake a ball. So what a ball holds up falls when it goes, and a heap whose balls only
 jostle sleeps on. A ball pushed so gently that it stops while still
 touching the one on it (under 11 units a second along a floor, with the
 defaults) leaves that one resting on it, a little off centre. A resting ball rolls:

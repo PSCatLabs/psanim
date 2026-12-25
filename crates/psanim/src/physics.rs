@@ -199,7 +199,8 @@ impl Grid {
     }
 
     /// The cells the line from `a` to `b` passes through, row by row, with
-    /// what is off the grid left out.
+    /// what is off the grid left out: none on a world so large that its
+    /// numbers overflow, as in [`Grid::cell_of`].
     fn cells_along(&self, a: (f64, f64), b: (f64, f64)) -> impl Iterator<Item = usize> + use<> {
         let unit = |p: (f64, f64)| ((p.0 - self.x0) / self.cell, (p.1 - self.y0) / self.cell);
         let (a, b) = (unit(a), unit(b));
@@ -212,11 +213,12 @@ impl Grid {
                 0..0
             }
         };
-        let (cols, rows) = (self.cols, self.rows);
+        let finite = [a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite());
+        let (cols, rows) = (self.cols, if finite { self.rows } else { 0 });
         let (lo, hi) = (a.1.min(b.1), a.1.max(b.1));
         span(lo, hi, rows).flat_map(move |r| {
             // Where the line is along x as it enters and leaves the row.
-            let at = |y: f64| a.0 + (y.clamp(lo, hi) - a.1) / (b.1 - a.1) * (b.0 - a.0);
+            let at = |y: f64| a.0 + (y.max(lo).min(hi) - a.1) / (b.1 - a.1) * (b.0 - a.0);
             let (p, q) = if a.1 == b.1 {
                 (a.0, b.0)
             } else {
@@ -1200,6 +1202,9 @@ fn wake_let_go(
     }
     out.work += balls.len() as u64;
     sort_by_x(balls, order);
+    // Once each, however many balls let go of it.
+    let_go.sort_unstable();
+    let_go.dedup();
     for q in let_go {
         if balls[q].rest >= r.sleep_time && !held(st, balls, order, q, up, out) {
             balls[q].rest = 0.0;
@@ -1210,7 +1215,8 @@ fn wake_let_go(
 }
 
 /// Whether what ball `q` touches holds it up: something straight under it,
-/// or something on each side whose pushes add up to one straight up.
+/// or something on each side, whose pushes add up to one straight up and
+/// which are too close together for the ball to drop between them.
 fn held(
     st: &Statics,
     balls: &[Ball],
@@ -1222,12 +1228,16 @@ fn held(
     let r = &st.rules;
     let slop = WAKE_SLOP * r.radius;
     let b = &balls[q];
-    // The steepest push from each side: its rise over its run.
+    // From each side: the steepest push, its rise over its run, and the
+    // least room there is beside the ball's centre line.
     let mut steepest = [f64::NEG_INFINITY; 2];
-    // A push from a touching thing whose nearest point (or centre) is
-    // (dx, dy) away, when they are in touch within `reach`.
-    let mut push = |dx: f64, dy: f64, reach: f64| {
+    let mut room = [f64::INFINITY; 2];
+    let mut under = false;
+    // Something round of radius `size` (0: a wall's nearest point) whose
+    // centre is (dx, dy) from the ball's, if the two touch.
+    let mut push = |dx: f64, dy: f64, size: f64| {
         let rise = dx * up.0 + dy * up.1;
+        let reach = size + r.radius + slop;
         if dx * dx + dy * dy >= reach * reach || rise < -slop {
             return;
         }
@@ -1235,14 +1245,15 @@ fn held(
         if run.abs() > slop {
             let side = usize::from(run > 0.0);
             steepest[side] = steepest[side].max(rise / run.abs());
+            room[side] = room[side].min(run.abs() - size);
         } else if rise > 0.0 {
-            steepest = [f64::INFINITY; 2];
+            under = true;
         }
     };
     for &k in near_x(st, balls, order, b.x) {
         out.work += 1;
         if k != q {
-            push(b.x - balls[k].x, b.y - balls[k].y, 2.0 * r.radius + slop);
+            push(b.x - balls[k].x, b.y - balls[k].y, r.radius);
         }
     }
     if let Some(cell) = st.grid.cell_of(b.x, b.y) {
@@ -1250,14 +1261,14 @@ fn held(
             out.work += 1;
             let item = item as usize;
             if let Some(p) = st.pins.get(item) {
-                push(b.x - p.x, b.y - p.y, p.r + r.radius + slop);
+                push(b.x - p.x, b.y - p.y, p.r);
             } else {
                 let (x, y, _) = closest_on_seg(&st.segs[item - st.pins.len()], b.x, b.y);
-                push(b.x - x, b.y - y, r.radius + slop);
+                push(b.x - x, b.y - y, 0.0);
             }
         }
     }
-    steepest[0] + steepest[1] > 0.0
+    under || (steepest[0] + steepest[1] > 0.0 && room[0] + room[1] < 2.0 * r.radius)
 }
 
 /// Wake the sleeping balls resting on the balls `woke` names, those
@@ -2032,16 +2043,27 @@ mod tests {
     /// leaving, it no longer holds one that has nothing else.
     #[test]
     fn a_sleeping_ball_still_held_sleeps_on() {
-        let st = Statics::from_spec(&spec(vec![(
-            "Walls",
-            Value::Array(vec![nums(&[0.0, 100.0, 0.0, 0.0, 400.0, 0.0])]),
-        )]))
+        let st = Statics::from_spec(&spec(vec![
+            (
+                "Walls",
+                Value::Array(vec![nums(&[0.0, 100.0, 0.0, 0.0, 400.0, 0.0])]),
+            ),
+            (
+                "Pins",
+                Value::Array(vec![
+                    nums(&[194.0, 40.0, 2.0]),
+                    nums(&[206.0, 40.0, 2.0]),
+                    nums(&[292.7, 39.9, 2.0]),
+                    nums(&[307.3, 39.9, 2.0]),
+                ]),
+            ),
+        ]))
         .unwrap();
         let high = 5.0 + 75.0_f64.sqrt();
         // The sleeping ball, what else sleeps, where an awake ball goes
         // from and to, and whether the sleeping one wakes.
         type Case<'a> = ((f64, f64), &'a [(f64, f64)], [(f64, f64); 2], bool);
-        let cases: [Case; 8] = [
+        let cases: [Case; 12] = [
             ((60.0, 5.0), &[], [(50.0, 5.0), (49.0, 5.0)], false),
             (
                 (55.0, high),
@@ -2062,6 +2084,23 @@ mod tests {
                 &[(50.0, 5.0), (65.0, high)],
                 [(60.0, 5.0), (61.0, 5.0)],
                 false,
+            ),
+            // On two pins; and level with two it can drop between.
+            ((200.0, 43.6), &[], [(200.0, 33.7), (200.0, 32.0)], false),
+            ((300.0, 40.0), &[], [(303.0, 30.0), (303.4, 30.0)], true),
+            // Between two whose pushes add up to one down.
+            (
+                (50.0, 35.0),
+                &[(40.1, 35.4), (59.9, 34.7)],
+                [(53.0, 25.0), (53.4, 25.0)],
+                true,
+            ),
+            // The ball that wedged it from beside, level with it, goes.
+            (
+                (55.0, high),
+                &[(50.0, 5.0)],
+                [(64.9, high), (66.0, high)],
+                true,
             ),
             // Only one side left, or nothing.
             (
@@ -2103,6 +2142,93 @@ mod tests {
                 assert!(b.rest > 0.0, "{at:?}: only what it held: {b:?}");
             }
         }
+    }
+
+    /// Pins 10.6 apart do not hold a ball 10 across that the ball under it
+    /// leaves, slowly or fast (from the review of PR #741).
+    #[test]
+    fn a_ball_drops_between_pins_too_far_apart_to_hold_it() {
+        let st = Statics::from_spec(&spec(vec![
+            ("Walls", Value::Array(vec![nums(&[0.0, 0.0, 200.0, 0.0])])),
+            (
+                "Pins",
+                Value::Array(vec![nums(&[42.7, 14.9, 2.0]), nums(&[57.3, 14.9, 2.0])]),
+            ),
+        ]))
+        .unwrap();
+        for vx in [12.0, 15.0, 20.0, 25.0, 40.0, 60.0] {
+            let mut top = ball(50.0, 15.0, 0.0, 0.0, 1);
+            top.rest = st.rules.sleep_time;
+            let mut balls = vec![ball(50.0, 5.0, vx, 0.0, 0), top];
+            let (mut lag, mut t) = (0.0, 0.0);
+            for _ in 0..240 {
+                step(&st, &mut balls, &mut lag, &mut t, 1.0 / 60.0);
+            }
+            let held_by_foot = (balls[1].x - balls[0].x).hypot(balls[1].y - balls[0].y) < 10.5;
+            assert!(balls[1].y < 5.5 || held_by_foot, "{vx}: {balls:?}");
+        }
+    }
+
+    /// Worlds whose numbers overflow, and moves of no finite length, are
+    /// no panic (from the review of PR #741).
+    #[test]
+    fn a_world_too_large_for_its_numbers_does_not_panic() {
+        let floor = || Value::Array(vec![nums(&[0.0, 0.0, 100.0, 0.0])]);
+        for entries in [
+            vec![("Radius", Value::Real(1e308)), ("Walls", floor())],
+            vec![
+                ("Walls", floor()),
+                ("Pins", Value::Array(vec![nums(&[0.0, -1.7e308, 1e308])])),
+            ],
+            vec![(
+                "Walls",
+                Value::Array(vec![nums(&[0.0, 1.7e308, 0.0, -1.7e308])]),
+            )],
+        ] {
+            let st = Statics::from_spec(&spec(entries)).unwrap();
+            let mut balls = vec![
+                ball(50.0, 50.0, 10.0, 0.0, 0),
+                ball(52.0, 60.0, 0.0, 0.0, 1),
+            ];
+            let (mut lag, mut t) = (0.0, 0.0);
+            for _ in 0..60 {
+                step(&st, &mut balls, &mut lag, &mut t, 1.0 / 30.0);
+            }
+            for to in [f64::NAN, f64::INFINITY, 1.7e308] {
+                let mut b = ball(to, -to, 0.0, 0.0, 0);
+                hold_back(&st, &mut b, (0.0, 50.0), &mut Outcome::default());
+            }
+        }
+    }
+
+    /// Many balls leaving many sleeping ones at once ask once for each
+    /// sleeping one whether it is held: asking again for each ball that
+    /// left took over a hundred times the tests (from the review of PR
+    /// #741).
+    #[test]
+    fn a_crowd_leaving_a_crowd_costs_no_more_than_its_contacts() {
+        let st = Statics::from_spec(&spec(vec![(
+            "Walls",
+            Value::Array(vec![nums(&[0.0, 0.0, 200.0, 0.0])]),
+        )]))
+        .unwrap();
+        let n = 400;
+        let mut balls: Vec<Ball> = (0..2 * n)
+            .map(|k| Ball {
+                rest: if k < n { st.rules.sleep_time } else { 0.0 },
+                ..ball(if k < n { 50.0 } else { 61.0 }, 5.0, 0.0, 0.0, k as i64)
+            })
+            .collect();
+        let was: Vec<_> = balls
+            .iter()
+            .map(|b| (if b.x > 60.0 { 60.0 } else { b.x }, b.y))
+            .collect();
+        let mut order = Vec::new();
+        sort_by_x(&balls, &mut order);
+        let mut out = Outcome::default();
+        wake_let_go(&st, &mut balls, &was, &mut order, &mut Vec::new(), &mut out);
+        assert!(balls[..n].iter().all(|b| b.rest > 0.0), "on the floor");
+        assert!(out.work < 1_000_000, "{} tests", out.work);
     }
 
     /// A ball taken from the foot of a heap of 4096 wakes the heap above it,
