@@ -89,7 +89,8 @@ function jump(t) {
 
 /** Of the step's sounds, those of the frame at `t` are next. */
 function afresh(t) {
-  next = { t: firstTick(frameAt(t)), n: 0 };
+  next = { t: startOf(frameAt(t)), n: 0 };
+  reached = -Infinity;
 }
 
 /** Start or stop the clock and the sound, as `playing` and `waiting` say. */
@@ -291,7 +292,9 @@ function tick() {
         s.t -= end;
       }
       latest = { at: latest.at - end, when: latest.when };
-      next = { t: Math.min(next.t, end) - end, n: next.n };
+      // A save may have made the film shorter than it had been heard.
+      next = next.t > end ? { t: 0, n: 0 } : { t: next.t - end, n: next.n };
+      reached -= end;
       seek(t % end);
       run();
       t = base;
@@ -340,10 +343,12 @@ let out = null; // its volume: 0 when muted
  * has told of. */
 let said = new Map();
 let sounds = false; // whether the newest frame came with any word of them
-/** The first sound whose turn has not come: the `n`th of the tick at `t`,
- * before 0 in the round before. They begin in the film's order, so this
- * one place tells what has been heard, in any version of the film. */
+/** Where the next sound is: at the tick's time `t` or later, and in that
+ * tick the `n`th or later; before 0 in the round before. They begin in the
+ * film's order, so this one place tells what has been heard, in any version
+ * of the film. */
 let next = { t: 0, n: 0 };
+let reached = -Infinity; // where it was when a pause or a save moved it back
 /** A voice's number to its samples: { buffer, ready }. */
 const voices = new Map();
 let queue = []; // the sounds whose turn it is, in the film's order
@@ -431,15 +436,18 @@ const atRest = () => player !== null && player.state !== "running";
 /** The browser holds the step's sounds back until a click or a key. */
 const held = () => atRest() && !(navigator.userActivation?.hasBeenActive ?? true);
 
-/** The time of the first tick that frame `k` shows and the one before does
- * not: `ticks_by` in steps.rs. Frames before 0 are the round before's. */
-function firstTick(k) {
+/** Just after the last tick that frame `k` shows: `ticks_by` in steps.rs.
+ * Not at the next one: at another frame rate there may be ticks between.
+ * Frames before 0 are the round before's. */
+function endOf(k) {
   const { fps, frames: all, tick_rate, mode } = film.movie;
   const round = Math.floor(k / all);
-  const j = k - round * all;
-  const ran = j > 0 ? Math.floor(((j - 1) / fps) * tick_rate + 1e-9) + (mode === "persistent" ? 1 : 0) : 0;
-  return ran / tick_rate + (round * all) / fps;
+  const ran = Math.floor(((k - round * all) / fps) * tick_rate + 1e-9) + (mode === "persistent" ? 1 : 0);
+  return (ran - 1) / tick_rate + 2e-6 + (round * all) / fps;
 }
+
+/** Where the sounds of frame `k` start. */
+const startOf = (k) => (k % film.movie.frames === 0 ? k / film.movie.fps : endOf(k - 1));
 
 /** Whether the `n`th sound of the tick at `t` comes before `next`. */
 const isPast = (t, n) => t < next.t - 1e-6 || (t < next.t + 1e-6 && n < next.n);
@@ -455,15 +463,16 @@ function sound(t) {
   if (queue.length) ring();
   // A sound handed over now is heard this much later.
   const lag = Math.min(player?.outputLatency || 0, 0.25);
-  const oldest = firstTick(frameAt(t) - Math.ceil(LATE * fps));
-  if (next.t < oldest - 1e-6) next = { t: oldest, n: 0 };
+  // One too late is left out, but not one that a pause has cut.
+  const oldest = startOf(frameAt(t) - Math.ceil(LATE * fps));
+  if (next.t < oldest && next.t >= reached) next = { t: oldest, n: 0 };
   // The frames from the one that shows `next`, or one before, to the newest
   // here.
   const from = Math.floor(next.t * fps) - 1;
   const told = (k) => said.get(((k % all) + all) % all);
   let to = frameAt(t + SOON + lag);
   while (to >= from && !told(to)) to--;
-  if (to < from || firstTick(to + 1) < next.t + 1e-6) return;
+  if (to < from || endOf(to) <= next.t) return;
   // The player is on its way to start: they keep their turn.
   if (atRest() && !held()) return;
   const due = [];
@@ -471,10 +480,11 @@ function sound(t) {
     const round = (Math.floor(k / all) * all) / fps;
     for (const [, id, after, gain, pan, tick, n] of told(k) ?? []) {
       const s = { t: tick + round, n, at: k / fps + after, id, gain, pan };
-      if (!isPast(s.t, n)) due.push(s);
+      if (!isPast(s.t, n) && (s.t < reached || s.t > oldest - 1e-6)) due.push(s);
     }
   }
-  next = { t: firstTick(to + 1), n: 0 };
+  next = { t: endOf(to), n: 0 };
+  reached = -Infinity;
   if (!due.length || !player || atRest()) return;
   const late = Math.max(0, t + lag - due[0].at);
   const start = player.currentTime - t - lag + late;
@@ -512,7 +522,8 @@ function ringOne(buffer, s) {
   source.onended = () => (ringing = ringing.filter((r) => r !== one));
   source.start(when);
   ringing.push(one);
-  while (ringing.length > RINGING) fade(ringing.shift());
+  // Not one that has yet to begin.
+  while (ringing[RINGING]?.when <= player.currentTime) fade(ringing.shift());
 }
 
 function fade({ source, level }) {
@@ -526,7 +537,13 @@ function fade({ source, level }) {
  * what the output takes. */
 function stopHere() {
   const t = player?.currentTime ?? 0;
-  next = ringing.find((r) => r.when > t)?.s ?? queue[0] ?? next;
+  const first = ringing.find((r) => r.when > t)?.s ?? queue[0];
+  if (first) {
+    reached = Math.max(reached, next.t);
+    // The first of its tick: from just after the tick before.
+    const before = first.t - 1 / film.movie.tick_rate + 2e-6;
+    next = first.n > 0 ? { t: first.t, n: first.n } : { t: before, n: 0 };
+  }
   hush();
 }
 
