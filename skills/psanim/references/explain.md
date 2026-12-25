@@ -170,7 +170,8 @@ instead of a number. The parts stand side by side, or on top of each
 other with `/Stack true`. `/Parts` names them (no legend to build: beside
 a stacked chart each name is level with its part), `/Roles` colours them,
 and `between` moves a whole chart of parts. A stack grows as one bar, so
-its parts add up in every frame.
+its parts add up in every frame. One whole split into its parts is one bar:
+`[ [30 50 20] ] << /Stack true >> hbars`, with both pairs of brackets.
 
 ```postscript
 % trips by quarter: [ bus bike walk ]
@@ -336,7 +337,8 @@ ground
 **A number line** outside any plot frame is `ruler`: a scale under a
 diagram, a timeline of years, a measure beside a drawing. The line is the
 box's top edge (its right edge with `/Vertical true`), with ticks and
-numbers inside the box; `v v0 v1 x x w add remap` is where v is on it,
+numbers under it (the end numbers are centred on the ends, so they stick
+out by half their width); `v v0 v1 x x w add remap` is where v is on it,
 for a mark at one value or a band between two.
 
 ```postscript

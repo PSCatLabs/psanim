@@ -152,7 +152,7 @@
 %      /Count true   value labels count up as the bars grow (by default they
 %                    show the true value, fading in) >>
 %   [ [part ...] ... ] opts bars -   a bar of parts for each: see .partbars
-/bars { 1 index .parted { /bars .partbars } { .plainbars } ifelse } bind def
+/bars { 1 index .parted { /bars .partbars } { /bars .flatonly .plainbars } ifelse } bind def
 /.plainbars {
   32 dict begin
     /bs-o exch def /bs-v exch def
@@ -239,7 +239,7 @@
 %      /Ranks [r ...]   the row each bar sits in (fractions slide between
 %                       rows): `values ranks` orders them largest first >>
 %   [ [part ...] ... ] opts hbars -   a row of parts for each: see .partbars
-/hbars { 1 index .parted { /hbars .partbars } { .plainhbars } ifelse } bind def
+/hbars { 1 index .parted { /hbars .partbars } { /hbars .flatonly .plainhbars } ifelse } bind def
 /.plainhbars {
   32 dict begin
     /bs-o exch def /bs-v exch def
@@ -285,6 +285,12 @@
 /.parted {
   dup type /arraytype eq
     { false exch { type /arraytype eq { pop true exit } if } forall } { pop false } ifelse
+} bind def
+% [v ...] opts /word .flatonly -> [v ...] opts     a typecheck when options for
+%   parts come with values that have none: one stack is [ [a b c] ], not [a b c]
+/.flatonly {
+  1 index /Stack false .opt 2 index /Parts [] .opt length 0 gt or 3 index length 0 gt and
+    { errordict /typecheck get exec } if pop
 } bind def
 % [v ...] u .stacked -> [ a0 b0 a1 b1 ... ]     where each part of a stack starts
 %   and ends when the whole is at u: parts above zero pile up from it, parts

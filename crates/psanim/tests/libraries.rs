@@ -3570,6 +3570,59 @@ fn bars_of_parts_are_where_the_data_says() {
 }
 
 #[test]
+fn a_stacks_total_is_past_the_end_on_the_side_of_its_sign() {
+    // Only the total is in the text colour; zero is at x = 100.
+    let total = |parts: &str| {
+        let mut m = load(&format!(
+            "<< /fg [1 0 0] /accent [0 1 0] /accent2 [0 0 1] >> usetheme
+             /scene {{ [ 20 20 160 80 ] [ -40 40 ] [ 0 1 ] plotframe
+               [ {parts} ] << /Stack true /Values false /Total true /Size 12 >> hbars }} def"
+        ));
+        let f = m.render_at(0.0).unwrap();
+        channel_box(&f, 0).unwrap()
+    };
+    let (up, down, net) = (total("[8 7]"), total("[-21 -6]"), total("[-8 15]"));
+    assert!(up.0 >= 130, "past 15: {up:?}");
+    assert!(down.2 <= 46, "past -27: {down:?}");
+    // 7 is not where the bar ends, at 15: it is written as a sum, `= 7`.
+    assert!(net.0 >= 130, "on the side above zero: {net:?}");
+    assert!(
+        net.2 - net.0 > total("[7]").2 - total("[7]").0 + 5,
+        "{net:?}"
+    );
+    assert!(total("[-15 8]").2 <= 70, "a net below zero is on the left");
+}
+
+#[test]
+fn a_rulers_ticks_cross_fade_while_its_range_moves() {
+    // With /Fade each tick is as strong as `fadeticks` says for the range of
+    // the moment, so one step of ticks gives way to the next.
+    let mut partial = 0;
+    for hi in [100, 130, 160, 190, 220] {
+        let ticks = nums(&eval_at("", &format!("0 {hi} 5 fadeticks =="), 0.0));
+        let mut m = load(&format!(
+            "<< /line [1 0 0] /muted [0 0 1] /stroke 5 >> usetheme
+             /scene {{ [ 20 40 160 40 ] [ 0 {hi} ] << /Fade true /Size 10 >> ruler }} def"
+        ));
+        let f = m.render_at(0.0).unwrap();
+        for tick in ticks.chunks(2).filter(|t| t[0] > 0.0 && t[0] < hi as f64) {
+            // The tick's middle, 5 below the line, which is 3 thick.
+            let x = (20.0 + 160.0 * tick[0] / hi as f64) as u32;
+            let red = (x - 1..=x + 1)
+                .map(|x| f.premultiplied[((45 * f.width + x) * 4) as usize])
+                .max()
+                .unwrap();
+            assert!(
+                (red as f64 - 255.0 * tick[1]).abs() <= 3.0,
+                "0..{hi}: tick {tick:?} drawn at {red}"
+            );
+            partial += (tick[1] > 0.1 && tick[1] < 0.9) as usize;
+        }
+    }
+    assert!(partial > 0, "some tick is on its way in or out");
+}
+
+#[test]
 fn a_waffle_has_the_right_cells_at_every_moment() {
     // Shares of a moving dataset: always all the cells, each value within
     // one of its exact share.
@@ -3682,6 +3735,9 @@ fn charts_of_parts_and_cells_take_what_is_empty_and_refuse_what_is_wrong() {
         "[true] plotbox << >> waffle",
         "plotbox [10 0] << /Minor 4 >> ruler",
         "plotbox [0 1] << /Values [] /Minor 4 >> ruler",
+        "plotbox [0 137] << /Fade true /Minor 4 >> ruler",
+        "[] << /Stack true /Parts [(a)] >> bars",
+        "[1 2] << /Stack false /Parts [] >> hbars",
         "plotbox [0 1] << /Values [ 0.5 0.5 ] /Minor 4 >> ruler",
     ];
     for expr in ok {
@@ -3691,6 +3747,8 @@ fn charts_of_parts_and_cells_take_what_is_empty_and_refuse_what_is_wrong() {
     let wrong = [
         ("[[1 2] 3] << >> bars", "/typecheck"),
         ("[[1 (a)]] << /Stack true >> hbars", "/typecheck"),
+        ("[1 2] << /Stack true >> bars", "/typecheck"),
+        ("[1 2] << /Parts [(a) (b)] >> hbars", "/typecheck"),
         ("[[1 2]] << /Parts [ 7 ] >> bars", "/typecheck"),
         ("[[1 2]] << /Names [ 7 ] >> hbars", "/typecheck"),
         ("[60 50] plotbox << >> waffle", "/rangecheck"),
