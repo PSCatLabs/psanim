@@ -275,9 +275,10 @@ class Watched {
    * sounds of the step have begun, with a pause of `rest` ms before each has
    * begun, after each but the last of a round, and at the start of a round:
    * they began each once and in order (`beats` of them in a round), whenever
-   * the pauses came. */
-  async pausing(k, count, beats, rest) {
-    const attempt = () => this.page.evaluate(async ({ count, beats, rest, wait }) => {
+   * the pauses came. With `every`, it pauses each time it has played for so
+   * many ms too: between two pictures that are late. */
+  async pausing(k, count, beats, rest, every = Infinity) {
+    const attempt = () => this.page.evaluate(async ({ count, beats, rest, every, wait }) => {
       const play = document.getElementById("play");
       const n = window.__steps.length;
       const from = performance.now();
@@ -285,6 +286,7 @@ class Watched {
       const start = window.__round;
       let last = from;
       let gap = 0;
+      let since = from;
       paused.add(`round ${start}`);
       play.click();
       for (;;) {
@@ -299,16 +301,17 @@ class Watched {
         const after = begun.includes(s);
         const name = s && !(after && s.which === beats) && `${s.which} ${after ? "after" : "before"}`;
         const round = `round ${window.__round}`;
-        const why = [round, name].find((x) => x && !paused.has(x));
+        const time = now - since > every && `${paused.size}: ${Math.round(now - from)} ms`;
+        const why = [round, name, time].find((x) => x && !paused.has(x));
         if (!why && !enough && !late) continue;
         play.click();
         if (enough || late) return { begun: window.__begun?.(n) ?? [], start, gap, paused: [...paused].slice(1) };
         paused.add(why);
         await new Promise((done) => setTimeout(done, rest));
         play.click();
-        last = performance.now();
+        last = since = performance.now();
       }
-    }, { count, beats, rest, wait: WAIT });
+    }, { count, beats, rest, every: every === Infinity ? 1e9 : every, wait: WAIT });
     // A page held up for half a second leaves sounds out: look again.
     let r;
     for (let i = 0; i < 5 && !(r?.gap < 300); i++) {
@@ -494,6 +497,13 @@ async function heavy(route, ms, late) {
   await sleep(late);
   await route.fulfill({ response, body: Buffer.concat([head, facts, body.subarray(4 + n)]) });
 }
+
+/** Hold up each request for a frame from the `from`th on for `ms`: those of
+ * a simulation come one at a time, so it is that slow on any machine. */
+const slow = (ms, from = 0) => async (route) => {
+  if (Number(new URL(route.request().url()).searchParams.get("k")) >= from) await sleep(ms);
+  await route.continue().catch(() => {});
+};
 
 Object.assign(CHECKS, {
   "a film too heavy to play goes on after each stall": async (browser, edit) => {
@@ -689,21 +699,21 @@ Object.assign(CHECKS, {
   },
 
   "a pause while the simulation is behind loses no sound": async (browser, edit) => {
-    const text = sounding(RED, { beats: [10, 11, 12, 13, 14, 15, 16, 17], step: "0 1 4000000 { pop } for" });
-    return watching(browser, { text, edit }, async (w) => {
+    const text = sounding(RED, { beats: [10, 11, 12, 13, 14, 15, 16, 17] });
+    return watching(browser, { text, edit, frames: slow(120) }, async (w) => {
       await w.shows(RED);
       await w.scrub(0);
       await w.shows(RED, 0);
       // Long enough for the pictures to come up to the clock.
-      const { paused } = await w.pausing(0, 8, 8, 300);
-      return `paused at: ${paused.join(", ")}`;
+      const { paused } = await w.pausing(0, 8, 8, 300, 150);
+      return `${paused.length} pauses`;
     });
   },
 
   "a round does not begin before the last one's sounds are here": async (browser, edit) => {
     // Slow in its last frames only, which sound.
-    const text = sounding(RED, { beats: [111, 112, 113, 114, 115, 116, 117, 118], step: "n 104 gt { 0 1 4000000 { pop } for } if" });
-    return watching(browser, { text, edit }, async (w) => {
+    const text = sounding(RED, { beats: [111, 112, 113, 114, 115, 116, 117, 118] });
+    return watching(browser, { text, edit, frames: slow(120, 105) }, async (w) => {
       await w.shows(RED);
       await w.scrub(90);
       await w.shows(RED, 90);
