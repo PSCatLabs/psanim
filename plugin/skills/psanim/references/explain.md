@@ -276,6 +276,34 @@ canvasbox 16 vmin inset  zoom [0 120] [0 40] between  [0 100] plotframe      % t
 tbl n 2 div valueat 1 fmtnum (%) strcat showright
 ```
 
+**A log axis** is a range with `/log` after its ends: `box [0 6]
+[1 100000 /log] plotframe`. Use one when the data spans several powers of
+ten, or when the story is a growth rate: equal steps up are equal
+multiples, and steady percentage growth is a straight line. Say so for a
+general audience ("each line up is ten times more"). Everything that
+places data follows it, and lines are straight on the picture. Zero and
+negative values are an error. `bars` refuse it, because a bar is read by its
+length from zero: use `dots` (with `/XNames`, a dot in each slot at i + 0.5).
+Bring marks in with `dots`, `trimpath` or `/Draw`, not by growing the
+data from 0. **To move the range, tween the exponent** with `10 e exp`: the
+decades then pass at an even pace, and `/Fade true` cross-fades the ticks.
+Look at the view it comes to rest in: if some labels stay part-faded there,
+change `/YTicks` (`/XTicks`); the number of powers shown labels every one.
+`/Short true` writes 10k and 1M (`/XShort` on x).
+
+```postscript
+% made-up numbers: a rumour that triples each day, and a town that hears it slowly
+/fast [ 0 1 10 { [ exch dup 3 exch exp ] } for ] def
+/slow [ 0 1 10 { [ exch dup 1.3 exch exp 40 mul ] } for ] def
+ground
+/top 10 1.6 3.4 /cubic-inout tween 2.3 5 between exp def       % 10^2.3 to 10^5
+[ 90 60 420 240 ] [0 10] [ 1 top /log ] plotframe
+<< /Fade true /Short true /XTicks 5 /XLabel (day) /YLabel (people who know) /YLabelAt /top /Size 13 >> plotaxes
+{ 0 1 1 { /i exch def chartroles i get ink 3 setlinewidth
+    [ fast slow ] i get plotline 0 0.3 3.4 ramp trimpath stroke } for } inplot
+[ fast slow ] [ (rumour) (news) ] << /Draw 0.3 3.4 ramp /Size 15 >> serieslabels
+```
+
 **Name a line at its end, not in a legend.** `serieslabels` takes the
 lines (what `plotline` or `seriesline` takes) and their names, and
 writes each name just right of its line's end, in its line's colour:

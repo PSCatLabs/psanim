@@ -1796,7 +1796,7 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "plotframe",
         "box [ x0 x1 ] [ y0 y1 ]  plotframe  -",
-        "Say where the plot is and what range of data it spans. Every pkchart word after it draws in that frame. Call it in the scene (or in setup, if there is one chart).",
+        "Say where the plot is and what range of data it spans. Every pkchart word after it draws in that frame. Call it in the scene (or in setup, if there is one chart). **A log axis** is a range with /log after its ends, `box [0 10] [1 1000 /log] plotframe`: equal steps on the canvas are equal ratios, for data that spans several powers of ten or grows by a percentage. Either range or both. Every word that places data follows it, lines are straight on the canvas, and a value of 0 or below is an error that names the word and the value. `bars` (`hbars` on x) refuse a log axis, since a bar's length is read from zero: mark the values with `dots`, `plotmark` or `plotline`. To move a log range, tween the exponent, not the value: `[ 1 10 t0 t1 /cubic-inout tween 2 6 between exp /log ]` goes from 1..100 to 1..1,000,000 at an even pace (`between` does not take the /log, and a plain tween of the end rushes through the first decades). Bring data in with `dots`, `trimpath` or /Draw, not by growing it from 0.",
     ),
     e(
         "pkchart",
@@ -1808,7 +1808,7 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "plotpoint",
         "x y  plotpoint  X Y",
-        "Data coordinates to canvas coordinates, in the current plot frame: for placing a note, a marker or a label at a data point.",
+        "Data coordinates to canvas coordinates, in the current plot frame (a log axis included): for placing a note, a marker or a label at a data point.",
     ),
     e(
         "pkchart",
@@ -1820,7 +1820,7 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "plotaxes",
         "opts  plotaxes  -",
-        "Draw the axes, ticks, labels and grid of the current plot frame. opts: << /Draw u (drawn on, 0..1) /YTicks 5 /XTicks 5 /Grid true /Decimals 0 /XDecimals 0 /XNames [ (a) ... ] (names under evenly spaced slots, for bars) /XValues [ ... ] /YValues [ ... ] (ticks exactly there) /Fade true (while the range moves, ticks cross-fade between round steps instead of jumping) /Suffix (%) /XLabel (text) /YLabel (text) (on its side; /YLabelAt /top writes it level, above the axis) /Size s >>. The plot frame's box is the data rectangle; labels and titles are drawn outside it, about three times /Size to the left and below, so inset the box from the page.",
+        "Draw the axes, ticks, labels and grid of the current plot frame. opts: << /Draw u (drawn on, 0..1) /YTicks 5 /XTicks 5 /Grid true /Decimals 0 /XDecimals 0 /XNames [ (a) ... ] (names under evenly spaced slots, for bars) /XValues [ ... ] /YValues [ ... ] (ticks exactly there) /Fade true (while the range moves, ticks cross-fade between round steps instead of jumping) /Suffix (%) /Short false (true: y ticks as 5k, 2M, 1B) /XShort false (the same for x) /XLabel (text) /YLabel (text) (on its side; /YLabelAt /top writes it level, above the axis) /Size s >>. On a log axis the ticks are the powers of ten, with 2 and 5 between them where there is room, every second or fourth power when there are many, and round steps when the range spans less than about one; each number has the decimals it needs (0.01, 1, 100; below a millionth 5e-7), whatever /Decimals says less. The grid then has faint lines at 2 to 9 of each power (up to about as many powers as /YTicks or /XTicks asks for), and upright lines for a log x axis: they crowd towards the next power, which tells the reader that the scale is a log one. With /Fade a range at rest can leave one set of ticks part-faded: choose /YTicks or /XTicks for the view it rests in (the number of powers shown labels every one). The plot frame's box is the data rectangle; labels and titles are drawn outside it, about three times /Size to the left and below, so inset the box from the page.",
     ),
     e(
         "pkchart",
@@ -1832,7 +1832,7 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "barcues",
         "[ v ... ] opts  barcues  [ [ t /name opts ] ... ]",
-        "The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height, so with eyes shut the highest note is the tallest bar. opts: << /Time [t0 t1] (required: the seconds over which the bars' /Grow goes 0 to 1, evenly, as `/Grow t0 t1 ramp`) /Stagger 0.6 (as given to `bars`, so each cue starts as its bar does) /Range [lo hi] (the values heard; default the plot frame's y range) /Low 220 /Octaves 2 (the pitch at lo, and how far hi is above it: even steps of value are even steps of pitch) /Voice /glide (a glide from /Low up to the bar's pitch while it rises, landing as it lands; a rise under 0.02 s, the shortest glide, starts as its bar does and lands up to 0.02 s late; any other voice sounds as it lands) /Hold 0.45 (seconds a glide holds the note) /Gain 0.42 >>. Each cue is [t /name << /Pitch ... >>], a time and the operands of `sound`. Give `bars` /Ease /linear and each bar rises in step with its glide, even in value as the glide is even in pitch (when /Range starts at the bars' base, 0 for a frame whose y range starts at 0); /Count true makes its label count up with it. At most 64 values (`sound`'s limit a tick, were they all to start at once); a glide is at most 10 s, so a longer rise sounds its last 10 s, still landing as the bar lands. The list is what the declaration's `/Cues` takes: build it above `animation` (`/pkchart use` there, with /Range given, since no plot frame is drawn yet) and the chart stays a pure movie, each glide played at its own time; or, in a simulation, sound each cue on the tick it falls in: `/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def`. With the default /Stagger the bars' windows overlap; for one note at a time give n bars a /Stagger of at least (n-1)(1 + /Hold over the rise).",
+        "The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height, so with eyes shut the highest note is the tallest bar. opts: << /Time [t0 t1] (required: the seconds over which the bars' /Grow goes 0 to 1, evenly, as `/Grow t0 t1 ramp`) /Stagger 0.6 (as given to `bars`, so each cue starts as its bar does) /Range [lo hi] (the values heard; default the plot frame's y range; [lo hi /log], or a frame with a log y axis: even ratios are even steps of pitch, for the marks `dots` brings in, which arrive with /Stagger 1, since `bars` take no log axis) /Low 220 /Octaves 2 (the pitch at lo, and how far hi is above it: even steps of value are even steps of pitch) /Voice /glide (a glide from /Low up to the bar's pitch while it rises, landing as it lands; a rise under 0.02 s, the shortest glide, starts as its bar does and lands up to 0.02 s late; any other voice sounds as it lands) /Hold 0.45 (seconds a glide holds the note) /Gain 0.42 >>. Each cue is [t /name << /Pitch ... >>], a time and the operands of `sound`. Give `bars` /Ease /linear and each bar rises in step with its glide, even in value as the glide is even in pitch (when /Range starts at the bars' base, 0 for a frame whose y range starts at 0); /Count true makes its label count up with it. At most 64 values (`sound`'s limit a tick, were they all to start at once); a glide is at most 10 s, so a longer rise sounds its last 10 s, still landing as the bar lands. The list is what the declaration's `/Cues` takes: build it above `animation` (`/pkchart use` there, with /Range given, since no plot frame is drawn yet) and the chart stays a pure movie, each glide played at its own time; or, in a simulation, sound each cue on the tick it falls in: `/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def`. With the default /Stagger the bars' windows overlap; for one note at a time give n bars a /Stagger of at least (n-1)(1 + /Hold over the rise).",
     ),
     e(
         "pkchart",
@@ -1850,13 +1850,13 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "seriesline",
         "[ y ... ]  seriesline  -",
-        "Like `plotline` for values spread evenly across the frame's x range.",
+        "Like `plotline` for values spread evenly across the frame (on a log x axis: at x values in even ratios).",
     ),
     e(
         "pkchart",
         "plotarea",
         "-  plotarea  -",
-        "Close the current line (from `plotline`) down to the bottom of the plot frame, to fill the area under it.",
+        "Close the current line (from `plotline`) down to the bottom of the plot frame, to fill the area under it. On a log axis the bottom is not zero, so the area is shading and not an amount.",
     ),
     e(
         "pkchart",
@@ -1880,7 +1880,7 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "ruler",
         "box [ v0 v1 ] opts  ruler  -",
-        "A number line in a box of its own, with no plot frame (the current one is left alone): the line along the box's top edge from v0 to v1, ticks and numbers under it (the end numbers, centred on the ends, stick out by half their width). opts: << /Vertical false (true: the line up the box's right edge, numbers left of it) /Ticks 5 (about how many round numbers) or /Values [ ... ] (exactly there) /Minor 0 (parts to cut each step into, by short ticks; not with /Fade) /Fade false (true: while [ v0 v1 ] moves, ticks cross-fade) /Draw u (drawn on from v0) /Decimals n (as many as the ticks have; with /Fade each tick its own) /Prefix () /Suffix () /Size s (half the box's height, or 0.3 of its width when vertical, up to 2.4 vmin) >>. Numbers are written without commas, as `fmtfixed` does, so years read as years. v is at x coordinate `v v0 v1 x x w add remap`, on the line `y h add`.",
+        "A number line in a box of its own, with no plot frame (the current one is left alone): the line along the box's top edge from v0 to v1, ticks and numbers under it (the end numbers, centred on the ends, stick out by half their width). opts: << /Vertical false (true: the line up the box's right edge, numbers left of it) /Ticks 5 (about how many round numbers) or /Values [ ... ] (exactly there) /Minor 0 (parts to cut each step into, by short ticks; not with /Fade) /Fade false (true: while [ v0 v1 ] moves, ticks cross-fade) /Draw u (drawn on from v0) /Decimals n (as many as the ticks have; with /Fade each tick its own) /Short false (true: 5k, 2M) /Prefix () /Suffix () /Size s (half the box's height, or 0.3 of its width when vertical, up to 2.4 vmin) >>. [ v0 v1 /log ] is a log scale: its ticks are as on a log axis of `plotaxes`, and any /Minor above 1 adds short ticks at 2 to 9 of each power of ten. Numbers are written without commas, as `fmtfixed` does, so years read as years. v is at x coordinate `v v0 v1 x x w add remap`, on the line `y h add` (log: `v log v0 log v1 log x x w add remap`).",
     ),
     e(
         "pkchart",
@@ -1916,7 +1916,7 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "lineat",
         "pts x  lineat  y",
-        "The line through the points read at data x: straight between data points, the end value beyond either end. pts as for `plotline` or `seriesline`; the points must be in increasing x (equal x is a step), and no points, or x going back, is a rangecheck. For a readout of your own: `pts year lineat 1 fmtnum show`.",
+        "The line through the points read at data x: straight between data points, the end value beyond either end. pts as for `plotline` or `seriesline`; the points must be in increasing x (equal x is a step), and no points, or x going back, is a rangecheck. Straight is as the current plot frame draws it, so the reading is on the line `plotline` makes: on a log axis it goes by even ratios, half-way from 10 to 1000 is 100. (With no plot frame yet, plain numbers.) For a readout of your own: `pts year lineat 1 fmtnum show`.",
     ),
     e(
         "pkchart",
@@ -1946,7 +1946,7 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "heatmap",
         "[ [ v ... ] ... ] box opts  heatmap  -",
-        "A matrix as cells in the box, first row at the top, coloured from a low role to a high one. opts: << /Range [lo hi] (the data's) /Roles [ /surface /accent ] (low high, or low mid high) /Gap g /Draw u (columns brought in from the left) >>.",
+        "A matrix as cells in the box, first row at the top, coloured from a low role to a high one. opts: << /Range [lo hi] (the data's; [lo hi /log] colours by even ratios, for counts that span powers of ten: every value must then be above zero) /Roles [ /surface /accent ] (low high, or low mid high) /Gap g /Draw u (columns brought in from the left) >>.",
     ),
     e(
         "pkchart",

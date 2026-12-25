@@ -535,7 +535,8 @@ overlapping.
 - **A failure leaves nothing behind.** Each word does everything that can
   fail (reading the data, roles, fonts, formatting) before it draws, and
   runs under `.guarded`, which ends any dictionary it began and raises the
-  error again as from the word. A caller that stops the error finds the
+  error again as from the word. A message of the library's own (`raise`)
+  passes through as it is. A caller that stops the error finds the
   dictionary stack and the graphics state as they were. Empty lines are
   skipped, a line of no length drawn in part is its start, and `lineat`
   refuses no points or x going back with a rangecheck.
@@ -583,10 +584,41 @@ Rejected: words for each form (`stackedbars`, `groupedbars`); values by
 series, `[ [a over the bars] [b over the bars] ]`, which reads well for
 lines but makes `/Names` and `/Ranks` index something else; a number
 beside each waffle name (it would be the count, or the value, and they
-differ). Not built: log scales. They change `plotpoint` and its inverse, the
-ticks and their cross-fade, where a bar starts (there is no zero), how
-`lineat`, `tracer` and `seriesline` read between points, and `barcues`'
-pitches.
+differ).
+
+## Log scales (added for #35)
+
+- **The range carries its scale**: `[1 1000 /log]`. A plot's geometry is
+  its box and its two ranges, so the scale belongs there, and one form
+  serves `plotframe`, `ruler`, and the `/Range` of `heatmap` and `barcues`,
+  which has to work above `animation`, where there is no plot frame. A
+  word that takes a range and has no log scale refuses it by name.
+- **Straight is straight on the picture.** `plotline` draws a straight
+  segment between two points, so `lineat` and `tracer` read by even ratios
+  on a log axis: the dot is on the line and its number is where the axis
+  says. `seriesline` spreads its values evenly across the frame, so on a
+  log x axis they stand at even ratios of x.
+- **No bars.** A bar is read by its length from zero, and a log axis has
+  none: the same two values look near or far with the axis's low end. The
+  error names the words that mark a position. `plotarea` stays, since it
+  closes a path and draws nothing itself, as it does over a cut linear axis.
+- **Zero and below stop the film**, with the word and the value, before the
+  word has drawn anything. A gap would say that there was no data.
+- **Ticks by how many decades are shown**, each set's opacity a continuous
+  function of it: round linear steps under about 0.8 of a decade, then 1 2
+  5, the decades, every second, every fourth. Each set holds the one above
+  it, so while a range moves ticks only come and go between those that
+  stay. The unnumbered lines at 2 to 9 are what tells a reader that the
+  axis is a log one.
+- **A moving range tweens the exponent**, which is one line of PostScript.
+  Teaching `between` to see `/log` in an array would give a core word a
+  meaning that only one library knows.
+
+Rejected: `/YLog true` on `plotaxes` (axes are optional, and drawing one
+would move the marks); options on `plotframe` (`ruler`, `heatmap` and
+`barcues` would each need a key of their own); a word for each combination
+(`semilogy`, `loglog`); exponents as the range, `[0 3 /log]` (read as 0 to
+3); a bar from the frame's low end.
 
 ## Writing over time (added for #12)
 
