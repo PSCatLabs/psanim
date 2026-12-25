@@ -539,11 +539,35 @@ fn serve(hub: &Arc<Hub>, listener: &TcpListener, port: u16) {
         };
         let hub = hub.clone();
         std::thread::spawn(move || {
-            if let Some(_one) = Counted::take(&hub.connections, MOST_CONNECTIONS) {
-                // A client that goes away in the middle is no one's error.
-                let _ = hub.converse(&stream, port);
-            }
+            // A client that goes away in the middle is no one's error.
+            let _ = match Counted::take(&hub.connections, MOST_CONNECTIONS) {
+                Some(_one) => hub.converse(&stream, port),
+                None => {
+                    let full = Refusal(503, "too many connections");
+                    refuse(&mut &stream, &Request::default(), &full)
+                        .and_then(|()| hang_up(&stream, &stream))
+                }
+            };
         });
+    }
+}
+
+/// End a conversation whose request was not all read: read what else was
+/// sent, so that closing the connection does not take the answer with it.
+fn hang_up(stream: &TcpStream, from: impl Read) -> std::io::Result<()> {
+    stream.shutdown(Shutdown::Write)?;
+    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+    std::io::copy(&mut from.take(1 << 16), &mut std::io::sink())?;
+    Ok(())
+}
+
+/// Whether the client has closed its end; it takes a millisecond to see
+/// that it has not.
+fn has_left(stream: &TcpStream) -> bool {
+    use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+    match stream.peek(&mut [0]) {
+        Ok(n) => n == 0,
+        Err(e) => !matches!(e.kind(), WouldBlock | TimedOut | Interrupted),
     }
 }
 
@@ -564,7 +588,7 @@ impl Hub {
             match admitted {
                 Ok(q) => {
                     if q.path == "/events" && q.method == "GET" {
-                        return self.events(&mut to);
+                        return self.events(stream);
                     }
                     self.reply(&mut to, &q)?;
                     if !q.keep {
@@ -574,12 +598,7 @@ impl Hub {
                 Err((mut q, r)) => {
                     q.keep = false;
                     refuse(&mut to, &q, &r)?;
-                    // Read what else was sent, so that closing the
-                    // connection does not take the answer with it.
-                    stream.shutdown(Shutdown::Write)?;
-                    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
-                    std::io::copy(&mut from.take(1 << 16), &mut std::io::sink())?;
-                    return Ok(());
+                    return hang_up(stream, from);
                 }
             }
         }
@@ -663,21 +682,19 @@ impl Hub {
     }
 
     /// Send the state, and again at each change, until the page goes away.
-    fn events(&self, to: &mut impl Write) -> std::io::Result<()> {
-        stream_head(to)?;
+    fn events(&self, stream: &TcpStream) -> std::io::Result<()> {
+        let mut to = stream;
+        stream.set_read_timeout(Some(Duration::from_millis(1)))?;
+        stream_head(&mut to)?;
         write!(to, "retry: 500\n\n")?;
         let mut version = None;
-        loop {
-            // A comment now and then finds a page that has gone.
-            match self.state_after(version, Duration::from_secs(5)) {
-                Some((v, state)) => {
-                    version = Some(v);
-                    write!(to, "data: {state}\n\n")?;
-                }
-                None => write!(to, ":\n\n")?,
+        while !has_left(stream) {
+            if let Some((v, state)) = self.state_after(version, Duration::from_millis(250)) {
+                version = Some(v);
+                to.write_all(format!("data: {state}\n\n").as_bytes())?;
             }
-            to.flush()?;
         }
+        Ok(())
     }
 }
 
