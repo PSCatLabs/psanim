@@ -226,7 +226,7 @@
 /.emoface {
   0.92 0.56 0.13 setrgbcolor 0 0 0.5 0 360 arc fill
   1 0.80 0.20 setrgbcolor 0 0.015 0.465 0 360 arc fill
-  gsave 0.45 setalpha 1 0.93 0.62 setrgbcolor -0.07 0.16 0.26 0 360 arc fill grestore
+  gsave 0.45 currentalpha mul setalpha 1 0.93 0.62 setrgbcolor -0.07 0.16 0.26 0 360 arc fill grestore
 } bind def
 /.emoink { 0.34 0.19 0.08 setrgbcolor 0.05 setlinewidth 1 setlinecap 1 setlinejoin } bind def
 /.emoeyes { .emoink -0.165 0.095 0.058 0 360 arc fill 0.165 0.095 0.058 0 360 arc fill } bind def
@@ -288,17 +288,17 @@
     .emoink 0.13 0.13 0.16 setrgbcolor
     [ -0.37 0.02 0.3 0.19 ] 0.06 roundpath fill [ 0.07 0.02 0.3 0.19 ] 0.06 roundpath fill
     -0.08 0.15 moveto 0.08 0.15 lineto 0.08 0.12 lineto -0.08 0.12 lineto fill
-    gsave 0.5 setalpha 1 setgray 0.06 setlinewidth -0.31 0.16 moveto -0.2 0.2 lineto stroke
+    gsave 0.5 currentalpha mul setalpha 1 setgray 0.06 setlinewidth -0.31 0.16 moveto -0.2 0.2 lineto stroke
     0.13 0.16 moveto 0.24 0.2 lineto stroke grestore
   } bind def
   /heart {
     0.82 0.10 0.22 setrgbcolor
     0 -0.40 moveto -0.62 0.02 -0.34 0.5 0 0.17 curveto 0.34 0.5 0.62 0.02 0 -0.40 curveto fill
-    gsave 0.5 setalpha 1 0.72 0.78 setrgbcolor -0.22 0.2 0.075 0 360 arc fill grestore
+    gsave 0.5 currentalpha mul setalpha 1 0.72 0.78 setrgbcolor -0.22 0.2 0.075 0 360 arc fill grestore
   } bind def
   /check {
     0.12 0.62 0.34 setrgbcolor 0 0 0.5 0 360 arc fill
-    gsave 0.28 setalpha 1 setgray 0 0.06 0.4 0 360 arc fill grestore
+    gsave 0.28 currentalpha mul setalpha 1 setgray 0 0.06 0.4 0 360 arc fill grestore
     1 setgray 0.1 setlinewidth 1 setlinecap 1 setlinejoin
     -0.2 0.0 moveto -0.06 -0.15 lineto 0.22 0.17 lineto stroke
   } bind def
@@ -342,7 +342,7 @@
       newpath 0 0.47 moveto 0.19 0.30 0.18 0.0 0.13 -0.24 curveto -0.13 -0.24 lineto -0.18 0.0 -0.19 0.30 0 0.47 curveto closepath fill
       gsave newpath 0 0.47 moveto 0.19 0.30 0.18 0.0 0.13 -0.24 curveto -0.13 -0.24 lineto -0.18 0.0 -0.19 0.30 0 0.47 curveto closepath clip
         0.85 0.20 0.25 setrgbcolor -0.3 0.25 0.6 0.3 rectfill
-        gsave 0.4 setalpha 0.35 0.4 0.6 setrgbcolor 0.1 -0.3 0.2 0.8 rectfill grestore
+        gsave 0.4 currentalpha mul setalpha 0.35 0.4 0.6 setrgbcolor 0.1 -0.3 0.2 0.8 rectfill grestore
       grestore
       0.25 0.45 0.80 setrgbcolor 0 0.08 0.075 0 360 arc fill
       1 setgray 0.025 setlinewidth 0 0.08 0.075 0 360 arc stroke
@@ -874,7 +874,7 @@ end
         now cp-t0 sub 0.15 div 1 min  cp-t1 now sub 0.15 div 1 min  mul
         {
           cp-o /Plate true .opt {
-            gsave /bg ink 0.72 setalpha cp-b cp-size 0.35 mul roundpath fill grestore
+            gsave /bg ink 0.72 currentalpha mul setalpha cp-b cp-size 0.35 mul roundpath fill grestore
           } if
           cp-b /c boxpoint exch cp-w 2 div sub exch cp-size 0.36 mul sub moveto
           cp-o /Karaoke false .opt {
@@ -1544,12 +1544,12 @@ end
 /.cr-draw {
   {
     dup 0 get /p eq {
-      gsave dup 3 get setalpha dup 1 get 1 index 2 get translate 4 get .motiondepth? { grestore } .mguard grestore
+      gsave dup 3 get currentalpha mul setalpha dup 1 get 1 index 2 get translate 4 get .motiondepth? { grestore } .mguard grestore
     } {
       10 dict begin
         aload pop /dr-al exch def /dr-ink exch def /dr-role exch def /dr-size exch def
         /dr-s exch def /dr-a exch def /dr-y exch def /dr-x exch def pop
-        gsave dr-a setalpha dr-ink ink dr-role dr-size face
+        gsave dr-a currentalpha mul setalpha dr-ink ink dr-role dr-size face
         dr-al /c eq { dr-x dr-s stringwidth pop 2 div sub } {
           dr-al /r eq { dr-x dr-s stringwidth pop sub } { dr-x } ifelse } ifelse
         dr-y moveto dr-s show grestore

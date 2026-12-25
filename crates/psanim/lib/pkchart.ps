@@ -60,6 +60,7 @@
   24 dict begin
     /ax-o exch def
     /ax-u ax-o /Draw 1 .opt 0 1 clamp def
+    /ax-al currentalpha def /ax-ua ax-u ax-al mul def   % the caller's opacity; the names' and ticks'
     /ax-size ax-o /Size 2.1 vmin .opt def
     /ax-b plotbox def
     ax-b aload pop /ax-h exch def /ax-w exch def /ax-y exch def /ax-x exch def
@@ -74,7 +75,7 @@
         } ifelse
         /ax-tk exch def
         0 2 ax-tk length 1 sub { /ax-i exch def
-          /ax-v ax-tk ax-i get def /ax-a ax-tk ax-i 1 add get ax-u mul def
+          /ax-v ax-tk ax-i get def /ax-a ax-tk ax-i 1 add get ax-ua mul def
           0 ax-v plotpoint /ax-ty exch def pop
           ax-o /Grid true .opt {
             gsave /line ink 0.28 ax-a mul setalpha
@@ -89,7 +90,7 @@
         ax-o /XNames known {
           /ax-names ax-o /XNames get def
           0 1 ax-names length 1 sub { /ax-i exch def
-            /muted ink ax-u setalpha
+            /muted ink ax-ua setalpha
             ax-x ax-i 0.5 add ax-names length div ax-w mul add  ax-y ax-size 1.5 mul sub moveto
             ax-names ax-i get showcenter
           } for
@@ -103,17 +104,17 @@
             0 2 ax-tk length 1 sub { /ax-i exch def
               /ax-v ax-tk ax-i get def
               ax-v 0 plotpoint pop /ax-tx exch def
-              /muted ink ax-tk ax-i 1 add get ax-u mul setalpha
+              /muted ink ax-tk ax-i 1 add get ax-ua mul setalpha
               ax-tx ax-y ax-size 1.5 mul sub moveto
               ax-v ax-o /XDecimals 0 .opt fmtfixed showcenter
             } for
           } if
         } ifelse
         % the axes themselves, drawn on
-        /line ink 1 setalpha theme /stroke get setlinewidth 1 setlinecap
+        /line ink ax-al setalpha theme /stroke get setlinewidth 1 setlinecap
         newpath ax-x ax-y ax-h add moveto ax-x ax-y lineto ax-x ax-w add ax-y lineto
         0 ax-u trimpath stroke
-        ax-u setalpha /muted ink
+        ax-ua setalpha /muted ink
         ax-o /XLabel known {
           ax-x ax-w 2 div add ax-y ax-size 3.4 mul sub moveto ax-o /XLabel get showcenter
         } if
@@ -125,7 +126,6 @@
               0 0 moveto ax-o /YLabel get showcenter grestore
           } ifelse
         } if
-        1 setalpha
       grestore
     } if
   end
@@ -160,6 +160,7 @@
     /bs-o exch def /bs-v exch def
     /bs-n bs-v length def
     /bs-u bs-o /Grow 1 .opt 0 1 clamp def
+    /bs-al currentalpha def                                     % the caller's opacity
     plotbox aload pop /bs-h exch def /bs-w exch def /bs-y exch def /bs-x exch def
     /bs-slot bs-w bs-n 1 max div def
     /bs-bw bs-slot 1 bs-o /Gap 0.3 .opt sub mul def
@@ -177,10 +178,10 @@
           bs-o /Accent known { true bs-o /Accent get { bs-i eq { pop false } if } forall { pop /line } if } if
           ink bs-bx bs-base bs-bw bs-top bs-base sub rectfill
           bs-o /Values true .opt {
-            /fg ink bs-ui 0 1 clamp setalpha /title bs-size face
+            /fg ink bs-ui 0 1 clamp bs-al mul setalpha /title bs-size face
             bs-bx bs-bw 2 div add  bs-top bs-base ge { bs-top bs-size 0.5 mul add } { bs-top bs-size 1.2 mul sub } ifelse moveto
             bs-o /Prefix () .opt bs-val bs-o /Count false .opt { bs-ui mul } if bs-o /Decimals 0 .opt fmtnum strcat bs-o /Suffix () .opt strcat showcenter
-            1 setalpha
+            bs-al setalpha
           } if
         } if
       } for
@@ -247,6 +248,7 @@
     /bs-o exch def /bs-v exch def
     /bs-n bs-v length def
     /bs-u bs-o /Grow 1 .opt 0 1 clamp def
+    /bs-al currentalpha def                                     % the caller's opacity
     plotbox aload pop /bs-h exch def /bs-w exch def /bs-y exch def /bs-x exch def
     /bs-slot bs-h bs-o /Rows bs-n 1 max .opt div def
     /bs-bh bs-slot 1 bs-o /Gap 0.3 .opt sub mul def
@@ -262,7 +264,7 @@
           /bs-by bs-y bs-h add bs-ranks bs-i get 1 add bs-slot mul sub bs-slot bs-bh sub 2 div add def
           bs-o /Roles known { bs-o /Roles get } { bs-o /Role /accent .opt } ifelse bs-i .pickrole
           ink bs-x bs-by bs-end bs-x sub 0 max bs-bh rectfill
-          bs-ui 0 1 clamp setalpha
+          bs-ui 0 1 clamp bs-al mul setalpha
           bs-o /Names known {
             /fg ink /body bs-size face
             bs-x bs-size 0.5 mul sub bs-by bs-bh bs-size 0.72 mul sub 2 div add moveto
@@ -273,7 +275,7 @@
             bs-end bs-size 0.4 mul add bs-by bs-bh bs-size 0.72 mul sub 2 div add moveto
             bs-o /Prefix () .opt bs-val bs-o /Count false .opt { bs-ui mul } if bs-o /Decimals 0 .opt fmtnum strcat bs-o /Suffix () .opt strcat show
           } if
-          1 setalpha
+          bs-al setalpha
         } if
       } for
     grestore
@@ -888,10 +890,10 @@
         } if
         /dn-a dn-a dn-sw sub def
       } for
-      dn-o /Center known dn-u 0 gt and { dn-u setalpha
+      dn-o /Center known dn-u 0 gt and { dn-u currentalpha mul setalpha
         dn-o /CenterRole /fg .opt ink
         dn-o /Center get [ dn-cx dn-ri 0.8 mul sub dn-cy dn-ri 0.3 mul sub dn-ri 1.6 mul dn-ri 0.6 mul ] /title fitface
-        dn-o /Center get [ dn-cx dn-ri sub dn-cy dn-ri sub dn-ri 2 mul dn-ri 2 mul ] /c showin 1 setalpha
+        dn-o /Center get [ dn-cx dn-ri sub dn-cy dn-ri sub dn-ri 2 mul dn-ri 2 mul ] /c showin
       } if
     grestore
   end
@@ -918,13 +920,12 @@
         } ifelse
         gsave pr-o /Dash true .opt { [ pr-size 0.35 mul dup ] 0 setdash } if 0 pr-u trimpath stroke grestore
         pr-o /Label known {
-          pr-u setalpha /body pr-size face
+          pr-u currentalpha mul setalpha /body pr-size face
           pr-o /Y known {
             /.plot .mine /x1 get pr-o /Y get plotpoint pr-size 0.35 mul add moveto pr-o /Label get showright
           } {
             pr-o /X get /.plot .mine /y1 get plotpoint pr-size 0.9 mul sub exch pr-size 0.4 mul add exch moveto pr-o /Label get show
           } ifelse
-          1 setalpha
         } if
       grestore
     } if
@@ -1093,8 +1094,9 @@
     } if
     gsave
       lb-font setfont lb-lw setlinewidth 1 setlinecap
+      /lb-ca currentalpha def                                   % the caller's opacity
       lb-k { /lb-i exch def
-        /lb-a lb-al lb-i get def
+        /lb-a lb-al lb-i get lb-ca mul def
         lb-a 0 gt {
           lb-at lb-i get aload pop /lb-y exch def /lb-x exch def
           /lb-c lb-cy lb-i get def
@@ -1148,7 +1150,7 @@
       /tr-plate tr-o /Plate true .opt def
       /tr-lw theme /stroke get 0.5 mul def
       /tr-k tr-u 3 mul 1 min /back-out ease def
-      /tr-ra tr-u 0.3 sub 0.7 div 0 1 clamp def
+      /tr-ra tr-u 0.3 sub 0.7 div 0 1 clamp currentalpha mul def
       /tr-muted [ /muted rgbof ] def /tr-bg [ /bg rgbof ] def /tr-fg [ /fg rgbof ] def
       /tr-role [ tr-o /Role /accent .opt rgbof ] def
       /tr-fb /body tr-size 0.8 mul .fontof def /tr-ft /title tr-size .fontof def
@@ -1235,7 +1237,7 @@
       gsave
         newpath sk-x sk-y sk-h sub sk-w sk-u mul sk-h 3 mul rectclip
         sk-o /Fill 0.18 .opt dup 0 gt {
-          gsave setalpha sk-pts polypath sk-z sk-y lineto sk-a sk-y lineto closepath fill grestore
+          gsave currentalpha mul setalpha sk-pts polypath sk-z sk-y lineto sk-a sk-y lineto closepath fill grestore
         } { pop } ifelse
         sk-o /Width theme /stroke get 0.7 mul .opt setlinewidth 1 setlinejoin 1 setlinecap
         sk-pts polypath stroke
@@ -1319,6 +1321,7 @@
       /hm-roles hm-o /Roles [ /surface /accent ] .opt def
       /hm-gap hm-o /Gap 0.15 vmin .opt def
       /hm-u hm-o /Draw 1 .opt 0 1 clamp def
+      /hm-al currentalpha def                                   % the caller's opacity
       hm-b aload pop /hm-h exch def /hm-w exch def /hm-y exch def /hm-x exch def
       /hm-cw hm-w hm-nc div def /hm-ch hm-h hm-nr div def
       0 1 hm-nr 1 sub { /hm-r exch def
@@ -1332,11 +1335,11 @@
                          { 0.5 sub 2 mul hm-roles 1 get hm-roles 2 get 3 -1 roll } ifelse
             } { hm-roles 0 get hm-roles 1 get 3 -1 roll } ifelse
             mixink ink
-            hm-a setalpha
+            hm-a hm-al mul setalpha
             hm-x hm-c hm-cw mul add hm-gap 2 div add
             hm-y hm-h add hm-r 1 add hm-ch mul sub hm-gap 2 div add
             hm-cw hm-gap sub 0 max hm-ch hm-gap sub 0 max rectfill
-            1 setalpha
+            hm-al setalpha
           } if
         } for
       } for
@@ -1345,15 +1348,16 @@
 } bind def
 % x y r role statuslight -     a lamp: a dot in the role with a soft halo
 /statuslight {
-  5 dict begin
+  6 dict begin
     /sl-role exch def /sl-r exch def /sl-y exch def /sl-x exch def
+    /sl-al currentalpha def                                     % the caller's opacity
     sl-role ink
     gsave
-      0.12 setalpha sl-x sl-y sl-r 1.9 mul disc
-      0.18 setalpha sl-x sl-y sl-r 1.4 mul disc
+      0.12 sl-al mul setalpha sl-x sl-y sl-r 1.9 mul disc
+      0.18 sl-al mul setalpha sl-x sl-y sl-r 1.4 mul disc
     grestore
     sl-x sl-y sl-r disc
-    gsave 1 1 1 setrgbcolor 0.35 setalpha sl-x sl-r 0.3 mul sub sl-y sl-r 0.3 mul add sl-r 0.35 mul disc grestore
+    gsave 1 1 1 setrgbcolor 0.35 sl-al mul setalpha sl-x sl-r 0.3 mul sub sl-y sl-r 0.3 mul add sl-r 0.35 mul disc grestore
   end
 } bind def
 % box opts panel -> inner     a dashboard card: the theme's surface with
@@ -1458,7 +1462,7 @@
       0 setlinecap
       % track
       dl-o /Track /line .opt ink dl-t setlinewidth
-      gsave 0.35 setalpha newpath dl-cx dl-cy dl-r dl-t 2 div sub dl-a0 dl-a0 dl-sw sub arcn stroke grestore
+      gsave 0.35 currentalpha mul setalpha newpath dl-cx dl-cy dl-r dl-t 2 div sub dl-a0 dl-a0 dl-sw sub arcn stroke grestore
       % threshold band, just outside the track
       dl-t 0.22 mul setlinewidth
       /dl-ra dl-r dl-t 0.12 mul add def
