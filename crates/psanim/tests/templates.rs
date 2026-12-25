@@ -571,12 +571,11 @@ fn a_template_edited_in_place_refuses_bad_content() {
 /// notes legible, and the round-1 template's frame 390 empty.
 const LEGIBLE: f64 = 0.3;
 /// The most frames the card may hold no legible ink between two texts:
-/// two (0.07 s). When one text has gone before the next comes, one frame
-/// can fall between them; a second allows for where the frames fall. The
-/// reviews marked a blank card of 12 frames (12.60 to 13.00 s in a
-/// from-scratch film); they also caught the round-1 template's single
-/// empty frame, at 13.0 s, in a still, which this does not fail.
-const MAX_EMPTY: usize = 2;
+/// none. The reviews marked a blank card of 12 frames, but they also caught
+/// a single one in a still (13.0 s in the round-1 template, 11.1 s in the
+/// #130 one, #136), so each text is drawn from half a frame before its
+/// start, and is legible on the frame where the last one has gone.
+const MAX_EMPTY: usize = 0;
 /// The most frames a text may take from its first rest to its whole one:
 /// 0.2 s. A text that comes in whole has no rest before it is whole; one
 /// revealed a line or a word at a time sits still, unfinished, between
@@ -897,7 +896,7 @@ fn no_note_lingers_as_a_ghost() {
 }
 
 #[test]
-fn the_card_is_never_empty_for_more_than_a_blink() {
+fn the_card_is_never_empty_even_for_one_frame() {
     scan_all(|file, s, failures| {
         for (a, len) in runs(s.walk, s.inked.len(), |k| s.inked[k] < SOME_INK) {
             if len > MAX_EMPTY {
@@ -1100,4 +1099,354 @@ fn the_path_back_label_is_shown_once() {
         "the path back's label is drawn in {} places (x0 y0 x1 y1 at 640 px): {places:?}",
         places.len()
     );
+}
+
+// ---- the process film's column, measured on rendered frames ------------------
+//
+// A sentence under a step (the key step's reason, the path back's) needs room
+// between that step and the next. Kept from the start, the room is a hole in
+// the column until the sentence comes (#157), so the steps below move down for
+// it when it is due. These tests play a film at 1280 px and read, in every
+// frame once the column has been built, where each step's node, stop,
+// arrowhead and line are. Only the columns' places across the frame and the
+// type size come from the template; every height is read from the pixels.
+
+/// What a process film shows, frame by frame, from the first in which the
+/// whole column stands.
+struct Column {
+    fps: f64,
+    /// The first frame read; the others follow it.
+    first: usize,
+    /// The step that matters most.
+    key: usize,
+    /// The step the path back leaves from, or the number of steps for none.
+    from: usize,
+    /// Per frame, per step: the middle of its node, in pixels from the top.
+    nodes: Vec<Vec<f64>>,
+    /// Per frame, per step but the last: the ink between its line and the
+    /// next step's, where a sentence under it goes, in pixels.
+    under: Vec<Vec<usize>>,
+    /// Per frame, per step: how far the ink of its stop, of the arrowhead
+    /// after it and of its line sits from where its node (for the arrowhead,
+    /// its node and the next) puts it. None where there is none.
+    parts: Vec<Vec<[Option<f64>; 3]>>,
+}
+
+/// Pixels a place may be off by and still be the same: a node's edge falls
+/// between pixels, so its middle is read to about half of one.
+const SAME: f64 = 1.0;
+
+fn scan_column(name: &str, size: [u32; 2], content: &str) -> Column {
+    let dir = dir();
+    let marker = "% ===================== nothing below here needs to change";
+    let source = template_source("process.ps")
+        .replacen(marker, &format!("{content}\n{marker}"), 1)
+        .replacen(
+            "/Size [1280 720]",
+            &format!("/Size [{} {}]", size[0], size[1]),
+            1,
+        )
+        + "\n[ pr-n key pr-from 0.8 pr-builddur add pr-spinex pr-nodex pr-textx pr-textw pr-textsize pr-bodytop 1 vmin ] { = } forall\n";
+    let options = Options {
+        read_roots: Some(vec![dir.clone()]),
+        base_dir: Some(dir),
+        ..Options::default()
+    };
+    let mut movie = Movie::load(&source, &options).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let told: Vec<f64> = movie
+        .take_output()
+        .lines()
+        .map(|l| l.trim().parse().unwrap())
+        .collect();
+    let [
+        n,
+        key,
+        from,
+        built,
+        spinex,
+        nodex,
+        textx,
+        textw,
+        textsize,
+        bodytop,
+        vmin,
+    ] = told[..]
+    else {
+        panic!("{name}: the template printed {told:?}");
+    };
+    let n = n as usize;
+    let meta = movie.meta().clone();
+    let (w, h) = (meta.pixel_width as usize, meta.pixel_height as usize);
+    let first = (built * meta.fps).round() as usize;
+    let indices: Vec<u64> = (first as u64..meta.frames).collect();
+    let mut column = Column {
+        fps: meta.fps,
+        first,
+        key: key as usize,
+        from: from as usize,
+        nodes: Vec::new(),
+        under: Vec::new(),
+        parts: Vec::new(),
+    };
+    psanim::render::render_frames_from(movie, &source, &options, &indices, 4, |r| {
+        let px = &r.premultiplied;
+        let at = |x: usize, y: usize| -> [i32; 3] {
+            let i = (y * w + x) * 4;
+            [0, 1, 2].map(|c| i32::from(px[i + c]))
+        };
+        let ground = at(2, h / 2);
+        let ink = |x: usize, y: usize| -> i32 {
+            let v = at(x, y);
+            (0..3).map(|c| (v[c] - ground[c]).abs()).max().unwrap()
+        };
+        let k = column.first + column.nodes.len();
+        // The nodes: the runs of rows inked at their left edge, under the
+        // heading and above the summary. The outline of a lit node lies
+        // outside it and is too thin to count.
+        let edge = nodex.round() as usize;
+        let top = h - (bodytop + 0.5 * vmin) as usize;
+        let nodes: Vec<f64> = runs(top, h, |y| (edge..edge + 2).any(|x| ink(x, y) > 8))
+            .into_iter()
+            .filter(|&(_, len)| len as f64 > 2.5 * vmin)
+            .take(n)
+            .map(|(y, len)| y as f64 + len as f64 / 2.0)
+            .collect();
+        assert_eq!(nodes.len(), n, "{name}: frame {k}: nodes at {nodes:?}");
+        // The middle of the ink within `reach` of `y`, from `y`.
+        let middle = |x0: f64, x1: f64, y: f64, reach: f64| -> Option<f64> {
+            let (mut sum, mut total) = (0.0, 0.0);
+            for yy in (y - reach).max(0.0) as usize..((y + reach) as usize).min(h) {
+                for x in x0 as usize..(x1 as usize).min(w) {
+                    let v = f64::from(ink(x, yy));
+                    if v > 24.0 {
+                        sum += v * (yy as f64 + 0.5 - y);
+                        total += v;
+                    }
+                }
+            }
+            (total > 0.0).then(|| sum / total)
+        };
+        let beside = (spinex + 0.35 * vmin, spinex + 0.65 * vmin + 1.0);
+        column.parts.push(
+            (0..n)
+                .map(|i| {
+                    [
+                        middle(beside.0, beside.1, nodes[i], 1.2 * vmin),
+                        (i + 1 < n)
+                            .then(|| (nodes[i] + nodes[i + 1]) / 2.0)
+                            .and_then(|y| middle(beside.0, beside.1, y, 1.2 * vmin)),
+                        middle(textx, textx + textw, nodes[i], 0.6 * textsize),
+                    ]
+                })
+                .collect(),
+        );
+        column.under.push(
+            (0..n - 1)
+                .map(|i| {
+                    let from = (nodes[i] + 0.65 * textsize) as usize;
+                    let to = (nodes[i + 1] - 0.65 * textsize) as usize;
+                    (from..to)
+                        .flat_map(|y| {
+                            (textx as usize..(textx + textw) as usize).map(move |x| (x, y))
+                        })
+                        .filter(|&(x, y)| ink(x, y) > 60)
+                        .count()
+                })
+                .collect(),
+        );
+        column.nodes.push(nodes);
+        Ok(())
+    })
+    .unwrap();
+    column
+}
+
+impl Column {
+    /// The room between step `i`'s node and the next one's, in frame `k`.
+    fn gap(&self, k: usize, i: usize) -> f64 {
+        self.nodes[k][i + 1] - self.nodes[k][i]
+    }
+
+    /// The gap between two steps with nothing between them.
+    fn pitch(&self) -> f64 {
+        (0..self.nodes[0].len() - 1)
+            .map(|i| self.gap(0, i))
+            .fold(f64::MAX, f64::min)
+    }
+
+    /// The moves of step `i`'s node: the frame before each and the frame it
+    /// ends on. A node that eases away shows its first pixels some frames
+    /// apart; one that lights up seems to shift by half a pixel, which is
+    /// not a move.
+    fn moves(&self, i: usize) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for k in 1..self.nodes.len() {
+            if self.nodes[k][i] != self.nodes[k - 1][i] {
+                match out.last_mut() {
+                    Some(m) if k - m.1 <= 6 => m.1 = k,
+                    _ => out.push((k - 1, k)),
+                }
+            }
+        }
+        out.retain(|&(a, b)| (self.nodes[b][i] - self.nodes[a][i]).abs() > SAME);
+        out
+    }
+
+    /// The steps with others below them that a sentence comes in under and
+    /// the column opens for, in that order.
+    fn rooms(&self) -> Vec<usize> {
+        let last = self.nodes[0].len() - 1;
+        [self.from].into_iter().filter(|&i| i < last).collect()
+    }
+
+    /// Frame `k` as the film counts it, with its time.
+    fn when(&self, k: usize) -> String {
+        let k = self.first + k;
+        format!("frame {k} ({:.2} s)", k as f64 / self.fps)
+    }
+}
+
+/// The process films by name, each its size and its content, as an author
+/// would edit it into the copy: the template's own, the test contents
+/// beside it, and paths back from the first, a middle and the last step.
+fn column_films() -> Vec<(String, [u32; 2], String)> {
+    let mut films: Vec<(String, [u32; 2], String)> = files("process")
+        .iter()
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            let content = if name == "process.ps" {
+                String::new()
+            } else {
+                format!("<< {} >> {{ def }} forall", film_params(&name))
+            };
+            (name, [1280, 720], content)
+        })
+        .collect();
+    let four = "/heading (Merging) def /steps [ [ (open) (Push a branch.) ] [ (test) (Tests run on it.) ] \
+                [ (read) (A person reads it.) ] [ (merge) (It joins main.) ] ] def \
+                /why (Tests catch slips.) def /summary (Machines, then a person.) def";
+    for (name, size, rest) in [
+        (
+            "back from the first",
+            [1280, 720],
+            "/key 2 def /pathback [ 0 2 (skip) (A small fix goes straight to a person.) ] def",
+        ),
+        (
+            "back from the key step, a two-line label",
+            [1280, 720],
+            "/key 1 def /pathback [ 1 0 (changes asked for) (If the tests fail on it, the author looks for the slip, mends it and pushes the branch again.) ] def",
+        ),
+        (
+            "back from the last",
+            [1280, 720],
+            "/key 3 def /pathback [ 3 0 (undo) (It is taken out again.) ] def",
+        ),
+        ("no path back", [1280, 720], "/key 0 def /pathback [ ] def"),
+        (
+            "square",
+            [1080, 1080],
+            "/key 1 def /pathback [ 2 0 (redo) (Mend it and push.) ] def",
+        ),
+        (
+            "tall",
+            [720, 1280],
+            "/key 2 def /pathback [ 1 0 (redo) (Mend it and push.) ] def",
+        ),
+    ] {
+        films.push((name.into(), size, format!("{four} {rest}")));
+    }
+    films
+}
+
+/// The most frames a step may have more than the ordinary room under it with
+/// nothing there: the 0.6 s the steps below take to move down, and two more
+/// until the sentence they make room for can be read. The room kept from the
+/// start sat empty for more than twenty seconds (#157).
+const MAX_ROOM_EMPTY: usize = 20;
+
+/// No step has empty room under it: what is there beyond the ordinary gap
+/// opens when the sentence that fills it is due.
+fn no_empty_room(name: &str, c: &Column, failures: &mut Vec<String>) {
+    let pitch = c.pitch();
+    for i in c.rooms() {
+        if i == c.key {
+            continue; // the room for the key step's reason is still kept from the start
+        }
+        let empty = |k: usize| c.gap(k, i) > pitch + SAME && c.under[k][i] < SOME_INK;
+        for (a, len) in runs(0, c.nodes.len(), empty) {
+            if len > MAX_ROOM_EMPTY {
+                failures.push(format!(
+                    "{name}: the room under step {i} is empty for {len} frames from {}",
+                    c.when(a)
+                ));
+            }
+        }
+    }
+}
+
+/// The steps below a sentence make room for it as one: every step moves once
+/// for each sentence above it and no other time; those that move go down
+/// together, each with its stop, arrowhead and line; and the sentence waits
+/// until they have.
+fn one_movement(name: &str, c: &Column, failures: &mut Vec<String>) {
+    let rooms = c.rooms();
+    let n = c.nodes[0].len();
+    let moves: Vec<_> = (0..n).map(|i| c.moves(i)).collect();
+    for (i, m) in moves.iter().enumerate() {
+        let above = rooms.iter().filter(|&&r| r < i).count();
+        if m.len() != above {
+            failures.push(format!(
+                "{name}: step {i} moves {} times, from {:?}; {above} sentences come in above it",
+                m.len(),
+                m.iter().map(|m| c.when(m.0)).collect::<Vec<_>>()
+            ));
+        }
+    }
+    for &(a, b) in &moves[n - 1] {
+        let went = |k: usize, i: usize| c.nodes[k][i] - c.nodes[a][i];
+        let room = (0..n).rfind(|&i| went(b, i) <= SAME).unwrap();
+        for k in a + 1..=b {
+            let mut say = |what: String| failures.push(format!("{name}: {}: {what}", c.when(k)));
+            for i in 0..n {
+                if i > room && (went(k, i) - went(k, n - 1)).abs() > SAME {
+                    say(format!(
+                        "step {i} has gone {} px and the last step {}",
+                        went(k, i),
+                        went(k, n - 1)
+                    ));
+                }
+                if c.nodes[k][i] < c.nodes[k - 1][i] - SAME {
+                    say(format!("step {i} goes back up"));
+                }
+                for (p, part) in ["stop", "arrowhead", "line"].into_iter().enumerate() {
+                    let still = match (c.parts[a][i][p], c.parts[k][i][p]) {
+                        (Some(x), Some(y)) => (x - y).abs() <= SAME,
+                        (x, y) => x == y,
+                    };
+                    if !still {
+                        say(format!(
+                            "step {i}'s {part} comes away from it: {:?}, then {:?}",
+                            c.parts[a][i][p], c.parts[k][i][p]
+                        ));
+                    }
+                }
+            }
+            if c.under[k][room].abs_diff(c.under[a][room]) >= SOME_INK {
+                say(format!(
+                    "the sentence under step {room} comes in before its room is open"
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_column_makes_room_for_a_sentence_when_it_comes() {
+    let mut failures = Vec::new();
+    for (name, size, content) in column_films() {
+        let c = scan_column(&name, size, &content);
+        no_empty_room(&name, &c, &mut failures);
+        one_movement(&name, &c, &mut failures);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
