@@ -3783,6 +3783,13 @@ fn a_rulers_ticks_do_not_read_the_same_however_small_the_range() {
     assert_eq!(read("[0 2e-6]", "/Ticks 2"), "0.000000 0.000001 0.000002");
     assert_eq!(read("[0 1e-7]", "/Ticks 1 /Decimals 2"), "0.00 0.00");
     assert_eq!(read("[3 4]", "/Values [3.14159265]"), "3.141593");
+    // One value that needs more takes nothing from the others.
+    let mixed = "/Values [1e-7 1.000003 1.000008 2]";
+    assert_eq!(
+        read("[0 2]", &format!("/Fade true {mixed}")),
+        "1e-7 1.000003 1.000008 2"
+    );
+    assert_eq!(read("[0 2]", mixed), "1e-7 1.0000030 1.0000080 2.0000000");
     // Values that are given are written as they were, whatever the range.
     for hi in ["1.00000999", "1.00001001"] {
         let held = read(

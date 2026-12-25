@@ -957,7 +957,11 @@
         0 2 ru-tk length 1 sub { ru-tk exch get 1e6 mul dup round sub abs 1e-6 ge or } for
       } ifelse
     } ifelse {
-      ru-tk ru-lo ru-hi ru-o /Values null .opt ru-o /Decimals .axisdecs
+      % and no fewer than it had: 1.000003 stays, beside 1e-7
+      /ru-fd ru-tk ru-lo ru-hi ru-o /Values null .opt ru-o /Decimals .axisdecs def
+      [ 0 1 ru-fd length 1 sub { /ru-i exch def
+        ru-fd ru-i get dup null ne { ru-o /Fade false .opt { [ ru-tk ru-i 2 mul get 1 ] } { ru-tk } ifelse ru-decs max } if
+      } for ]
     } { null } ifelse def
     % v len alpha .. mark     a tick, there once the line has been drawn past it
     /ru-frac ru-log { { ru-v0 div ln ru-v1 ru-v0 div ln div } } { { ru-v0 sub ru-v1 ru-v0 sub div } } ifelse def

@@ -1485,16 +1485,19 @@ fn a_time_series_makes_room_for_its_decimals_without_a_jump() {
         before = Some((right, top));
     }
     assert!(fractions > 10 && whole > 10, "{fractions} {whole}");
-    // Nor where 8e-7 gives way to 0.000001, which is twice as wide.
-    let mut before: Option<f64> = None;
-    for k in 0..=100 {
-        let v = 6e-7 + 4e-9 * f64::from(k);
-        let labels = y_labels(&[("Least", "0")], Some(v));
-        let right = labels[0].1[2];
-        if let Some(r) = before {
-            assert!((right - r).abs() < 8.0, "{v}: {r} to {right}");
+    // Nor where 8e-7 gives way to 0.000001, which is twice as wide, nor at
+    // any later number that comes in at the top. In steps this fine a glide
+    // moves by a fraction of a unit, a jump by a digit's width.
+    for (from, by) in [(8.6e-7, 2e-10), (1e-6, 1e-9), (0.24, 3e-4), (2.5, 2e-3)] {
+        let mut before: Option<f64> = None;
+        for k in 0..=100 {
+            let v = from + by * f64::from(k);
+            let right = y_labels(&[("Least", "0")], Some(v))[0].1[2];
+            if let Some(r) = before {
+                assert!((right - r).abs() < 1.0, "{v}: {r} to {right}");
+            }
+            before = Some(right);
         }
-        before = Some(right);
     }
 }
 
