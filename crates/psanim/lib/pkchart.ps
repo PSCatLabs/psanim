@@ -683,7 +683,14 @@
         } if
       } if
     ] def
-    gsave wf-marks .drawmarks grestore
+    % A growing cell's fill lies on its backing, which goes when the cell is
+    % full: anything but opaque, the marks are drawn as one group, or the
+    % backing would show through the fill until then.
+    gsave
+      currentalpha 1 lt currentblendmode /Normal ne or {
+        << >> begingroup { wf-marks .drawmarks } stopped endgroup { stop } if
+      } { wf-marks .drawmarks } ifelse
+    grestore
   end
 } bind def
 
