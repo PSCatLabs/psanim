@@ -282,8 +282,9 @@ enum AacCoder {
     /// that never fits is a render that never ends (ffmpeg's issue 26844).
     /// `twoloop` makes such frames of a sound that starts after silence
     /// (#733), and so does this coder at 9.1's default constant rate (#2).
-    /// At an average rate it drops a frame's highest bands until the frame
-    /// fits, so there is nothing to encode again.
+    /// At an average rate it drops a frame's highest bands to meet a limit
+    /// that shrinks each time the frame is encoded again, so the frame
+    /// comes to fit.
     NmrAbr,
 }
 
