@@ -84,8 +84,14 @@ function seek(t) {
 /** Move the clock to `t`, where frame `frameAt(t)` is new. */
 function jump(t) {
   seek(t);
+  afresh(t);
+}
+
+/** Of the step's sounds, those of the frame at `t` are next. */
+function afresh(t) {
   heard = frameAt(t) - 1;
-  done = -1;
+  again = [];
+  done = { frame: -1, at: 0 };
 }
 
 /** Start or stop the clock and the sound, as `playing` and `waiting` say. */
@@ -275,7 +281,14 @@ function tick() {
   const end = film.movie.frames / film.movie.fps;
   if (running() && t >= end) {
     sound(t);
+    // What it still has to play is from before the start of this round.
+    for (const s of [...queue, ...ringing.map((r) => r.s)]) {
+      s.at -= end;
+      s.frame -= film.movie.frames;
+    }
+    latest = { at: latest.at - end, when: latest.when };
     jump(t % end);
+    heard = -1;
     run();
     t = base;
   }
@@ -321,7 +334,10 @@ let out = null; // its volume: 0 when muted
  * pan]: of every frame the server has told of. */
 let said = new Map();
 let heard = -1; // the last frame whose sounds were handed over
-let done = -1; // the film's time up to which they are not to be again
+let again = []; // of those, the ones a pause cut before they began
+/** Of the frames up to `frame`, what is before the film's time `at` was
+ * played by the version before. */
+let done = { frame: -1, at: 0 };
 /** A voice's number to its samples: { buffer, ready }. */
 const voices = new Map();
 let queue = []; // the sounds whose turn it is, in the film's order
@@ -422,21 +438,22 @@ function sound(t) {
   heard = Math.max(heard, frameAt(t) - Math.ceil(LATE * fps) - 1);
   let to = frameAt(t + SOON + lag);
   while (to > heard && !said.has(to)) to--;
-  if (to <= heard) return;
+  if (to <= heard && !again.length) return;
   // On its way to start: they keep their turn.
   if (atRest() && !held()) return;
-  const due = [];
+  const due = again;
+  again = [];
   for (let k = heard + 1; k <= to; k++) {
     for (const s of said.get(k) ?? []) {
       const at = k / fps + s[2];
-      if (at > done) due.push({ at, id: s[1], gain: s[3], pan: s[4] });
+      if (k > done.frame || at >= done.at) due.push({ frame: k, at, id: s[1], gain: s[3], pan: s[4] });
     }
   }
-  heard = to;
+  heard = Math.max(heard, to);
   if (!due.length || !player || atRest()) return;
   const late = Math.max(0, t + lag - Math.min(...due.map((s) => s.at)));
   const start = player.currentTime - t - lag + late;
-  for (const s of due) queue.push({ ...s, wish: start + s.at });
+  for (const s of due) queue.push(Object.assign(s, { wish: start + s.at }));
   ring();
 }
 
@@ -456,7 +473,8 @@ function ring() {
   }
 }
 
-function ringOne(buffer, { at, gain, pan, wish }) {
+function ringOne(buffer, s) {
+  const { at, gain, pan, wish } = s;
   // Half as far from the one before as in the film, at least: but no wait
   // for the length of a stretch in which the player was at rest.
   const gap = Math.min(at - latest.at, LATE) / 2;
@@ -465,7 +483,7 @@ function ringOne(buffer, { at, gain, pan, wish }) {
   const source = new AudioBufferSourceNode(player, { buffer });
   const level = new GainNode(player, { gain });
   source.connect(level).connect(new StereoPannerNode(player, { pan })).connect(out);
-  const one = { source, level, at, when };
+  const one = { source, level, when, s };
   source.onended = () => (ringing = ringing.filter((r) => r !== one));
   source.start(when);
   ringing.push(one);
@@ -483,10 +501,23 @@ function fade({ source, level }) {
  * early by what the output takes, and is on its way out. */
 function stopHere() {
   const t = player?.currentTime ?? 0;
-  const waiting = [...ringing.filter((r) => r.when > t), ...queue].map((s) => s.at);
-  done = waiting.length ? Math.min(...waiting) - 1e-6 : Math.max(done, latest.at, base);
+  const cut = ringing.filter((r) => r.when > t).map((r) => r.s);
+  again.push(...cut, ...queue);
   hush();
-  if (film) heard = frameAt(Math.min(base, done)) - 1;
+}
+
+/** Go on in a new version, the one before at `fps`. Its sounds are others:
+ * those played already are known by their time. */
+function carry(fps) {
+  const [first] = again.filter((s) => s.frame >= 0);
+  again = [];
+  if (first) {
+    done = { frame: Math.max(heard, done.frame), at: first.at - 1e-6 };
+    heard = Math.min(heard, first.frame - 1);
+  }
+  const same = (k) => Math.ceil(((k + 1) * film.movie.fps) / fps - 1e-6) - 1;
+  heard = same(heard);
+  done.frame = same(done.frame);
 }
 
 /** Cut what rings, and what was to. */
@@ -549,6 +580,7 @@ function newFilm(f) {
   now();
   // Paused, it has stopped already.
   if (playing) stopHere();
+  const before = said.size ? film?.movie.fps : 0;
   film = f;
   said = new Map();
   voiceFailed = null;
@@ -561,7 +593,8 @@ function newFilm(f) {
   // A shorter film: the playhead goes to its last frame.
   const end = last() / f.movie.fps;
   if (base > end) seek(end);
-  heard = frameAt(base) - 1;
+  if (before) carry(before);
+  else afresh(base);
   $("scrub").max = last();
   const m = f.movie;
   $("facts").textContent = `${m.pixel_width} x ${m.pixel_height} px, ${m.fps} fps, ${m.mode}`;
