@@ -3720,7 +3720,7 @@ fn a_fading_rulers_labels_keep_their_decimals() {
     // At 4.02 the ticks at the halves are still there, too faint to see; at
     // 4.11 they are gone. The whole numbers are written 0 1 2 3 4 at both.
     let most = |hi: f64, a: &str, b: &str| {
-        let mut m = |options: &str| {
+        let m = |options: &str| {
             pixels(
                 &mut load(&format!(
                     "/scene {{ [ 20 40 160 40 ] [ 0 {hi} ] << /Fade true {options} >> ruler }} def"
