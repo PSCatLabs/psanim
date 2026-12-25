@@ -43,7 +43,7 @@ type Key = (mix::Key, Option<(PathBuf, Sig)>, u64);
 
 /// A voice: what its samples are made from.
 #[derive(Clone)]
-struct Voice {
+pub struct Voice {
     name: String,
     opts: SoundOpts,
     /// Its entry in the `--sounds` map.
@@ -75,21 +75,21 @@ impl Voices {
         self.next
     }
 
-    /// How to make voice `id`'s samples, a WAV file at `/Gain 1`, once the
-    /// lock is let go: a file takes an ffmpeg.
-    pub fn maker(
-        &self,
-        id: u64,
-    ) -> Option<impl FnOnce(&dyn Fn() -> bool) -> Result<Vec<u8>, String> + use<>> {
-        let (_, v) = self.list.get(&id)?;
-        let v = v.clone();
-        Some(move |stopped: &dyn Fn() -> bool| {
-            let samples = match &v.file {
-                Some(entry) => mix::read_entry(&v.name, entry, stopped)?,
-                None => mix::synthesize(&v.name, &v.opts, mix::RATE)?,
-            };
-            Ok(sound::wav16(&samples, 1, mix::RATE))
-        })
+    /// Voice `id`, to be made ([`Voice::wav`]) once the lock is let go.
+    pub fn get(&self, id: u64) -> Option<Voice> {
+        self.list.get(&id).map(|(_, v)| v.clone())
+    }
+}
+
+impl Voice {
+    /// Its samples at `/Gain 1`, as a WAV file: for a file of the map, by
+    /// an ffmpeg. Polls `stopped` (Ctrl-C).
+    pub fn wav(&self, stopped: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+        let samples = match &self.file {
+            Some(entry) => mix::read_entry(&self.name, entry, stopped)?,
+            None => mix::synthesize(&self.name, &self.opts, mix::RATE)?,
+        };
+        Ok(sound::wav16(&samples, 1, mix::RATE))
     }
 }
 
@@ -345,14 +345,14 @@ mod tests {
         let key = |n: u64| (mix::key("tick", &opts), None, n);
         let one = v.id(key(1), || voice("tick"));
         assert_eq!(v.id(key(1), || unreachable!()), one);
-        let wav = v.maker(one).unwrap()(&|| false).unwrap();
+        let wav = v.get(one).unwrap().wav(&|| false).unwrap();
         assert_eq!(&wav[..4], b"RIFF");
         for n in 2..=MOST_VOICES as u64 + 1 {
             v.id(key(n), || voice("tick"));
         }
-        assert!(v.maker(one).is_none());
+        assert!(v.get(one).is_none());
         assert_eq!((v.ids.len(), v.list.len()), (MOST_VOICES, MOST_VOICES));
         let other = v.id(key(0), || voice("nosuchvoice"));
-        assert!(v.maker(other).unwrap()(&|| false).is_err());
+        assert!(v.get(other).unwrap().wav(&|| false).is_err());
     }
 }

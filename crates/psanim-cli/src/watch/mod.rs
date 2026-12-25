@@ -740,11 +740,11 @@ impl Hub {
                 }
             }
             "/voice" => {
-                let make = q.number("id").and_then(|id| lock(&self.voices).maker(id));
-                match make {
-                    Some(make) => {
+                let voice = q.number("id").and_then(|id| lock(&self.voices).get(id));
+                match voice {
+                    Some(voice) => {
                         let _helper = Counted::take(&self.helpers, usize::MAX);
-                        return match make(&interrupt::caught) {
+                        return match voice.wav(&interrupt::caught) {
                             Ok(wav) => answer(to, q, 200, "audio/wav", "", &[&wav]),
                             Err(m) => {
                                 let m = json!({"error": m}).to_string();
