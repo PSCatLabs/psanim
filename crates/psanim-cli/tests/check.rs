@@ -380,6 +380,35 @@ fn a_tracked_line_is_judged_as_one_string() {
     assert!(moving.is_empty(), "{moving:?}");
 }
 
+/// Outlined type is text to `check` though its inside is empty, and a line
+/// turned to run up the page is judged where it stands (#34).
+#[test]
+fn outlined_and_turned_lines_are_judged_as_text() {
+    let src = |size: f64, y: f64, opts: &str| {
+        format!(
+            "<< /Size [320 180] /Duration 3 /FPS 30 /Background [0 0 0] >> animation /pktype use
+             /l [ (OUTLINED) ] [ 100 {y} 60 300 ] << /Size {size} /Turn 90 {opts} >> textflow 0 get def
+             /scene {{ 1 1 1 setrgbcolor l showline }} def"
+        )
+    };
+    for opts in ["", "/Outline 0.04"] {
+        let text = |size: f64, y: f64| -> Vec<String> {
+            check("outlined", &src(size, y, opts), &[])
+                .into_iter()
+                .filter(|w| w.contains("(OUTLINED)"))
+                .collect()
+        };
+        let small = text(2.0, 20.0);
+        assert_eq!(small.len(), 1, "{opts}: {small:?}");
+        assert!(small[0].starts_with("type too small"), "{opts}: {small:?}");
+        let cut = text(24.0, 100.0);
+        assert_eq!(cut.len(), 1, "{opts}: {cut:?}");
+        assert!(cut[0].contains("the top edge"), "{opts}: {cut:?}");
+        let fits = text(24.0, 20.0);
+        assert!(fits.is_empty(), "{opts}: {fits:?}");
+    }
+}
+
 #[test]
 fn text_clipped_away_is_not_judged() {
     // Drawn half off the right edge, but clipped to a band it is not in:
