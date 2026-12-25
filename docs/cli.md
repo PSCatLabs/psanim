@@ -258,15 +258,18 @@ a tenth of a second, or a frame and a half, is not one. A GIF or a PNG
 sequence has no sound, so `render` says nothing there.
 
 Nothing is said where the film stops in the silence after the song's last
-sound, nor where its length was worked out from the song: cut on one of its
-beats, or, for a film that goes on after it, from where it ends (four
-seconds after the last beat). A film cut on a beat the song does not have
-gets the note. To tell, the movie is loaded again with the song a tenth
-slower and a tenth faster (for a film that outruns it, with its end moved):
-a length worked out from the song changes, unless it is rounded to a whole
-second that stays the same. If the movie loads with no such song, or its
-setup takes more than ten seconds or 200 million steps here, nothing is
-said. The song's length is its analysis's, so `check` needs no ffprobe for
+sound, nor where its length was worked out from the song, or may have been:
+cut on one of its beats, or some time after one. To tell, the movie is
+loaded with other songs, and the note is printed only if its length stays
+the same with each. For a film that ends first they are the song slower,
+faster and later, by a second or more of the film; for one that outruns it,
+the song some seconds later, and without its end. So a film that asks for a
+beat the song does not have gets the note, and one of a length that follows
+the song's beats, their number, its tempo (where the film ends first) or its
+last sound does not. Where the movie does not load with such a song, nor
+with one a hair from its own, nothing is said, nor where all this takes over
+ten seconds (a setup of more than about three) or a setup over 200 million
+steps. The song's length is its analysis's, so `check` needs no ffprobe for
 it.
 
 Sync was measured on a movie that flashes white on every whole second,
