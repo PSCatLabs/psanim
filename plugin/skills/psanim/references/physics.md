@@ -161,13 +161,28 @@ back.
 
 Balls that land in a box settle and fall asleep: they stop moving and
 cost almost nothing, and others rest on them, so a tray holds a heap
-without jitter. A ball struck harder than `/WakeSpeed` wakes. What a
-ball holds up falls when it goes: a sleeping ball wakes when the ball it
-rests on wakes or starts to drop away from it, and the sleeping balls
-touching a ball that a pocket or the bounds take out wake; each one
-woken wakes the sleeping balls resting on it in turn. A resting ball
-rolls: nothing holds it on a slope, and rolling slows it to rest on a
-floor in a second or two.
+without jitter. A sleeping ball wakes when:
+
+- it is struck at `/WakeSpeed` or faster;
+- the ball under it draws away faster than twice the speed gravity adds
+  in one `/Step` (about 8 units a second with the defaults);
+- a ball under it or beside it leaves it, or goes from under it to beside
+  it, at any speed, and nothing else holds it up. Two balls touch while
+  the gap between them is under a tenth of `/Radius`. Something straight
+  under a ball holds it up, and so do things on both sides of it that are
+  too close together for it to drop between;
+- a ball it touches drops into a pocket or leaves the bounds;
+- the ball it rests on wakes: a stack wakes from its foot up.
+
+So what a ball holds up falls when it goes, and a heap whose balls only
+jostle sleeps on. A ball pushed so gently that it stops while still
+touching the one on it (under 11 units a second along a floor, with the
+defaults) leaves that one resting on it, a little off centre. A resting
+ball rolls: nothing holds it on a slope, and rolling slows it to rest on a
+floor in a second or two. In a crowded heap a few balls may go on jostling
+and never sleep: do not wait for `worldmoving` to be 0 there without a
+time limit. Without gravity nothing is under anything: only a strike, or
+a ball taken out, wakes a ball.
 
 A live board at rest can sleep: `stepsettled` (modes.md, "Sleeping at rest").
 
