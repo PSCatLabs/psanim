@@ -40,7 +40,7 @@ is his rule: nothing may look like a reaction to music unless it is one.
   the note under it dies away.
 - **Notes from the onsets.** Each `audio.onset` sends up one note from the
   speaker, as large as the band was loud at that moment.
-- **The cup on the set** rattles at each onset once the band is loud, so
+- **The cup on the set** rattles at each loud onset, so
   the runs in the tune are seen as well as the beats.
 - **The switch and the hiss** are `/Cues`, made by psanim's own voices: the
   hiss is sixteen short whooshes, each higher than the last.

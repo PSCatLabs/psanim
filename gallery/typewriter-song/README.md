@@ -27,6 +27,8 @@ lines and the tune changes with it ("la la la." is timed by hand, in `lakeys`):
 /words [ (a typewriter cannot sing.)  ... ] def
 ```
 
+A line has room for 28 characters, and only lower-case vowels have strings.
+
 | Letter | Sound |
 |---|---|
 | u, a, i, o, e | a string each: G, A, C, D, E (`/pluck`), low to high as on the page |
