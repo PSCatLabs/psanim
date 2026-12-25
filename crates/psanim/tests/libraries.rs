@@ -6509,3 +6509,327 @@ fn a_flow_is_pure_and_leaves_the_graphics_state_alone() {
         assert!(near(&v[k], &v[k + 3]), "{out}");
     }
 }
+
+// --- log scales (#35) --------------------------------------------------------
+
+/// A frame whose x runs over two decades and y over three.
+const LOG: &str = "[ 20 20 120 90 ] [ 1 100 /log ] [ 1 1000 /log ] plotframe";
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-6 * b.abs().max(1.0)
+}
+
+#[test]
+fn a_log_range_places_even_ratios_at_even_steps() {
+    let at = |frame: &str, x: &str, y: &str| {
+        let n = nums(&eval_at(
+            "",
+            &format!("{frame} {x} {y} plotpoint exch == =="),
+            0.0,
+        ));
+        (n[0], n[1])
+    };
+    for (x, y, want) in [
+        ("1", "1", (20.0, 20.0)),
+        ("10", "10", (80.0, 50.0)),
+        ("100", "1000", (140.0, 110.0)),
+        ("1000", "0.1", (200.0, -10.0)),
+    ] {
+        let got = at(LOG, x, y);
+        assert!(
+            close(got.0, want.0) && close(got.1, want.1),
+            "{x} {y}: {got:?}"
+        );
+    }
+    // One axis alone, and a range that runs down.
+    let got = at(
+        "[ 20 20 120 90 ] [ 0 10 ] [ 1000 1 /log ] plotframe",
+        "5",
+        "100",
+    );
+    assert!(close(got.0, 80.0) && close(got.1, 50.0), "{got:?}");
+    // A plain range after a log one is linear again.
+    let got = at(
+        &format!("{LOG} [ 20 20 120 90 ] [ 0 10 ] [ 0 100 ] plotframe"),
+        "0",
+        "50",
+    );
+    assert!(close(got.0, 20.0) && close(got.1, 65.0), "{got:?}");
+    // The box of a range of the data.
+    let b = nums(&eval_at(
+        "",
+        &format!("{LOG} [ 1 10 ] [ 10 100 ] plotregion =="),
+        0.0,
+    ));
+    for (got, want) in b.iter().zip([20.0, 50.0, 60.0, 30.0]) {
+        assert!(close(*got, want), "{b:?}");
+    }
+}
+
+#[test]
+fn on_a_log_axis_the_line_its_dot_and_its_reading_agree() {
+    let pts = "/pts [ [1 10] [10 1000] [100 1] ] def";
+    let at = |x: &str| nums(&eval_at(pts, &format!("{LOG} pts {x} lineat =="), 0.0))[0];
+    assert!(close(at("1"), 10.0) && close(at("10"), 1000.0));
+    // Half-way along the first step is x = 10^0.5, and 10 to 1000 is then 100.
+    assert!(close(at("10 0.5 exp"), 100.0), "{}", at("10 0.5 exp"));
+    for u in ["0.13", "0.5", "0.8"] {
+        // The point u along the drawn segment, in data coordinates.
+        let n = nums(&eval_at(
+            pts,
+            &format!(
+                "{LOG} [ pts 0 get pts 1 get ] plotline 0 {u} trimpath currentpoint newpath
+                 .plotdata /y exch def /x exch def y == pts x lineat =="
+            ),
+            0.0,
+        ));
+        assert!(close(n[0], n[1]), "{u}: {n:?}");
+    }
+    // Values alone are spread evenly across the frame, log or not.
+    let v = nums(&eval_at(
+        "",
+        &format!(
+            "{LOG} [ 1 100 10 ] 10 0.5 exp lineat == [ 1 100 10 ] seriesline 0 0.0001 trimpath newpath"
+        ),
+        0.0,
+    ))[0];
+    assert!(close(v, 10.0), "{v}");
+    // With no plot frame at all lineat still reads plain numbers.
+    assert_eq!(
+        nums(&eval_at("", "[[0 0] [10 100]] 5 lineat ==", 0.0)),
+        [50.0]
+    );
+}
+
+#[test]
+fn log_ticks_are_the_decades_with_2_and_5_where_there_is_room() {
+    let ticks = |lo: &str, hi: &str| {
+        let n = nums(&eval_at(
+            "",
+            &format!("{lo} {hi} 5 false .logticks =="),
+            0.0,
+        ));
+        let mut v: Vec<f64> = n
+            .chunks(2)
+            .inspect(|t| assert_eq!(t[1], 1.0))
+            .map(|t| t[0])
+            .collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    let same = |lo: &str, hi: &str, want: &[f64]| {
+        let got = ticks(lo, hi);
+        assert!(
+            got.len() == want.len()
+                && got
+                    .iter()
+                    .zip(want)
+                    .all(|(a, b)| (a / b - 1.0).abs() < 1e-9),
+            "{lo}..{hi}: {got:?}"
+        );
+    };
+    same("1", "1000", &[1.0, 10.0, 100.0, 1000.0]);
+    same("1000", "1", &[1.0, 10.0, 100.0, 1000.0]);
+    same("1", "100", &[1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0]);
+    same("0.001", "1", &[0.001, 0.01, 0.1, 1.0]);
+    same("30", "240", &[50.0, 100.0, 200.0]);
+    same("200", "900", &[200.0, 400.0, 600.0, 800.0]);
+    same("1", "1e8", &[1.0, 1e2, 1e4, 1e6, 1e8]);
+    // Each number has the decimals it needs; /Short shortens the long ones.
+    for (v, short, want) in [
+        ("0.01", "false", "0.01"),
+        ("1", "false", "1"),
+        ("1000", "false", "1,000"),
+        ("1500", "true", "1.5k"),
+        ("2000000", "true", "2M"),
+        ("0.02", "true", "0.02"),
+        ("999", "true", "999"),
+    ] {
+        assert_eq!(
+            eval_at("", &format!("{v} 0 {short} .ticktext ="), 0.0),
+            want
+        );
+    }
+}
+
+#[test]
+fn log_ticks_fade_smoothly_while_the_range_crosses_decades() {
+    // The end moves from under half a decade to ten, a two-hundredth of a
+    // decade a step: no tick that is inside the range changes by much.
+    // In parts, since a movie's printed text is cut at 64 KB.
+    let frames: Vec<Vec<f64>> = (80..2000)
+        .step_by(192)
+        .flat_map(|k| {
+            arrays(&eval_at(
+                "",
+                &format!(
+                    "{k} 1 {} {{ 200 div 10 exch exp 1 exch 5 true .logticks == }} for",
+                    k + 191
+                ),
+                0.0,
+            ))
+        })
+        .collect();
+    assert_eq!(frames.len(), 1920);
+    let find = |f: &[f64], v: f64| {
+        f.chunks(2)
+            .find(|t| (t[0] / v - 1.0).abs() < 1e-6)
+            .map_or(0.0, |t| t[1])
+    };
+    let mut partial = 0;
+    for (k, w) in frames.windows(2).enumerate() {
+        let hi = 10f64.powf((80 + k) as f64 / 200.0);
+        for t in w[0].chunks(2).chain(w[1].chunks(2)) {
+            if t[0] < hi * 0.9999 {
+                let (a, b) = (find(&w[0], t[0]), find(&w[1], t[0]));
+                assert!((a - b).abs() < 0.1, "1..{hi}: tick {} {a} -> {b}", t[0]);
+                partial += (a > 0.1 && a < 0.9) as usize;
+            }
+        }
+        let full = w[0].chunks(2).filter(|t| t[1] > 0.99).count();
+        assert!(full >= 2, "1..{hi}: only {full} ticks at full strength");
+        // 1 is a tick of every set from here on, so it never dims.
+        if hi > 6.0 {
+            assert!(find(&w[0], 1.0) > 0.999, "1..{hi}: {:?}", w[0]);
+        }
+    }
+    assert!(partial > 50, "ticks fade, and do not jump: {partial}");
+}
+
+#[test]
+fn a_value_with_no_place_on_a_log_axis_is_named_and_leaves_nothing_behind() {
+    let own = "[ 20 20 120 90 ]";
+    for (call, says) in [
+        ("5 0 plotpoint", "plotpoint: 0 has no place"),
+        ("[ [1 5] [2 0] ] 1 3 dots", "dots: 0 has no place"),
+        ("[ [1 5] [2 -3] ] plotline", "plotline: -3 has no place"),
+        ("[ 1 2 0 ] seriesline", "seriesline: 0 has no place"),
+        ("<< /Y 0 >> plotrule", "plotrule: 0 has no place"),
+        ("<< /X -1 >> plotrule", "plotrule: -1 has no place"),
+        ("0 5 << >> plotmark", "plotmark: 0 has no place"),
+        ("[ 0 2 ] [ 1 10 ] plotregion", "plotregion: 0 has no place"),
+        (
+            "<< /YValues [ 0 10 ] >> plotaxes",
+            "plotaxes: 0 has no place",
+        ),
+        ("[ [1 5] [2 0] ] 1.5 lineat", "lineat: 0 has no place"),
+        ("[ [1 5] [2 0] ] 1.5 << >> tracer", "tracer: 0 has no place"),
+        (
+            "[ [ [1 5] [2 0] ] ] [ (a) ] << >> serieslabels",
+            "serieslabels: 0 has no place",
+        ),
+        (
+            "[ 0 3 ] << /Time [ 0 1 ] >> barcues",
+            "barcues: 0 has no place",
+        ),
+        ("[ 3 4 ] << >> bars", "bars: a log axis has no zero"),
+        (
+            "[ [1 2] ] << /Stack true >> bars",
+            "bars: a log axis has no zero",
+        ),
+        ("[ 3 4 ] << >> hbars", "hbars: a log axis has no zero"),
+        (
+            &format!("{own} [ 0 1 /log ] [ 0 1 ] plotframe"),
+            "plotframe: 0 has no place",
+        ),
+        (
+            &format!("{own} [ 0 1 /ln ] [ 0 1 ] plotframe"),
+            "plotframe: a range is [lo hi], or [lo hi /log]",
+        ),
+        (
+            &format!("{own} [ 0 10 /log ] << >> ruler"),
+            "ruler: 0 has no place",
+        ),
+        (
+            &format!("{own} [ 1 10 /log ] << /Values [ 0 ] >> ruler"),
+            "ruler: 0 has no place",
+        ),
+        (
+            &format!("[ [ 1 0 ] ] {own} << /Range [ 1 10 /log ] >> heatmap"),
+            "heatmap: 0 has no place",
+        ),
+        (
+            &format!("[ 1 2 ] {own} << /Range [ 1 10 /log ] >> sparkline"),
+            "sparkline: no log scale here",
+        ),
+        (
+            &format!("5 {own} << /Range [ 1 10 /log ] >> dial"),
+            "dial: no log scale here",
+        ),
+    ] {
+        let mut m = load(&format!("/scene {{ {LOG} {call} }} def"));
+        let e = m.render_at(0.0).unwrap_err().to_string();
+        assert!(e.contains(says), "`{call}` says: {e}");
+        // Caught, it leaves no dictionary open and has drawn nothing.
+        let mut m = load(&format!(
+            "/scene {{ {LOG} /open countdictstack def {{ {call} }} stopped ==
+               countdictstack open sub == clear }} def"
+        ));
+        m.take_output();
+        let drawn = ink_at(&mut m, 0.0);
+        let out = m.take_output();
+        assert_eq!(
+            out.split_whitespace().collect::<Vec<_>>(),
+            ["true", "0"],
+            "`{call}`"
+        );
+        assert!(drawn.is_none(), "`{call}` drew {drawn:?}");
+    }
+}
+
+#[test]
+fn bars_stand_on_the_axis_that_is_not_log() {
+    // Upright bars over a log x, and level ones beside a log y, have a zero.
+    let mut m = load(
+        "/scene { [ 20 20 120 90 ] [ 1 100 /log ] [ 0 10 ] plotframe
+           [ 5 ] << /Values false >> bars } def",
+    );
+    assert!(ink_at(&mut m, 0.0).is_some());
+    let mut m = load(
+        "/scene { [ 20 20 120 90 ] [ 0 10 ] [ 1 100 /log ] plotframe
+           [ 5 ] << /Values false >> hbars } def",
+    );
+    assert!(ink_at(&mut m, 0.0).is_some());
+}
+
+#[test]
+fn log_axes_a_ruler_a_heatmap_and_cues_follow_the_scale() {
+    // The upright grid line of 10 is half-way along 1..100.
+    let mut m = load(
+        "<< /line [1 0 0] /muted [0 0 0] /grid [1 0 0] >> usetheme
+         /scene { [ 20 30 160 80 ] [ 1 100 /log ] << /Size 10 >> ruler } def",
+    );
+    let f = m.render_at(0.0).unwrap();
+    let red = |x: u32, y: u32| f.premultiplied[((y * f.width + x) * 4) as usize];
+    let (_, y0, _, y1) = channel_box(&f, 0).unwrap();
+    let low = (y0..y1).rev().find(|y| (90..110).any(|x| red(x, *y) > 100));
+    let row = low.expect("a tick near the middle");
+    assert!(
+        (99..=101).any(|x| red(x, row) > 100),
+        "10 is half-way from 1 to 100"
+    );
+    // Equal ratios, equal steps of pitch, by /Range and by the plot frame.
+    for call in [
+        "[ 1 10 100 ] << /Time [ 0 1 ] /Range [ 1 100 /log ] /Low 100 /Octaves 2 >> barcues",
+        "[ 20 20 120 90 ] [ 0 3 ] [ 1 100 /log ] plotframe
+         [ 1 10 100 ] << /Time [ 0 1 ] /Low 100 /Octaves 2 >> barcues",
+    ] {
+        let p = nums(&eval_at(
+            "",
+            &format!("{call} {{ 2 get /Pitch get == }} forall"),
+            0.0,
+        ));
+        for (got, want) in p.iter().zip([100.0, 200.0, 400.0]) {
+            assert!(close(*got, want), "{p:?}");
+        }
+    }
+    // A cell of 10 in 1..100 is the colour of 0.5 in 0..1.
+    let cell = |v: &str, range: &str| {
+        let mut m = load(&format!(
+            "/scene {{ [ [ {v} ] ] [ 20 20 100 80 ] << /Range [ {range} ] >> heatmap }} def"
+        ));
+        pixels(&mut m, 0.0)
+    };
+    assert!(cell("10", "1 100 /log") == cell("0.5", "0 1"));
+    assert!(cell("10", "1 100 /log") != cell("10", "1 100"));
+}
