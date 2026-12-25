@@ -259,7 +259,7 @@ beats have the strongest bass and the largest change of spectrum) was
 right on ten synthetic pieces and wrong on Fresh, where it put the bar on
 the fourth beat with more confidence than it had in one of the right
 ones. A film that knows its music counts from the beat it knows:
-`countnow 3 sub 4 mod`.
+`countnow 3 sub 4 fmod`.
 
 **In a movie.** `/audio.beat tempo`, in setup, has the tempo words follow
 the track; `eventtime` gives the time of a beat still to come:

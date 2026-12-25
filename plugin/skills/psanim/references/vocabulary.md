@@ -1102,7 +1102,7 @@ n beats at the tempo, in seconds: write times and storyboard lengths in beats (`
 
 `-  countnow  n`
 
-The beat the film is on, as a number that grows by 1 every beat (movie clock): its whole part is the beat's index, `countnow 4 mod` the place in a bar of four. On a track (`/audio.beat tempo`) it is k at event k, counted from 0, and goes evenly from each to the next; before the first it is below 0 and after the last it goes on, at the tempo of the beats there, so test `countnow 0 ge` before using it as an index. It is 0 throughout when the track has no events. A track is read on the movie's own clock, inside a component too. A live track's next beat is not known yet, so between beats the count goes on at the tempo so far and is set right when the beat comes, back a little if it is late.
+The beat the film is on, as a number that grows by 1 every beat (movie clock): its whole part is the beat's index, `countnow 4 fmod` the place in a bar of four. On a track (`/audio.beat tempo`) it is k at event k, counted from 0, and goes evenly from each to the next; before the first it is below 0 and after the last it goes on, at the tempo of the beats there, so test `countnow 0 ge` before using it as an index. It is 0 throughout when the track has no events. A track is read on the movie's own clock, inside a component too. A live track's next beat is not known yet, so between beats the count goes on at the tempo so far and is set right when the beat comes, back a little if it is late.
 
 ### `kick`
 

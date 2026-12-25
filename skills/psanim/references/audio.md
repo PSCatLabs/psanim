@@ -16,7 +16,8 @@ is still a function of time.
 
 **Give every command the song.** `check`, `sheet`, `frame` and `render`
 take `--audio song.ogg` (the MCP tools take `audio`). Without it there is no
-beat and every level is 0, so you would be judging another film. `render`
+beat and every level is 0, so you would be judging another film. The same
+goes for `--audio-offset`, if the film begins inside the song. `render`
 also puts the sound into the file. (A WAV needs no ffmpeg to be read;
 anything else does.)
 
@@ -50,11 +51,14 @@ are the beats, by number. Read off it, and write down as beat numbers:
   through the middle and the top on every second beat is the clap or snare.
   Short marks in the top rows, between the beats, are the hats. So you can
   give each its own thing on the screen.
+- **The rests.** A gap in every row is a silence: a good place to end, and
+  the end of the sound is often before the end of the file.
 - **The strong beats.** psanim finds no bars. The red line every fourth
   beat is only a count from beat 0: look whether the parts start on it.
 
 **A part of a long song:** `--audio-offset -30` starts the film 30 seconds
-into the song (`render` cuts the end at the film's). The beats keep the
+into the song (`render` cuts the end at the film's); give it to every
+command. The beats keep the
 song's numbers, so beat 64 on the map is still beat 64.
 
 ## Cut to the track
@@ -96,8 +100,9 @@ drifts, so a time worked out from the tempo is off by the end of the song.
   step the clock has started again from 0: wrap the call,
   `{ 17 beatat 0.3 sub { ... } after } globally`.
 - **`kick`** is 1 on each beat and falls to 0 before the next; `countnow` is
-  the beat the film is on (below 0 before the first), so `countnow 4 mod`
-  is the place in a group of four. `2 counts` is how *long* two beats last.
+  the beat the film is on (below 0 before the first), so `countnow 4 fmod`
+  is the place in a group of four (`fmod`, since `mod` takes integers
+  only). `2 counts` is how *long* two beats last.
   The rest of the beat words: [stage.md](stage.md#the-beat-of-a-real-track).
 - **A step on every beat** (a needle, a counter, a sun that climbs) should
   arrive with the beat too, so move in the last part of the beat before:
@@ -128,6 +133,7 @@ Measured with `check --sync` at 30 frames a second, each 0.3 s long:
 |---|---|
 | a hard cut on beat k | on the beat |
 | `kick` on a size | on the beat |
+| something that switches at beat k: a lamp lights, a colour turns | on the beat, as sharp as a cut |
 | `k beatat 0.3 sub [/pop 0.3 /quad-in]` (also `/drop`, `/zoom`, `/slide-left` with an `-in` easing) | on the beat: it speeds up and stops there |
 | `k beatat [/pop 0.3]`, `[/rise 0.3]`, started on the beat | on the beat, now and then 2 to 4 frames after; it settles later |
 | `k beatat 0.3 sub [/pop 0.3]`, `[/rise 0.3]`, `[/mask-up 0.3]` | 6 or 7 frames early: these ease out, so they do most of their moving at once |
@@ -136,12 +142,21 @@ Measured with `check --sync` at 30 frames a second, each 0.3 s long:
 So for a hit, **start early and ease in**, or cut. The default easings start
 fast and settle, which is right for calm things: start those on the beat.
 
+- **A switch reads better with a flare**, bright at the beat and gone in half
+  a second. Add `8 flare` to a size, a glow or a colour:
+
+  ```postscript partial
+  /flare { beatat now exch sub dup 0 lt { pop 0 }         % 1 at beat k, 0 before it
+    { -5 mul 2.718 exch exp } ifelse } def
+  ```
+
 - **Finish one before the next beat.** A move that is still large at the
   next beat hides what happens there.
 - **`check` calls a hard stop "abrupt",** and `check --all` more often: that
   is what you made. Declare those times with the cuts, in the animation
-  dictionary, and only the pops you did not mean are left:
-  `/Cuts [ 8 beatat 16 beatat ]`.
+  dictionary, `/Cuts [ 8 beatat 16 beatat ]`, and the pops you did not mean
+  are left. It also silences a mistake at those times: run `check --all`
+  once before you add it.
 
 ## React to a band
 
@@ -224,7 +239,10 @@ psanim sheet film.ps --audio song.ogg --from 5.0 --to 5.8 --count 24 --cols 6 -o
    switch, `/pulse /pulse 1 param def` and `kick pulse mul`, and measure with
    `--param pulse=0`. A beat you did not use then has "no clear change",
    which is fine. Look at the ones you meant. The text shows the first 24
-   beats; `--json` has them all, in `sync.looks`.
+   beats; `--json` has them all, in `sync.looks`, with how much of the
+   picture each `change` was: one far smaller than your other hits is on the
+   beat and still not seen. **One frame early or late is as near as it
+   gets**: a beat falls between two frames, and the count is from the later.
 2. **The sheet** shows every frame around one hit with the sound under it:
    the red line is the beat, the arrows are the frames. The hit is right
    when the frame on the red line is the first of the new picture (a cut) or
@@ -284,6 +302,6 @@ one, so the same movie renders to a film.
 - **A beat that is not there.** In a break the count goes on; in speech or a
   held chord there is none; random clicks may be given one.
 - **No bars.** Find the strong beat yourself and count from it:
-  `countnow 3 sub 4 mod` is 0 on beats 3, 7, 11.
+  `countnow 3 sub 4 fmod` starts again from 0 on beats 3, 7, 11.
 - **Onsets are not beats.** `/audio.onset` marks every note and hat, hundreds
   a minute in busy music: use it for sparks, not for cuts.

@@ -426,6 +426,13 @@ and a length in seconds.
   caption on top of `a` but under `b`, so it dissolves away with `a`.
   This cannot be detected: draw shared things after all the beats.
 
+## `typecheck in mod`
+
+`mod` takes integers, and `now`, `countnow` and nearly everything worked out
+from them are reals. `countnow 4 fmod` is the remainder of a real, never
+below 0; `countnow floor cvi 4 mod` is an integer, for `get`
+(below 0 before the first beat).
+
 ## My smoothing does nothing
 
 `/v v 0.9 mul /audio.level signal 0.1 mul add def` in `scene` keeps nothing:
