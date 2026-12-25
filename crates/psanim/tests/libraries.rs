@@ -1764,6 +1764,45 @@ fn consecutive_transitions_over_many_beats_are_the_reels() {
 }
 
 #[test]
+fn transitions_between_beats_are_the_reels_with_blur_a_kept_canvas_and_steps() {
+    let load = |keys: &str, scene: &str| {
+        Movie::load(
+            &format!(
+                "[ /a 1 [0.4 /dissolve] /b 1 [0.4 /push-left] /c 1 ] storyboard
+                 << /Size [40 20] /Duration storylength /FPS 10 {keys} >> animation
+                 /x 0 def
+                 /pa {{ 1 0 0 backdrop 1 setgray now 30 mul x add 5 8 8 rectfill }} def
+                 /pb {{ 0 0 1 backdrop 1 1 0 setrgbcolor 20 10 now 8 mul x add 0 360 arc fill }} def
+                 /pc {{ 0 1 0 backdrop 0 setgray 5 now 10 mul x add 8 8 rectfill }} def
+                 {scene} def"
+            ),
+            &Options::default(),
+        )
+        .unwrap_or_else(|e| panic!("{keys}: {e}"))
+    };
+    let beats = "/scene { /a { pa } inbeat /b { pb } inbeat /c { pc } inbeat }";
+    let reel =
+        "/scene { [ [1 { pa }] [0.4 /dissolve] [1 { pb }] [0.4 /push-left] [1 { pc }] ] reel }";
+    let step = "/step { /x x 0.1 add def } def";
+    for (keys, step) in [
+        ("/MotionBlur 8 /Shutter 1", ""),
+        ("/Persist true", ""),
+        ("/StepRate 40", step),
+    ] {
+        let mut sb = load(keys, &format!("{step} {beats}"));
+        let mut hand = load(keys, &format!("{step} {reel}"));
+        // Every frame, in order: a kept canvas and a simulation need it.
+        for k in 0..22 {
+            let t = f64::from(k) / 10.0;
+            assert!(
+                pixels(&mut sb, t) == pixels(&mut hand, t),
+                "{keys} at t = {t}"
+            );
+        }
+    }
+}
+
+#[test]
 fn beats_drawn_out_of_order_in_a_transition_are_an_error() {
     let mut m = story_movie("[1 /dissolve]", "/b { pb } inbeat /a { pa } inbeat");
     let e = m.render_at(1.5).map(|_| ()).expect_err("out of order");

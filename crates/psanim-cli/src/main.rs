@@ -2144,7 +2144,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         let (_, beat) = beat_starts[i];
         let list: Vec<u64> = blank.iter().map(|b| b.0).collect();
         warnings.push(format!(
-            "blank frame{} {list:?} (t={t0:.2}s) where storyboard beat /{} starts at {:.2}s: the frames either side draw, this draws nothing. The beat before ends before /{} draws: check that the two `inbeat` bodies cover their whole spans (a body that waits for its first frame, or a `during` cut short, leaves a gap), or declare an intended dip with `/Cuts [{t0:.2}]` ({})",
+            "blank frame{} {list:?} (t={t0:.2}s) where storyboard beat /{} starts at {:.2}s: the frames either side draw, this draws nothing. The beat before ends before /{} draws: check that the two `inbeat` bodies cover their whole spans (a body that waits for its first frame, or a `during` cut short, leaves a gap). Where one fades out and the next fades in, join them with a transition (`[0.5 /dissolve]` between the two beats in the storyboard, each then painting its own `ground`) or draw something across the cut. Declare an intended dip with `/Cuts [{t0:.2}]` ({})",
             if list.len() == 1 { "" } else { "s" },
             beat.name,
             beat.start,
