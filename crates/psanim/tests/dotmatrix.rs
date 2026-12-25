@@ -446,7 +446,7 @@ fn the_times_it_publishes_are_when_the_picture_shows_them() {
     let p = format!("{RED} /Text () /Banner (HI) /PageLines 18 /Tear /end /Speed 60");
     let nums = |key: &str| -> Vec<f64> {
         eval(&p, &format!("/x /{key} componentvalue =="))
-            .split(|c: char| c == '[' || c == ']' || c == ' ')
+            .split(['[', ']', ' '])
             .filter_map(|w| w.parse().ok())
             .collect()
     };
