@@ -332,6 +332,70 @@ fn twiddle_dances_only_to_music_and_sleeps_still_without_it() {
     assert_eq!(frame_at(&mut m, 6.0), frame_at(&mut m, 9.0));
 }
 
+/// How high Twiddle gets, as the highest painted row (0 is the top) over the
+/// frames from `from` to `to` seconds.
+fn highest(m: &mut Movie, from: f64, to: f64) -> usize {
+    let mut top = 200;
+    let mut t = from;
+    while t < to {
+        let px = frame_at(m, t);
+        let row = (0..200)
+            .find(|y| (0..200).any(|x| px[(y * 200 + x) * 4 + 1] > 60))
+            .unwrap();
+        top = top.min(row);
+        t += 0.1;
+    }
+    top
+}
+
+#[test]
+fn twiddle_range_spreads_a_songs_narrow_level_over_his_steps() {
+    // A song's level keeps to a part of the scale: here 0.55 for four
+    // seconds, then 0.7. The level falls away between the beats, as music's
+    // does.
+    let mut csv = String::from("t,level,beat!\n");
+    for k in 0..80 {
+        let loud = if k < 40 { 0.55 } else { 0.7 };
+        let level = if k % 5 < 3 { loud } else { loud - 0.2 };
+        let beat = if k % 5 == 0 { "x" } else { "" };
+        csv += &format!("{:.1},{level},{beat}\n", k as f64 * 0.1);
+    }
+    let climb = |params: &str| {
+        let mut m = twiddle(
+            &format!("/Beat /beat /Level /level {params}"),
+            Some(csv.as_str()),
+        );
+        let quiet = highest(&mut m, 2.0, 3.5);
+        let loud = highest(&mut m, 6.0, 7.5);
+        (quiet as i64, loud as i64)
+    };
+    let (quiet, loud) = climb("");
+    let (quiet_ranged, loud_ranged) = climb("/Range [0.5 0.7]");
+    assert!(loud_ranged < quiet_ranged, "the loud beats hop higher");
+    assert!(
+        quiet_ranged - loud_ranged > quiet - loud,
+        "with /Range the difference is larger: {quiet_ranged} to {loud_ranged}, \
+         against {quiet} to {loud}"
+    );
+    // A /Range he cannot use is an error that says what it should be.
+    for bad in ["[0.7 0.5]", "[0.5 0.5]", "[0.5]", "0.5", "[/a 1]"] {
+        let mut m = twiddle(
+            &format!("/Beat /beat /Level /level /Range {bad}"),
+            Some(csv.as_str()),
+        );
+        let e = m.render_at(0.5).map(|_| ()).expect_err(bad).to_string();
+        assert!(e.contains("/Range is [low high]"), "{bad}: {e}");
+    }
+    // A step keeps the loudness its beat had: what the level does later in
+    // the beat changes nothing.
+    let dips =
+        "t,level,beat!\n0,0.9,x\n0.2,0.9,\n0.3,0.1,\n0.5,0.9,x\n0.7,0.9,\n0.8,0.1,\n1,0.9,x\n";
+    let flat = dips.replace(",0.1,", ",0.9,");
+    let mut a = twiddle("/Beat /beat /Level /level", Some(dips));
+    let mut b = twiddle("/Beat /beat /Level /level", Some(&flat));
+    assert_eq!(frame_at(&mut a, 0.9), frame_at(&mut b, 0.9));
+}
+
 #[test]
 fn twiddle_listening_to_the_audio_feed_dances_while_there_is_sound() {
     // The visualizers' fixture: music to 22 s, 24 dB down to 28 s, silence

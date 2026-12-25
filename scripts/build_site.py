@@ -456,7 +456,7 @@ GALLERY_ORDER = [
     "orrery", "afterglow", "paper-boat", "tidewater", "murmuration", "taiji", "chalk-proof", "chalk-lecture", "evening-harbour",
     "tesseract", "lissajous", "halftone", "neon", "ripple", "letter", "epicycles", "one-frame",
     "birthday", "bars-you-can-hear", "canon", "circle-area", "complete-the-square", "end-credits", "fresh", "heron", "how-it-works",
-    "buildfarm", "morph-clock", "campfire", "ship-it", "salt-roads", "twiddle", "departures",
+    "buildfarm", "morph-clock", "campfire", "ship-it", "salt-roads", "twiddle", "typewriter-song", "departures",
     "news-sign", "kayaks", "huzzah", "builds-passed", "signage", "banner", "turing", "automata",
     "logo",
 ]
