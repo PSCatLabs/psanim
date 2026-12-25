@@ -627,10 +627,8 @@ impl Ctx {
     /// The movie uses `times` as moments of its own, for `check` to tell
     /// one that was a missing event's (`Movie::silent_tracks`).
     pub fn note_times(&self, times: &[f64]) {
-        match &self.signals.stand_in {
-            Some((_, t)) => self.silent.note_stand_in(times, *t),
-            None => self.silent.note_times(times, self.global_t),
-        }
+        let replay = self.signals.stand_in.is_some();
+        self.silent.note_times(times, self.global_t, replay);
     }
 
     /// `steadyfor`: the frame promises its picture holds for `d` more

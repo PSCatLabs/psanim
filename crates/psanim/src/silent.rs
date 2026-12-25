@@ -50,13 +50,20 @@ pub struct SilentTrack {
 
 /// A time from here on may rest on the million `eventtime` answers.
 const LATE: f64 = 0.9 * NEVER;
-/// What a second look answers instead: past every guard a million is past
-/// (`1e5 gt`, `1e6 ge`), and no number a movie has of its own.
+/// What a replay answers instead: past every guard a million is past
+/// (`1e5 gt`, `1e6 ge`).
 const STAND_IN: f64 = 2_718_281.0;
-/// How far from it a time that rests on it may be.
-const NEAR: f64 = 1e5;
-/// The most moments, and the most tracks, a second look is taken at.
-const MAX_LOOKS: usize = 8;
+/// The most tracks replayed for.
+const MAX_REPLAYS: usize = 8;
+/// The most moments a replay draws.
+const MAX_MOMENTS: usize = 16;
+/// The most late times a replay keeps.
+const MAX_USED: usize = 1 << 16;
+/// How many interpreter steps a replay may take: this many times what the
+/// movie took as it is, and some. One that takes more waits for the million
+/// itself (`{ /name k eventtime 1000000 eq { exit } if ... } loop`).
+const PACE: u64 = 4;
+const SLACK: u64 = 1_000_000;
 
 fn is_late(t: f64) -> bool {
     t.is_finite() && t >= LATE
@@ -71,12 +78,15 @@ pub(crate) struct Silent {
     /// The movie does something only a live host reads (`steadyfor`,
     /// `stepsettled`, `hitregion`): its events are the host's to send.
     hosted: Cell<bool>,
-    /// The late times the movie used, and the moment of the movie's clock
-    /// it first used each: its own (`0 1e6 { } during`), or a missing
-    /// event's.
-    late: RefCell<Vec<(f64, f64)>>,
-    /// On a second look: the movie used the stand-in as a time.
-    pub rests: Cell<bool>,
+    /// Moments of the movie's clock at which it used a late time: its own
+    /// (`0 1e6 { } during`), or a missing event's. Spread over the frames
+    /// drawn: of the moments seen, every `stride`-th is kept.
+    moments: RefCell<Vec<f64>>,
+    stride: Cell<usize>,
+    seen: Cell<usize>,
+    last: Cell<Option<f64>>,
+    /// In a replay, every late time used, in order.
+    used: RefCell<Vec<f64>>,
 }
 
 impl Silent {
@@ -107,21 +117,41 @@ impl Silent {
         }
     }
 
-    /// The movie uses `times` as moments, at `now` on its own clock.
-    pub fn note_times(&self, times: &[f64], now: f64) {
-        for &t in times.iter().filter(|t| is_late(**t)) {
-            let mut late = self.late.borrow_mut();
-            if late.len() < MAX_LOOKS && !late.iter().any(|(x, _)| *x == t) {
-                late.push((t, now));
+    /// The movie uses `times` as moments, at `now` on its own clock; `replay`
+    /// when this is one.
+    pub fn note_times(&self, times: &[f64], now: f64, replay: bool) {
+        let mut late = times.iter().copied().filter(|t| is_late(*t)).peekable();
+        if late.peek().is_none() {
+            return;
+        }
+        if replay {
+            let mut used = self.used.borrow_mut();
+            let room = MAX_USED - used.len();
+            used.extend(late.take(room));
+            return;
+        }
+        if self.last.replace(Some(now)) == Some(now) {
+            return;
+        }
+        let (seen, stride) = (self.seen.get(), self.stride.get().max(1));
+        self.seen.set(seen + 1);
+        if seen.is_multiple_of(stride) {
+            let mut moments = self.moments.borrow_mut();
+            if moments.len() == MAX_MOMENTS {
+                let mut k = 0;
+                moments.retain(|_| {
+                    k += 1;
+                    k % 2 == 1
+                });
+                self.stride.set(stride * 2);
             }
+            moments.push(now);
         }
     }
 
-    /// On a second look: whether one of `times` rests on the stand-in `t`.
-    pub fn note_stand_in(&self, times: &[f64], t: f64) {
-        if times.iter().any(|x| (x - t).abs() < NEAR) {
-            self.rests.set(true);
-        }
+    /// In a replay, the late times used so far.
+    pub fn used(&self) -> Vec<f64> {
+        self.used.borrow().clone()
     }
 
     /// The movie spoke to a live host.
@@ -154,42 +184,98 @@ fn declared(meta: &Meta) -> Vec<f64> {
         .collect()
 }
 
+/// What a movie did in a replay: the late times it declares and used, and
+/// the steps it took.
+struct Replay {
+    declared: Vec<f64>,
+    used: Vec<f64>,
+    steps: u64,
+}
+
+/// Load the movie again with `answer` for the events `track` does not have,
+/// and draw it at `moments`. `None` when it fails or takes more than `steps`.
+fn replay(
+    (source, options): (&str, &Options),
+    track: &str,
+    answer: f64,
+    moments: &[f64],
+    steps: u64,
+) -> Option<Replay> {
+    let mut options = options.clone();
+    options.signals.stand_in = Some((track.to_string(), answer));
+    for limits in [&mut options.budget.setup, &mut options.budget.frame] {
+        // Steps are counted only under a limit.
+        limits.max_steps = Some(limits.max_steps.map_or(steps, |n| n.min(steps)));
+    }
+    let mut movie = Movie::load(source, &options).ok()?;
+    let mut taken = movie.setup_steps();
+    // A simulation's tick at a moment shows in the frame after it.
+    let tick = match movie.meta().mode {
+        Mode::Pure => 0.0,
+        _ => 1.0 / movie.meta().tick_rate,
+    };
+    for t in moments {
+        movie.render_at(t + tick).ok()?;
+        taken = taken.saturating_add(movie.last_frame_steps());
+        if taken > steps {
+            return None;
+        }
+    }
+    let used = movie.late_times();
+    (used.len() < MAX_USED).then(|| Replay {
+        declared: declared(movie.meta()),
+        used,
+        steps: taken,
+    })
+}
+
+/// Whether some late time in `was` is not in `is`, as often. One that is
+/// new in `is` says nothing: a guard that looks for the million itself
+/// (`1000000 eq`) lets another number through.
+fn moved(was: &[f64], is: &[f64]) -> bool {
+    let sorted = |times: &[f64]| {
+        let mut v: Vec<f64> = times.iter().copied().filter(|t| is_late(*t)).collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    let is = sorted(is);
+    let mut left = is.iter().peekable();
+    sorted(was).iter().any(|t| {
+        while left.next_if(|x| *x < t).is_some() {}
+        left.next_if(|x| *x == t).is_none()
+    })
+}
+
 /// The tracks `movie` follows that have no events. A late time may be the
-/// movie's own, and the track may be another's, so where there is one the
-/// movie is loaded again (`source`, `options`) for each track it asked
-/// `eventtime` of, with another answer than a million on that track alone:
-/// the times that move rest on it.
+/// movie's own, or rest on another track, so where there is one the movie
+/// is replayed (`again`: its source and options): once as it is, and once
+/// for each track it asked `eventtime` of, with another answer than a
+/// million on that track alone. The late times that are gone rested on it.
+/// A replay that fails, or is stopped, says nothing of its track.
 pub(crate) fn look(
     movie: &Movie,
     silent: &Silent,
     again: Option<(&str, &Options)>,
 ) -> Vec<SilentTrack> {
     let mut tracks = silent.tracks();
-    let times = declared(movie.meta());
-    let on_timeline = times.iter().any(|t| is_late(*t));
-    let mut moments: Vec<f64> = silent.late.borrow().iter().map(|(_, now)| *now).collect();
+    let mut moments = silent.moments.borrow().clone();
+    if moments.is_empty() && !declared(movie.meta()).iter().any(|t| is_late(*t)) {
+        return tracks;
+    }
     moments.sort_by(f64::total_cmp);
-    moments.dedup();
-    let Some((source, options)) = again.filter(|_| on_timeline || !moments.is_empty()) else {
+    let mut asked = tracks.iter_mut().filter(|t| t.asked).peekable();
+    let (Some(again), Some(first)) = (again, asked.peek()) else {
         return tracks;
     };
-    for track in tracks.iter_mut().filter(|t| t.asked).take(MAX_LOOKS) {
-        let mut options = options.clone();
-        options.signals.stand_in = Some((track.name.clone(), STAND_IN));
-        // A movie that fails with another time in it rests on it too.
-        let Ok(mut other) = Movie::load(source, &options) else {
-            track.timeline = on_timeline;
-            track.waited = !on_timeline;
-            continue;
-        };
-        track.timeline = on_timeline && declared(other.meta()) != times;
-        // A simulation's tick at a moment shows in the frame after it.
-        let tick = match other.meta().mode {
-            Mode::Pure => 0.0,
-            _ => 1.0 / other.meta().tick_rate,
-        };
-        let drawn = moments.iter().all(|t| other.render_at(t + tick).is_ok());
-        track.waited = !moments.is_empty() && (!drawn || other.rests_on_stand_in());
+    let Some(was) = replay(again, &first.name, NEVER, &moments, u64::MAX) else {
+        return tracks;
+    };
+    let steps = was.steps.saturating_mul(PACE).saturating_add(SLACK);
+    for track in asked.take(MAX_REPLAYS) {
+        if let Some(is) = replay(again, &track.name, STAND_IN, &moments, steps) {
+            track.timeline = moved(&was.declared, &is.declared);
+            track.waited = moved(&was.used, &is.used);
+        }
     }
     tracks
 }

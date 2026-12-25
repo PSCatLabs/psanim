@@ -509,6 +509,7 @@ pub struct Movie {
     /// What the program's setup left on the operand stack, for
     /// [`Movie::setup_warnings`]: how many, and the top few, topmost last.
     setup_left: (usize, Vec<String>),
+    setup_steps: u64,
     /// Counts the host's changes to signals and events, so that a failure
     /// after one is looked into again.
     inputs: u64,
@@ -935,6 +936,7 @@ impl Movie {
         )?;
         load_prelude(&mut interp, &ctx)?;
         load_movie(&mut interp, &ctx, source)?;
+        let setup_steps = interp.steps_used();
         // Dropped below, before the first frame: noted here for `check`,
         // while only the program's own operands can be on the stack.
         let setup_left = (interp.operand_count(), top_operands(&mut interp));
@@ -1125,6 +1127,7 @@ impl Movie {
             tracing: trace,
             culprits: Vec::new(),
             setup_left,
+            setup_steps,
             inputs: 0,
         };
         if mode == Mode::Persistent {
@@ -2036,17 +2039,23 @@ impl Movie {
     ///
     /// Where a time of a million may be a missing event's, the movie is
     /// loaded again, with the signals it was first loaded with, and up to
-    /// eight of its frames drawn, once for each track asked (eight at most).
+    /// sixteen of its frames drawn: once as it is, and once for each track
+    /// asked (eight at most), in at most a few times the steps.
     pub fn silent_tracks(&self) -> Vec<SilentTrack> {
         let again = self.retrace.as_deref();
         let c = self.ctx.borrow();
         crate::silent::look(self, &c.silent, again.map(|(s, o)| (s.as_str(), o)))
     }
 
-    /// On a second look (`crate::silent::look`): whether a frame drawn so
-    /// far used what stands in for a million as a time.
-    pub(crate) fn rests_on_stand_in(&self) -> bool {
-        self.ctx.borrow().silent.rests.get()
+    /// In a replay (`crate::silent::look`), the late times used so far.
+    pub(crate) fn late_times(&self) -> Vec<f64> {
+        self.ctx.borrow().silent.used()
+    }
+
+    /// The steps the program's top level took, counted as
+    /// [`Movie::last_frame_steps`] are.
+    pub(crate) fn setup_steps(&self) -> u64 {
+        self.setup_steps
     }
 
     /// The film times, in seconds, at which a reel drawn by the frames

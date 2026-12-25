@@ -832,7 +832,7 @@ the movie may provide for a missing track: a tempo of its own (`90 tempo
 (`dup 1e5 gt { pop 16 counts } if`). `check` cannot see the replacing,
 only a million that reaches the declaration, the storyboard, a time
 window, a `tween`, a `reel` or a component's `/At`; it tells one from a
-large number of the movie's own by loading the movie again with another
+large number of the movie's own by running the movie again with another
 answer in its place. One given to `keyframes`, or compared with `now`,
 gets the note.
 

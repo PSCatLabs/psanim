@@ -1638,6 +1638,26 @@ fn a_million_of_the_movies_own_is_not_a_missing_event() {
         let (w, n) = silent(name, &src, extra);
         assert_eq!((w.len(), n.len()), (0, 1), "{name}: {w:?} {n:?}");
     }
+    // A movie that looks for the million itself: a loop that ends on it (in
+    // setup, or in a frame), a guard.
+    let count = "/n 0 def { /audio.beat n eventtime 1000000 eq { exit } if /n n 1 add def } loop";
+    for (name, setup, scene) in [
+        ("own_loop", count, "0 1e6 { } during"),
+        (
+            "own_loop_scene",
+            "",
+            &*format!("{count} 0 1e6 {{ }} during"),
+        ),
+        (
+            "own_equal",
+            "/T /audio.beat 4 eventtime dup 1000000 eq { pop 1 } if def",
+            "0 1e6 { } during T { } after",
+        ),
+    ] {
+        let src = format!("{SHORT}{setup} /scene {{ {DOT} {scene} }} def");
+        let (w, n) = silent(name, &src, &[]);
+        assert_eq!((w.len(), n.len()), (0, 1), "{name}: {w:?} {n:?}");
+    }
     // Nor does such a number hide one that is.
     let src = format!(
         "[ /intro /audio.beat 16 eventtime /drop 4 ] storyboard
@@ -1651,6 +1671,17 @@ fn a_million_of_the_movies_own_is_not_a_missing_event() {
     );
     let w = only_warning("own_beside_wait", &src, &[], "audio.beat");
     assert!(w.contains("never comes"), "{w}");
+    // The same number, first used later than the movie's own; and beside
+    // one that is another each frame.
+    for (name, own) in [
+        ("own_same", "0 1e6 { } during"),
+        ("own_sliding", "0 now 1e6 add { } during"),
+    ] {
+        let src = format!(
+            "{SHORT}/scene {{ {DOT} {own} now 1 gt {{ /audio.beat 1 eventtime {{ }} after }} if }} def"
+        );
+        only_warning(name, &src, &[], "audio.beat");
+    }
     // Of two tracks, the one that is not provided for is warned about.
     let src =
         format!("{SHORT}{guard} /scene {{ {DOT} T {{ }} after /hit 1 eventtime {{ }} after }} def");
