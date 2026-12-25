@@ -27,9 +27,9 @@ const NEAR: usize = 4;
 /// A gap past this many of the beats near it is a silence, not a beat.
 const GAP: f64 = 1.5;
 
-/// The share of a few gaps that are beats for certain: a silence is rare, so
-/// it is longer than these ([`length_of`]).
-const BEATS: f64 = 0.75;
+/// Of eight gaps in a row, how many are beats for certain, and of fewer in
+/// proportion: a silence is rare, so it is longer than these ([`length_of`]).
+const BEATS: usize = 6;
 
 /// The length of a beat of the track whose event times are `times`
 /// (ascending), in seconds: the median, over the track, of the mean length
@@ -70,16 +70,22 @@ fn median(v: &mut [f64]) -> Option<f64> {
 }
 
 /// The length of a beat of a few in a row: the mean of the gaps between
-/// `times`, a silence left out. A silence is a gap over [`GAP`] times as
-/// long as the longest of [`BEATS`] of them, the shorter ones: up to two in
-/// eight. Long and short gaps in turn, a rhythm written by hand, are not
-/// that, and count as they are (#730). `None` when there is no gap.
+/// `times`, a silence left out, which is a gap over [`GAP`] times as long
+/// as the longest of the [`BEATS`] shortest. So up to two in eight are
+/// silences, or skipped beats; long and short in turn, a rhythm written by
+/// hand, are neither (#730). Fewer than four gaps do not show which they
+/// are, and all count. `None` when there is no gap.
 fn length_of(times: &[f64]) -> Option<f64> {
     let mut gaps = gaps(times);
     gaps.sort_by(f64::total_cmp);
-    let sure = *gaps.get((BEATS * gaps.len().checked_sub(1)? as f64) as usize)?;
-    let beats = gaps.partition_point(|d| *d <= GAP * sure);
-    Some(gaps[..beats].iter().sum::<f64>() / beats as f64)
+    let n = gaps.len();
+    let beats = if n < 4 {
+        n
+    } else {
+        let sure = gaps[(n * BEATS).div_ceil(SPAN) - 1];
+        gaps.partition_point(|d| *d <= GAP * sure)
+    };
+    (n > 0).then(|| gaps[..beats].iter().sum::<f64>() / beats as f64)
 }
 
 /// The length of a beat around event `i` of `times`: the mean of the gaps
@@ -167,7 +173,7 @@ impl Signals {
     /// on a track with no events.
     pub(crate) fn beat_at(&self, name: &str, beat: f64, g: f64, read: BeatOf) -> Option<Beat> {
         let times = self.events.get(name).filter(|t| !t.is_empty())?;
-        let dropped = self.dropped.get(name);
+        let dropped = self.dropped.get(name).filter(|d| d.count > 0);
         // The event at or before g (its place among the kept, 1 the first;
         // 0 the latest let go) and the one after it.
         let at = times.partition_point(|e| *e <= g);
@@ -322,15 +328,35 @@ mod tests {
             t
         };
         for gaps in [[0.7, 0.3], [0.8, 0.2], [0.9, 0.1], [2.0 / 3.0, 1.0 / 3.0]] {
-            for n in [8, 40] {
+            for n in [2, 4, 6, 8, 40] {
                 let d = beat_length(&track(&gaps, n)).unwrap();
-                assert!((d - 0.5).abs() < 1e-9, "{gaps:?}: {d}");
+                assert!((d - 0.5).abs() < 1e-9, "{gaps:?} {n}: {d}");
+            }
+            // With one more long gap than short, a little over.
+            for n in [3, 5, 7] {
+                let d = beat_length(&track(&gaps, n)).unwrap();
+                let mean = (gaps[0] * (n / 2 + 1) as f64 + gaps[1] * (n / 2) as f64) / n as f64;
+                assert!((d - mean).abs() < 1e-9, "{gaps:?} {n}: {d}");
             }
         }
         let mut t = track(&[0.7, 0.3], 20);
         t.extend(track(&[0.7, 0.3], 20).iter().map(|e| e + 30.0));
         let d = beat_length(&t).unwrap();
         assert!((d - 0.5).abs() < 0.03, "{d}");
+        // One long gap in four is a skipped beat, not a longer one.
+        let d = beat_length(&track(&[0.4, 0.2, 0.2, 0.2], 40)).unwrap();
+        assert!((d - 0.2).abs() < 1e-9, "{d}");
+    }
+
+    /// A host may hand in a record of events let go that holds none.
+    #[test]
+    fn nothing_let_go_is_no_beat_before_the_first() {
+        let mut s = Signals::default();
+        s.push_event("b", 1.0);
+        s.push_event("b", 1.5);
+        s.dropped.insert("b".into(), Default::default());
+        assert_eq!(s.beat_of("b", 0.5, 0.5, BeatOf::Count), -1.0);
+        assert_eq!(s.beat_of("b", 0.5, 0.5, BeatOf::Kick), 0.0);
     }
 
     #[test]

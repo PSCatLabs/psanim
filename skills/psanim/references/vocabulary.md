@@ -1096,7 +1096,7 @@ Set the tempo in beats a minute (in setup; 120 if never set), for films cut to a
 
 `n  counts  seconds`
 
-n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`). On a track (`/audio.beat tempo`) a beat is one length for the whole film, the same wherever it is asked: the median over the track of the mean of eight beats in a row, silences left out (a gap over half as long again as the three quarters of those eight that are shortest; events 0.7 and 0.3 s apart in turn are no silence, and count 0.5), the tempo `psanim analyze` prints (of a live track, the beats sent so far, so it moves a little as they come). So it is right for how long something lasts; for when a given beat falls in music that drifts, ask the track: `/audio.beat 16 eventtime`.
+n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`). On a track (`/audio.beat tempo`) a beat is one length for the whole film, the same wherever it is asked: the median over the track of the mean of eight beats in a row, silences left out (at most two of the eight, when they are over 1.5 times as long as the other six; events 0.7 and 0.3 s apart in turn have none, and a count is 0.5), the tempo `psanim analyze` prints (of a live track, the beats sent so far, so it moves a little as they come). So it is right for how long something lasts; for when a given beat falls in music that drifts, ask the track: `/audio.beat 16 eventtime`.
 
 ### `countnow`
 
