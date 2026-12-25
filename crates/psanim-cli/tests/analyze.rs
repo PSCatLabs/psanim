@@ -1178,6 +1178,11 @@ fn the_note_on_two_lengths_holds_for_few_beats_and_few_frames() {
             wrong.push(format!("{duration} of four beats"));
         }
     }
+    // Its own, with a last part of a tenth of a second.
+    let tight = "7.1 [ /a 14 beatat /b 7.1 14 beatat sub ] storyboard";
+    if !noted(&sixteen, tight, "30") {
+        wrong.push(tight.into());
+    }
     for fps in ["0.5", "1", "3", "30"] {
         for (duration, says) in [
             // From the song's end, and rounded, by its last bar, by how

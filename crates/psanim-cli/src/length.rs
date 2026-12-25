@@ -142,18 +142,18 @@ impl Other {
 /// rounded to a second, or a bar, changes too.
 ///
 /// A movie may not load with another song: the last part of a storyboard,
-/// `film 16 beatat sub`, may come out below 0. One nearer its own song is
-/// tried then, and where that fails too there is no telling: yes, since a
+/// `film 16 beatat sub`, may come out below 0. One a hair from its own song
+/// is tried then, and where that fails too there is no telling: yes, since a
 /// wrong note is worse than none.
 fn from_the_song(source: &str, opts: &Options, meta: &Meta, outruns: bool, over: f64) -> bool {
     use Other::{Cut, Moved};
-    // Each with a nearer one.
+    // Each with a nearer one, for a movie that does not load with it.
     let songs = if outruns {
-        [[Moved(1.0, 2.5), Moved(1.0, 0.4)], [Cut(2.5), Cut(0.4)]]
+        [[Moved(1.0, 2.5), Moved(1.0, 0.01)], [Cut(2.5), Cut(0.4)]]
     } else {
         [
-            [Moved(1.1, 1.0), Moved(1.01, 0.0)],
-            [Moved(0.9, 0.0), Moved(0.99, 0.0)],
+            [Moved(1.1, 1.0), Moved(1.001, 0.0)],
+            [Moved(0.9, 0.0), Moved(0.999, 0.0)],
         ]
     };
     let began = Instant::now();
