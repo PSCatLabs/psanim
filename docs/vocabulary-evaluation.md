@@ -782,12 +782,17 @@ before writing. What they reported, and what was done:
 - `stage.md` still taught an entrance that lands early. Corrected.
 - The first map had three bands, and the agent wrote a script to see all
   16. It is now a file, `examples/song-map.ps`, with all of them.
+- The second agent moved its hits to the nearest frame by hand, which is
+  where its "a frame early" comes from. Measured since on the same song, a
+  plain cut at `k beatat` reads 0 on all 26 of its beats; the chapter says
+  not to round.
 - The chapter and `countnow`'s own text said `countnow 4 mod`, which is a
   `typecheck`. Both now say `fmod`.
 
 **What it does not show.** Nobody has heard either film: the sync is
 measured, and whether a person feels it is not. Both songs have plain drums,
-which is the easy case. The second agent also asked a reviewing model for
+which is the easy case. The changes after film 2 were tried by hand and by
+the tests, not by a third agent. The second agent also asked a reviewing model for
 advice twice, so it was not quite alone.
 
 ## What the evaluation supports

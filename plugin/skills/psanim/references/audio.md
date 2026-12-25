@@ -127,16 +127,17 @@ drifts, so a time worked out from the tempo is off by the end of the song.
 ## Which entrances land on the beat
 
 An entrance takes time, and the eye puts it where the picture moves most.
-Measured with `check --sync` at 30 frames a second, each 0.3 s long:
+Measured with `check --sync` at 30 frames a second, each 0.3 s long, on
+beats that fall on frames and on beats that fall between them:
 
 | Entrance | Its peak of change |
 |---|---|
 | a hard cut on beat k | on the beat |
 | `kick` on a size | on the beat |
 | something that switches at beat k: a lamp lights, a colour turns | on the beat, as sharp as a cut |
-| `k beatat 0.3 sub [/pop 0.3 /quad-in]` (also `/drop`, `/zoom`, `/slide-left` with an `-in` easing) | on the beat: it speeds up and stops there |
+| `k beatat 0.3 sub [/pop 0.3 /quad-in]` (also `/drop`, `/zoom`, `/slide-left` with an `-in` easing) | on the beat or one frame before: it speeds up and stops there |
 | `k beatat [/pop 0.3]`, `[/rise 0.3]`, started on the beat | on the beat, now and then 2 to 4 frames after; it settles later |
-| `k beatat 0.3 sub [/pop 0.3]`, `[/rise 0.3]`, `[/mask-up 0.3]` | 6 or 7 frames early: these ease out, so they do most of their moving at once |
+| `k beatat 0.3 sub [/pop 0.3]`, `[/rise 0.3]`, `[/mask-up 0.3]` | 6 to 9 frames early: these ease out, so they do most of their moving at once |
 | `/fade` | spread out: no moment to hear |
 
 So for a hit, **start early and ease in**, or cut. The default easings start
@@ -241,8 +242,9 @@ psanim sheet film.ps --audio song.ogg --from 5.0 --to 5.8 --count 24 --cols 6 -o
    which is fine. Look at the ones you meant. The text shows the first 24
    beats; `--json` has them all, in `sync.looks`, with how much of the
    picture each `change` was: one far smaller than your other hits is on the
-   beat and still not seen. **One frame early or late is as near as it
-   gets**: a beat falls between two frames, and the count is from the later.
+   beat and still not seen. A beat mostly falls between two
+   frames, and the count is from the later one, where `kick` is 1 and a cut
+   at `k beatat` shows: do not round a beat to the nearest frame yourself.
 2. **The sheet** shows every frame around one hit with the sound under it:
    the red line is the beat, the arrows are the frames. The hit is right
    when the frame on the red line is the first of the new picture (a cut) or
