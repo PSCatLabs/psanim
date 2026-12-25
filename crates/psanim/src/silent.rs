@@ -33,15 +33,23 @@ pub struct SilentTrack {
     pub own_tempo: bool,
     /// `eventtime` was asked for one of its events, and said a million.
     pub asked: bool,
-    /// Such a million was then used as a time in the movie's scene, by
-    /// `after`, `during`, `before`, `enters`, `delayed`, `tween`, `ramp` or
-    /// a component's `/At`: the movie did not look for it. A time word not
-    /// in this list is not seen.
+    /// A time near a million was then used in the movie's scene, by
+    /// `after`, `during`, `before`, `enters`, `delayed`, `tween`, `ramp`,
+    /// `reel`, `sincelast` or a component's `/At`: that answer, unless the
+    /// movie writes such a number itself. Which track's it was is not known,
+    /// so every track asked so far has it. A time word not in this list is
+    /// not seen.
     pub waited: bool,
-    /// The movie itself speaks to a live host (`steadyfor`, `stepsettled`,
-    /// `hitregion`; a component's do not count): the track's events are the
-    /// host's to send, though it has sent none when setup runs.
+    /// The movie speaks to a live host (`steadyfor` at the top of its scene,
+    /// `stepsettled`, `hitregion`): the track's events are the host's to
+    /// send, though it has sent none when setup runs.
     pub hosted: bool,
+}
+
+/// Whether `t` is the time `eventtime` gives an event that is not there, a
+/// million seconds, give or take what a movie adds to one.
+pub fn is_never(t: f64) -> bool {
+    (t - NEVER).abs() < NEVER / 10.0
 }
 
 /// What the movie asked of tracks with no events. Kept apart from the reads
@@ -87,15 +95,14 @@ impl Silent {
     /// one is the time of an event that is not there, give or take what was
     /// added to it.
     pub fn note_window(&self, a: f64, b: f64) {
-        let never = |t: f64| (t - NEVER).abs() < NEVER / 10.0;
-        if never(a) || never(b) {
+        if is_never(a) || is_never(b) {
             for track in self.tracks.borrow_mut().values_mut() {
                 track.waited |= track.asked;
             }
         }
     }
 
-    /// The movie itself, not a component it places, spoke to a live host.
+    /// The movie spoke to a live host.
     pub fn note_host(&self) {
         self.hosted.set(true);
     }

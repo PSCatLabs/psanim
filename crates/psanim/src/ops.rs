@@ -1365,6 +1365,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             Ok(p) => p,
             Err(msg) => return fail(ctx, PsError::Rangecheck, msg),
         };
+        for clip in &plan {
+            let end = clip.start + clip.dur;
+            ctx.borrow().silent.note_window(clip.start, end);
+        }
         if s.live {
             ctx.borrow_mut()
                 .note_reel_joins(t, plan.iter().skip(1).map(|c| c.start));
@@ -1585,6 +1589,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "sincelast takes an array of times: [1.2 2.5 4] sincelast",
             );
         };
+        for x in &times {
+            ctx.borrow().silent.note_window(*x, *x);
+        }
         let t = ctx.borrow().scope().t;
         // "Long ago" when none has passed, as `sinceevent` says it.
         let last = times

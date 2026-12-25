@@ -966,7 +966,7 @@ end
 /.ontrack { .pk /track get dup null eq { pop false } { .pk /bpm get true } ifelse } bind def   % -> track bpm true | false
 /tempo    {
   dup type /stringtype eq { cvn } if
-  dup type /nametype eq { .pk exch /track exch put } { cvr .pk exch /bpm exch put  .pk /track null put } ifelse
+  dup type /nametype eq { .pk exch /track exch put } { dup type /integertype eq { cvr } if .pk exch /bpm exch put  .pk /track null put } ifelse
 } bind def
 /counts   { .ontrack { .trackbeat mul } { 60 mul .pk /bpm get div } ifelse } bind def
 /countnow { .ontrack { .trackcount } { globaltime .pk /bpm get mul 60 div } ifelse } bind def

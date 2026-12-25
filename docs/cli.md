@@ -827,14 +827,19 @@ tempo` or `/audio.beat 16 eventtime`, with `--audio` forgotten) still
 renders: nothing kicks, and a cut on a missing beat is a million seconds
 in. The warning names the track, says what came of it, and what to pass:
 `--audio FILE`, or a `--signals` CSV with that column. It is a note when
-the movie provides for a missing track: a tempo of its own (`90 tempo
+the movie may provide for a missing track: a tempo of its own (`90 tempo
 /audio.beat tempo`), or an `eventtime` whose million it replaces
-(`dup 1e5 gt { pop 16 counts } if`), as far as `check` can see: a million
-given to `keyframes` or to arithmetic passes for a replaced one. Nothing is said of a track read only
-with `sinceevent` or `eventcount`, of `pkaudio`'s own beats, or in a movie
-whose own code says `steadyfor`, `stepsettled` or `hitregion`, which only
-a live host reads: there the events are the host's to send (none has come
-when setup runs, so a timeline built on one is still warned about). A widget that
+(`dup 1e5 gt { pop 16 counts } if`). `check` cannot see the replacing,
+only a million that reaches the declaration, the storyboard, a time
+window, a `tween`, a `reel` or a component's `/At`. One given to
+`keyframes`, or compared with `now`, gets the note, and so does a program
+that writes a number near a million itself.
+
+Nothing is said of a track read only with `sinceevent` or `eventcount`, of
+`pkaudio`'s own beats, or in a movie that speaks to a live host in a frame
+`check` draws (`steadyfor` at the top of the scene, `stepsettled`,
+`hitregion`): there the events are the host's to send. None has come when
+setup runs, so a timeline built on one is still warned about. A widget that
 says none of these and follows a live track with `tempo` is warned about.
 
 **Code before `animation` runs twice.** The declaration is found by a

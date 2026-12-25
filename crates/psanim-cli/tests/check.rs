@@ -1422,7 +1422,7 @@ fn silent(name: &str, source: &str, extra: &[&str]) -> (Vec<String>, Vec<String>
     let about = |key: &str| -> Vec<String> {
         strings(&json, key)
             .into_iter()
-            .filter(|w| w.contains("the event track `/"))
+            .filter(|w| w.contains("event track"))
             .collect()
     };
     (about("warnings"), about("notes"))
@@ -1481,6 +1481,10 @@ fn a_track_with_no_events_is_warned_about() {
             "/T dup 0.4 add /linear tween 9 mul 9 9 9 rectfill",
         ),
         ("silent_delayed", "/T { 9 9 now 9 rectfill } delayed"),
+        (
+            "silent_reel",
+            "[ [ /T { } ] [ 2 { 9 9 9 9 rectfill } ] ] reel",
+        ),
         ("silent_place", "/dot << /At /T >> place"),
     ] {
         let src = format!(
@@ -1518,7 +1522,7 @@ fn a_track_with_no_events_is_warned_about() {
     std::fs::write(&flat, "t,audio.level\n0,0.5\n2,0.5\n").unwrap();
     let flat = flat.to_str().unwrap();
     let w = only_warning("silent_flat", &kick, &["--signals", flat], "audio.beat");
-    assert!(w.contains("Set the tempo yourself"), "{w}");
+    assert!(w.contains("Set a tempo in place of the track"), "{w}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1605,4 +1609,52 @@ fn a_track_a_live_host_feeds_is_left_alone() {
          /audio.beat tempo /scene {{ {DOT} /eye << >> place }} def"
     );
     only_warning("live_component", &src, &[], "audio.beat");
+}
+
+/// A long movie, and a number near a million of the movie's own, are not a
+/// missing event's.
+#[test]
+fn a_million_of_the_movies_own_is_not_a_missing_event() {
+    let guard = "/T /audio.beat 4 eventtime dup 1e5 gt { pop 1 } if def";
+    for (name, src, extra) in [
+        (
+            "own_forever",
+            format!("{SHORT}{guard} /scene {{ {DOT} 0.5 1e6 {{ 9 9 9 9 rectfill }} during }} def"),
+            &[][..],
+        ),
+        (
+            "own_month",
+            format!(
+                "<< /Size [64 48] /Duration 2592000 /FPS 1 >> animation {guard} /scene {{ {DOT} }} def"
+            ),
+            &[],
+        ),
+        (
+            "own_length",
+            format!("{SHORT}{guard} /scene {{ {DOT} }} def"),
+            &["--duration", "1000000", "--fps", "1"],
+        ),
+    ] {
+        let (w, n) = silent(name, &src, extra);
+        assert_eq!((w.len(), n.len()), (0, 1), "{name}: {w:?} {n:?}");
+    }
+    // A live widget with a long clock is still left alone.
+    let src = format!(
+        "<< /Size [64 48] /Duration 2592000 /FPS 1 >> animation /T /click 0 eventtime 1 min def /scene {{ {DOT} 1 steadyfor }} def"
+    );
+    assert_eq!(silent("own_live", &src, &[]), (vec![], vec![]));
+}
+
+/// A program can ask for tracks of any name, and any number of them: what is
+/// said of them stays short.
+#[test]
+fn what_is_said_of_made_up_tracks_is_bounded() {
+    let src = format!(
+        "{SHORT}0 1 80 {{ /k exch def 60000 string dup 0 k 33 add put cvn 0 eventtime pop }} for /scene {{ {DOT} }} def"
+    );
+    let (w, n) = silent("made_up", &src, &[]);
+    assert!(w.is_empty() && n.len() == 9, "{} {}", w.len(), n.len());
+    let size: usize = n.iter().map(String::len).sum();
+    assert!(size < 10_000, "{size}");
+    assert!(!n.concat().contains(char::is_control));
 }
