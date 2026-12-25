@@ -104,7 +104,8 @@ release may add a word whose name a movie already uses for its own.
   still, pop, loop seam) are heuristics and are tuned; the JSON keys that
   carry them are Stable, the verdict for a given movie is not.
 - **The gallery and the catalog**: the gallery films are examples, not an
-  API, and `psanim catalog` entries, their parameters and their drawing
+  API, and `psanim catalog` entries, their parameters, the values they
+  publish (`componentvalue`) and their drawing
   are polished freely. The website too.
 - **Timings and the defaults of limits**: speed, step counts, the default
   budgets. Set a limit explicitly when a host relies on it.

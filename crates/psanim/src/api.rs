@@ -97,7 +97,7 @@ pub const API: &[ApiEntry] = &[
         "declaration",
         "animation",
         "dict  animation  -",
-        "Declare the movie. Put it before anything that takes time or draws (definitions it needs, such as a reel array for `reelduration`, may come first). Keys, all optional: /Size [w h] (canvas units, default [1280 720]), /Duration seconds (5), /FPS (30), /Seed (1), /Background [r g b] or /transparent (black), /Title, /Description, /Loop bool, /Cuts [t ...] (seconds where the movie cuts on purpose: `psanim check` does not report an abrupt change there), /Cues [ [t /name] [t /name gain] [t /name << opts >>] ... ] (sounds at times known before the film starts, such as storyboard beats, `counts` or a plan's marks, worked out above `animation`: the name and options as `sound` takes them, played at t exactly; `psanim render` mixes them, from its `--sounds` map or the built-in voices, and a widget with sound on plays them, again each loop), /TypeFloor size (the smallest em, in canvas units, the movie means to draw, such as a miniature's or a device's labels: `psanim check` reports type too small to read only under it), or [t0 t1 size ...] (that floor only in those spans of seconds, three numbers a span), /Bleed [t0 t1 ...] (spans of seconds where text crosses the canvas's edge on purpose, a camera move or a strip running off it: `psanim check` does not report it there), /Scene /name (scene), /Step /name (step), /StepRate ticks per second (FPS), /Persist bool, /MotionBlur samples, /Shutter 0..1 (0.5).",
+        "Declare the movie. Put it before anything that takes time or draws (definitions it needs, such as a reel array for `reelduration`, may come first). Keys, all optional: /Size [w h] (canvas units, default [1280 720]), /Duration seconds (5), /FPS (30), /Seed (1), /Background [r g b] or /transparent (black), /Title, /Description, /Loop bool, /Cuts [t ...] (seconds where the movie cuts on purpose: `psanim check` does not report an abrupt change there), /Cues [ [t /name] [t /name gain] [t /name << opts >>] ... ] (sounds at times known before the film starts, such as storyboard beats, `counts` or a plan's marks, worked out above `animation`: the name and options as `sound` takes them, played at t exactly; `psanim render` mixes them, from its `--sounds` map or the built-in voices, and a widget with sound on plays them, again each loop), /TypeFloor size (the smallest em, in canvas units, the movie means to draw, such as a miniature's or a device's labels: `psanim check` reports type too small to read only under it), or [t0 t1 size ...] (that floor only in those spans of seconds, three numbers a span), /Bleed [t0 t1 ...] (spans of seconds where text crosses the canvas's edge on purpose, a camera move or a strip running off it: `psanim check` does not report it there), /Scene /name (scene), /Step /name (step), /StepRate ticks per second (FPS), /Persist bool, /MotionBlur samples, /Shutter 0..1 (0.5), /Publish << /Name value ... >> (what a movie that places this one as a component may read of it with `componentvalue`: times on its own clock, or other data; or a procedure that leaves that dictionary, run once when setup ends, for values worked out after `animation`).",
     ),
     e(
         "clock",
@@ -643,7 +643,7 @@ pub const API: &[ApiEntry] = &[
         "text",
         "sessionplan",
         "[ item ... ] seed opts  sessionplan  plan",
-        "Plan a terminal session, from a seed. Items: [/type (cmd)] or [/type (cmd) << /Speed 1.4 /Slips [3] /Think 1 >>] (prompt, human typing, Enter); [/out (text\\nmore)] (lines appear at once); [/lines (text) gap] (one line every ~gap s, a little uneven); [/progress (frame1\\nframe2 ...) gap] (a line redrawn in place); [/wait s]; [/clear]; [/prompt (> )]; [/mark /name] (note the time: `plan /name planmark`). opts: << /Prompt ($ ) /Speed /Typos /Think 0.6 /Latency 0.18 (Enter to output) /Gap 0.07 /Start 0 /FinalPrompt true /Tail 0 >>. Output follows its command after the latency. The plan is data: `plan t rows cols screenat` is the grid at any time.",
+        "Plan a terminal session, from a seed. Items: [/type (cmd)] or [/type (cmd) << /Speed 1.4 /Slips [3] /Think 1 >>] (prompt, human typing, Enter); [/out (text\\nmore)] (lines appear at once); [/lines (text) gap] (one line every ~gap s, a little uneven); [/progress (frame1\\nframe2 ...) gap] (a line redrawn in place); [/wait s]; [/clear]; [/prompt (> )]; [/mark /name] (note the time: `plan /name planmark`; a mark right after an [/out] has the same time as one right before it, so put a [/wait s] between two that should not fall together). opts: << /Prompt ($ ) /Speed /Typos /Think 0.6 /Latency 0.18 (Enter to output) /Gap 0.07 /Start 0 /FinalPrompt true /Tail 0 >>. Output follows its command after the latency. The plan is data: `plan t rows cols screenat` is the grid at any time.",
     ),
     e(
         "text",
@@ -878,7 +878,7 @@ pub const API: &[ApiEntry] = &[
         "component",
         "component",
         "/name dict-or-(file.ps)-or-/entry  component  -",
-        "Define a component and set up its first instance under the same name. A name is an entry of the catalog of ready-made elements (`psanim catalog` lists them: /busy /spinner component), or one of the audio visualizers of widgets/visualizers/, compiled in, as /viz- and its name (/neon /viz-neon component), which works in every host, the browser and the Mac's included. A component is written like a movie: from a file, the file's own `animation` declaration, setup and `scene`; inline, a dictionary with the declaration's keys (/Size, /Duration, /Loop, /Seed, /Background) and /Setup { } and /Scene { }. Its setup runs once, in a dictionary of its own, so its names do not reach the movie or another instance; inside it `width`, `height`, `duration`, `globaltime`, `movieseed` and `param` are the component's. A file name is read from the movie's own directory. Call it in setup.",
+        "Define a component and set up its first instance under the same name. A name is an entry of the catalog of ready-made elements (`psanim catalog` lists them: /busy /spinner component), or one of the audio visualizers of widgets/visualizers/, compiled in, as /viz- and its name (/neon /viz-neon component), which works in every host, the browser and the Mac's included. A component is written like a movie: from a file, the file's own `animation` declaration, setup and `scene`; inline, a dictionary with the declaration's keys (/Size, /Duration, /Loop, /Seed, /Background) and /Setup { } and /Scene { }. What it lists under /Publish the movie reads with `componentvalue`. Its setup runs once, in a dictionary of its own, so its names do not reach the movie or another instance; inside it `width`, `height`, `duration`, `globaltime`, `movieseed` and `param` are the component's. A file name is read from the movie's own directory. Call it in setup.",
     ),
     e(
         "component",
@@ -896,13 +896,19 @@ pub const API: &[ApiEntry] = &[
         "component",
         "componentduration",
         "/name  componentduration  seconds",
-        "The /Duration an instance declared, for timing the movie around it.",
+        "The /Duration an instance declared, for timing the movie around it: placed with /At and /Speed it ends at /At + duration / /Speed. For the moments inside it, `componentvalue`.",
     ),
     e(
         "component",
         "componentsize",
         "/name  componentsize  w h",
         "The /Size an instance declared, for choosing a box with its aspect.",
+    ),
+    e(
+        "component",
+        "componentvalue",
+        "/name /Key  componentvalue  value   or   /name /Key opts  componentvalue  value",
+        "What an instance publishes under Key: the moments inside it (`/cheer /Bursts componentvalue`), or other values its author lists under /Publish in the component's `animation` dictionary. `psanim catalog` says what each entry publishes; a name that is not published is an error that lists the ones that are. It can be read from the moment `component` or `instance` has run: before the movie's own `animation` (for its /Duration), in setup, in the scene, or by a component about one of its own. Published times are on the instance's own clock, 0 when it starts, whatever the placement. Give the opts you `place` it with and every number t in the value comes back as /At + t / /Speed, a time on the clock of the scope it is placed in: `/cheer /Bursts << /At 3 >> componentvalue sincelast` in the scene (the first pass, for one that loops). Only for times: with opts, a value that holds text or names is an error, but a count or a size would be moved too. The value is a new copy each time, so changing it changes nothing in the component; read it once, in setup.",
     ),
     e(
         "component",

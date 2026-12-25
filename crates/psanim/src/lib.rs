@@ -75,6 +75,7 @@ pub mod pathmath;
 pub mod physics;
 pub mod plane;
 pub mod playlist;
+mod publish;
 pub mod raster;
 mod reads;
 #[cfg(not(target_arch = "wasm32"))]
