@@ -219,8 +219,8 @@ fn errors_name_the_stroke_and_the_field() {
             "stroke 1: /For",
         ),
         (
-            "<< /For 1 /Path { } /Paint { pop } >>",
-            "stroke 1: /At is missing",
+            "<< /At (soon) /For 1 /Path { } /Paint { pop } >>",
+            "stroke 1: /At is a string",
         ),
         (
             "<< /At 0 /For 1 /Paint { pop } >>",
@@ -254,7 +254,56 @@ fn errors_name_the_stroke_and_the_field() {
             "<< /At 0 /For 1 /Path { } /Paint { pop } /Ease /wobbly >>",
             "stroke 1: /Ease",
         ),
-        ("42", "stroke 1 is a number"),
+        ("(42)", "stroke 1 is a string"),
+        ("-0.5", "item 1 is -0.5: a number in the list is a pause"),
+        (
+            "<< /Path { } /Speed 9 /Paint { pop } >>",
+            "stroke 1: /Speed is for /Write",
+        ),
+        (
+            "<< /Path { } /For 1 /Lift 1 /Paint { pop } >>",
+            "stroke 1: /Lift is for /Write",
+        ),
+        (
+            "<< /Write 0 0 moveto 9 9 lineto capture /Paint { pop } >>",
+            "stroke 1: /Speed is missing",
+        ),
+        (
+            "<< /Write 0 0 moveto 9 9 lineto capture /Speed 0 /Paint { pop } >>",
+            "stroke 1: /Speed is 0",
+        ),
+        (
+            "<< /Write 0 0 moveto 9 9 lineto capture /Speed 9 /For 1 /Paint { pop } >>",
+            "stroke 1: /Speed and /For are both given",
+        ),
+        (
+            "<< /Write newpath capture /Speed 9 /Paint { pop } >>",
+            "stroke 1: /Write has no strokes",
+        ),
+        (
+            "<< /Write [ 3 ] /Speed 9 /Paint { pop } >>",
+            "stroke 1: /Write",
+        ),
+        (
+            "<< /Write 0 0 moveto 9 9 lineto capture /Path { } /Speed 9 /Paint { pop } >>",
+            "stroke 1: /Write and /Path are both given",
+        ),
+        (
+            "<< /Kind /sweep /Across [0 9] /Write 0 0 moveto 9 9 lineto capture /Speed 9 /Paint { pop } >>",
+            "stroke 1: /Write has no meaning for a /sweep",
+        ),
+        (
+            "<< /Write 0 0 moveto 9 9 lineto 5 5 moveto 9 0 lineto 1 1 moveto 2 2 lineto capture /For 1 /Lift 0.6 /Paint { pop } >>",
+            "stroke 1: /For is 1: its 2 lifts",
+        ),
+        (
+            "<< /Write 0 0 moveto 9 9 lineto capture /Speed 9 /Lift [0.1 0] /Paint { pop } >>",
+            "stroke 1: /Lift is an array",
+        ),
+        (
+            "<< /Write 0 0 moveto 9 9 lineto capture /Speed 9 /Least -1 /Paint { pop } >>",
+            "stroke 1: /Least is -1",
+        ),
         (
             "<< /At 0 /For 1 /Until 2 /Path { } /Paint { pop } >>",
             "stroke 1: /Until and /For are both given",
@@ -708,4 +757,364 @@ fn evening_harbour_ends_on_the_board_painted_in_one_go() {
             .count();
         assert_eq!(differ, 0, "{differ} pixels differ at --fps {fps:?}");
     }
+}
+
+// --- writing: `capture`, and a plan timed from a speed and pauses (#12) --------------
+
+/// What a movie prints from its setup, at an output scale.
+fn printed(setup: &str, scale: f64) -> String {
+    let src = format!(
+        "<< /Size [200 100] /Duration 9 /FPS 30 >> animation /pkink use
+         /scene {{ {setup} }} def"
+    );
+    let mut m = Movie::load(
+        &src,
+        &Options {
+            scale: psanim::Scale::Factor(scale),
+            ..Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{setup}: {e}"));
+    m.render_frame(0).unwrap_or_else(|e| panic!("{setup}: {e}"));
+    m.take_output()
+}
+
+const SHOW: &str = "{ dup /Length get 100 mul round cvi =only ( ) print
+    dup /First get { round cvi =only ( ) print } forall
+    dup /Last get { round cvi =only ( ) print } forall
+    /Path get length =only ( ; ) print } forall";
+
+#[test]
+fn capture_splits_the_path_into_measured_strokes() {
+    for (path, want) in [
+        // Two open strokes, and the trailing moveto, which marks nothing.
+        (
+            "10 10 moveto 50 10 lineto 50 40 lineto 60 60 moveto 60 80 lineto 90 90 moveto",
+            "7000 10 10 50 40 9 ; 2000 60 60 60 80 6 ; ",
+        ),
+        // Closed: the closing side counts, and the pen ends where it began.
+        (
+            "10 10 moveto 40 10 lineto 40 50 lineto closepath",
+            "12000 10 10 10 10 10 ; ",
+        ),
+        // Drawing on after closepath starts a stroke of its own there.
+        (
+            "10 10 moveto 40 10 lineto closepath 10 60 lineto",
+            "6000 10 10 10 10 7 ; 5000 10 10 10 60 6 ; ",
+        ),
+        // Dots: no length, still strokes.
+        (
+            "10 10 moveto closepath 20 20 moveto 20 20 lineto",
+            "0 10 10 10 10 4 ; 0 20 20 20 20 6 ; ",
+        ),
+        // A quarter circle stays a curve.
+        ("50 10 40 0 90 arc", "6284 90 10 50 50 10 ; "),
+        ("", ""),
+    ] {
+        let got = printed(&format!("newpath {path} capture {SHOW}"), 1.0);
+        assert_eq!(got, want, "{path}");
+    }
+    // The path is taken: the next capture starts clean.
+    assert_eq!(
+        printed(
+            "newpath 0 0 moveto 9 9 lineto capture pop capture length ==",
+            1.0
+        ),
+        "0\n"
+    );
+    // Each stroke draws what it was cut from.
+    let curve = "10 10 moveto 30 90 60 -40 90 50 curveto 120 20 moveto 150 80 lineto 180 20 lineto closepath";
+    let draw = |body: &str| {
+        let src = format!(
+            "<< /Size [200 100] /Duration 1 /FPS 2 >> animation /pkink use /scene {{ newpath {curve} {body} }} def"
+        );
+        Movie::load(&src, &Options::default())
+            .unwrap()
+            .render_frame(0)
+            .unwrap()
+            .premultiplied
+            .to_vec()
+    };
+    assert_eq!(
+        draw("1 setgray stroke"),
+        draw("capture 1 setgray { newpath /Path get exec stroke } forall")
+    );
+    // Letters set in a font come as outlines: `o` is two rings, not a pen's line.
+    assert_eq!(
+        printed(
+            "/Helvetica 40 selectfont newpath 10 10 moveto (o) false charpath capture length ==",
+            1.0
+        ),
+        "2\n"
+    );
+}
+
+/// A schedule's times and its end, in ten-thousandths of a second.
+const TIMES: &str = "dup /Strokes get { dup /At get 1e4 mul round cvi =only ( ) print /Until get 1e4 mul round cvi =only ( ; ) print } forall /End get 1e4 mul round cvi ==";
+
+#[test]
+fn writing_is_timed_by_its_speed_lifts_and_pauses() {
+    let two = "/two newpath 0 0 moveto 50 0 lineto 0 20 moveto 100 20 lineto capture def
+        /one newpath 0 40 moveto 20 40 lineto capture def ";
+    let paint = "/Paint { pop }";
+    let plan = |list: &str| printed(&format!("{two} [ {list} ] paintplan {TIMES}"), 1.0);
+    // 100 units a second, a tenth off the page between strokes, and the
+    // same between entries; a pause is the whole of its gap.
+    assert_eq!(
+        plan(&format!(
+            "<< /At 1 /Write two /Speed 100 /Lift 0.1 {paint} >> << /Write one /Speed 100 /Lift 0.1 {paint} >> 0.5 << /Write one /Speed 100 {paint} >> 2"
+        )),
+        "10000 15000 ; 16000 26000 ; 27000 29000 ; 34000 36000 ; 56000\n"
+    );
+    // The first entry starts at 0; a pause before it is a wait.
+    assert_eq!(
+        plan(&format!("0.25 << /Write one /Speed 100 {paint} >>")),
+        "2500 4500 ; 4500\n"
+    );
+    // The default lift is 0.05.
+    assert_eq!(
+        plan(&format!("<< /Write two /Speed 100 {paint} >>")),
+        "0 5000 ; 5500 15500 ; 15500\n"
+    );
+    // Fitted to a time: 1.5 seconds of drawing over 150 units.
+    assert_eq!(
+        plan(&format!(
+            "<< /At 1 /Write two /For 1.6 /Lift 0.1 {paint} >>"
+        )),
+        "10000 15000 ; 16000 26000 ; 26000\n"
+    );
+    assert_eq!(
+        plan(&format!(
+            "<< /At 1 /Write two /Until 2.6 /Lift 0.1 {paint} >>"
+        )),
+        "10000 15000 ; 16000 26000 ; 26000\n"
+    );
+    // A lift that grows with the way: 0.1 s and 200 units a second, from
+    // (50, 0) back to (0, 20), and from (100, 20) to (0, 40).
+    assert_eq!(
+        plan(&format!(
+            "<< /Write two /Speed 100 /Lift [0.1 200] {paint} >> << /Write one /Speed 100 /Lift [0.1 200] {paint} >>"
+        )),
+        "0 5000 ; 8693 18693 ; 24792 26792 ; 26792\n"
+    );
+    // /Least, for a hand that dots faster than a frame, or slower.
+    assert_eq!(
+        plan(&format!(
+            "<< /Write one /Speed 1000 /Least 0.01 {paint} >> << /Write one /Speed 1000 /Least 0.3 {paint} >>"
+        )),
+        "0 200 ; 700 3700 ; 3700\n"
+    );
+    // Any stroke without /At follows on, a sweep too.
+    assert_eq!(
+        plan(&format!(
+            "<< /At 1 /For 1 /Path {{ 0 0 moveto 9 9 lineto }} {paint} >> << /Kind /sweep /For 2 /Across [0 9] {paint} >>"
+        )),
+        "10000 20000 ; 20000 40000 ; 40000\n"
+    );
+    // A dot takes a moment, whatever the speed, and fitted writing still fits.
+    let dot = "/two newpath 0 0 moveto 100 0 lineto 5 5 moveto closepath capture def ";
+    assert_eq!(
+        printed(
+            &format!("{dot} [ << /Write two /Speed 100 /Lift 0.1 {paint} >> ] paintplan {TIMES}"),
+            1.0
+        ),
+        "0 10000 ; 11000 11400 ; 11400\n"
+    );
+    assert_eq!(
+        printed(
+            &format!("{dot} [ << /Write two /For 1 /Lift 0.1 {paint} >> ] paintplan {TIMES}"),
+            1.0
+        ),
+        "0 8600 ; 9600 10000 ; 10000\n"
+    );
+}
+
+#[test]
+fn a_schedule_is_the_same_at_any_scale_and_before_animation() {
+    let word = "newpath 10 10 moveto 30 90 60 -40 90 50 curveto 120 50 30 0 300 arc capture";
+    let list = format!("[ << /Write {word} /Speed 37 /Paint {{ pop }} >> ] paintplan {TIMES}");
+    let one = printed(&list, 1.0);
+    for scale in [0.25, 0.5, 2.0] {
+        assert_eq!(printed(&list, scale), one, "at --scale {scale}");
+    }
+    // Under a transform the lengths are the path's own units.
+    assert_eq!(printed(&format!("2 2 scale {list}"), 1.0), one);
+    // The film as long as its writing: the plan is made before `animation`.
+    let src = format!(
+        "/pkink use /plan [ 0.5 << /Write {word} /Speed 100 /Paint {{ pop }} >> 1 ] paintplan def
+         << /Size [200 100] /FPS 30 /Duration plan /End get >> animation
+         /scene {{ plan paintkept plan /End get duration sub abs 1e-3 lt == }} def"
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap();
+    m.render_frame(0).unwrap();
+    assert_eq!(m.take_output(), "true\n");
+}
+
+#[test]
+fn a_plan_with_no_writing_in_it_compiles_as_before() {
+    // k, and so the default /Seed and the /Cache key, counts strokes: not
+    // pauses, and not entries. An entry's own /Seed is its first stroke's.
+    let two = "newpath 0 0 moveto 50 0 lineto 0 20 moveto 100 20 lineto capture";
+    let p = "/Paint { pop }";
+    let list = format!(
+        "[ << /At 0 /For 1 /Path {{ }} {p} >> 1 << /Write {two} /Speed 99 /colour /red {p} >>
+           << /Write {two} /Speed 99 /Seed 40 {p} >> << /For 1 /Path {{ }} {p} >> ] paintplan
+         /Strokes get {{ dup /Seed get =only (/) print dup /Item get =only
+           dup /colour known {{ /colour get == }} {{ pop ( ) print }} ifelse }} forall"
+    );
+    assert_eq!(printed(&list, 1.0), "1/0 2/2/red\n3/2/red\n40/3 41/3 6/4 ");
+}
+
+/// Two strokes and a third after a pause, written left to right; the pen's
+/// place is printed as x y k down.
+const WRITING: &str =
+    "<< /Size [200 100] /Duration 5 /FPS 30 /Persist true /Background [1 1 1] >> animation
+/pkink use
+/two newpath 20 20 moveto 120 20 lineto 20 60 moveto 70 60 lineto capture def
+/one newpath 150 20 moveto 150 80 lineto capture def
+/ink { 0 exch trimpath 0 setgray 4 setlinewidth stroke } def
+/plan [ << /At 0.5 /Write two /Speed 100 /Lift 0.2 /Paint /ink load >>
+        1 << /Write one /Speed 60 /Paint /ink load >> ] paintplan def
+/scene { plan paintkept } def
+/overlay { plan paintlive plan paintpen
+  { == == round cvi == round cvi == } { (none) == } ifelse } def";
+
+/// Where the pen is at t: (x, y, k, down), or None.
+fn pen(m: &mut Movie, t: f64) -> Option<(i64, i64, i64, bool)> {
+    m.take_output();
+    m.render_at(t).unwrap_or_else(|e| panic!("{t}: {e}"));
+    let out = m.take_output();
+    let l: Vec<&str> = out.lines().collect();
+    let n = l.len();
+    (l[n - 1] != "(none)").then(|| {
+        let i = |s: &str| s.parse().unwrap_or_else(|_| panic!("{out}"));
+        (i(l[n - 1]), i(l[n - 2]), i(l[n - 3]), l[n - 4] == "true")
+    })
+}
+
+#[test]
+fn the_pen_is_somewhere_from_the_first_stroke_to_the_last() {
+    // Strokes: 0.5-1.5, 1.7-2.2, 3.2-4.2.
+    let mut m = Movie::load(WRITING, &Options::default()).unwrap();
+    let want = [
+        (0.2, None),
+        (0.5, Some((20, 20, 0, true))),  // the start of a stroke
+        (1.0, Some((70, 20, 0, true))),  // its middle
+        (1.4, Some((110, 20, 0, true))), // near its end
+        (1.6, Some((70, 40, 1, false))), // half way through a lift
+        (2.0, Some((50, 60, 1, true))),
+        (2.4, Some((70, 60, 2, false))), // in the pause it rests where it was
+        (3.2, Some((150, 20, 2, true))), // and is there when the next begins
+        (3.7, Some((150, 50, 2, true))),
+        (4.5, None),
+    ];
+    for (t, w) in want {
+        assert_eq!(pen(&mut m, t), w, "at {t}");
+    }
+    // In any order, the same.
+    for k in [7, 2, 9, 4, 0, 8, 1, 6, 3, 5] {
+        assert_eq!(
+            pen(&mut m, want[k].0),
+            want[k].1,
+            "out of order, at {}",
+            want[k].0
+        );
+    }
+    // It never jumps: under 30 units a frame, all the way through.
+    let mut last: Option<(i64, i64)> = None;
+    for f in 15..=125 {
+        let p = pen(&mut m, f64::from(f) / 30.0).unwrap_or_else(|| panic!("no pen on frame {f}"));
+        if let Some((x, y)) = last {
+            assert!(
+                (p.0 - x).abs().max((p.1 - y).abs()) <= 30,
+                "frame {f}: {x} {y} to {p:?}"
+            );
+        }
+        last = Some((p.0, p.1));
+    }
+}
+
+#[test]
+fn a_hand_made_path_has_a_pen_too() {
+    let src = WRITING.replace(
+        "1 << /Write one /Speed 60 /Paint /ink load >>",
+        "<< /At 2.4 /For 1 /Path { 150 20 moveto 150 80 lineto } /Paint /ink load >>",
+    );
+    assert_ne!(src, WRITING);
+    let mut m = Movie::load(&src, &Options::default()).unwrap();
+    assert_eq!(pen(&mut m, 2.3), Some((110, 40, 2, false)));
+    assert_eq!(pen(&mut m, 2.9), Some((150, 50, 2, true)));
+}
+
+/// However a dot is written, a pen (and a tip) touches it.
+#[test]
+fn a_dot_has_a_pen() {
+    let dots = [
+        "/Write newpath 40 30 moveto closepath capture",
+        "/Write newpath 40 30 moveto 40 30 lineto capture",
+        "/Write newpath 40 30 moveto 40 30 lineto closepath capture",
+        "/Path { 40 30 moveto closepath }",
+        "/Path { 40 30 moveto }",
+    ];
+    for dot in dots {
+        let src = format!(
+            "/pkink use << /Size [200 100] /FPS 30 /Duration 4 /Persist true >> animation \
+             /plan [ << {dot} /At 1 /For 1 /Paint {{ pop }} >> \
+             << /Write newpath 90 30 moveto 90 80 lineto capture /At 3 /For 1 /Paint {{ pop }} >> ] paintplan def \
+             /scene {{ }} def /overlay {{ \
+               plan painttip {{ == pop round cvi == round cvi == }} {{ (no tip) == }} ifelse \
+               plan paintpen {{ == == round cvi == round cvi == }} {{ (none) == }} ifelse }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).unwrap();
+        for t in [1.0, 1.5, 1.9] {
+            assert_eq!(pen(&mut m, t), Some((40, 30, 0, true)), "{dot} at {t}");
+        }
+        // Up, it leaves from the dot.
+        assert_eq!(pen(&mut m, 2.1), Some((40, 30, 1, false)), "{dot}");
+    }
+}
+
+#[test]
+fn writing_seeks_as_it_plays_and_ends_on_the_whole_board() {
+    let src = WRITING.replace(
+        " plan paintpen\n  { == == round cvi == round cvi == } { (none) == } ifelse",
+        "",
+    );
+    assert_ne!(src, WRITING);
+    let frames = |order: &[u64], fps: Option<f64>| -> Vec<Vec<u8>> {
+        let mut m = Movie::load(
+            &src,
+            &Options {
+                fps,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        order
+            .iter()
+            .map(|k| m.render_frame(*k).unwrap().premultiplied.to_vec())
+            .collect()
+    };
+    // The start, middle and end of a stroke, a lift and a pause.
+    let at = [15, 30, 44, 45, 48, 60, 66, 80, 96, 110, 126, 149];
+    let played = frames(&(0..150).collect::<Vec<_>>(), None);
+    let mut back = at;
+    back.reverse();
+    for (k, f) in back.iter().zip(frames(&back, None)) {
+        assert_eq!(f, played[*k as usize], "frame {k} sought");
+    }
+    let all = src
+        .replace(
+            "/scene { plan paintkept } def",
+            "/scene { frame 0 eq { plan paintall } if } def",
+        )
+        .replace("/overlay { plan paintlive", "/overlay {");
+    let board = Movie::load(&all, &Options::default())
+        .unwrap()
+        .render_frame(0)
+        .unwrap()
+        .premultiplied
+        .to_vec();
+    assert_eq!(played[149], board);
+    assert_eq!(frames(&[299], Some(60.0))[0], board);
 }

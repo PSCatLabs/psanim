@@ -588,6 +588,57 @@ ticks and their cross-fade, where a bar starts (there is no zero), how
 `lineat`, `tracer` and `seriesline` read between points, and `barcues`'
 pitches.
 
+## Writing over time (added for #12)
+
+Chalk Proof and Chalk Lecture each split a path into strokes, measured
+them and timed them by hand. `capture` and three keys of `paintplan` are
+that code.
+
+- **`capture` gives data, not procedures.** A stroke is a dictionary with
+  its path, its length and its two ends, so an author can reorder the
+  strokes, join two lists or slow one down before the plan takes them, and
+  no frame has to measure a path again.
+- **It takes the path.** `strokepath` and `trimpath` leave a path to paint.
+  This one is for later, and a path left behind would be captured again
+  with the next word.
+- **Its lengths do not know the output's scale.** `pathlength` cuts a curve
+  by the pixel, which is right for drawing and wrong for a clock: the same
+  film at half size would keep some strokes a step earlier. `capture` cuts
+  every curve into the same 200 chords.
+- **An option of `paintplan`, not a scheduler of its own.** A plan already
+  keeps, regrows, seeds and caches strokes. `/Write` only says that one
+  entry stands for many, and `/Speed` that their times come from their
+  lengths. `k` goes on counting strokes, so a plan without `/Write` has the
+  seeds and cache keys it had; errors name the entry the author wrote.
+- **A number in the list is a pause**, as a number is a gap in `textflow`.
+  It is the whole gap, not added to the lift, so what is written is what is
+  seen. An entry without `/At` follows the one before: that is what makes
+  a pause mean anything, and a changed word move all that comes after it.
+- **A stroke's ends are `/First` and `/Last`**, points: `/From` and `/To`
+  are fractions along a stroke in the same chapter (dry media).
+- **No stroke takes less than a frame**, `/Least 0.04`: at 0.01 a dot
+  began and ended between two frames and came up under a lifted pen, which
+  a blind viewer noticed. It is a time and not a length, as Chalk Proof's
+  was, so it holds in any units.
+- **A lift may grow with the way.** One time for every lift suits lettering
+  and makes a pen cross a drawing in three frames, which a blind viewer
+  called a teleport. `/Lift [s v]` adds the distance at v, as Chalk Lecture
+  did by hand; `capture` already knows both ends.
+- **`/End` in the plan, not a word.** `storylength`, `reelduration` and
+  `creditsduration` are words because their lists are not kept. A plan is,
+  and `plan /Strokes get` was already how it is read.
+- **`paintpen` beside `painttip`.** `painttip` is `false` between strokes,
+  which is right for a brush and makes a pen blink at every lift. The pen
+  rests where it stopped and leaves in time to arrive as the next stroke
+  starts: drifting through a two second pause looks like a machine.
+
+Rejected: a `written` word that runs a painter for each stroke, as the
+issue first had it (`/Paint` in a plan is that painter); `/Pause` and
+`/After` as keys (`/After` says something else in `place`); speeds and
+lifts that carry over from the entry before (an entry would mean
+something else when moved); `/Strokes` for `/Write` (a plan's own
+`/Strokes` is every stroke); `pathstrokes` and `penstrokes` for `capture`.
+
 ## Physics (added for #310)
 
 `pkphysics` gives balls that fall, bounce off pins and walls, knock into
