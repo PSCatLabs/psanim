@@ -101,9 +101,16 @@ impl Sound {
             times.sort_by(f64::total_cmp);
             lane("cue", Shape::Diamond, [20, 120, 70], times);
         }
-        // A track with no lane yet: beats, onsets and all the cues have one.
+        // A track with no lane yet: beats and onsets have one, and so have
+        // all the cues, unless the signals have a track of that name.
+        let ours = |name: &str| signals.events.contains_key(name);
         if let Some((name, times)) = events
-            && ![audio::BEAT, audio::ONSET, crate::events::CUES].contains(&name.as_str())
+            && !times.is_empty()
+            && !match name.as_str() {
+                audio::BEAT | audio::ONSET => ours(name),
+                crate::events::CUES => !ours(name),
+                _ => false,
+            }
         {
             lane(name, Shape::Square, [140, 60, 160], times.clone());
         }
@@ -568,6 +575,29 @@ mod tests {
             lanes: vec![marks(Shape::Ring, RING, onsets)],
             duration: 10.0,
         }
+    }
+
+    #[test]
+    fn a_track_named_cues_is_not_taken_for_the_movies_cues() {
+        let film = "<< /Size [64 48] /Duration 4 /Cues [ [ 1 /thud ] ] >> animation
+            /scene { } def";
+        let movie = psanim::Movie::load(film, &psanim::Options::default()).unwrap();
+        let mut signals = Signals::default();
+        let lanes = |signals: &Signals, times: &[f64]| -> Vec<(String, Vec<f64>)> {
+            let events = (crate::events::CUES.to_string(), times.to_vec());
+            let sound = Sound::of(signals, movie.meta(), Some(&events)).unwrap();
+            let lane = |m: &Marks| (m.label.clone(), m.times.clone());
+            sound.lanes.iter().map(lane).collect()
+        };
+        assert_eq!(lanes(&signals, &[1.0]), [("cue".to_string(), vec![1.0])]);
+        signals.events.insert("cues".into(), vec![2.0, 3.0]);
+        assert_eq!(
+            lanes(&signals, &[2.0, 3.0]),
+            [
+                ("cue".to_string(), vec![1.0]),
+                ("cues".into(), vec![2.0, 3.0])
+            ]
+        );
     }
 
     /// The columns of `page` that hold `rgb` itself, run together.

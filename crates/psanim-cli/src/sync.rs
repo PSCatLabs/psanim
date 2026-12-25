@@ -44,7 +44,8 @@ pub struct Report {
     fps: f64,
     /// Offsets up to this many frames either way are not reported.
     tolerance: u64,
-    /// The events in the range that a frame before them can be compared at.
+    /// The events in the range, but for one on the movie's first frame, which
+    /// has none before it to differ from.
     events: usize,
     looks: Vec<Look>,
     /// Events left out because the time was up.
@@ -76,40 +77,44 @@ pub fn look(
     let mut movie = Movie::load(source, opts)?;
     let meta = movie.meta().clone();
     let (name, times) = track;
-    // The first frame of the range has none before it to differ from.
-    let mut found: Vec<(f64, u64)> = times
+    // The range picks the events reported. What bounds each one's window is
+    // the whole track and the whole movie, so a range changes no answer.
+    let mut track: Vec<(f64, u64)> = times
         .iter()
         .filter_map(|t| Some((*t, events::frame_of(*t, &meta)?)))
-        .filter(|(_, f)| *f > first && *f < end)
         .collect();
-    found.dedup_by_key(|e| e.1);
+    track.dedup_by_key(|e| e.1);
+    let found: Vec<usize> = (0..track.len())
+        .filter(|&i| (first.max(1)..end).contains(&track[i].1))
+        .collect();
     let reach = (REACH * meta.fps).round().max(1.0) as u64;
     let picked: Vec<usize> = if all {
-        (0..found.len()).collect()
+        found.clone()
     } else {
         psanim::sheet::spread(found.len() as u64, MAX_EVENTS)
             .into_iter()
-            .map(|i| i as usize)
+            .map(|i| found[i as usize])
             .collect()
     };
-    let frames: Vec<u64> = found.iter().map(|f| f.1).collect();
-    let window = |i: usize| window(&frames, i, reach, (first + 1, end - 1));
+    let frames: Vec<u64> = track.iter().map(|e| e.1).collect();
+    let last = meta.frames.saturating_sub(1);
+    let window = |i: usize| window(&frames, i, reach, (1, last));
     // A peak needs the change either side of it, and a change the frame
     // before: in order, since a movie with history cannot go back cheaply.
     let needed: BTreeSet<u64> = picked
         .iter()
         .flat_map(|&i| {
             let (lo, hi) = window(i);
-            lo.saturating_sub(2).max(first)..=(hi + 1).min(end - 1)
+            lo.saturating_sub(2)..=(hi + 1).min(last)
         })
         .collect();
     let deadline = limit.map(|l| Instant::now() + l);
     let (changes, done) = changes(&mut movie, &needed, matte, deadline)?;
     let looks: Vec<Look> = picked
         .iter()
-        .filter(|&&i| done.is_none_or(|d| (window(i).1 + 1).min(end - 1) <= d))
+        .filter(|&&i| done.is_none_or(|d| (window(i).1 + 1).min(last) <= d))
         .map(|&i| {
-            let (t, frame) = found[i];
+            let (t, frame) = track[i];
             let peak = nearest_peak(&changes, window(i), frame);
             Look {
                 t,
@@ -331,11 +336,15 @@ impl Report {
         {
             why.push_str(" (this is near half a beat, so the beats found may be the off-beats)");
         }
-        let around = |by: i64| meta.time_of(shown.frame.saturating_add_signed(by));
+        // From before the event and its peak to after both.
+        let peak = shown.frame.saturating_add_signed(shown.offset.unwrap_or(0));
+        let from = shown.frame.min(peak).saturating_sub(4);
+        let to = (shown.frame + 8).max(peak + 4).min(meta.frames);
         let line = format!(
-            "{what}. {why}. Look at `psanim sheet --from {:.2} --to {:.2} --count 12` with the same --audio or --signals: its strip marks the sound under the frames",
-            around(-4),
-            around(8).min(meta.duration),
+            "{what}. {why}. Look at `psanim sheet --from {:.3} --to {:.3} --count {}` with the same --audio or --signals: its strip marks the sound under the frames",
+            meta.time_of(from),
+            meta.time_of(to).min(meta.duration),
+            (to - from).min(24),
         );
         if late.is_some() || !self.analysed() {
             warnings.push(line);
@@ -450,6 +459,40 @@ mod tests {
             (peak(&one, w(0), 10), peak(&one, w(1), 20)),
             (Some(15), None)
         );
+    }
+
+    /// Codex's cases on #732: a range that leaves out the event a change
+    /// answers, or the change itself, does not hand it to another event.
+    #[test]
+    fn a_range_changes_which_events_are_reported_and_no_answer() {
+        let film = "<< /Size [64 48] /Duration 4 /FPS 30 >> animation
+            /scene { now 1.099 gt { 1 } { 0 } ifelse setgray 0 0 64 48 rectfill } def";
+        let opts = Options::default();
+        let at = |times: &[f64], range| {
+            let track = ("key".to_string(), times.to_vec());
+            match look(film, &opts, track, range, [0; 3], None, false, None) {
+                Ok(r) => r,
+                Err(_) => panic!("the film loads"),
+            }
+        };
+        let answers =
+            |r: &Report| -> Vec<_> { r.looks.iter().map(|l| (l.frame, l.offset)).collect() };
+        let cues = [1.0, 1.5];
+        assert_eq!(answers(&at(&cues, (0, 120))), [(30, Some(3)), (45, None)]);
+        assert_eq!(answers(&at(&cues, (31, 120))), [(45, None)]);
+        assert_eq!(answers(&at(&cues, (30, 32))), [(30, Some(3))]);
+
+        // The sheet a warning asks for shows the event and the change.
+        let meta = Movie::load(film, &opts).unwrap().meta().clone();
+        for (cue, range) in [
+            (0.7, "--from 0.567 --to 1.233 --count 20"),
+            (1.0, "--from 0.867 --to 1.267 --count 12"),
+            (1.5, "--from 0.967 --to 1.767 --count 24"),
+        ] {
+            let mut warnings = Vec::new();
+            at(&[cue], (0, 120)).judge(&meta, &mut warnings, &mut Vec::new());
+            assert!(warnings[0].contains(range), "{cue}: {warnings:?}");
+        }
     }
 
     #[test]

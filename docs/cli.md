@@ -913,9 +913,10 @@ change there to the largest, is the picture's answer to the event. It is
 counted in frames from the first frame that can show the event: a cut on it
 is `on it`. The search goes half way to the event on either side, and no
 further than half a second. At most 64 events are looked at, spread over
-the range; `--all` takes every one. Slow frames end the look after about
-20 seconds, and a note says how many events were left out; `--all` and
-`--sweep N` have no such limit.
+the range; `--all` takes every one. A range picks the events reported and
+changes no answer: the change may be outside it. Slow frames end the look
+after about 20 seconds, and a note says how many events were left out;
+`--all` and `--sweep N` have no such limit.
 
 The typical offset is the one most events share. Past the tolerance (a
 fifteenth of a second, at least one frame; `--sync-frames N` sets it) it is
