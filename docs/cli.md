@@ -258,9 +258,9 @@ sequence has no sound, so `render` says nothing there.
 Nothing is said either where the film's length was worked out from the
 song: cut on one of its beats, or, for a film that goes on after it, from
 where it ends (four seconds after the last beat). A film cut on a beat the
-song does not have gets the note. To tell, the movie is loaded once more:
-without the song, or without its levels and its last beat and onset. The
-length then differs, or the movie does not load. (That load is bounded, for
+song does not have gets the note. To tell, the movie is loaded once more with
+the song's beats and onsets moved (for a film that outruns it, the last
+ones) and no levels. The length then differs, or the movie does not load. (That load is bounded, for
 a movie that waits in setup for a sound.) The song's length is its
 analysis's, so `check` needs no ffprobe for it.
 

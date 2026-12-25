@@ -62,28 +62,30 @@ pub fn note(
     (!from_the_song(source, opts, meta, outruns)).then_some(said)
 }
 
-/// Whether the movie works its length out from the song: with another song in
-/// its place it has another length, or does not load. One that ends before
-/// the song is asked for no song at all (it may be cut on a beat). One that
-/// outruns it must follow the song's end, as four seconds after the last beat
-/// does, and not `28 beatat` in a song of 20 beats: it is asked for the song
-/// without its levels and the last event of each track.
+/// Whether the movie works its length out from the song: with a song of other
+/// times it has another length, or does not load. One that ends before the
+/// song may be cut on any beat, so they are all moved. One that outruns it
+/// must follow the song's end, as four seconds after the last beat does and
+/// `28 beatat` in a song of 20 beats does not: only the last event of each
+/// track is moved. (Moved, not taken away: a movie's fallback for a missing
+/// beat, 120 a minute, may well be the song's own tempo.) The levels go.
 fn from_the_song(source: &str, opts: &Options, meta: &Meta, outruns: bool) -> bool {
-    let of_song = |name: &String| name.starts_with("audio.");
+    let of_song = |name: &str| name.starts_with("audio.");
     let mut opts = opts.clone();
     let signals = &mut opts.signals;
     signals.tracks.retain(|name, _| !of_song(name));
-    signals.events.retain(|name, times| {
-        if of_song(name) {
-            times.pop();
+    for (_, times) in signals.events.iter_mut().filter(|(name, _)| of_song(name)) {
+        if outruns {
+            times.last_mut().into_iter().for_each(|t| *t += 1.0);
+        } else {
+            times.iter_mut().for_each(|t| *t *= 1.1);
         }
-        outruns || !of_song(name)
-    });
+    }
     // A movie may wait in setup for a sound that does not come now.
     let setup = &mut opts.budget.setup;
     setup.max_steps = Some(setup.max_steps.map_or(STEPS, |n| n.min(STEPS)));
     setup.max_time = Some(setup.max_time.map_or(TIME, |t| t.min(TIME)));
-    // The tempo is the beats' median, which one beat less may move a little.
+    // The tempo is the beats' median, which one beat may move a little.
     Movie::load(source, &opts).map_or(true, |m| {
         (m.meta().duration - meta.duration).abs() > least(meta)
     })
