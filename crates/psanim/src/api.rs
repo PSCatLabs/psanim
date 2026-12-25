@@ -847,7 +847,7 @@ pub const API: &[ApiEntry] = &[
         "input",
         "steadyfor",
         "d  steadyfor  -",
-        "A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands, and so do `countnow` and `kick` on a track, until one lands or the next one to come changes. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).",
+        "A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands, and so do `countnow` and `kick` on a track, until one lands or one sent ahead of the clock changes how long the beat they are in lasts. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).",
     ),
     e(
         "input",
@@ -1010,7 +1010,7 @@ pub const API: &[ApiEntry] = &[
         "story",
         "counts",
         "n  counts  seconds",
-        "n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`). On a track (`/audio.beat tempo`) a beat is one length for the whole film, the same wherever it is asked: the median over the track of the mean of eight beats in a row, silences left out, the tempo `psanim analyze` prints (of a live track, the beats sent so far, so it moves a little as they come). So it is right for how long something lasts; for when a given beat falls in music that drifts, ask the track: `/audio.beat 16 eventtime`.",
+        "n beats at the tempo, in seconds: write times and storyboard lengths in beats (`[ /intro 8 counts /drop 16 counts ] storyboard`, `2 counts /pop { } enters`). On a track (`/audio.beat tempo`) a beat is one length for the whole film, the same wherever it is asked: the median over the track of the mean of eight beats in a row, silences left out (a gap over half as long again as the three quarters of those eight that are shortest; events 0.7 and 0.3 s apart in turn are no silence, and count 0.5), the tempo `psanim analyze` prints (of a live track, the beats sent so far, so it moves a little as they come). So it is right for how long something lasts; for when a given beat falls in music that drifts, ask the track: `/audio.beat 16 eventtime`.",
     ),
     e(
         "story",

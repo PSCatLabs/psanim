@@ -65,7 +65,7 @@ use crate::audio;
 use crate::ctx::last_step_at;
 use crate::engine::{Meta, Mode};
 use crate::listen::{self, BeatRule, PeakRule, PhaseRule};
-use crate::pace::BeatOf;
+use crate::pace::{Beat, BeatOf};
 use crate::signals::Signals;
 
 /// The most input reads one frame keeps. A frame past it is never called
@@ -453,6 +453,36 @@ impl Probe {
     }
 }
 
+/// What an answer that moves with the seconds counts them from. Inside a
+/// promised steady window (`steadyfor`), and on a settled step, the read is
+/// the same while this is, though the seconds have moved on.
+#[derive(Clone, Debug, PartialEq)]
+enum Since {
+    /// `sinceevent`: the last event's time (its bits) and how many had
+    /// landed by then.
+    Event(Option<u64>, usize),
+    /// `countnow` and `kick` on a track: the beat they are in, which one
+    /// still to come changes too. (`counts` reads no clock.)
+    Beat(Option<Beat>),
+}
+
+impl Since {
+    /// What `probe`, asked at `g`, counts from; `None` for a probe whose
+    /// answer is all there is to it.
+    fn of(probe: &Probe, signals: &Signals, g: f64) -> Option<Since> {
+        match probe {
+            Probe::Since(name) => {
+                let (at, n) = signals.last_event_at(name, g);
+                Some(Since::Event(at.map(f64::to_bits), n))
+            }
+            Probe::Tempo(name, beat, read @ (BeatOf::Count | BeatOf::Kick)) => {
+                Some(Since::Beat(signals.beat_at(name, *beat, g, *read)))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A probe with what it answered, and where in the frame it was asked.
 #[derive(Clone, Debug)]
 struct Entry {
@@ -461,14 +491,8 @@ struct Entry {
     /// blur): the movie's clock read `time + offset` when it was asked.
     offset: f64,
     answer: Answer,
-    /// For `sinceevent`, and `countnow` and `kick` on a track (`counts`
-    /// reads no clock): the last event's time (its bits) and how many
-    /// events had landed by then, so that inside a promised steady window
-    /// (`steadyfor`) the read counts as the same while that is still the
-    /// last event, though its seconds have moved on. Then when it was
-    /// asked: `countnow` and `kick` follow the events around that moment,
-    /// one still to come too, so they must also answer alike there.
-    count: Option<(Option<u64>, usize, f64)>,
+    /// For the reads whose answer moves with the seconds alone.
+    since: Option<Since>,
 }
 
 /// The reads of the moment being drawn. Interior mutability, so the
@@ -569,13 +593,7 @@ impl Reads {
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
         self.seen.set(self.seen.get() + 1);
         let answer = probe.ask(signals, g);
-        let count = match &probe {
-            Probe::Since(name) | Probe::Tempo(name, _, BeatOf::Count | BeatOf::Kick) => {
-                let (at, n) = signals.last_event_at(name, g);
-                Some((at.map(f64::to_bits), n, g))
-            }
-            _ => None,
-        };
+        let since = Since::of(&probe, signals, g);
         // Past the cap the frame is never called unchanged: nothing more
         // is kept, or hashed.
         if self.overflow.get() {
@@ -613,7 +631,7 @@ impl Reads {
                     probe,
                     offset,
                     answer: answer.clone(),
-                    count,
+                    since,
                 });
             }
         }
@@ -688,19 +706,14 @@ impl Log {
     /// Whether every input read, asked again at `time` (each blur sample
     /// at its own offset), answers as it did. Within a promise (`steady`)
     /// the seconds since an event do not matter; a new event does, and for
-    /// the tempo words one still to come.
+    /// the tempo words one still to come that changes the beat they are in.
     pub fn answers_same(&self, signals: &Signals, time: f64, steady: bool) -> bool {
         self.entries.iter().all(|e| {
             let g = time + e.offset;
-            match (&e.probe, e.count) {
-                (Probe::Since(name) | Probe::Tempo(name, ..), Some((at, n, asked))) if steady => {
-                    let (now_at, now_n) = signals.last_event_at(name, g);
-                    now_n == n
-                        && now_at.map(f64::to_bits) == at
-                        && (matches!(e.probe, Probe::Since(_))
-                            || e.probe.ask(signals, asked).same(&e.answer))
-                }
-                _ => e.probe.ask(signals, g).same(&e.answer),
+            if steady && e.since.is_some() {
+                Since::of(&e.probe, signals, g) == e.since
+            } else {
+                e.probe.ask(signals, g).same(&e.answer)
             }
         })
     }
