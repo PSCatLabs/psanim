@@ -5663,6 +5663,30 @@ fn a_lines_box_holds_overhanging_and_pixel_letters() {
     }
 }
 
+#[test]
+fn a_line_tracked_anew_keeps_its_side_whichever_letter_ends_it() {
+    // At -0.06 the second f is the furthest right; from about 0 the full stop.
+    for align in ["left", "right", "center"] {
+        let mut m = sized(
+            1100,
+            800,
+            &format!(
+                "/l [ (off.) ] [ 400 50 300 700 ] << /Role /Palatino-Italic /Track -0.06 /Align /{align} >> textflow 0 get def
+                 /scene {{ l /whole 0 << /Motion /fade /Track 0 5 ramp 0.3 mul 0.1 sub >> kinetic }} def"
+            ),
+        );
+        for t in [1.0, 2.0, 3.0, 4.0] {
+            let i = ink_box(&mut m, t);
+            let off = match align {
+                "left" => i[0] - 400.0,
+                "right" => i[2] - 700.0,
+                _ => (i[0] + i[2]) / 2.0 - 550.0,
+            };
+            assert!(off.abs() <= 2.0, "{align} at {t}: {i:?}");
+        }
+    }
+}
+
 /// The boxes of a flow, one per line.
 fn flow_boxes(w: u32, h: u32, flow: &str) -> Vec<Vec<f64>> {
     printed(w, h, &format!("{flow} {{ /Box get == }} forall"))

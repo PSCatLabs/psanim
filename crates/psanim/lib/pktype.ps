@@ -452,8 +452,8 @@ end
 %   which opens when less than half of it would be left clear, and stays
 %   inside the box at its top and bottom. An empty line takes no room.
 % A line is a dictionary: /Text; /Box, the box its capitals cover; /Font;
-% /Size; /Track; and /.ink, how the text's reach follows its tracking, in
-% ems: [left, its growth, right, its growth, align (0 to 1)].
+% /Size; /Track; and /.ink, [ reach align ]: how far each character reaches,
+% from which `.tfreach` has the sides at any tracking, and the side (0 to 1).
 % Nothing is drawn, and the graphics state is left alone.
 /.tfget {                % key default -> value     the line's own option, the stack's, or default
   tf-own 2 index known { pop tf-own exch get } { tf-o 3 1 roll .opt } ifelse
@@ -487,13 +487,6 @@ end
     exch dup .num? { 0 ge } { type /stringtype eq } ifelse and
   } ifelse } ifelse } ifelse } ifelse
 } bind def
-% (str) .tfspaces -> before after      how many spaces it starts and ends with
-/.tfspaces {
-  0 1 index { 32 eq { 1 add } { exit } ifelse } forall
-  exch 0 exch dup length 1 sub -1 0 {
-    1 index exch get 32 eq { exch 1 add exch } { exit } ifelse
-  } for pop
-} bind def
 % f m .tfheight -> h     the height of the stack with the fitted lines f times
 %                        their size and everything m times
 /.tfheight {
@@ -517,26 +510,39 @@ end
 % ems .tfpast -> ems      how far a line reaches past its capitals' box: a round
 %   letter's overshoot is not counted
 /.tfpast { dup 0.03 lt { pop 0 } if } bind def
-% - .tfends -     which characters of tf-s reach furthest left and right when it
-%   is set tf-t loose: with a long overhang and tight tracking, not always the
-%   first and the last. Sets tf-il, tf-ir (their reach untracked) and tf-sa,
-%   tf-dr (their numbers). At 100 units, in an unscaled space.
-/.tfends {
-  /tf-e0 null def /tf-e1 null def
-  /tf-of tf-s .fontoffsets def
-  0 1 tf-of length 2 sub {
+% (str) .tfchars -> [ i l r ... ]     each character with ink: its number, and
+%   how far it reaches left and right from the start of the line, untracked,
+%   in ems. For a face at 100 units, in an unscaled space.
+/.tfchars {
+  /tf-of 1 index .fontoffsets def
+  /tf-cs exch def
+  [ 0 1 tf-of length 2 sub {
     /tf-k exch def
-    tf-s tf-of tf-k .charat dup .inkext { pop exch pop 3 -1 roll pop true } {
-      dup ( ) eq { pop false } { 0 exch stringwidth pop true } ifelse
-    } ifelse {                                                  % l r
-      tf-s tf-of tf-k .charpre stringwidth pop
-      dup 3 -1 roll add 100 div 3 1 roll add 100 div            % r l, in the line
-      dup tf-k tf-t mul add tf-e0 null eq { true } { dup tf-e0 lt } ifelse
-        { /tf-e0 exch def /tf-il exch def /tf-sa tf-k def } { pop pop } ifelse
-      dup tf-k tf-t mul add tf-e1 null eq { true } { dup tf-e1 gt } ifelse
-        { /tf-e1 exch def /tf-ir exch def /tf-dr tf-k def } { pop pop } ifelse
+    /tf-c tf-cs tf-of tf-k .charat def
+    tf-c .inkext { pop exch pop true } {              % no outline: a space, or
+      tf-c ( ) eq { false } { 0 tf-c stringwidth pop true } ifelse     % all its advance
+    } ifelse {
+      /tf-cr exch def /tf-cl exch def
+      /tf-cx tf-cs tf-of tf-k .charpre stringwidth pop def
+      tf-k  tf-cx tf-cl add 100 div  tf-cx tf-cr add 100 div
     } if
-  } for
+  } for ]
+} bind def
+% reach track .tfreach -> l r     the sides of a line set `track` loose, in ems.
+%   Which character reaches furthest changes with it: under a long overhang,
+%   set tight, not the first or the last
+/.tfreach {
+  8 dict begin
+    /re-t exch def /re-a exch def
+    /re-l null def /re-r null def
+    0 3 re-a length 1 sub {
+      re-a exch 3 getinterval aload pop               % i l r
+      3 -1 roll re-t mul dup 3 -1 roll add /re-b exch def add
+      re-l null eq { } { re-l min } ifelse /re-l exch def
+      re-b re-r null eq { } { re-r max } ifelse /re-r exch def
+    } for
+    re-l null eq { 0 0 } { re-l re-r } ifelse
+  end
 } bind def
 /.tfsolve {              % lo hi { x -> height } -> x     the largest x that fits the box
   /tf-p exch def /tf-hi exch def /tf-lo exch def
@@ -572,25 +578,22 @@ end
         /tf-t /Track 0 .tfget def
         /tf-cap .capems def
         /tf-none tf-s splitwords length 0 eq def
-        tf-none { 0 0 0 0 matrix currentmatrix } {
+        /tf-ib 0 def /tf-it 0 def /tf-re [ ] def
+        tf-none not {
           matrix currentmatrix matrix setmatrix
-          tf-s .inkext not { 0 0 tf-s stringwidth pop tf-cap 100 mul } if
-          5 -1 roll
-        } ifelse
-        5 1 roll
-        100 div /tf-it exch def 100 div /tf-ir exch def 100 div /tf-ib exch def 100 div /tf-il exch def
-        tf-s .tfspaces /tf-sb exch def /tf-sa exch def
-        /tf-dr tf-s .fontcharcount 1 sub tf-sb sub 0 max def
-        tf-none tf-t 0 eq or not { .tfends } if
-        setmatrix
-        /tf-iw tf-ir tf-il sub tf-dr tf-sa sub tf-t mul add 0.001 max def
+          tf-s .inkext not { 0 0 0 tf-cap 100 mul } if
+          100 div /tf-it exch def pop 100 div /tf-ib exch def pop
+          /tf-re tf-s .tfchars def
+          setmatrix
+        } if
+        /tf-iw tf-re tf-t .tfreach exch sub 0.001 max def
         /tf-fit tf-w tf-iw div def
         /tf-fixed tf-own /Size known tf-o /Size known or def
         /Slot false /None tf-none /Fitted tf-fixed not
         /Size tf-fixed { /Size 0 .tfget tf-fit min } { tf-fit } ifelse 0.0001 max
         /Cap tf-cap /Rise tf-it tf-cap sub .tfpast /Drop tf-ib neg .tfpast
         /Text tf-s /Font tf-role /Track tf-t /W tf-iw
-        /Ink [ tf-il tf-sa tf-ir tf-dr ]
+        /Reach tf-re
       } ifelse
       /Top 0 /Now 0 >>
     } forall ] def
@@ -638,7 +641,7 @@ end
       tf-r /Slot get {
         /tf-z tf-r /Cap get tf-r /Now get mul def
         << /Text () /Box [ tf-x0  tf-top tf-r /Top get sub tf-z sub  tf-x1 tf-x0 sub  tf-z ]
-           /Font /Helvetica /Size tf-any /Track 0 /.ink [ 0 0 0 0 0 ] >>
+           /Font /Helvetica /Size tf-any /Track 0 /.ink [ [ ] 0 ] >>
       } {
         /tf-z tf-r /None get { tf-any } { tf-r /Now get } ifelse def
         /tf-bw tf-r /None get { 0 } { tf-r /W get tf-z mul } ifelse def
@@ -646,7 +649,7 @@ end
         << /Text tf-r /Text get
            /Box [ tf-bx tf-w tf-bw sub tf-r /F get mul add  tf-top tf-r /Top get sub tf-bh sub  tf-bw  tf-bh ]
            /Font tf-r /Font get /Size tf-z /Track tf-r /Track get
-           /.ink [ tf-r /Ink get aload pop tf-r /F get ] >>
+           /.ink [ tf-r /Reach get tf-r /F get ] >>
       } ifelse
     } forall ]
   end
@@ -662,8 +665,7 @@ end
     ln-d /Font get ln-d /Size get 0.001 max face
     ln-d /.ink get aload pop
     /ln-f exch def
-    ln-t mul add /ln-r exch def
-    ln-t mul add /ln-l exch def
+    ln-t .tfreach /ln-r exch def /ln-l exch def
     ln-d /Box get aload pop pop /ln-w exch def /ln-y exch def /ln-x exch def
     ln-x ln-w ln-f mul add  ln-l ln-r ln-l sub ln-f mul add ln-d /Size get mul sub  ln-y moveto
     ln-d /Text get
