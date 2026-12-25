@@ -1,5 +1,5 @@
 //! The native half of pkink's stroke scheduler (`paintplan`, `paintkept`,
-//! `paintlive`, `painttip`, `paintall` in `lib/pkink.ps`).
+//! `paintlive`, `painttip`, `paintpen`, `paintall`) and of `capture`, in `lib/pkink.ps`).
 //!
 //! A plan is a list of strokes, each painted over a stretch of movie time.
 //! On a persistent canvas a stroke is kept once, whole, on the step that
@@ -9,11 +9,12 @@
 //! are in progress and how far, where the tip is. The PostScript half runs
 //! the strokes' procedures (a native operator cannot call one).
 
-use pscat::host::Value;
+use pscat::host::{PathSegment, Value};
 use pscat::{Interp, PsError};
 
 use crate::ctx::{Canvas, step_reaching};
 use crate::ops::{OpResult, Shared, fail, reg};
+use crate::pathmath;
 
 /// The most strokes a plan may hold, and the most units (a whole stroke,
 /// or one pass of a soak) over all of them: the per-frame work is bounded
@@ -25,8 +26,17 @@ pub(crate) const MAX_PASSES: i64 = 1_000;
 const KINDS: &[&str] = &["along", "sweep", "soak"];
 const KEYS: &[&str] = &[
     "Kind", "At", "For", "Until", "Seed", "Paint", "Path", "Reveal", "Across", "Axis", "Passes",
-    "Ease", "Cache",
+    "Ease", "Cache", "Write", "Speed", "Lift",
 ];
+
+/// Seconds the pen is off the page between two strokes of a /Write, unless
+/// its /Lift says otherwise.
+const LIFT: f64 = 0.05;
+/// The least time a stroke of a /Write takes, so a dot is a stroke too.
+const DOT: f64 = 0.01;
+/// How long before a stroke starts `paintpen` leaves for it, at most: the
+/// pen rests through a pause and then moves.
+const TRAVEL: f64 = 0.35;
 
 const ALONG: i64 = 0;
 const SWEEP: i64 = 1;
@@ -38,6 +48,7 @@ fn is_proc(v: &Value) -> bool {
 
 /// One stroke checked and filled in: the dictionary the PostScript half
 /// reads, and its times.
+#[derive(Clone)]
 struct Checked {
     dict: Vec<(String, Value)>,
     kind: i64,
@@ -46,11 +57,287 @@ struct Checked {
     passes: i64,
 }
 
-fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
-    let at = |field: &str, what: &str| format!("paintplan: stroke {k}: /{field} {what}");
+/// One stroke of a /Write, as `capture` gives it.
+struct Written {
+    path: Value,
+    length: f64,
+    from: Value,
+    to: Value,
+    own: Vec<(String, Value)>,
+}
+
+/// The strokes of a /Write.
+fn written(v: &Value) -> Result<Vec<Written>, String> {
+    const HOW: &str = "it takes what `capture` leaves: newpath 0 0 moveto 90 0 lineto capture";
+    let Some(items) = v.as_array() else {
+        return Err(format!("is {}: {HOW}", show(v)));
+    };
+    if items.is_empty() {
+        return Err("has no strokes: the current path was empty when `capture` took it".into());
+    }
+    let point = |s: &Value, key: &str| match s.get(key).and_then(Value::as_numbers) {
+        Some(p) if p.len() == 2 && p.iter().all(|x| x.is_finite()) => {
+            Value::Array(p.into_iter().map(Value::Real).collect())
+        }
+        _ => Value::Null,
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(j, s)| {
+            let Value::Dict(entries) = s else {
+                return Err(format!("holds {} at {j}: {HOW}", show(s)));
+            };
+            let path = s.get("Path").filter(|p| is_proc(p)).cloned();
+            let length = s
+                .get("Length")
+                .and_then(Value::as_f64)
+                .filter(|l| l.is_finite() && *l >= 0.0);
+            let (Some(path), Some(length)) = (path, length) else {
+                return Err(format!(
+                    "holds a dictionary at {j} without a /Path procedure and a /Length of 0 or more: {HOW}"
+                ));
+            };
+            Ok(Written {
+                path,
+                length,
+                from: point(s, "From"),
+                to: point(s, "To"),
+                own: entries
+                    .iter()
+                    .filter(|(k, _)| k.chars().next().is_some_and(char::is_lowercase))
+                    .cloned()
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// The time each stroke of a /Write takes at a speed.
+fn at_speed(lengths: &[f64], speed: f64) -> Vec<f64> {
+    lengths.iter().map(|l| (l / speed).max(DOT)).collect()
+}
+
+/// The time each takes when all of them, without their lifts, fill `room`
+/// seconds: at one speed, but for those too short to take a moment at it.
+/// `None` when there is no room for a moment each.
+fn fitted(lengths: &[f64], room: f64) -> Option<Vec<f64>> {
+    if room < DOT * lengths.len() as f64 {
+        return None;
+    }
+    let mut dots = vec![false; lengths.len()];
+    loop {
+        let long: f64 = lengths
+            .iter()
+            .zip(&dots)
+            .filter(|(_, d)| !**d)
+            .map(|(l, _)| l)
+            .sum();
+        let left = room - DOT * dots.iter().filter(|d| **d).count() as f64;
+        if long <= 0.0 {
+            // Nothing but dots: an even share each.
+            return Some(vec![room / lengths.len() as f64; lengths.len()]);
+        }
+        let speed = long / left;
+        let mut more = false;
+        for (d, l) in dots.iter_mut().zip(lengths) {
+            if !*d && l / speed < DOT {
+                *d = true;
+                more = true;
+            }
+        }
+        if !more {
+            return Some(
+                lengths
+                    .iter()
+                    .zip(&dots)
+                    .map(|(l, d)| if *d { DOT } else { l / speed })
+                    .collect(),
+            );
+        }
+    }
+}
+
+/// Where an entry that gives no /At starts: the end of the one before it,
+/// or the end of the pause between them.
+#[derive(Clone, Copy)]
+struct Clock {
+    t: f64,
+    /// An entry, not a pause (or the start of the plan), came last: a /Write
+    /// lifts the pen first.
+    lift: bool,
+}
+
+/// The strokes an entry of the list stands for: one, or one for each stroke
+/// of its /Write. `item` is its place in the list, `k` the index of its
+/// first stroke.
+fn check_entry(item: usize, k: usize, v: &Value, clock: Clock) -> Result<Vec<Checked>, String> {
+    let at = |field: &str, what: &str| format!("paintplan: stroke {item}: /{field} {what}");
+    let Some(write) = v.get("Write") else {
+        for key in ["Speed", "Lift"] {
+            if v.get(key).is_some() {
+                return Err(at(
+                    key,
+                    "is for /Write, which has the strokes' lengths from `capture`; a /Path takes /For or /Until",
+                ));
+            }
+        }
+        return Ok(vec![check_stroke(item, k, v, clock.t)?]);
+    };
+    if let Some(Value::Name(n)) = v.get("Kind")
+        && n != "along"
+    {
+        return Err(at(
+            "Write",
+            &format!("has no meaning for a /{n}: it is for an /along"),
+        ));
+    }
+    if v.get("Path").is_some() {
+        return Err(at(
+            "Write",
+            "and /Path are both given: give one, `capture`'s strokes or one path",
+        ));
+    }
+    let strokes = written(write).map_err(|e| at("Write", &e))?;
+    let n = strokes.len();
+    if n > MAX_STROKES {
+        return Err(at(
+            "Write",
+            &format!("has {n} strokes, more than {MAX_STROKES}"),
+        ));
+    }
+    let lift = match v.get("Lift") {
+        None => LIFT,
+        Some(x) => x
+            .as_f64()
+            .filter(|l| l.is_finite() && *l >= 0.0)
+            .ok_or_else(|| {
+                at(
+                    "Lift",
+                    &format!(
+                        "is {}: the seconds the pen is up between two strokes, 0 or more",
+                        show(x)
+                    ),
+                )
+            })?,
+    };
+    let t0 = match v.get("At") {
+        // check_stroke says what is wrong with one that is no number.
+        Some(x) => x.as_f64().unwrap_or(0.0),
+        None => clock.t + if clock.lift { lift } else { 0.0 },
+    };
+    let lengths: Vec<f64> = strokes.iter().map(|s| s.length).collect();
+    let lifts = lift * (n - 1) as f64;
+    let span = |key: &str, d: f64| {
+        fitted(&lengths, d - lifts).ok_or_else(|| {
+            at(
+                key,
+                &format!(
+                    "is {}: its {} lift{} of {lift} s leave no time to draw {n} stroke{}",
+                    show(v.get(key).unwrap_or(&Value::Null)),
+                    n - 1,
+                    if n == 2 { "" } else { "s" },
+                    if n == 1 { "" } else { "s" },
+                ),
+            )
+        })
+    };
+    let times = match (v.get("Speed"), v.get("For"), v.get("Until")) {
+        (Some(_), Some(_), _) => {
+            return Err(at(
+                "Speed",
+                "and /For are both given: give one, how fast or how long",
+            ));
+        }
+        (Some(_), _, Some(_)) => {
+            return Err(at(
+                "Speed",
+                "and /Until are both given: give one, how fast or when it ends",
+            ));
+        }
+        (Some(s), None, None) => match s.as_f64().filter(|s| s.is_finite() && *s > 0.0) {
+            Some(speed) => at_speed(&lengths, speed),
+            None => {
+                return Err(at(
+                    "Speed",
+                    &format!(
+                        "is {}: how far the pen goes in a second, in the path's units, more than 0",
+                        show(s)
+                    ),
+                ));
+            }
+        },
+        (None, None, None) => {
+            return Err(at(
+                "Speed",
+                "is missing: how far the pen goes in a second, in the path's units (or /For or /Until, which set the speed that fits)",
+            ));
+        }
+        // Wrong ones (both, or no time at all) are for check_stroke to say.
+        (None, Some(d), None) if d.as_f64().is_some_and(|d| d.is_finite() && d > 0.0) => {
+            span("For", d.as_f64().unwrap_or(1.0))?
+        }
+        (None, None, Some(e)) if e.as_f64().is_some_and(|e| e.is_finite() && e > t0) => {
+            span("Until", e.as_f64().unwrap_or(t0 + 1.0) - t0)?
+        }
+        _ => vec![DOT; n],
+    };
+    // Everything the strokes share is checked once, on the entry with its
+    // first stroke's path; each stroke is then a copy with its own.
+    let Value::Dict(entries) = v else {
+        return Err(at("Write", "is not in a dictionary"));
+    };
+    let mut entries: Vec<(String, Value)> = entries
+        .iter()
+        .filter(|(key, _)| !["Write", "Speed", "Lift"].contains(&key.as_str()))
+        .cloned()
+        .collect();
+    entries.push(("Path".into(), strokes[0].path.clone()));
+    if v.get("Speed").is_some() {
+        entries.push(("For".into(), Value::Real(times[0])));
+    }
+    let model = check_stroke(item, k, &Value::Dict(entries), t0)?;
+    let seed = match model.dict.iter().find(|(key, _)| key == "Seed") {
+        Some((_, Value::Int(s))) => *s,
+        _ => k as i64 + 1,
+    };
+    let mut t = t0;
+    Ok(strokes
+        .into_iter()
+        .zip(times)
+        .enumerate()
+        .map(|(j, (s, d))| {
+            let mut c = model.clone();
+            (c.t0, c.t1) = (t, t + d);
+            t = c.t1 + lift;
+            let mut set = |key: &str, v: Value| {
+                c.dict.retain(|(k, _)| k != key);
+                c.dict.push((key.to_string(), v));
+            };
+            for (key, v) in s.own {
+                set(&key, v);
+            }
+            set("At", Value::Real(c.t0));
+            set("For", Value::Real(d));
+            set("Until", Value::Real(c.t1));
+            set("Seed", Value::Int(seed.saturating_add(j as i64)));
+            set("Path", s.path);
+            set("Length", Value::Real(s.length));
+            set("From", s.from);
+            set("To", s.to);
+            c
+        })
+        .collect())
+}
+
+/// `item` is the entry's place in the list, which the errors name; `k` the
+/// stroke's index in the plan, which its default /Seed comes from; `after`
+/// where it starts if it does not say.
+fn check_stroke(item: usize, k: usize, v: &Value, after: f64) -> Result<Checked, String> {
+    let at = |field: &str, what: &str| format!("paintplan: stroke {item}: /{field} {what}");
     let Value::Dict(entries) = v else {
         return Err(format!(
-            "paintplan: stroke {k} is a {}, not a dictionary: << /Kind /along /At 1 /For 2 /Path {{ ... }} /Paint {{ ... }} >>",
+            "paintplan: stroke {item} is a {}, not a dictionary: << /Kind /along /At 1 /For 2 /Path {{ ... }} /Paint {{ ... }} >>",
             type_word(v)
         ));
     };
@@ -62,7 +349,7 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
                 None => String::new(),
             };
             return Err(format!(
-                "paintplan: stroke {k}: /{key} is not a key paintplan knows{hint}. Its keys are {}; keys that start with a small letter are yours, and kept",
+                "paintplan: stroke {item}: /{key} is not a key paintplan knows{hint}. Its keys are {}; keys that start with a small letter are yours, and kept",
                 KEYS.iter()
                     .map(|k| format!("/{k}"))
                     .collect::<Vec<_>>()
@@ -97,7 +384,7 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
                 &format!("is {}: when the stroke starts, in seconds", show(other)),
             ));
         }
-        None => return Err(at("At", "is missing: when the stroke starts, in seconds")),
+        None => after,
     };
     // The end: /For seconds after /At, or /Until a time (kept exactly, so a
     // plan computed in end times keeps them).
@@ -202,7 +489,7 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
                 None => {
                     return Err(at(
                         "Path",
-                        "is missing: an /along stroke needs a procedure that builds its path",
+                        "is missing: an /along stroke needs a procedure that builds its path (or /Write, the strokes `capture` made of one)",
                     ));
                 }
             }
@@ -334,6 +621,11 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
     put("Passes", Value::Int(passes));
     put("Ease", ease);
     put("Cache", cache);
+    put("Item", Value::Int(item as i64));
+    // What `capture` measured, for a stroke of a /Write.
+    put("Length", Value::Null);
+    put("From", Value::Null);
+    put("To", Value::Null);
     Ok(Checked {
         dict,
         kind,
@@ -398,11 +690,43 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
             items.len()
         ));
     }
-    let checked = items
-        .iter()
-        .enumerate()
-        .map(|(k, v)| check_stroke(k, v))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut checked: Vec<Checked> = Vec::new();
+    let mut clock = Clock {
+        t: 0.0,
+        lift: false,
+    };
+    let mut end = 0.0f64;
+    for (item, v) in items.iter().enumerate() {
+        if let Some(p) = v.as_f64() {
+            if !(p.is_finite() && p >= 0.0) {
+                return Err(format!(
+                    "paintplan: item {item} is {}: a number in the list is a pause, in seconds, 0 or more",
+                    show(v)
+                ));
+            }
+            clock = Clock {
+                t: clock.t + p,
+                lift: false,
+            };
+        } else {
+            let strokes = check_entry(item, checked.len(), v, clock)?;
+            clock = Clock {
+                t: strokes.last().map_or(clock.t, |c| c.t1),
+                lift: true,
+            };
+            checked.extend(strokes);
+            if checked.len() > MAX_STROKES {
+                return Err(format!(
+                    "paintplan: {} strokes is more than {MAX_STROKES}",
+                    checked.len()
+                ));
+            }
+        }
+        end = end.max(clock.t);
+    }
+    if checked.is_empty() {
+        return Err("paintplan: the plan has no strokes, only pauses".into());
+    }
     // The units in the order they are kept: by time, then stroke, then pass.
     let mut units: Vec<(f64, usize, i64)> = Vec::new();
     for (k, c) in checked.iter().enumerate() {
@@ -437,6 +761,7 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
             "Kinds".into(),
             ints(checked.iter().map(|c| c.kind).collect()),
         ),
+        ("End".into(), Value::Real(end)),
         ("T0".into(), reals(checked.iter().map(|c| c.t0).collect())),
         ("T1".into(), reals(checked.iter().map(|c| c.t1).collect())),
         ("UT".into(), reals(units.iter().map(|u| u.0).collect())),
@@ -518,6 +843,39 @@ pub(crate) fn tip(
         })
         .max_by(|&a, &b| t0[a].total_cmp(&t0[b]).then(a.cmp(&b)))
         .map(|k| (k, ((now - t0[k]) / (t1[k] - t0[k])).clamp(0.0, 1.0)))
+}
+
+/// Where the pen is at `now`, over the /along strokes of a plan.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Pen {
+    /// On stroke k, at linear u.
+    Down(usize, f64),
+    /// Between the end of one stroke and the start of the next, that far
+    /// along its way.
+    Up(usize, usize, f64),
+}
+
+/// On the stroke in progress that started last; between strokes, resting at
+/// the end of the one that ended last and then on its way to the one that
+/// starts next, to be there when it starts. Before the first stroke and
+/// after the last, nowhere.
+pub(crate) fn pen(kinds: &[i64], t0: &[f64], t1: &[f64], now: f64) -> Option<Pen> {
+    let along = || (0..kinds.len().min(t0.len()).min(t1.len())).filter(|&k| kinds[k] == ALONG);
+    if let Some(k) = along()
+        .filter(|&k| t0[k] <= now && now < t1[k])
+        .max_by(|&a, &b| t0[a].total_cmp(&t0[b]).then(a.cmp(&b)))
+    {
+        return Some(Pen::Down(k, (now - t0[k]) / (t1[k] - t0[k])));
+    }
+    let a = along()
+        .filter(|&k| t1[k] <= now)
+        .max_by(|&a, &b| t1[a].total_cmp(&t1[b]).then(a.cmp(&b)))?;
+    let b = along()
+        .filter(|&k| t0[k] > now)
+        .min_by(|&a, &b| t0[a].total_cmp(&t0[b]).then(a.cmp(&b)))?;
+    let way = (t0[b] - t1[a]).min(TRAVEL);
+    let u = (1.0 - (t0[b] - now) / way).clamp(0.0, 1.0);
+    Some(Pen::Up(a, b, u * u * (3.0 - 2.0 * u)))
 }
 
 /// A plan inside a component drawn into a persistent movie's kept canvas:
@@ -621,6 +979,52 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 i.push_real(u);
             }
             None => i.push_int(-1),
+        }
+        Ok(())
+    });
+    // Kinds T0 T1 .paintpen k u 1 | a b w 0 | -1
+    reg(interp, ctx, ".paintpen", |i, ctx| {
+        let t1 = pop_reals(i, ctx, "paintpen")?;
+        let t0 = pop_reals(i, ctx, "paintpen")?;
+        let kinds = pop_kinds(i, ctx, "paintpen")?;
+        let now = ctx.borrow().step_view().0;
+        match pen(&kinds, &t0, &t1, now) {
+            Some(Pen::Down(k, u)) => {
+                i.push_int(k as i64);
+                i.push_real(u);
+                i.push_int(1);
+            }
+            Some(Pen::Up(a, b, w)) => {
+                i.push_int(a as i64);
+                i.push_int(b as i64);
+                i.push_real(w);
+                i.push_int(0);
+            }
+            None => i.push_int(-1),
+        }
+        Ok(())
+    });
+    // - .strokemeasure length x0 y0 x1 y1    the current path, one stroke of
+    // it: how long it is, and where a pen that draws it starts and stops.
+    // Every curve is cut into the same number of chords (the most `flatten`
+    // makes) whatever the output's scale, so a schedule made from the length
+    // is the same film at every size.
+    reg(interp, ctx, ".strokemeasure", |i, _ctx| {
+        let path = i.current_path()?;
+        let polys = pathmath::flatten(&path, 1e-9);
+        let start = path.iter().find_map(|s| match *s {
+            PathSegment::MoveTo(x, y) => Some((x, y)),
+            _ => None,
+        });
+        let end = path.iter().rev().find_map(|s| match *s {
+            PathSegment::MoveTo(x, y) | PathSegment::LineTo(x, y) => Some((x, y)),
+            PathSegment::CurveTo(_, _, _, _, x, y) => Some((x, y)),
+            PathSegment::Close => start,
+        });
+        let ((x0, y0), (x1, y1)) = (start.unwrap_or_default(), end.unwrap_or_default());
+        // `+ 0.0`: an empty sum is -0.
+        for v in [pathmath::total_length(&polys) + 0.0, x0, y0, x1, y1] {
+            i.push_real(v);
         }
         Ok(())
     });

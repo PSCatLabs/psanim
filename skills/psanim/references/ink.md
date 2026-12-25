@@ -204,21 +204,24 @@ A stroke is a dictionary:
 
 | key | | |
 |---|---|---|
-| `/At` | seconds | when it starts (movie time) |
+| `/At` | seconds | when it starts (movie time); without it, when the stroke before it in the list ends |
 | `/For` or `/Until` | seconds | how long it takes, or when it ends |
 | `/Paint` | `u -> -` | draws the stroke as far as `u`; `1` is the stroke finished, and what is kept |
 | `/Kind` | `/along` (default) | `/Path { ... }` builds its path, which is the current path when `/Paint` runs: `/From 0 /To u` grows a dry medium. With `/Reveal w` the library shows it through a band `w` wide along the path instead (a paint stroke that cannot grow), and `/Paint` gets 1 |
 | | `/sweep` | `/Across [a b]`: a front moves from a to b (across x, or up y with `/Axis /y`) and `/Paint` (given 1) shows behind it: a wash crossing the page |
 | | `/soak` | `/Passes n`: n passes laid one over another, evenly over its time, `/Paint` given (k+1)/n for pass k: a bloom that soaks outward, a glaze built up |
+| `/Write` | strokes | instead of `/Path`: many strokes from `capture`, one after another, with `/Speed` and `/Lift` (below) |
 | `/Seed` | integer | given to `srand` just before `/Path` and `/Paint` (pass k of a soak: Seed + k), which pins every paintkit preset; default the stroke's index + 1. pkwash and pkpaper take their own `/Seed` |
 | `/Ease` | name or `{ u -> u }` | paces an `/along` or a `/sweep` |
 | `/Cache` | a name (or string, number, array) | an `/along` with `/Reveal`, or a `/sweep`: the whole stroke is drawn once with `cachedlayer`, keyed `[c k]` (`k` the stroke's index), and its pixels put down through the band or the front from then on |
 | lower case | anything | yours, kept: `plan /Strokes get k get /colour get` |
 
+A number between two strokes in the list is a pause, in seconds.
+
 `plan painttip` leaves `x y angle k true` while a stroke is being drawn
 (the tip on its path, or the middle of a sweep's front; `k` its index)
 and `false` between strokes: a brush cursor in `overlay`. Errors name
-the stroke (counting from 0) and the field: `paintplan: stroke 3: /For
+the entry in the list (counting from 0) and the field: `paintplan: stroke 3: /For
 is 0: how long the stroke takes, in seconds, more than 0`.
 
 - **`/Paint 1` must be where `/Paint u` was heading.** The overlay shows
@@ -256,6 +259,63 @@ is 0: how long the stroke takes, in seconds, more than 0`.
 A straight sweep and a bloom no longer need the tricks they did by hand
 (the front on whole pixels, a dozen faint whole passes): a sweep in
 progress is shown, not kept, and kept whole once; a soak is its passes.
+
+## Writing: `capture`, a speed and a pen
+
+Handwriting, a formula, a diagram: many strokes, each as long as its line
+at the speed of a hand. `capture` takes the current path as strokes, one
+for each `moveto`, each with its length; a `paintplan` entry writes them
+one after another, given `/Write` and a `/Speed`.
+
+```postscript
+%!PS
+/pkink use
+(lib/handscript.ps) run (lib/strokeglyphs.ps) run
+/heading newpath (a right angle) 60 280 << /Size 40 /Seed 2 >> sgpath capture def
+/corner newpath 80 60 moveto 80 210 lineto 330 60 moveto 80 60 lineto capture def
+/line { % u ->   the stroke (its path is current), as far as u
+  0 exch trimpath 0.15 0.2 0.35 setrgbcolor 3 setlinewidth 1 setlinecap 1 setlinejoin stroke
+} def
+/plan [
+  0.4 << /Write heading /Speed 420 /Paint /line load >>
+  0.6 << /Write corner  /Speed 260 /Lift 0.2 /Paint /line load >>
+  1.2                                            % a hold at the end
+] paintplan def
+<< /Size [640 360] /FPS 30 /Persist true /Background [0.97 0.96 0.92]
+   /Duration plan /End get >> animation          % as long as its writing
+/pen { % x y down ->
+  { 0 } { 5 } ifelse add                         % lifted, a little higher
+  gsave translate 0.8 0.35 0.2 setrgbcolor
+  newpath 0 0 moveto 9 24 lineto 17 19 lineto closepath fill grestore
+} def
+/scene { plan paintkept } def
+/overlay { plan paintlive plan paintpen { exch pop pen } if } def
+```
+
+- **In setup, once.** `capture` measures and `paintplan` times; a frame
+  only looks up the strokes in progress. Lengths do not depend on the
+  output's scale, so the film is the same at every size. Both work before
+  `animation`, which is how `/Duration` can come from `/End`.
+- **Pace.** `/Speed` is in the path's units a second, and longer strokes
+  take longer, as by hand. Lettering 40 units high reads as writing at 300
+  to 450, lines of a diagram at 500 to 700. `/For 3` or `/Until 8` in its
+  place fits the writing into a time, for a voice or a beat. `/Lift`
+  (0.05) is the time between two strokes, and between two entries; a
+  number in the list is the whole gap instead: leave one after each idea.
+- **The pen.** `plan paintpen` gives `x y k down true` from the start of
+  the first stroke to the end of the last, on its way to the next stroke
+  while it is up (`painttip` is `false` there, so a pen drawn with it
+  blinks at every lift). `k` finds the stroke: `plan /Strokes get k get
+  /colour get`.
+- **A pen's lines, not outlines.** `sgpath` (letters) and `mkpath` (TeX)
+  are single lines. `(text) false charpath capture` works, but a font's
+  letters are outlines: each edge is a closed ring, and the pen traces
+  round them. Written that way, keep `/Paint` a thin line.
+- **Strokes are data.** They come in the order the path was built; reverse
+  or sort them, join two `capture`s, or change a `/Length` to make one
+  stroke slower. Lower-case keys put into a stroke are kept in the plan.
+- `capture` takes the path, so the next word starts clean. Paths are in
+  the coordinates in force: capture and paint under the same transform.
 
 ## Soft and ragged edges
 
