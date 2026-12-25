@@ -249,7 +249,8 @@ the sound are together to the ear is a person's check, not yet made.
 that end (`ended`), took the end for one at the new place: it said it was
 0.0003 s long and stopped, and the film went on in silence. So at a loop
 the player now waits for the end to be told, the film holding its last
-frame for those few milliseconds (100 at most), and both start together. A
+frame for those few milliseconds (100 at most), and both start together,
+the next round's cues with them. A
 page that moves `player.audioElement` itself can still set it off: the
 player sees that the length is shorter than what has been played, loads the
 file again, and the sound joins the film where it is; the film goes on

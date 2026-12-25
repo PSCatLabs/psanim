@@ -837,6 +837,54 @@ test("cues are timed at the soundtrack's rate while it drives the film (#722)", 
   p.soundOut = null;
 }));
 
+test("the next round's cues wait with the film for the soundtrack's end (Codex, PR #731)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  p.meta = { ...p.meta, duration: 4, fps: 30, cues: [{ t: 0, name: "tick", opts: {} }, { t: 3.99, name: "tock", opts: {} }] };
+  const out = await fakeOut(p);
+  const played = [];
+  out.playCues = (cues, { position }) => played.push(...cues.map((c) => [c.name, c.at, +position.toFixed(3)]));
+  const a = p.audioElement;
+  a.duration = 4;
+  p.play();
+  const at = async (t) => { a.currentTime = t; tickAfter(16); await settle(); };
+  await at(0.01);
+  await at(3.95);
+  await at(3.98);   // the round's end is within this frame's reach
+  await at(4);      // the sound is at its end, not told: the film waits
+  assert.equal(p.round, 0);
+  assert.deepEqual(played, [["tick", 0, 0.01], ["tock", 3.99, 3.95]], "the next round's is not played yet");
+  a.end();
+  tickAfter(16);
+  await settle();
+  assert.equal(p.round, 1);
+  assert.deepEqual(played.slice(2), [["tick", 4, 4]], "it starts with the round, once");
+  await at(0.03);
+  assert.equal(played.length, 3);
+  // Paused or sought while it waits, the round's cues are not kept.
+  await at(3.95);
+  await at(3.98);
+  await at(4);
+  await p.seek(2);
+  a.end();
+  tickAfter(16);
+  await settle();
+  assert.deepEqual(played.slice(3), [["tock", 7.99, 7.95]]);
+  // The end told between two frames: nothing waits, and it plays as well.
+  p.pause();
+  await p.seek(3.9);
+  played.length = 0;
+  p.play();
+  await at(3.95);
+  await at(3.98);
+  a.end();
+  tickAfter(30);
+  await settle();
+  assert.equal(p.round, 2);
+  assert.deepEqual(played.map((c) => c.slice(0, 2)), [["tock", 7.99], ["tick", 8]]);
+  p.pause();
+  p.soundOut = null;
+}));
+
 test("exportVideo takes the player's signals, soundtrack and sound files, and leaves the player as it was (#722)", () => withFakeAudio(async () => {
   const posts = [];
   const Fake = globalThis.Worker;

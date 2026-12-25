@@ -185,6 +185,7 @@ export class PsAnimPlayer extends HTMLElement {
     this.audioAway = null;   // why its clock is not the film's for a moment: "looping", "ending", "loading", "refused" (#729)
     this.audioAwayAt = 0;
     this.audioTold = false;  // its end, waited for, has been told
+    this.heldCues = [];      // the next round's, kept until it starts (the film may wait for that end)
     this.audioLoadedAt = -Infinity;   // when it was last loaded again
     this.audioWarned = false;
     this.round = 0;          // the loops played since the movie opened: the cues' unwrapped clock
@@ -518,6 +519,7 @@ export class PsAnimPlayer extends HTMLElement {
       // again (#722). Where play started is kept: a context still starting
       // takes the first cues from there.
       this.lastU = null;
+      this.heldCues = [];
       out.dropCues();
     } else if (out && this.playing && meta.cues?.length) {
       const u = this.round * meta.duration + at;
@@ -548,9 +550,11 @@ export class PsAnimPlayer extends HTMLElement {
         // The cues it took, each at its own time against the clock as it
         // is now (a slow frame does not put them late against the sound).
         if (cues && out === this.soundOut && this.playing && cueGeneration === this.cueGeneration) {
-          // The film runs at the soundtrack's rate while it drives (#722).
-          const rate = this.#audioDrives() ? this.audio.playbackRate : 1;
-          out.playCues(cues, { position: this.round * meta.duration + this.time, rate });
+          // Those past a loop where the film may wait for the soundtrack
+          // are kept until the round starts (Codex, PR #731).
+          const end = this.#loopMayWait() ? (this.round + 1) * meta.duration : Infinity;
+          this.heldCues.push(...cues.filter((c) => c.at >= end));
+          this.#playCues(cues.filter((c) => c.at < end));
         }
         if (!r.slept) {
           this.frameMs = r.ms;
@@ -780,6 +784,7 @@ export class PsAnimPlayer extends HTMLElement {
           this.round++;
           // The sound goes round with it (or, past its end, plays again).
           if (a && this.#audioTo(this.time)) this.#audioPlay();
+          this.#playHeldCues();
         } else {
           this.time = this.meta.duration;
           this.#request();
@@ -818,8 +823,23 @@ export class PsAnimPlayer extends HTMLElement {
    * new movie (sound-out.js CueSchedule). */
   #forgetCues() {
     this.lastU = null;
+    this.heldCues = [];
     this.cueGeneration++;
     this.soundOut?.cueSchedule?.reset();
+  }
+
+  /** Play cues, each at its own time against the clock as it is now. */
+  #playCues(cues) {
+    // The film runs at the soundtrack's rate while it drives (#722).
+    const rate = this.#audioDrives() ? this.audio.playbackRate : 1;
+    this.soundOut?.playCues(cues, { position: this.round * this.meta.duration + this.time, rate });
+  }
+
+  /** A round starts: the cues kept for it play. */
+  #playHeldCues() {
+    const cues = this.heldCues;
+    this.heldCues = [];
+    if (cues.length) this.#playCues(cues);
   }
 
   /** Stop the cues already scheduled (the sound out fades out and lets
@@ -899,6 +919,15 @@ export class PsAnimPlayer extends HTMLElement {
     return !a.error && !a.paused && a.currentTime >= this.#audioLength() - 0.03;
   }
 
+  /** Whether the film waits at its loop for the soundtrack's end, or may
+   * have to: the sound still plays and is no longer than the film. */
+  #loopMayWait() {
+    const a = this.audio;
+    if (!a || !this.#loops()) return false;
+    if (this.audioAway) return this.audioAway === "looping";
+    return !a.error && !a.paused && !a.ended && this.#audioLength() <= this.meta.duration + 0.1;
+  }
+
   /** The soundtrack's clock is not the film's until `#audioBack`. */
   #audioLeaves(why) {
     this.audioAway = why;
@@ -941,12 +970,14 @@ export class PsAnimPlayer extends HTMLElement {
 
   /** The soundtrack is back: it joins the film where that is now. */
   #audioBack(reloaded = false) {
-    if (this.audioAway === "looping" && this.playing) {
+    const looped = this.audioAway === "looping" && this.playing;
+    if (looped) {
       this.time = 0;
       this.round++;
     }
     this.audioAway = null;
     if (this.playing && this.#audioTo(this.time)) this.#audioPlay(reloaded);
+    if (looped) this.#playHeldCues();
   }
 
   /** Play it. Refused after a reload, the film does not wait for a click:
