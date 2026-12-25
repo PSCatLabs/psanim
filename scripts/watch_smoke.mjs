@@ -273,10 +273,11 @@ class Watched {
 
   /** Play from frame `k`, before the first sound of a round, until `count`
    * sounds of the step have begun, with a pause of `rest` ms before each has
-   * begun, after each, and at the start of a round: they began each once
-   * and in order (`beats` of them in a round), whenever the pauses came. */
+   * begun, after each but the last of a round, and at the start of a round:
+   * they began each once and in order (`beats` of them in a round), whenever
+   * the pauses came. */
   async pausing(k, count, beats, rest) {
-    const attempt = () => this.page.evaluate(async ({ count, rest, wait }) => {
+    const attempt = () => this.page.evaluate(async ({ count, beats, rest, wait }) => {
       const play = document.getElementById("play");
       const n = window.__steps.length;
       const from = performance.now();
@@ -294,7 +295,9 @@ class Watched {
         const enough = begun.length >= count;
         const late = performance.now() - from > wait;
         const s = window.__steps.slice(n).at(-1);
-        const name = s && `${s.which} ${begun.includes(s) ? "after" : "before"}`;
+        // The start of a round is to be met with the last sound uncut.
+        const after = begun.includes(s);
+        const name = s && !(after && s.which === beats) && `${s.which} ${after ? "after" : "before"}`;
         const round = `round ${window.__round}`;
         const why = [round, name].find((x) => x && !paused.has(x));
         if (!why && !enough && !late) continue;
@@ -305,7 +308,7 @@ class Watched {
         play.click();
         last = performance.now();
       }
-    }, { count, rest, wait: WAIT });
+    }, { count, beats, rest, wait: WAIT });
     // A page held up for half a second leaves sounds out: look again.
     let r;
     for (let i = 0; i < 5 && !(r?.gap < 300); i++) {
@@ -802,9 +805,9 @@ const BREAKS = [
   { name: "a save keeps the sounds of the version before", from: "  said = new Map();", to: "", fails: [AGAIN] },
   { name: "late sounds start all at once", from: "  const when = Math.max(wish, player.currentTime, gap < 0 ? 0 : latest.when + gap);", to: "  const when = player.currentTime;", fails: [SLOW, LATE] },
   { name: "samples that come late start all at once", from: "gap < 0 ? 0 : latest.when + gap", to: "0", fails: [LATE] },
-  { name: "a pause loses the sounds still to come", from: "  again.push(...cut, ...queue);", to: "", fails: [MIDDLE] },
+  { name: "a pause loses the sounds still to come", from: "  again = [...cut, ...queue, ...again];", to: "", fails: [MIDDLE] },
   { name: "a pause plays the frame it is in again", from: "filter((r) => r.when > t)", to: "filter(() => true)", fails: [MIDDLE] },
-  { name: "a pause passes over what the pictures are late with", from: "  again.push(...cut, ...queue);", to: "  again.push(...cut, ...queue);\n  heard = Math.max(heard, frameAt(base));", fails: [BEHIND] },
+  { name: "a pause passes over what the pictures are late with", from: "  again = [...cut, ...queue, ...again];", to: "  again = [...cut, ...queue, ...again];\n  heard = Math.max(heard, frameAt(base));", fails: [BEHIND] },
   { name: "a round begins with the sounds of the last one played", from: "      again = left;", to: "      again = left;\n      skip = latest.at + end - 0.5;", fails: [MIDDLE, AGAIN] },
   { name: "the film starts again before its last sounds are here", from: "if (sounds && !said.has(last()) && !frames.has(last())) {", to: "if (false) {", fails: [LAST] },
   { name: "the sound plays on when paused", from: "  if (!running()) {\n    audio.pause();", to: "  if (!running()) {", fails: ["the soundtrack runs with the picture"] },

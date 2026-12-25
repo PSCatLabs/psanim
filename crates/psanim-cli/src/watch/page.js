@@ -519,7 +519,7 @@ function fade({ source, level }) {
 function stopHere() {
   const t = player?.currentTime ?? 0;
   const cut = ringing.filter((r) => r.when > t).map((r) => r.s);
-  again.push(...cut, ...queue);
+  again = [...cut, ...queue, ...again];
   hush();
 }
 
