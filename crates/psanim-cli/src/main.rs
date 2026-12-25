@@ -8,6 +8,7 @@ mod analyze;
 mod args;
 mod atomic;
 mod beats;
+mod cache;
 mod credit;
 mod encode;
 mod events;
@@ -193,7 +194,7 @@ SAFETY
                       memory, and no file reads outside the built-in libraries
   --max-steps N       cap interpreter steps for setup and for each frame
   --max-seconds S     cap wall-clock time for setup and for each frame
-  --max-memory-mb N   cap heap growth
+  --max-memory-mb N   cap heap growth, and the size of an --audio analysis
   --read-root DIR     let the program read files under DIR (default: its own directory)
 
 A program never writes files, whatever the options.
@@ -1459,8 +1460,9 @@ fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
             .unwrap_or(psanim::audio::ROWS_PER_SECOND as u32),
     };
     o.check().map_err(usage)?;
-    let bytes =
-        std::fs::read(&file).map_err(|e| usage(format!("cannot read {}: {e}", file.display())))?;
+    let room = analyze::Room::new(c.max_memory());
+    let mut sound = analyze::SoundFile::open(&file)
+        .map_err(|e| usage(format!("cannot read {}: {e}", file.display())))?;
     let out = c.output.clone().unwrap_or_else(|| analyze::sidecar(&file));
     if analyze::same_file(&file, &out) {
         return Err(usage(format!(
@@ -1470,8 +1472,8 @@ fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
     }
     interrupt::install();
     let started = Instant::now();
-    let made =
-        analyze::analyze_file(&file, &bytes, o, &interrupt::caught).map_err(analysis_failure)?;
+    let made = analyze::analyze_file(&mut sound, o, &room, &interrupt::caught)
+        .map_err(analysis_failure)?;
     let elapsed = started.elapsed().as_secs_f64();
     write_file(&out, made.csv.as_bytes())?;
     let h = &made.header;

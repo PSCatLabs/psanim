@@ -97,6 +97,8 @@ impl Watch {
     fn command(dir: &Path, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_psanim"));
         c.current_dir(dir)
+            // `--audio`'s analyses are kept here, not in the user's cache.
+            .env("PSANIM_CACHE_DIR", dir.join("cache"))
             .arg("watch")
             .args(args)
             .args(["--port", "0", "--json"]);

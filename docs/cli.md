@@ -559,6 +559,20 @@ a warning, not an error. The MCP tools' `audio` is this flag
    analyzer, is not read, and the note says how to bring it up to date;
    one made with other `--bands` or `--rate` is read as it is.
 
+The cache folder keeps at most 256 MiB of analyses, in `analysis/` (about
+5 hours of sound at the default options): a new one that takes it over
+that removes those not used for longest. An analysis that is removed is
+made again when its sound is next used, so deleting `analysis/` by hand is
+safe at any time, also while psanim runs.
+
+The sound is read a part at a time, so memory grows with the analysis, not
+with the sound file. With `--max-memory-mb N` (or `--untrusted`, 1 GiB) an
+analysis that needs more than that is refused with an error that says so
+(exit 2; `info` warns). Ten minutes of 48 kHz stereo WAV fit in 64 MiB and
+an hour in 320 MiB. For a longer one, raise the limit, or run `psanim
+analyze FILE --rate 10` once: its smaller CSV beside the sound is read
+first.
+
 `--audio-offset S` moves the signals with the soundtrack: its first
 sample, and the analysis's time 0, are at movie time `S`. Before the
 soundtrack plays and after it ends the levels and bands read 0 (a row of
@@ -786,7 +800,8 @@ The files were checked for size and pixel values, not against hardware.
 
 `--untrusted` bounds steps, time and memory and confines reads to the
 built-in libraries; `--max-steps`, `--max-seconds`, `--max-memory-mb`
-set the bounds one by one; `--read-root DIR` allows reads under DIR
+set the bounds one by one (the memory bound is also what an `--audio`
+analysis must fit in, by itself); `--read-root DIR` allows reads under DIR
 (default: the program's own directory). Programs never write files. See
 [security](security.md).
 

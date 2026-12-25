@@ -5,8 +5,9 @@
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -538,6 +539,26 @@ pub fn decode_mono(
     let channels = channels_of(path)
         .filter(|c| (1..=64).contains(c))
         .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))?;
+    let mut samples = Vec::new();
+    decode_blocks(path, channels, rate, max_seconds, stopped, &mut |block| {
+        samples.extend_from_slice(block);
+        true
+    })?;
+    Ok(samples)
+}
+
+/// [`decode_mono`] of a file with `channels` channels, given to `take` as
+/// ffmpeg writes it, in blocks of any length: the sound is never all in
+/// memory. Once `take` says no (false), ffmpeg is stopped and this is an
+/// error; so is an ffmpeg that fails after some of the blocks.
+pub fn decode_blocks(
+    path: &Path,
+    channels: u32,
+    rate: u32,
+    max_seconds: f64,
+    stopped: &dyn Fn() -> bool,
+    take: &mut dyn FnMut(&[f32]) -> bool,
+) -> Result<(), String> {
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(path)
@@ -545,9 +566,23 @@ pub fn decode_mono(
         .args(["-f", "f32le", "-ac", &channels.to_string()])
         .args(["-ar", &rate.to_string(), "-"]);
     let interrupted = || format!("interrupted while ffmpeg read {}", path.display());
-    let (status, out, said) = run_stoppable(&mut cmd, stopped)
-        .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", path.display()))?
-        .ok_or_else(interrupted)?;
+    let frame = 4 * channels as usize;
+    // A pipe is read in any lengths: what it has of the next frame waits.
+    let (mut held, mut block) = (Vec::new(), Vec::new());
+    let (status, said) = run_streaming(&mut cmd, stopped, &mut |bytes| {
+        held.extend_from_slice(bytes);
+        let whole = held.len() - held.len() % frame;
+        block.clear();
+        block.extend(held[..whole].chunks_exact(frame).map(|f| {
+            let of = f.as_chunks::<4>().0;
+            let sum: f64 = of.iter().map(|b| f64::from(f32::from_le_bytes(*b))).sum();
+            (sum / f64::from(channels)) as f32
+        }));
+        held.drain(..whole);
+        take(&block)
+    })
+    .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", path.display()))?
+    .ok_or_else(interrupted)?;
     if stopped() {
         return Err(interrupted());
     }
@@ -558,28 +593,36 @@ pub fn decode_mono(
             String::from_utf8_lossy(&said).trim()
         ));
     }
-    let c = channels as usize;
-    Ok(out
-        .as_chunks::<4>()
-        .0
-        .chunks_exact(c)
-        .map(|f| {
-            let sum: f64 = f.iter().map(|b| f64::from(f32::from_le_bytes(*b))).sum();
-            (sum / c as f64) as f32
-        })
-        .collect())
+    Ok(())
 }
 
 /// How a process ended, and all it wrote to stdout and to stderr.
-pub(crate) type Ran = (std::process::ExitStatus, Vec<u8>, Vec<u8>);
+pub(crate) type Ran = (ExitStatus, Vec<u8>, Vec<u8>);
 
-/// Run `cmd` with no stdin, taking all it writes to stdout and stderr,
-/// and poll `stopped` while it runs: once that is up, kill it (on Windows
-/// with what it started, through its Job Object) and return `Ok(None)`.
+/// [`run_streaming`], keeping all `cmd` writes to stdout.
 pub(crate) fn run_stoppable(
     cmd: &mut Command,
     stopped: &dyn Fn() -> bool,
 ) -> std::io::Result<Option<Ran>> {
+    let mut out = Vec::new();
+    let ran = run_streaming(cmd, stopped, &mut |bytes| {
+        out.extend_from_slice(bytes);
+        true
+    })?;
+    Ok(ran.map(|(status, err)| (status, out, err)))
+}
+
+/// Run `cmd` with no stdin, giving what it writes to stdout to `take` as
+/// it comes, and poll `stopped` while it runs: once that is up, or `take`
+/// says no (false), kill it (on Windows with what it started, through its
+/// Job Object) and return `Ok(None)`; else how it ended, and the last it
+/// wrote to stderr. A `cmd` faster than `take` waits for it, so little is
+/// held here.
+pub(crate) fn run_streaming(
+    cmd: &mut Command,
+    stopped: &dyn Fn() -> bool,
+    take: &mut dyn FnMut(&[u8]) -> bool,
+) -> std::io::Result<Option<(ExitStatus, Vec<u8>)>> {
     #[cfg(windows)]
     crate::group::prepare_job(cmd);
     let mut child = cmd
@@ -589,26 +632,38 @@ pub(crate) fn run_stoppable(
         .spawn()?;
     #[cfg(windows)]
     let job = crate::group::job_or_none(&child);
-    fn drain(
-        pipe: Option<impl std::io::Read + Send + 'static>,
-    ) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut b = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut b);
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let (blocks, block) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+    std::thread::spawn(move || {
+        let mut b = vec![0; 64 << 10];
+        while let Ok(n @ 1..) = read(&mut stdout, &mut b) {
+            if blocks.send(b[..n].to_vec()).is_err() {
+                break;
             }
-            b
-        })
-    }
-    let out = drain(child.stdout.take());
-    let err = drain(child.stderr.take());
-    loop {
-        if let Some(status) = child.try_wait()? {
-            let out = out.join().unwrap_or_default();
-            let err = err.join().unwrap_or_default();
-            return Ok(Some((status, out, err)));
         }
-        if stopped() {
+    });
+    let err = std::thread::spawn(move || {
+        let (mut kept, mut b) = (Vec::new(), vec![0; 16 << 10]);
+        while let Ok(n @ 1..) = read(&mut stderr, &mut b) {
+            kept.extend_from_slice(&b[..n]);
+            if kept.len() > 2 * MAX_SAID {
+                kept.drain(..kept.len() - MAX_SAID);
+            }
+        }
+        kept
+    });
+    let mut open = true;
+    loop {
+        let mut go = !stopped();
+        if go && open {
+            match block.recv_timeout(TICK) {
+                Ok(bytes) => go = take(&bytes),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => open = false,
+            }
+        }
+        if !go {
             #[cfg(windows)]
             if let Some(job) = &job {
                 job.terminate();
@@ -619,7 +674,25 @@ pub(crate) fn run_stoppable(
             // something ffmpeg started still holds one.
             return Ok(None);
         }
-        std::thread::sleep(TICK);
+        if !open {
+            if let Some(status) = child.try_wait()? {
+                return Ok(Some((status, err.join().unwrap_or_default())));
+            }
+            std::thread::sleep(TICK);
+        }
+    }
+}
+
+/// How much of the end of what a command says on stderr is kept.
+const MAX_SAID: usize = 1 << 20;
+
+/// `r.read`, again when a signal cut it short.
+fn read(r: &mut impl std::io::Read, b: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match r.read(b) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            other => return other,
+        }
     }
 }
 
