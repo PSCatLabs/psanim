@@ -94,8 +94,8 @@ picture on it. Do not call `fitface` on it to set the line again: that
 takes the capitals as 0.72 of the size, and comes out smaller.
 
 An item is a string, fitted to the width of the box; `[ (text) << ... >> ]`,
-with options of its own; or a number, an empty slot that high, whose box
-is as wide as the whole box. The options:
+with options of its own; or a number, an empty slot that high and as
+wide as the lines stand together. The options:
 
 | key | default | |
 |---|---|---|

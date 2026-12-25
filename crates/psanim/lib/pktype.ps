@@ -415,8 +415,9 @@ end
 %   Stacks lines from the top down, each placed by the one above it, and
 %   returns one line for each item, in order. An item is (text), set in the
 %   role's face at the largest size that fits the box's width; [ (text)
-%   << ... >> ], the same with options of its own; or a number, a gap in the
-%   stack that high (for a rule, a picture), whose line only has a /Box.
+%   << ... >> ], the same with options of its own; or a number, a slot in the
+%   stack that high (for a rule, a picture) and as wide as the lines stand
+%   together, whose line only has a /Box.
 %   opts, all optional: /Role /display; /Size, the size to set a line at
 %   instead of fitting it (still made smaller if it is wider than the box);
 %   /Track 0, ems between letters; /Gap 3 vmin, above a line; /Align /left
@@ -571,11 +572,23 @@ end
       tf-o /VAlign /top .opt dup /top eq { pop 0 } { /middle eq { 0.5 } { 1 } ifelse } ifelse
       tf-h tf-tall sub mul sub def
     /tf-any 3 vmin tf-rows { dup /None get 1 index /Slot get or { pop } { exch pop /Now get exit } ifelse } forall def
+    % how wide the lines stand together: a slot is as wide
+    /tf-x0 null def /tf-x1 null def
+    tf-rows {
+      /tf-r exch def
+      tf-r /None get tf-r /Slot get or not {
+        /tf-bw tf-r /W get tf-r /Now get mul def
+        tf-bx tf-w tf-bw sub tf-r /F get mul add
+        dup tf-x0 null eq { } { tf-x0 min } ifelse /tf-x0 exch def
+        tf-bw add tf-x1 null eq { } { tf-x1 max } ifelse /tf-x1 exch def
+      } if
+    } forall
+    tf-x0 null eq { /tf-x0 tf-bx def /tf-x1 tf-bx tf-w add def } if
     [ tf-rows {
       /tf-r exch def
       tf-r /Slot get {
         /tf-z tf-r /Cap get tf-r /Now get mul def
-        << /Text () /Box [ tf-bx  tf-top tf-r /Top get sub tf-z sub  tf-w  tf-z ]
+        << /Text () /Box [ tf-x0  tf-top tf-r /Top get sub tf-z sub  tf-x1 tf-x0 sub  tf-z ]
            /Font /Helvetica /Size tf-any /Track 0 /.ink [ 0 0 0 0 0 ] >>
       } {
         /tf-z tf-r /None get { tf-any } { tf-r /Now get } ifelse def

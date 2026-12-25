@@ -5179,7 +5179,17 @@ fn a_flows_options_are_the_stacks_or_a_lines_own() {
     assert!((b[1][3] - cap).abs() < 0.01, "{b:?}");
     assert!((b[1][0] + b[1][2] - 600.0).abs() < 0.01, "{b:?}");
     assert!((b[0][1] - b[1][1] - b[1][3] - 5.0).abs() < 0.01, "{b:?}");
-    assert_eq!((b[2][0], b[2][2]), (0.0, 600.0), "{b:?}");
+    // As wide as the lines together: from the left one's edge to the right one's.
+    assert!(
+        b[2][0].abs() < 0.01 && (b[2][2] - 600.0).abs() < 0.01,
+        "{b:?}"
+    );
+    let c = flow_boxes(
+        600,
+        300,
+        "[ (BIG) 6 ] [ 0 0 600 300 ] << /Size 50 /Align /center >> textflow",
+    );
+    assert_eq!((c[1][0], c[1][2]), (c[0][0], c[0][2]), "{c:?}");
     assert!((b[2][3] - 6.0).abs() < 0.01, "{b:?}");
     assert!(b[3][1].abs() < 0.01, "{b:?}");
     // Down the box: /VAlign.
