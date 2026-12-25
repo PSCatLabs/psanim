@@ -120,6 +120,8 @@ pub(crate) trait Names {
     /// psanim word it was.
     fn redefined(&mut self, name: &str) -> bool;
     fn kind(&mut self, name: &str) -> Option<Kind>;
+    /// Whether `bind` replaces the name, as it was before the movie took it.
+    fn bindable(&mut self, name: &str) -> bool;
 }
 
 impl Program {
@@ -385,8 +387,8 @@ impl Parsed {
         found.next().is_none().then_some(one)
     }
 
-    /// Whether a name in this body is looked up when it runs. `bind` put
-    /// the operator itself in the body, unless the movie had taken the name
+    /// Whether an operator's name in this body is looked up when it runs.
+    /// `bind` put the operator itself in the body, unless the movie had taken the name
     /// before: at the top level, further up.
     fn looked_up(&self, body: usize, name: &str) -> bool {
         let mut at = self.bodies[body].parent;
@@ -550,6 +552,12 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// Whether a name in this body is looked up when it runs: `bind` puts an
+    /// operator in its place, and leaves a procedure's name as it is.
+    fn looked_up(&mut self, body: usize, name: &str) -> bool {
+        self.p.looked_up(body, name) || !self.names.bindable(name)
+    }
+
     /// The redefined procedure that was running and always calls its own
     /// name: that call is not in a branch, and nothing it runs can leave.
     fn calls_itself(&mut self, running: &[Running]) -> Option<String> {
@@ -569,7 +577,7 @@ impl<'a> Reader<'a> {
                 .iter()
                 .any(|t| matches!(&t.item, Item::Name(n) if n == name))
                 && self.p.is_body_of(body, name)
-                && self.p.looked_up(body, name)
+                && self.looked_up(body, name)
                 && self.names.redefined(name)
                 && quiet(self))
             .then(|| name.to_string())
@@ -627,7 +635,7 @@ impl<'a> Reader<'a> {
             && self.p.defs.contains_key(n)
             && self.names.redefined(n)
             && self.meant_as_the_operator(body, to, n)
-            && self.p.looked_up(body, n)
+            && self.looked_up(body, n)
         {
             return Some(n.clone());
         }
@@ -641,7 +649,7 @@ impl<'a> Reader<'a> {
                 continue;
             }
             if ours && self.names.redefined(name) {
-                if self.meant_as_the_operator(body, at, name) && self.p.looked_up(body, name) {
+                if self.meant_as_the_operator(body, at, name) && self.looked_up(body, name) {
                     return Some(name.clone());
                 }
             } else if self.effect(body, at, 0).is_some_and(|e| e.1 == 0) {
@@ -993,7 +1001,7 @@ impl<'a> Reader<'a> {
     /// For operands the procedure `name` left on the stack: the operator that
     /// wants a number, has one before it, and is now a value that takes
     /// nothing, if that is why its statement leaves more. What stands in a
-    /// branch may not have run, and is not read.
+    /// branch, a loop or a scope may not have run, and is not read.
     fn left_by(&mut self, name: &str) -> Option<String> {
         let mut queue = VecDeque::from([self.body_of(name, 0, usize::MAX)?]);
         let mut seen = HashSet::new();
@@ -1004,22 +1012,13 @@ impl<'a> Reader<'a> {
             let end = self.p.bodies[body].tokens.len();
             for at in 0..end {
                 match self.item(body, at)? {
-                    Item::Proc(b) => {
-                        let runs = (at + 1..end).find(|k| {
-                            !matches!(
-                                self.item(body, *k),
-                                Some(Item::Proc(_) | Item::Other | Item::Number | Item::Literal(_))
-                            )
-                        });
-                        let branch = runs.is_none_or(|k| {
-                            self.item(body, k).is_none_or(|i| {
-                                is_def(i)
-                                    || matches!(i, Item::Name(n) if matches!(n.as_str(), "if" | "ifelse" | "bind" | "]" | ">>"))
-                            })
-                        });
-                        if !branch && self.above(body, runs, end).is_some() {
-                            queue.push_back(*b);
-                        }
+                    // Of the words that run a procedure, only this one always
+                    // does: a scope may be closed, a loop have no turn.
+                    Item::Proc(b)
+                        if matches!(self.item(body, at + 1), Some(Item::Name(n)) if n == "exec")
+                            && self.above(body, Some(at + 1), end).is_some() =>
+                    {
+                        queue.push_back(*b);
                     }
                     Item::Name(n) if self.p.defs.contains_key(n) => {
                         let number = at
@@ -1029,7 +1028,7 @@ impl<'a> Reader<'a> {
                             && takes(n) == Takes::Number
                             && self.names.kind(n) != Some(Kind::Code)
                             && self.names.redefined(n)
-                            && self.p.looked_up(body, n)
+                            && self.looked_up(body, n)
                             && self.leaves_more(body, at, n)
                         {
                             return Some(n.clone());

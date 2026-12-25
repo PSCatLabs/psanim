@@ -1750,6 +1750,13 @@ end
     } ifelse
   } { pop false } ifelse
 } bind def
+% /name .bindable -> bool
+%   whether `bind` put what /name was in a procedure: an operator, not a
+%   procedure of the prelude's or a library's
+/.bindable {
+  .base 1 index known { .base } { countdictstack array dictstack 0 get } ifelse
+  exch 2 copy known { get type /operatortype eq } { pop pop false } ifelse
+} bind def
 % /name .whatis -> n     0 nothing, 1 a number, 2 a string, 3 other data,
 %   4 a procedure or an operator. (Not asked from Rust, which would copy it.)
 /.whatis {

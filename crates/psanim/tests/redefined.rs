@@ -268,6 +268,14 @@ fn nothing_is_said_when_the_redefinition_is_not_why() {
             "/sub (Bad input) def /scene { sub raise } def",
         ),
         (
+            "a scope that was not open",
+            "/sub [] def /scene { 1 2 { 5 1 sub pop } during 7 } def",
+        ),
+        (
+            "a loop that had no turn",
+            "/sub [] def /scene { 0 { 5 1 sub pop } repeat 7 } def",
+        ),
+        (
             "either procedure can have called it",
             "/sub 3 def /dot { (a) add pop } def
              /one { 5 1 sub dot } def /two { 5 dot } def /scene { two } def",
@@ -454,5 +462,40 @@ fn a_large_movie_does_not_make_its_errors_slow() {
             "{plain:?}: {}",
             &source[..90]
         );
+    }
+}
+
+#[test]
+fn bind_leaves_a_library_word_to_be_looked_up() {
+    let e = error(
+        "/pkstage use
+/pad { canvasbox 2 inset } bind def
+/inset (bad) def
+/scene { pad aload pop rectfill } def",
+    );
+    assert_eq!(named(&e), "inset (line 4)", "{e}");
+}
+
+#[test]
+fn a_failed_frame_keeps_its_text_warning_and_its_steps() {
+    // Asking what a name is runs the interpreter, which starts both again.
+    for fails in ["5 1 sub 2 mul pop", "(a) 2 mul pop", "7"] {
+        let load = |names: &str| {
+            let source = format!(
+                "{HEAD}/x 1 def {names} /scene {{ /Helvetica findfont 20 scalefont setfont
+                 20 20 moveto (a\u{3c0}b) show 0 1 500 {{ pop }} for x pop {fails} }} def"
+            );
+            let options = Options {
+                budget: psanim::Budget::untrusted(),
+                ..Options::default()
+            };
+            let mut m = Movie::load(&source, &options).unwrap();
+            m.set_text_check(true);
+            m.render_frame(0).unwrap_err();
+            (m.text_warnings(), m.last_frame_steps())
+        };
+        let (warnings, steps) = load("/sub [] def");
+        assert_eq!(warnings.len(), 1, "{fails}: {warnings:?}");
+        assert!(steps > 1000, "{fails}: {steps} steps");
     }
 }
