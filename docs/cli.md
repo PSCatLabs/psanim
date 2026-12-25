@@ -1027,18 +1027,23 @@ seconds the remaining beats are left out and a note says how many. With
 starts were looked at; `--json` has it as `beat_scan` (`beats`, `skipped`,
 `ms`, and the two below), and the beats themselves in `movie.beats`.
 
-A transition into a beat starts where the beat does and ends where the
-beat before it ends, away from any beat's start. A body timed from there
-(a `during` for the length of the transition, an `after` that comes a frame
-late) can leave its gap on that frame, so `check` renders the five frames
-around the end of each transition as well (at most 64; one on a beat
-start's frame is looked at there), and warns in the same way, naming the
-beat the transition goes into. These looks share the beat starts' 2
-seconds and go last: one is left out when the time left is needed for the
-beat starts still to come, and a note says how many were. The summary line
-counts them, and `beat_scan` has them as `transition_ends` and
-`ends_skipped`. A gap of one or two frames is found; a longer one needs
-`--all`.
+**Around the ends of transitions.** A transition into a beat starts where
+the beat does and ends where the beat before it ends, away from any beat's
+start; a `reel`'s own (`[dur /transition]` in its list) ends inside the clip
+it leads into. A body timed from there (a `during` for the length of the
+transition, an `after` that comes a frame late) can leave its gap on that
+frame, so `check` renders the five frames around the end of each transition
+as well, a storyboard's and a reel's (at most 64 in all; one on a beat
+start's frame, or on another's end, is looked at there, and one that ends
+where the next clip starts, at that start), and warns in the same way, naming
+the beat or the clip (`/name`, or its place in the reel) the transition goes
+into. These looks share the beat starts' 2 seconds and go last: one is left
+out when the time left is needed for the beat starts still to come, and a
+note says how many were. The summary line counts them, and `beat_scan` has
+them as `transition_ends` and `ends_skipped`. A reel's are learnt from the
+frames, as its clip starts are (next), so a movie with history misses one
+before the first sampled frame that draws the reel, and a note says so. A
+gap of one or two frames is found; a longer one needs `--all`.
 
 **Around the reel clip starts.** A `reel`'s clips meet in the same way, and
 a clip whose procedure draws nothing for its first frame or two leaves a
@@ -1056,9 +1061,8 @@ pace, which holds in a scope that only shifts the clock (`during`,
 movie's (a component held with `/After /hold`, `timescaled`, `reversed`,
 the backward half of `pingpong`), the frames drawn then are ignored; the
 part of its run at the movie's pace still counts. The window brackets
-a gap of one or two frames; a longer one needs `--all`, and so does a gap
-where a reel's own `[dur /transition]` ends: only the starts are looked at. A pure movie finds every clip
-start of a reel from the first sampled frame that draws it; a movie with
+a gap of one or two frames; a longer one needs `--all`. A pure movie finds
+every clip start of a reel from the first sampled frame that draws it; a movie with
 history cannot go back, so a clip start before that frame is left out and
 a note says so. The look has its own 2 s limit like the beats', and none
 under `--sweep N`. `--json` has it as `reel_scan` (`clip_starts`, the

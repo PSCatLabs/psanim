@@ -2807,3 +2807,46 @@ fn reel_joins_are_where_the_clips_start_in_the_movies_time() {
     assert!((joins[0] - 3.0).abs() < 1e-9, "{joins:?}");
     assert!((joins[1] - 5.5).abs() < 1e-9, "{joins:?}");
 }
+
+/// Where a reel's transitions end, in the movie's time, with their length
+/// and the clip each leads into: not one that ends with its clip, nor one
+/// past the reel's scope. Recording changes no pixel.
+#[test]
+fn reel_transitions_are_listed_with_their_ends() {
+    let ends = |clips: &str, stop: &str| {
+        let source = format!(
+            "/one {{ 1 setgray 0 0 now 9 mul 9 rectfill }} def
+            /two {{ 0.5 setgray 9 9 now 9 mul 9 rectfill }} def
+            << /Size [64 48] /Duration 20 /FPS 10 >> animation
+            /scene {{ 1 {stop} {{ [ {clips} ] reel }} during }} def"
+        );
+        let load = || Movie::load(&source, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        let (mut plain, mut m) = (load(), load());
+        m.set_join_check(true);
+        for k in [15, 16, 28, 29, 30, 50] {
+            let off = plain.render_frame(k).unwrap().premultiplied.to_vec();
+            assert!(off == m.render_frame(k).unwrap().premultiplied, "frame {k}");
+            assert_eq!(m.reel_transitions().is_empty(), k == 15, "two confirm it");
+        }
+        assert!(plain.reel_transitions().is_empty(), "off by default");
+        let round = |v: f64| (v * 1e6).round() / 1e6;
+        m.reel_transitions()
+            .into_iter()
+            .map(|(end, length, clip)| (round(end), round(length), clip))
+            .collect::<Vec<_>>()
+    };
+    let clips = "[2 /one] [0.5 /dissolve] [3 { two }] [1 /wipe-left] [4 /two]";
+    let first = (3.0, 0.5, "2".to_string());
+    assert_eq!(
+        ends(clips, "20"),
+        [first.clone(), (5.5, 1.0, "/two".into())]
+    );
+    // The scope ends 3 s into the reel, before its second transition does.
+    assert_eq!(ends(clips, "4"), std::slice::from_ref(&first));
+    // One as long as the clip it leads into ends with that clip.
+    let whole = "[2 /one] [0.5 /dissolve] [2 { two }] [1 /dissolve] [1 /two] [2 /one]";
+    assert_eq!(ends(whole, "20"), [first]);
+    // Two that meet: the clip between them never draws alone.
+    let meet = "[2 /one] [0.5 /dissolve] [1 /two] [0.5 /dissolve] [2 { one }]";
+    assert_eq!(ends(meet, "20"), [(3.5, 0.5, "3".to_string())]);
+}
