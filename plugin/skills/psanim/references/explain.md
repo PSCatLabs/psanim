@@ -287,6 +287,8 @@ length from zero: use `dots` (with `/XNames`, a dot in each slot at i + 0.5).
 Bring marks in with `dots`, `trimpath` or `/Draw`, not by growing the
 data from 0. **To move the range, tween the exponent** with `10 e exp`: the
 decades then pass at an even pace, and `/Fade true` cross-fades the ticks.
+Look at the view it comes to rest in: if some labels stay part-faded there,
+change `/YTicks` (`/XTicks`); the number of powers shown labels every one.
 `/Short true` writes 10k and 1M (`/XShort` on x).
 
 ```postscript

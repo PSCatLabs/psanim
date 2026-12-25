@@ -6585,6 +6585,36 @@ fn on_a_log_axis_the_line_its_dot_and_its_reading_agree() {
         ));
         assert!(close(n[0], n[1]), "{u}: {n:?}");
     }
+    // The tracer's dot is there, half-way along the first segment.
+    let mut m = load(&format!(
+        "<< /bg [0 0 0] >> usetheme {pts}
+         /scene {{ {LOG} pts 10 0.5 exp
+           << /Role [1 1 1] /Radius 4 /Drop false /Readout false >> tracer }} def"
+    ));
+    let (x0, y0, x1, y1, _) = ink_at(&mut m, 0.0).unwrap();
+    let got = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+    assert!(
+        (got.0 - 50.0).abs() <= 1.0 && (got.1 - 40.0).abs() <= 1.0,
+        "{got:?}"
+    );
+    // The end of a line drawn in part, by its length and up to an x: 0.37 of
+    // the way across the frame is x = 100^0.37.
+    let n = nums(&eval_at(
+        pts,
+        &format!(
+            "{LOG} pts plotline 0 0.37 trimpath currentpoint exch == == newpath
+             pts 0.37 .lineend pop aload pop exch == ==
+             pts << /X 100 0.37 exp >> .lineend == aload pop exch == =="
+        ),
+        0.0,
+    ));
+    assert!(close(n[0], n[2]) && close(n[1], n[3]), "{n:?}");
+    assert!(
+        close(n[4], 0.37) && close(n[5], 20.0 + 0.37 * 120.0),
+        "{n:?}"
+    );
+    // 0.74 of the first segment, which climbs from 50 to 110.
+    assert!(close(n[6], 50.0 + 0.74 * 60.0), "{n:?}");
     // Values alone are spread evenly across the frame, log or not.
     let v = nums(&eval_at(
         "",
@@ -6638,6 +6668,7 @@ fn log_ticks_are_the_decades_with_2_and_5_where_there_is_room() {
     // Each number has the decimals it needs; /Short shortens the long ones.
     for (v, short, want) in [
         ("0.01", "false", "0.01"),
+        ("0.00005", "true", "0.00005"),
         ("1", "false", "1"),
         ("1000", "false", "1,000"),
         ("1500", "true", "1.5k"),
@@ -6646,10 +6677,16 @@ fn log_ticks_are_the_decades_with_2_and_5_where_there_is_room() {
         ("999", "true", "999"),
     ] {
         assert_eq!(
-            eval_at("", &format!("{v} 0 {short} .ticktext ="), 0.0),
+            eval_at("", &format!("{v} 0 {short} false .ticktext ="), 0.0),
             want
         );
     }
+    // A computed value the caller gives is not written to twelve places.
+    assert_eq!(
+        eval_at("", "10 0.5 exp 0 false true .ticktext =", 0.0),
+        "3.16"
+    );
+    assert_eq!(eval_at("", "1.125 0 false true .ticktext =", 0.0), "1.125");
 }
 
 #[test]
@@ -6753,6 +6790,10 @@ fn a_value_with_no_place_on_a_log_axis_is_named_and_leaves_nothing_behind() {
             "sparkline: no log scale here",
         ),
         (
+            "(a) 5 [ 20 20 120 90 ] << /Spark [ 1 2 ] /SparkRange [ 1 10 /log ] >> stattile",
+            "stattile: no log scale here",
+        ),
+        (
             &format!("5 {own} << /Range [ 1 10 /log ] >> dial"),
             "dial: no log scale here",
         ),
@@ -6760,17 +6801,21 @@ fn a_value_with_no_place_on_a_log_axis_is_named_and_leaves_nothing_behind() {
         let mut m = load(&format!("/scene {{ {LOG} {call} }} def"));
         let e = m.render_at(0.0).unwrap_err().to_string();
         assert!(e.contains(says), "`{call}` says: {e}");
-        // Caught, it leaves no dictionary open and has drawn nothing.
+        // Caught, it leaves the dictionaries and the graphics state as they
+        // were, and has drawn nothing.
         let mut m = load(&format!(
-            "/scene {{ {LOG} /open countdictstack def {{ {call} }} stopped ==
-               countdictstack open sub == clear }} def"
+            "/scene {{ {LOG} /open countdictstack def
+               0.2 0.4 0.6 setrgbcolor 0.5 setalpha 7 setlinewidth
+               {{ {call} }} stopped ==
+               countdictstack open sub ==
+               currentrgbcolor 3 array astore == currentalpha == currentlinewidth == clear }} def"
         ));
         m.take_output();
         let drawn = ink_at(&mut m, 0.0);
         let out = m.take_output();
         assert_eq!(
             out.split_whitespace().collect::<Vec<_>>(),
-            ["true", "0"],
+            ["true", "0", "[0.2", "0.4", "0.6]", "0.5", "7.0"],
             "`{call}`"
         );
         assert!(drawn.is_none(), "`{call}` drew {drawn:?}");

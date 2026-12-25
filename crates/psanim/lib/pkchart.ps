@@ -92,13 +92,15 @@
     [ rg-x0 rg-x1 min rg-y0 rg-y1 min rg-x1 rg-x0 sub abs rg-y1 rg-y0 sub abs ]
   end
 } bind def
-% v .owndecs -> n     as many decimals as v has, up to 12
-/.owndecs { abs 0 { dup 12 ge { exit } if 2 copy 10 exch exp mul dup round 1 index sub abs exch 1e-6 mul le { exit } if 1 add } loop exch pop } bind def
-% v decimals short? .ticktext -> (text)     a tick's number with its own decimals,
-%   or more if asked: on a log axis 0.01 and 100 stand together, and 0.01 is not 0
+% v tol .owndecs -> n     as many decimals as v has, up to 12, to within tol of itself
+/.owndecs { exch abs 0 { dup 12 ge { exit } if 2 copy 10 exch exp mul dup round 1 index sub abs exch 4 index mul le { exit } if 1 add } loop 3 1 roll pop pop } bind def
+% v decimals short? given? .ticktext -> (text)     a tick's number with its own
+%   decimals, or more if asked: on a log axis 0.01 and 100 stand together, and
+%   0.01 is not 0. A value the caller gave may be a computed one: to a thousandth.
 /.ticktext {
-  { 1 index abs { dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div exit } loop
-    .owndecs max fmtshort } { 1 index .owndecs max fmtnum } ifelse
+  { 1e-3 } { 1e-6 } ifelse exch                                 % v decimals tol short?
+  { 2 index abs { dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div exit } loop
+    exch .owndecs max fmtshort } { 2 index exch .owndecs max fmtnum } ifelse
 } bind def
 % x a b .ease01 -> 0..1     0 up to a, 1 from b, smooth between
 /.ease01 { 1 index sub 3 1 roll sub exch div 0 1 clamp dup dup mul exch 2 mul 3 exch sub mul } bind def
@@ -142,13 +144,13 @@
     ]
   end
 } bind def
-% lo hi .logminor -> [ v alpha ... ]     2 to 9 of each decade, for lines with no
+% lo hi n .logminor -> [ v alpha ... ]     2 to 9 of each decade, for lines with no
 %   number: they crowd towards the next decade, which is how a log axis is told.
-%   They fade out as more than four decades are shown.
+%   They fade out as the decades shown pass 0.8 n, the ticks asked for.
 /.logminor {
   8 dict begin
-    2 copy max /lm-hi exch def min /lm-lo exch def
-    /lm-a 1 lm-hi lm-lo div log 4 8 .ease01 sub def
+    1 max /lm-n exch def 2 copy max /lm-hi exch def min /lm-lo exch def
+    /lm-a 1 lm-hi lm-lo div log lm-n div 0.8 1.6 .ease01 sub def
     [ lm-a 0 gt {
         lm-lo log floor cvi 1 lm-hi log floor cvi { 10 exch exp /lm-t exch def
           2 1 9 { lm-t mul dup lm-lo ge 1 index lm-hi le and { lm-a } { pop } ifelse } for
@@ -184,7 +186,7 @@
         /ax-yl .plot /yl get def /ax-xl .plot /xl get def
         ax-o /Grid true .opt {
           ax-yl {
-            .plot /y0 get .plot /y1 get .logminor /ax-tk exch def
+            .plot /y0 get .plot /y1 get ax-o /YTicks 5 .opt .logminor /ax-tk exch def
             gsave /line ink
               0 2 ax-tk length 1 sub { /ax-i exch def
                 0.13 ax-tk ax-i 1 add get mul ax-ua mul setalpha
@@ -193,7 +195,7 @@
             grestore
           } if
           ax-xl {
-            .plot /x0 get .plot /x1 get .logminor /ax-tk exch def
+            .plot /x0 get .plot /x1 get ax-o /XTicks 5 .opt .logminor /ax-tk exch def
             gsave /line ink
               0 2 ax-tk length 1 sub { /ax-i exch def
                 0.13 ax-tk ax-i 1 add get mul ax-ua mul setalpha
@@ -222,7 +224,7 @@
           /muted ink ax-a setalpha
           ax-x ax-size 0.6 mul sub ax-ty ax-size 0.34 mul sub moveto
           ax-v ax-o /Decimals 0 .opt
-          ax-yl ax-o /Short false .opt or { ax-o /Short false .opt .ticktext } { fmtnum } ifelse
+          ax-yl ax-o /Short false .opt or { ax-o /Short false .opt ax-o /YValues known .ticktext } { fmtnum } ifelse
           ax-o /Suffix () .opt strcat showright
         } for
         % x names or ticks
@@ -253,7 +255,7 @@
               /muted ink ax-tk ax-i 1 add get ax-ua mul setalpha
               ax-tx ax-y ax-size 1.5 mul sub moveto
               ax-v ax-o /XDecimals 0 .opt
-              ax-xl ax-o /XShort false .opt or { ax-o /XShort false .opt .ticktext } { fmtfixed } ifelse showcenter
+              ax-xl ax-o /XShort false .opt or { ax-o /XShort false .opt ax-o /XValues known .ticktext } { fmtfixed } ifelse showcenter
             } for
           } if
         } ifelse
@@ -908,7 +910,7 @@
         /ru-m ru-o /Minor 0 .opt cvi def
         /ru-n ru-tk length 2 idiv def
         ru-m 1 gt ru-log and {
-          /ru-mn ru-lo ru-hi .logminor def
+          /ru-mn ru-lo ru-hi ru-o /Ticks 5 .opt .logminor def
           0 2 ru-mn length 1 sub { dup ru-mn exch get exch 1 add ru-mn exch get ru-size 0.35 mul exch ru-tick } for
         } if
         ru-log not ru-m 1 gt and ru-n 2 ge and ru-o /Fade false .opt not and {
@@ -925,7 +927,7 @@
           ru-t ru-holds {
             ru-t ru-size 0.65 mul ru-al ru-tick
             /ru-s ru-o /Prefix () .opt ru-t
-              ru-log ru-short or { ru-dec null eq { 0 } { ru-dec } ifelse ru-short .ticktext } { ru-dec null eq { [ ru-t 1 ] ru-decs } { ru-dec } ifelse fmtfixed } ifelse strcat ru-o /Suffix () .opt strcat def
+              ru-log ru-short or { ru-dec null eq { 0 } { ru-dec } ifelse ru-short ru-o /Values known .ticktext } { ru-dec null eq { [ ru-t 1 ] ru-decs } { ru-dec } ifelse fmtfixed } ifelse strcat ru-o /Suffix () .opt strcat def
             /ru-tw ru-s ru-font .textwide def
             [ ru-ink aload pop ru-al ru-t ru-in mul ru-font
               ru-vt { ru-x ru-w add ru-size sub ru-tw sub ru-y ru-t ru-frac ru-len mul add ru-size 0.36 mul sub }
@@ -1585,6 +1587,7 @@
 %      /DeltaSuffix (%) /DownIsGood false  /Spark [v ...] /SparkRange [lo hi] /SparkFrom 0 /SparkTo 1 (see sparkline's /From /To)
 %      /Fill /surface, or /threshold to colour the card instead of the number >>
 /stattile {
+  dup /SparkRange known { dup /SparkRange get /stattile .flatrange pop pop } if
   24 dict begin
     /st-o exch def /st-b exch def /st-v exch def
     /st-role st-o /Thresholds known { st-v st-o /Thresholds get thresholdrole } { /fg } ifelse def

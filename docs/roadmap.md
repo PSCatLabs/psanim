@@ -144,8 +144,8 @@ What psanim does not do today, stated plainly, and what would come next.
   `charpath`, after `placeline`, set it untracked.
 - pkchart's ticks jump between round steps while a range animates unless
   `plotaxes` is given `/Fade true`. A log axis takes values above zero only,
-  and there is no scale that passes through zero (symlog); `dial`,
-  `sparkline` and `horizon` have linear scales only.
+  and there is no scale that passes through zero (symlog); `dial`
+  and `sparkline` have linear scales only.
 - pkdiagram has no automatic layout: boxes are placed by the author.
 - A transition between storyboard beats (`[ /a 4 [0.6 /dissolve] /b 6 ]
   storyboard`) works as a reel's does, with the same conditions: each
