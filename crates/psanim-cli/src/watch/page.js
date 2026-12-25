@@ -365,8 +365,11 @@ function learn(k, sounds) {
 /** The voice's samples, asked for once. */
 function voice(id) {
   const kept = voices.get(id);
-  if (kept) return kept;
-  const v = { buffer: null };
+  if (kept) {
+    voiceFailed ??= kept.error;
+    return kept;
+  }
+  const v = { buffer: null, error: null };
   v.ready = fetch(`voice?id=${id}`).then(async (r) => {
     if (!r.ok) throw new Error(`${r.status}`);
     if (r.headers.get("content-type") === "audio/wav") {
@@ -380,7 +383,8 @@ function voice(id) {
         voices.delete(i);
       }
     } else {
-      voiceFailed = (await r.json()).error;
+      v.error = (await r.json()).error;
+      voiceFailed ??= v.error;
       showNotes();
     }
   }).catch(() => {
