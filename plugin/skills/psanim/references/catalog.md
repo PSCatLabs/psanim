@@ -634,7 +634,7 @@ A scrolling line chart of up to four series with a legend; the y range follows t
 |---|---|---|
 | /Card | `true` | draw the panel's card behind it |
 | /Clock | `null` | [c0 rate]: label times as a clock (see the horizon entry) |
-| /Decimals | `0` | decimal places of the y labels |
+| /Decimals | `null` | decimal places of the y labels; null: as many as each needs (0 0.5 1) |
 | /Fill | `true` | shade under the first line |
 | /Height | `300` | its height in units |
 | /Labels | `null` | a legend entry per line; null: the signal names |

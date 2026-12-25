@@ -3760,6 +3760,32 @@ fn a_ruler_writes_the_decimals_its_ticks_have() {
 }
 
 #[test]
+fn a_rulers_ticks_do_not_read_the_same_however_small_the_range() {
+    let read = |range: &str, opts: &str| {
+        let mut m = load(&format!(
+            "/scene {{ [ 20 40 160 40 ] {range} << {opts} >> ruler }} def"
+        ));
+        m.set_text_check(true);
+        m.render_at(0.0).unwrap();
+        let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
+        text.join(" ")
+    };
+    let tiny = "0 2e-8 4e-8 6e-8 8e-8 1e-7";
+    assert_eq!(read("[0 1e-7]", ""), tiny);
+    assert_eq!(read("[1e-7 0]", ""), tiny);
+    assert_eq!(read("[0 1e-7]", "/Fade true"), tiny);
+    assert_eq!(read("[0 1e-7]", "/Values [0 3e-8 1e-7]"), "0 3e-8 1e-7");
+    assert_eq!(
+        read("[1 1.0000001]", "/Ticks 2"),
+        "1.00000000 1.00000005 1.00000010"
+    );
+    // Six decimals that are enough, or decimals that are given, stay.
+    assert_eq!(read("[0 2e-6]", "/Ticks 2"), "0.000000 0.000001 0.000002");
+    assert_eq!(read("[0 1e-7]", "/Ticks 1 /Decimals 2"), "0.00 0.00");
+    assert_eq!(read("[3 4]", "/Values [3.14159265]"), "3.141593");
+}
+
+#[test]
 fn a_rulers_ticks_cross_fade_while_its_range_moves() {
     // With /Fade each tick is as strong as `fadeticks` says for the range of
     // the moment, so one step of ticks gives way to the next.
