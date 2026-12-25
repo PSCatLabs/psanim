@@ -247,8 +247,8 @@ psanim sheet film.ps --audio song.ogg --from 5.0 --to 5.8 --count 24 --cols 6 -o
    at `k beatat` shows: do not round a beat to the nearest frame yourself.
 2. **The sheet** shows every frame around one hit with the sound under it:
    the red line is the beat, the arrows are the frames. The hit is right
-   when the frame on the red line is the first of the new picture (a cut) or
-   the one where the thing stops (an entrance). Count frames from the line.
+   when the first frame on or after the red line is the first of the new
+   picture (a cut) or the one where the thing has stopped (an entrance). Count frames from the line.
    Time it by the marks, not by the grey loudness, which swells a little
    before a hit. Do this at an early hit, one in the middle and one near the
    end: a film timed from the tempo is right at the start and drifts.
