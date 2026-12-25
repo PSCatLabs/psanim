@@ -131,7 +131,7 @@ when it arrives and by what motion.
   that bounce off pins into pockets, pachinko games. About 200 more words in twelve
   libraries, written in PostScript.
   [Design](docs/vocabulary-design.md), [evaluation](docs/vocabulary-evaluation.md).
-- **A gallery** (`gallery/`): forty-five films, each one file. [Watch them](https://pscatlabs.github.io/psanim/gallery.html), or see the [index, with stills](docs/gallery.md).
+- **A gallery** (`gallery/`): forty-nine films, each one file. [Watch them](https://pscatlabs.github.io/psanim/gallery.html), or see the [index, with stills](docs/gallery.md).
 - **An agent skill** (`skills/psanim/`) and a documentation site built
   from the same text; **a plugin** (`plugin/`) that installs the skill and
   the MCP server in Claude Code or Codex ([README](plugin/README.md)).

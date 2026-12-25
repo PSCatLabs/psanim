@@ -330,8 +330,11 @@ The declaration is read by a first pass that runs the program up to
 once for real. Definitions are free; a table built in a loop, a library
 `use`, or a `print` above `animation` is paid for twice (and `check`
 warns when that code prints or takes more than 50 ms). Move it below
-`animation`. Only `storyboard` and the arrays `reelduration` reads need to
-be above it. What it prints is shown once. A component's setup is the
+`animation`. Only what `/Duration` is computed from needs to be above it: a
+`storyboard`, the arrays `reelduration` reads, a component's instance, or a
+`paintplan` whose `/End` is the length (with the `use` and the lettering it
+needs: there the few milliseconds are the price, and a warning about them
+can be left). What it prints is shown once. A component's setup is the
 exception to the print rule: a movie whose length is `/c componentduration`
 must make the instance above `animation`, and what that setup prints (a
 debug report) is not warned about (its time still counts).
