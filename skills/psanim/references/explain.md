@@ -12,7 +12,7 @@ a block starting `%!PS` is a whole movie. `psanim api pkdiagram` (and
 
 - [Diagrams](#diagrams): nodes, edges, flow, groups, marks, notes
 - [Code](#code): panels, typing, focus, diffs
-- [Charts](#charts): frames, axes, bars, lines, rankings, donuts
+- [Charts](#charts): frames, axes, bars (stacked, side by side), lines, rankings, counted cells, a number line, donuts
 - [Dashboards](#dashboards): stat tiles, gauges, horizon charts, live and recorded data
 - [Putting them in a film](#putting-them-in-a-film)
 
@@ -165,6 +165,35 @@ canvasbox 12 vmin inset [0 5] [0 60] plotframe
 << /Grow 0.4 1.8 ramp /Role /accent /Dim [1] /Size 13 >> bars
 ```
 
+**A bar made of parts**: give `bars` or `hbars` an array for each bar
+instead of a number. The parts stand side by side, or on top of each
+other with `/Stack true`. `/Parts` names them (no legend to build: beside
+a stacked chart each name is level with its part), `/Roles` colours them,
+and `between` moves a whole chart of parts. A stack grows as one bar, so
+its parts add up in every frame.
+
+```postscript
+% trips by quarter: [ bus bike walk ]
+/A [ [ 12 20 8 ] [ 18 16 14 ] [ 25 12 20 ] ] def  /B [ [ 9 24 12 ] [ 11 26 16 ] [ 14 30 18 ] ] def
+ground
+/v 2.6 3.6 /cubic-inout tween A B between def
+[ 50 60 180 220 ] [0 3] [0 70] plotframe
+<< /XNames [ (Q1) (Q2) (Q3) ] /YLabel (Thousands of trips) /YLabelAt /top /Size 12 >> plotaxes
+v << /Stack true /Grow 0.2 1.6 ramp /Parts [ (bus) (bike) (walk) ] /Size 12 >> bars
+[ 360 60 200 220 ] [0 3] [0 35] plotframe
+<< /XNames [ (Q1) (Q2) (Q3) ] /Size 12 >> plotaxes
+v << /Grow 0.2 1.6 ramp /Parts [ (bus) (bike) (walk) ] /Size 12 >> bars
+```
+
+Stack to show a total and what it is made of; stand parts side by side
+to compare them with each other, since only the lowest part of a stack
+has a level start. Put the part the story is about first (it is the one
+on the zero line), and keep to four parts or fewer: gather the small ones
+into "other". To single out one part, colour it alone, `/Roles [ /accent
+/line /muted ]`. A number is written on a part only where it fits, and
+`/Total false` leaves out the sum (for shares of 100). Names go right of
+the frame (above it for `hbars`): leave room there.
+
 A line, its area, and a note at a data point:
 
 ```postscript
@@ -220,6 +249,8 @@ box [0 3] [0 100] plotframe
 The plot frame's box is the **data rectangle**: tick labels and axis
 titles are drawn outside it, about three times `/Size` to the left and
 below. Inset the box from the page or they fall off the canvas.
+`/YLabel` stands on its side; `/YLabelAt /top` writes it level above the
+axis, where it is read without turning the head.
 
 The annotations a data story needs are words: `plotrule` (a reference
 line), `plotmark` (a dot with drop lines and a label), `inplot` (clip
@@ -283,6 +314,49 @@ count up with the bar. `/Accent [i]` mutes every bar but those.
 `[v ...] box << /Grow u /Center (64%) >> donut` is a ring of shares.
 `x y plotpoint` converts data to canvas coordinates for anything else
 you want to put on a chart.
+
+**Counted cells**: `waffle` fills one cell for each unit, so a share is
+seen as a count: 37 people in 100, 7 machines in 12. `[37] box << >>
+waffle` is 37 filled cells of 100, in rows of ten; `/Cells` and `/Cols`
+change the grid, `/Each 50` makes a cell stand for 50, `/Share true` takes
+any values as shares of their sum, and an array of booleans is a cell for
+each, filled where true. Animate the values: the cells always come to the
+right total. `/Parts` names go inside the box, so give it some width.
+
+```postscript
+ground
+/u 2 3 /cubic-inout tween def
+[ u 37 52 between u 28 30 between ] [ 30 90 330 240 ]
+<< /Grow 0.2 1.6 ramp /Parts [ (every day) (some days) (never) ] /Size 15 >> waffle
+[ true true false true true true false true true false true true ] [ 400 130 200 150 ]
+<< /Cols 4 /Shape /disc /Role /good /Grow 0.4 1.6 ramp >> waffle
+```
+
+**A number line** outside any plot frame is `ruler`: a scale under a
+diagram, a timeline of years, a measure beside a drawing. The line is the
+box's top edge (its right edge with `/Vertical true`), with ticks and
+numbers inside the box; `v v0 v1 x x w add remap` is where v is on it.
+
+```postscript
+ground
+[ 60 120 520 40 ] [1900 2000] << /Minor 5 /Draw 0.2 1.4 ramp >> ruler
+/x 1.6 2.6 /cubic-inout tween 1914 1969 between 1900 2000 60 580 remap def
+/accent ink x 160 7 disc
+/fg ink /title 18 face x 180 moveto (one lifetime) showcenter
+```
+
+To light one part of a chart, `[x0 x1] [y0 y1] plotregion` is the box on
+the canvas that a range of the data takes up, ready for `spotlight`,
+`circled`, `note` or `lookat`:
+
+```postscript
+/pts [ [2015 20] [2017 26] [2019 31] [2021 12] [2023 28] ] def
+ground
+canvasbox 12 vmin inset [2015 2023] [0 40] plotframe
+<< /XTicks 4 /Size 12 >> plotaxes
+/accent2 ink 3 setlinewidth pts plotline 0 0.2 1.5 ramp trimpath stroke
+[2019 2022] [5 35] plotregion 0.65 2 2.6 ramp mul spotlight
+```
 
 A chart tells a story when one thing in it is singled out: `/Dim` the
 other bars, put the `/accent` on one, add a `note`, and say the finding

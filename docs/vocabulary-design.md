@@ -163,7 +163,7 @@ for the common case.
 | `pktype` | `showin`, `placetext`, `fitface`, `paragraph`, `kinetic`, `marker`, `typewrite`, `captions`, `credits`, `sym`, run lists (`showruns`, `morphruns`, mathkit formulas as `[/tex ...]` terms) | pkstage, pkmotion |
 | `pkdiagram` | `node`, `edge`, `connect`, `arrow`, `pulse`, `group`, `note`, `circled` | pktype |
 | `pkcode` | `codeblock`, `codelinebox`, `codediff` | native tokenizer and diff |
-| `pkchart` | `plotframe`, `plotaxes`, `bars`, `hbars`, `plotline`, `plotmark`, `plotrule`, `serieslabels`, `tracer`, `dots`, `donut`; for dashboards `stattile`, `dial`, `horizon`, `sparkline`, `heatmap`, `statuslight`, `panel`, `thresholdrole` | pktype |
+| `pkchart` | `plotframe`, `plotaxes`, `bars`, `hbars`, `plotline`, `plotmark`, `plotrule`, `serieslabels`, `tracer`, `dots`, `donut`, `waffle`, `ruler`, `plotregion`; for dashboards `stattile`, `dial`, `horizon`, `sparkline`, `heatmap`, `statuslight`, `panel`, `thresholdrole` | pktype |
 | `pkink` | `revealalong`, `revealband`, `around`, `brushstroke`, `boxgradient` | pkstage |
 | `pkfigure` | `squashed`, `limb`, `eye`, `mouth`, `spring`, `dancepose`, `restpose`, `blendpose` | pkstage |
 | `pkpixel` | `pixelfont`, `pixelcols`, `pixeltext`, `pixelpicture` | none |
@@ -513,6 +513,46 @@ Rejected: a legend word (the problem being solved); a label per
 `plotline` call (it cannot see its neighbours); a force layout (its
 result depends on an iteration count, and it does not guarantee the
 gap).
+
+## Bars of parts, counted cells and a ruler (added for #35)
+
+- **A bar of parts is a value that is an array.** `bars` and `hbars` take
+  `[ [a b c] ... ]` where they took `[ v ... ]`, and `/Stack true` puts the
+  parts end to end. `between` already moved nested arrays, so a chart of
+  parts animates as a flat one does. One inner array is one bar, as one
+  number was: `/Dim`, `/Accent`, `/Names` and `/Ranks` keep their meaning,
+  and only `/Roles` goes by part, because parts are what colour has to
+  tell apart. Flat values run the code they always ran.
+- **A stack grows as one bar.** Each part growing in its own window would
+  show sums that are nowhere in the data. The gap between two parts comes
+  off the inner end of the outer one, so a part's outer end is the running
+  sum to the pixel.
+- **The colours of parts are not `chartroles`.** Its fourth and fifth roles
+  are /good and /bad, which say something, and /good is /accent in the
+  terminal theme. Parts take /muted fourth.
+- **`plotregion`, not a spotlight that knows data.** `spotlight` lives in
+  pkstage, which knows no charts. A word that turns a range of the data
+  into a box serves `spotlight`, `lookat`, `circled` and `note` alike.
+- **A waffle rounds the running sum.** A boundary between two values is
+  their sum so far, rounded to a cell. The cells come to the right total
+  whatever the values, and a boundary moves only as the data moves. The
+  largest-remainder rule is nearer for some single values, but the odd cell
+  jumps from one value to another as remainders pass each other, which is
+  seen as a flicker in a value that is not changing. A waffle too full, or
+  a value below zero, is an error: a chart that draws 100 cells for 110
+  says something false.
+- **A ruler is a word, not a plot frame.** Setting a frame to draw a scale
+  under a diagram would take the frame away from the chart beside it. It
+  draws inside its box, so it can be laid out like any other piece.
+
+Rejected: words for each form (`stackedbars`, `groupedbars`); values by
+series, `[ [a over the bars] [b over the bars] ]`, which reads well for
+lines but makes `/Names` and `/Ranks` index something else; a number
+beside each waffle name (it would be the count, or the value, and they
+differ). Not built: log scales. They change `plotpoint` and its inverse, the
+ticks and their cross-fade, where a bar starts (there is no zero), how
+`lineat`, `tracer` and `seriesline` read between points, and `barcues`'
+pitches.
 
 ## Physics (added for #310)
 

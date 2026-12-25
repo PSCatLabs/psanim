@@ -3473,6 +3473,273 @@ fn lineat_reads_tiny_intervals_and_refuses_what_it_cannot_read() {
     assert!((v - 5.0).abs() < 1e-6, "{v}");
 }
 
+/// `eval_at`'s printed arrays of numbers, one a line.
+fn arrays(out: &str) -> Vec<Vec<f64>> {
+    out.lines().map(nums).collect()
+}
+
+#[test]
+fn a_stack_adds_up_in_every_frame() {
+    // Two datasets, the second with parts below zero and at zero: as the
+    // values move and the bar grows, the parts lie end to end from zero and
+    // the ends are the sums of the parts on each side.
+    let data = "/A [ [12 20 8] [5 0 7] ] def /B [ [3 -10 18] [-4 -6 0] ] def";
+    for step in 0..=20 {
+        let u = step as f64 / 20.0;
+        for grow in [0.15, 0.6, 1.0] {
+            let out = arrays(&eval_at(
+                data,
+                &format!("{u} A B between {{ dup == {grow} .stacked == }} forall"),
+                0.0,
+            ));
+            for pair in out.chunks(2) {
+                let (vals, ends) = (&pair[0], &pair[1]);
+                let (mut up, mut down) = (0.0, 0.0);
+                for (j, v) in vals.iter().enumerate() {
+                    let side = if *v >= 0.0 { &mut up } else { &mut down };
+                    assert!((ends[2 * j] - *side).abs() < 1e-9, "{vals:?} {ends:?}");
+                    *side += v * grow;
+                    assert!((ends[2 * j + 1] - *side).abs() < 1e-9, "{vals:?} {ends:?}");
+                }
+                let sum: f64 = vals.iter().sum();
+                assert!((up + down - sum * grow).abs() < 1e-9);
+            }
+        }
+    }
+}
+
+#[test]
+fn bars_of_parts_are_where_the_data_says() {
+    let load = |body: &str| {
+        load(&format!(
+            "<< /accent [1 0 0] /accent2 [0 1 0] /accent3 [0 0 1] >> usetheme /scene {{ {body} }} def"
+        ))
+    };
+    let frame = "[ 20 20 160 80 ] [ 0 2 ] [ 0 50 ] plotframe";
+    let opts = "/Values false /Gap 0 /Stagger 0 /Ease /linear";
+    // A stack: red from 0 to 10, green to 30, blue to 40 of 50; rows from the
+    // top, so value v is at row 100 - 80 v / 50. The gap comes off the inner
+    // end of a part, so the outer one is true.
+    let row = |v: f64| (100.0 - 80.0 * v / 50.0).round() as u32;
+    let mut m = load(&format!(
+        "{frame} [ [10 20 10] [0 40 0] ] << {opts} /Stack true /Grow 0 1 ramp >> bars"
+    ));
+    let f = m.render_at(1.0).unwrap();
+    assert_eq!(channel_box(&f, 0), Some((20, row(10.0), 100, 100)));
+    assert_eq!(channel_box(&f, 1), Some((20, row(40.0), 180, 100)));
+    assert_eq!(channel_box(&f, 2).unwrap().1, row(40.0));
+    // Half grown it is the same stack at half the height.
+    let f = m.render_at(0.5).unwrap();
+    assert_eq!(channel_box(&f, 0), Some((20, row(5.0), 100, 100)));
+    assert_eq!(channel_box(&f, 2).unwrap().1, row(20.0));
+    assert!(ink_at(&mut m, 0.0).is_none());
+    // Side by side: each from the bottom to its own value, left to right.
+    let mut m = load(&format!("{frame} [ [10 20 40] ] << {opts} >> bars"));
+    let f = m.render_at(0.0).unwrap();
+    let b: Vec<_> = (0..3).map(|c| channel_box(&f, c).unwrap()).collect();
+    assert_eq!(
+        b.iter().map(|b| (b.1, b.3)).collect::<Vec<_>>(),
+        [(row(10.0), 100), (row(20.0), 100), (row(40.0), 100)]
+    );
+    assert!(b[0].2 <= b[1].0 && b[1].2 <= b[2].0, "{b:?}");
+    // Below zero: from the zero line down, and rows the same way across it.
+    let frame = "[ 20 20 160 80 ] [ -20 20 ] [ -20 20 ] plotframe";
+    let mut m = load(&format!(
+        "{frame} [ [10 -5 -10] ] << {opts} /Stack true >> bars"
+    ));
+    let f = m.render_at(0.0).unwrap();
+    assert_eq!(channel_box(&f, 0), Some((20, 40, 180, 60)));
+    assert_eq!(channel_box(&f, 1), Some((20, 60, 180, 70)));
+    assert_eq!(channel_box(&f, 2).unwrap().3, 90);
+    let mut m = load(&format!(
+        "{frame} [ [10 -5 -10] ] << {opts} /Stack true >> hbars"
+    ));
+    let f = m.render_at(0.0).unwrap();
+    assert_eq!(channel_box(&f, 0), Some((100, 20, 140, 100)));
+    assert_eq!(channel_box(&f, 1), Some((80, 20, 100, 100)));
+    assert_eq!(channel_box(&f, 2).unwrap().0, 40);
+    // An axis that starts above zero cuts the stack; it does not move it.
+    let frame = "[ 20 20 160 80 ] [ 0 1 ] [ 5 45 ] plotframe";
+    let mut m = load(&format!(
+        "{frame} [ [3 12 10] ] << {opts} /Stack true >> bars"
+    ));
+    let f = m.render_at(0.0).unwrap();
+    assert_eq!(channel_box(&f, 0), None, "all of it is below the axis");
+    assert_eq!(channel_box(&f, 1), Some((20, 80, 180, 100)));
+    assert_eq!(channel_box(&f, 2).unwrap().1, 60);
+}
+
+#[test]
+fn a_waffle_has_the_right_cells_at_every_moment() {
+    // Shares of a moving dataset: always all the cells, each value within
+    // one of its exact share.
+    let data = "/A [ 48 27 0 25 ] def /B [ 10.4 33.3 41 15.3 ] def";
+    for step in 0..=60 {
+        let u = step as f64 / 60.0;
+        let out = arrays(&eval_at(
+            data,
+            &format!(
+                "{u} A B between dup == dup 0 exch {{ add }} forall 60 div 60 exch .cellcounts =="
+            ),
+            0.0,
+        ));
+        let sum: f64 = out[0].iter().sum();
+        assert_eq!(out[1][3], 60.0, "all of them: {out:?}");
+        let mut last = 0.0;
+        for (v, c) in out[0].iter().zip(&out[1]) {
+            assert!(((c - last) - v / sum * 60.0).abs() < 1.0, "{out:?}");
+            last = *c;
+        }
+    }
+    // One cell to a value of 1, and to /Each; whole numbers are exact.
+    let cells = |e: &str| eval_at("", e, 0.0);
+    assert_eq!(cells("[ 3 0 4 ] 12 1 .cellcounts =="), "[3 3 7]");
+    assert_eq!(cells("[ 150 50 ] 12 50 .cellcounts =="), "[3 4]");
+    assert_eq!(cells("[ 0 0 ] 12 0 .cellcounts =="), "[0 0]");
+    // As drawn: 5 of 20 cells red, the rest the empty colour, and as many
+    // cells in all while they are filled in.
+    let mut m = load(
+        "/scene { [ 5 ] [ 0 0 100 80 ] << /Cells 20 /Cols 5 /Gap 0 /Roles [ [1 0 0] ] /Empty [0 0 1]
+           /Grow 0 1 ramp >> waffle } def",
+    );
+    let count = |f: &Frame, ch: usize| {
+        f.premultiplied
+            .chunks(4)
+            .filter(|p| p[ch] > 200 && (0..3).all(|c| c == ch || p[c] < 40))
+            .count()
+    };
+    let f = m.render_at(1.0).unwrap();
+    assert_eq!((count(&f, 0), count(&f, 2)), (2000, 6000));
+    assert_eq!(channel_box(&f, 0), Some((0, 40, 100, 60)), "the first row");
+    let f = m.render_at(0.5).unwrap();
+    let (r, b) = (count(&f, 0), count(&f, 2));
+    assert!(r > 0 && r < 2000 && b > 6000, "{r} {b}");
+    // Flags: a cell each, in their order.
+    let mut m = load(
+        "/scene { [ false true true false ] [ 0 0 80 20 ] << /Gap 0 /Roles [ [1 0 0] ] /Empty [0 0 1] >> waffle } def",
+    );
+    let f = m.render_at(0.0).unwrap();
+    assert_eq!((count(&f, 0), count(&f, 2)), (800, 800));
+    assert_eq!(channel_box(&f, 0), Some((20, 100, 60, 120)));
+}
+
+#[test]
+fn a_ruler_puts_its_ticks_at_its_values_and_leaves_the_plot_frame_alone() {
+    let mut m = load(
+        "<< /line [1 0 0] /muted [0 0 1] /stroke 2 >> usetheme
+         /scene { [ 20 40 160 40 ] [ 0 10 ] << /Values [ 5 ] /Decimals 0 /Size 10 >> ruler } def",
+    );
+    let f = m.render_at(0.0).unwrap();
+    let (x0, y0, x1, _) = channel_box(&f, 0).unwrap();
+    assert_eq!(
+        (x0, y0, x1),
+        (20, 40, 180),
+        "the line is the box's top edge"
+    );
+    let n = channel_box(&f, 2).unwrap();
+    assert!(
+        ((n.0 + n.2) as f64 / 2.0 - 100.0).abs() <= 1.0,
+        "5 is half-way: {n:?}"
+    );
+    assert!(n.3 <= 80, "in the box: {n:?}");
+    let before = "[ 20 20 160 80 ] [ 0 10 ] [ 0 50 ] plotframe";
+    assert_eq!(
+        eval_at(
+            "",
+            &format!(
+                "{before} [ 0 0 90 9 ] [ 3 4 ] << /Vertical true /Minor 2 >> ruler 5 25 plotpoint == =="
+            ),
+            0.0
+        ),
+        "60.0\n100.0"
+    );
+    // The box of a range of the data, whichever way round it is given.
+    for ranges in ["[2 5] [25 50]", "[5 2] [50 25]"] {
+        assert_eq!(
+            nums(&eval_at(
+                "",
+                &format!("{before} {ranges} plotregion =="),
+                0.0
+            )),
+            [52.0, 60.0, 48.0, 40.0]
+        );
+    }
+}
+
+#[test]
+fn charts_of_parts_and_cells_take_what_is_empty_and_refuse_what_is_wrong() {
+    let ok = [
+        "[[]] << >> bars",
+        "[[] []] << /Stack true /Parts [(a)] >> bars",
+        "[[] [1 2]] << /Stack true /Parts [(a) (b) (c)] >> bars",
+        "[[0 0]] << /Stack true >> hbars",
+        "[[5]] << /Stack true /Names [(a)] >> hbars",
+        "[[1 2] [3]] << /Parts [(a) (b)] >> hbars",
+        "[[-1 -2]] << /Stack true /Count true /Grow 0.4 >> bars",
+        "[] plotbox << >> waffle",
+        "[0 0] plotbox << /Share true /Parts [(a) (b) (rest)] >> waffle",
+        "[1] plotbox << /Share true /Shape /disc /Grow 0.3 >> waffle",
+        "[true] plotbox << >> waffle",
+        "plotbox [10 0] << /Minor 4 >> ruler",
+        "plotbox [0 1] << /Values [] /Minor 4 >> ruler",
+        "plotbox [0 1] << /Values [ 0.5 0.5 ] /Minor 4 >> ruler",
+    ];
+    for expr in ok {
+        let mut m = load(&format!("/scene {{ {PLOT} {expr} }} def"));
+        m.render_at(0.0).unwrap_or_else(|e| panic!("{expr}: {e}"));
+    }
+    let wrong = [
+        ("[[1 2] 3] << >> bars", "/typecheck"),
+        ("[[1 (a)]] << /Stack true >> hbars", "/typecheck"),
+        ("[[1 2]] << /Parts [ 7 ] >> bars", "/typecheck"),
+        ("[[1 2]] << /Names [ 7 ] >> hbars", "/typecheck"),
+        ("[60 50] plotbox << >> waffle", "/rangecheck"),
+        ("[3 -1] plotbox << >> waffle", "/rangecheck"),
+        ("[3] plotbox << /Each 0 >> waffle", "/rangecheck"),
+        ("[3] plotbox << /Cells 0 >> waffle", "/rangecheck"),
+        (
+            "[3] plotbox << /Parts [(a) (b) (c)] >> waffle",
+            "/rangecheck",
+        ),
+        ("[true 3] plotbox << >> waffle", "/typecheck"),
+        ("plotbox [4 4] << >> ruler", "/rangecheck"),
+        ("plotbox [0 1] << /Prefix 7 >> ruler", "/typecheck"),
+    ];
+    for (expr, error) in wrong {
+        let out = eval_at(
+            "",
+            &format!(
+                "{PLOT} 0.2 setalpha countdictstack == {{ {expr} }} stopped == countdictstack == currentalpha == $error /errorname get == clear"
+            ),
+            0.0,
+        );
+        let l: Vec<&str> = out.lines().collect();
+        assert_eq!(l[1], "true", "{expr}: {out}");
+        assert_eq!(l[0], l[2], "{expr}: dictionaries left open: {out}");
+        assert!(
+            (l[3].parse::<f64>().unwrap() - 0.2).abs() < 1e-6,
+            "{expr}: {out}"
+        );
+        assert_eq!(l[4], error, "{expr}");
+    }
+}
+
+#[test]
+fn a_y_title_can_stand_level_above_the_axis() {
+    let at = |opt: &str| {
+        let mut m = load(&format!(
+            "<< /muted [1 0 0] >> usetheme /scene {{ [ 60 20 120 60 ] [0 1] [0 1] plotframe
+               << /YTicks 0 /XTicks 0 /YValues [] /YLabel (wide) /Size 8 {opt} >> plotaxes }} def"
+        ));
+        let f = m.render_at(0.0).unwrap();
+        channel_box(&f, 0).unwrap()
+    };
+    let (side, top) = (at(""), at("/YLabelAt /top"));
+    assert!(side.2 < 60 && side.3 - side.1 > side.2 - side.0, "{side:?}");
+    assert!(top.0 >= 59 && top.3 <= 40, "above the frame: {top:?}");
+    assert!(top.2 - top.0 > top.3 - top.1, "level: {top:?}");
+}
+
 #[test]
 fn too_many_names_for_the_range_close_up_inside_it() {
     // Too many names for the range: the gap shrinks evenly, inside it.
