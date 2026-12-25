@@ -117,8 +117,14 @@
 
 % --- declaration ---------------------------------------------------------
 % dict animation -      declare the movie; first statement of a program.
+% The movie's own /Publish is kept as it is, not copied: the engine checks it
+% when setup ends (.pubsnap), and setup may still fill what it holds.
+/.selfpub 1 array def
 /animation {
-  .compst /n get 0 gt { .companimation } { .animation { quit } if } ifelse
+  .compst /n get 0 gt { .companimation } {
+    dup type /dicttype eq { dup /Publish null .dget .selfpub exch 0 exch put } if
+    .animation { quit } if
+  } ifelse
 } bind def
 
 % --- error-safe bodies -------------------------------------------------------

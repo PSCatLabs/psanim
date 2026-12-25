@@ -786,6 +786,35 @@ fn what_cannot_be_published_is_refused_where_it_is_published() {
         };
         assert!(e.contains(why), "alone, {publish}: {e}");
     }
+    // What counts is what it holds when setup ends, on its own as in a movie.
+    let filled = |first: &str, then: &str| {
+        let file = format!(
+            "/m << /a {first} >> def << /Publish << /M m >> >> animation m /a {then} put /scene {{ }} def"
+        );
+        let alone = Movie::load(&file, &Options::default())
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        let dir = std::env::temp_dir().join(format!("psanim-publish-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("part.ps"), &file).unwrap();
+        let placed = Movie::load(
+            "/x (part.ps) component << /Size [9 9] >> animation /scene { } def",
+            &Options {
+                base_dir: Some(dir.clone()),
+                ..Options::default()
+            },
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+        std::fs::remove_dir_all(&dir).unwrap();
+        (alone, placed)
+    };
+    let (alone, placed) = filled("{ 1 }", "2");
+    assert!(alone.is_ok() && placed.is_ok(), "{alone:?} {placed:?}");
+    for e in <[_; 2]>::from(filled("2", "{ 1 }")) {
+        let e = e.unwrap_err();
+        assert!(e.contains("/M holds a procedure"), "{e}");
+    }
     // A dictionary's keys come back as names, whatever they were.
     let mut m = load(
         "/x << /Publish << /P << 1 (a) /2 (b) >> >> /Scene { } >> component

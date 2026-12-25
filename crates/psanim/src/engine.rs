@@ -957,12 +957,16 @@ impl Movie {
         let setup_left = (interp.operand_count(), top_operands(&mut interp));
         // What a movie that places this one could read (`componentvalue`):
         // nobody reads it here, but a mistake in it is this file's, so it is
-        // made as it would be there, and dropped.
-        let publish = (ctx.borrow().decl.as_ref()).and_then(|d| d.get("Publish").cloned());
-        if let Some(publish) = publish {
-            let pushed = interp.push_value(&publish);
-            debug_assert!(pushed.is_ok(), "it came from this interpreter");
-            run(&mut interp, &ctx, Phase::Setup, ".pubsnap pop")?;
+        // made as it would be there, and dropped. From the program's own
+        // object, not `decl`'s copy: setup may have filled it since.
+        let publishes = (ctx.borrow().decl.as_ref()).is_some_and(|d| d.get("Publish").is_some());
+        if publishes {
+            run(
+                &mut interp,
+                &ctx,
+                Phase::Setup,
+                ".selfpub 0 get .pubsnap pop",
+            )?;
         }
         if trace {
             let roots: String = std::iter::once(decl.scene.as_str())
