@@ -1,6 +1,6 @@
 # Directions
 
-A 41 second film (1280x720, 30 fps). Somebody draws a friend the way to
+A 43 second film (1280x720, 30 fps). Somebody draws a friend the way to
 their house: the station, the road, the church to turn at, the bridge, the
 hill. Then they take the red pen and draw the route.
 
@@ -23,7 +23,7 @@ its length; one `paintplan` writes them in order:
 
 - **`letters`, `drawing` and `redpen`** turn the current path into an entry
   of the plan: `/Write capture`, a `/Speed`, a `/Lift` and a colour.
-  Lettering goes at 480 units a second, long lines at 640.
+  Lettering goes at 340 units a second, long lines at 640.
 - **A number is a pause**, in seconds, before the next thing is said.
 - **`/Lift [0.07 2200]`** in the drawings: a pen that has further to go
   takes longer to get there.
@@ -38,12 +38,12 @@ and whether it is down. The film draws it there: on the paper while it
 writes, a little above it, with its shadow further off, on the way to the
 next stroke. When the next stroke is another pen's, the blue one is carried
 off and the red one brought in; that, the entrance and the exit come from
-the ends (`/From`, `/To`) and the times of the strokes in the plan.
+the ends (`/First`, `/Last`) and the times of the strokes in the plan.
 
 ## Cost
 
 A finished stroke stays on the canvas and costs nothing more. Paths are
-measured once, in setup: the film loads in 24 ms and draws a frame in 0.2 ms
+measured once, in setup: the film loads in 25 ms and draws a frame in 0.2 ms
 (`psanim bench`, one thread, Apple M4, at full size).
 
 ## Render

@@ -84,7 +84,7 @@
 
 % ------------------------------------------------------------ capture
 % - capture strokes      take the current path and give its strokes, one for
-%   each moveto, in order: << /Path { ... } /Length l /From [x y] /To [x y] >>.
+%   each moveto, in order: << /Path { ... } /Length l /First [x y] /Last [x y] >>.
 %   /Path builds it again, curves as curves; the length is in the path's own
 %   units, and the same at every output scale. A closed subpath is one stroke
 %   that ends where it began; a dot (a stroke of no length) is one of length
@@ -103,7 +103,7 @@
       newpath dup exec .strokemeasure           % path l x0 y0 x1 y1
       2 array astore 3 1 roll 2 array astore    % path l to from
       4 dict begin
-        /From exch def /To exch def /Length exch def /Path exch def
+        /First exch def /Last exch def /Length exch def /Path exch def
       currentdict end
     } { pop } ifelse
   } forall
@@ -277,8 +277,8 @@
   .motiondepth? { grestore } .mguard grestore   % d k x y a
   pop 4 2 roll pop pop
 } bind def
-% d k u key .paintend x y      where a stroke starts (0 /From) or stops
-%   (1 /To): as `capture` found it, or from its path
+% d k u key .paintend x y      where a stroke starts (0 /First) or stops
+%   (1 /Last): as `capture` found it, or from its path
 /.paintend {
   3 index exch get dup null eq { pop .paintpoint } { 4 1 roll pop pop pop aload pop } ifelse
 } bind def
@@ -296,8 +296,8 @@
       3 -1 roll true true
     } {                                         % plan a b w
       4 -1 roll /Strokes get                    % a b w ss
-      dup 5 -1 roll get 0 1 /To .paintend 2 array astore      % b w ss p
-      exch 3 index get 0 0 /From .paintend 2 array astore     % b w p q
+      dup 5 -1 roll get 0 1 /Last .paintend 2 array astore      % b w ss p
+      exch 3 index get 0 0 /First .paintend 2 array astore     % b w p q
       between aload pop 3 -1 roll false true
     } ifelse
   } ifelse

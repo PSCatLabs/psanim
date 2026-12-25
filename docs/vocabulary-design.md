@@ -614,6 +614,8 @@ that code.
   It is the whole gap, not added to the lift, so what is written is what is
   seen. An entry without `/At` follows the one before: that is what makes
   a pause mean anything, and a changed word move all that comes after it.
+- **A stroke's ends are `/First` and `/Last`**, points: `/From` and `/To`
+  are fractions along a stroke in the same chapter (dry media).
 - **No stroke takes less than a frame**, `/Least 0.04`: at 0.01 a dot
   began and ended between two frames and came up under a lifted pen, which
   a blind viewer noticed. It is a time and not a length, as Chalk Proof's

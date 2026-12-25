@@ -104,8 +104,8 @@ fn written(v: &Value) -> Result<Vec<Written>, String> {
             Ok(Written {
                 path,
                 length,
-                from: point(s, "From"),
-                to: point(s, "To"),
+                from: point(s, "First"),
+                to: point(s, "Last"),
                 own: entries
                     .iter()
                     .filter(|(k, _)| k.chars().next().is_some_and(char::is_lowercase))
@@ -369,8 +369,8 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Ch
             set("Seed", Value::Int(seed.saturating_add(j as i64)));
             set("Path", s.path);
             set("Length", Value::Real(s.length));
-            set("From", s.from);
-            set("To", s.to);
+            set("First", s.from);
+            set("Last", s.to);
             c
         })
         .collect())
@@ -670,8 +670,8 @@ fn check_stroke(item: usize, k: usize, v: &Value, after: f64) -> Result<Checked,
     put("Item", Value::Int(item as i64));
     // What `capture` measured, for a stroke of a /Write.
     put("Length", Value::Null);
-    put("From", Value::Null);
-    put("To", Value::Null);
+    put("First", Value::Null);
+    put("Last", Value::Null);
     Ok(Checked {
         dict,
         kind,
@@ -763,7 +763,7 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
                 t: strokes.last().map_or(clock.t, |c| c.t1),
                 pen: strokes
                     .last()
-                    .and_then(|c| c.dict.iter().find(|(k, _)| k == "To"))
+                    .and_then(|c| c.dict.iter().find(|(k, _)| k == "Last"))
                     .map_or(Value::Null, |(_, v)| v.clone()),
                 lift: true,
             };

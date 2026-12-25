@@ -1,5 +1,5 @@
 %!PS
-% Poster: 37.7
+% Poster: 40.3
 % Directions
 %
 % Somebody draws a friend the way to their house: the station, the road,
@@ -22,7 +22,6 @@
 /pkink use
 (lib/handscript.ps) run (lib/strokeglyphs.ps) run
 
-% ------------------------------------------------------------- the drawing
 % ------------------------------------------------------------- the drawing
 % Each of these builds a path, in the order and direction a hand takes.
 /hand {                                         % (text) x y size seed ->
@@ -95,9 +94,9 @@
   << /Write capture /Speed en-s /Lift en-l /Ease { dup /smooth ease 0.4 mul exch 0.6 mul add }
      /Paint [ en-c en-w /line cvx ] cvx /pen en-c >>
 } def
-/letters { /blue 480 0.06 2.6 entry } def
+/letters { /blue 340 0.06 2.6 entry } def
 /drawing { /blue 640 [0.07 2200] 2.6 entry } def     % a longer way takes a longer lift
-/redpen  { /red  480 0.06 4 entry } def
+/redpen  { /red  420 0.06 4 entry } def
 
 /plan [
   0.8
@@ -105,13 +104,13 @@
   0.2 newpath 76 602 moveto 190 607 300 597 426 605 curveto drawing
   0.6 newpath station drawing
   0.3 newpath (the station) 70 40 34 4 hand letters
-  0.6 newpath road drawing
+  0.8 newpath road drawing
   0.5 newpath church drawing
   0.3 newpath (right at the church) 150 268 30 8 hand letters
-  0.5 newpath river drawing
+  0.7 newpath river drawing
   0.2 newpath bridge drawing
   0.3 newpath (over the bridge) 700 436 30 6 hand letters
-  0.5 newpath trees drawing
+  0.7 newpath trees drawing
   0.4 newpath hill drawing
   0.4 newpath house drawing
   0.3 newpath (us!) 1138 586 34 9 hand letters
@@ -145,7 +144,7 @@
 % 0 on the page, 1 out of sight.
 /carried {                                      % [x y] /colour away ->
   /aw exch /smooth ease def /pc exch def
-  aw exch dup aload pop 700 sub exch 820 add exch 2 array astore between aload pop pc 7 pen
+  aw exch dup aload pop 860 sub exch 820 add exch 2 array astore between aload pop pc 7 pen
 } def
 /stroke# { plan /Strokes get exch get } def
 /lastone plan /Strokes get length 1 sub def
@@ -160,15 +159,15 @@
         next /pen get next /At get prev /Until get sub 24 mul 3 9 clamp pen } {
         pop pop                                 % up, for the other pen: one leaves, one comes
         now prev /Until get sub 0.7 div dup 1 lt
-          { prev /To get exch prev /pen get exch carried } { pop } ifelse
+          { prev /Last get exch prev /pen get exch carried } { pop } ifelse
         next /At get now sub 0.7 div dup 1 lt
-          { next /From get exch next /pen get exch carried } { pop } ifelse
+          { next /First get exch next /pen get exch carried } { pop } ifelse
       } ifelse
     } ifelse
   } {                                           % before the first stroke, and after the last
     now 0 stroke# /At get lt
-      { 0 stroke# /first exch def  first /From get first /pen get first /At get now sub 0.5 div 0 1 clamp carried }
-      { lastone stroke# /last exch def  last /To get last /pen get
+      { 0 stroke# /first exch def  first /First get first /pen get first /At get now sub 0.5 div 0 1 clamp carried }
+      { lastone stroke# /last exch def  last /Last get last /pen get
         now last /Until get sub 0.35 sub 0.9 div 0 1 clamp carried } ifelse
   } ifelse
 } def

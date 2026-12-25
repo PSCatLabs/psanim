@@ -874,7 +874,7 @@ A small steady offset within amount either way, fixed by key: the hand-set uneve
 
 `-  capture  [ stroke ... ]`
 
-Take the current path as a pen's strokes, for a `paintplan`'s /Write: one for each moveto, in order, each << /Path { ... } /Length l /From [x y] /To [x y] >>. /Path builds that stroke again (curves stay curves); /Length is its arc length in the path's units, the same at every output scale; /From and /To are where a pen starts and stops. The path is consumed. A closed subpath is one stroke that ends where it began, its closing side counted; a stroke of no length (a dot) is kept, with length 0; a moveto with nothing after it is dropped; no path gives [ ]. Call it in setup, once. For handwriting take a pen's own lines (PSCat's `sgpath`, `mkpath`): `charpath` gives the outlines of letters, a closed ring for each edge, so a pen would trace round them.
+Take the current path as a pen's strokes, for a `paintplan`'s /Write: one for each moveto, in order, each << /Path { ... } /Length l /First [x y] /Last [x y] >>. /Path builds that stroke again (curves stay curves); /Length is its arc length in the path's units, the same at every output scale; /First and /Last are where a pen starts and stops. The path is consumed. A closed subpath is one stroke that ends where it began, its closing side counted; a stroke of no length (a dot) is kept, with length 0; a moveto with nothing after it is dropped; no path gives [ ]. Call it in setup, once. For handwriting take a pen's own lines (PSCat's `sgpath`, `mkpath`): `charpath` gives the outlines of letters, a closed ring for each edge, so a pen would trace round them.
 
 ### `paintplan`
 

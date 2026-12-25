@@ -780,8 +780,8 @@ fn printed(setup: &str, scale: f64) -> String {
 }
 
 const SHOW: &str = "{ dup /Length get 100 mul round cvi =only ( ) print
-    dup /From get { round cvi =only ( ) print } forall
-    dup /To get { round cvi =only ( ) print } forall
+    dup /First get { round cvi =only ( ) print } forall
+    dup /Last get { round cvi =only ( ) print } forall
     /Path get length =only ( ; ) print } forall";
 
 #[test]
