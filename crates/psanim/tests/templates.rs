@@ -1296,7 +1296,10 @@ impl Column {
     /// the column opens for, in that order.
     fn rooms(&self) -> Vec<usize> {
         let last = self.nodes[0].len() - 1;
-        [self.from].into_iter().filter(|&i| i < last).collect()
+        [self.key, self.from]
+            .into_iter()
+            .filter(|&i| i < last)
+            .collect()
     }
 
     /// Frame `k` as the film counts it, with its time.
@@ -1369,9 +1372,6 @@ const MAX_ROOM_EMPTY: usize = 20;
 fn no_empty_room(name: &str, c: &Column, failures: &mut Vec<String>) {
     let pitch = c.pitch();
     for i in c.rooms() {
-        if i == c.key {
-            continue; // the room for the key step's reason is still kept from the start
-        }
         let empty = |k: usize| c.gap(k, i) > pitch + SAME && c.under[k][i] < SOME_INK;
         for (a, len) in runs(0, c.nodes.len(), empty) {
             if len > MAX_ROOM_EMPTY {
