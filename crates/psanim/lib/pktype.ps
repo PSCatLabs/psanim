@@ -9,6 +9,15 @@
 /.opt { 3 1 roll 2 copy known { get exch pop } { pop pop } ifelse } bind def
 % - fontsize -> size     the size of the current font
 /fontsize { currentfont /FontMatrix get 0 get 1000 mul } bind def
+% - .emsize -> size      the same for a face drawn on a grid of its own too (a
+%   pixel face has 16 units to the em, not 1000): what `/Track` is counted in
+/.emsize {
+  currentfont dup /FontType known { dup /FontType get 3 eq } { false } ifelse
+  1 index /FontName known and {
+    mark exch { dup /FontName get findfont /FontMatrix get 0 get exch /FontMatrix get 0 get exch div } stopped
+      { cleartomark fontsize } { exch pop } ifelse
+  } { pop fontsize } ifelse
+} bind def
 % (str) showright -      show ending at the current point
 /showright { dup stringwidth pop neg 0 rmoveto show } bind def
 % Signs from the Symbol font, by name. A font chosen with `face` reads UTF-8,
@@ -42,7 +51,7 @@
 %   from its H, in ems; 0.72 for a face with no outlined H (a pixel face)
 /.capems {
   gsave
-    matrix setmatrix currentfont 100 fontsize 0.0001 max div scalefont setfont
+    matrix setmatrix currentfont 100 .emsize 0.0001 max div scalefont setfont
     (H) .inkext { exch pop exch pop exch pop 100 div } { 0.72 } ifelse
   grestore
   dup 0.05 lt { pop 0.72 } if
@@ -53,10 +62,11 @@
   mark exch
   { gsave
       newpath 0 0 moveto false charpath flattenpath
+      % a pixel face, or a space, leaves movetos alone: nothing is outlined
+      false { pop pop } { pop pop pop true exit } { } { } pathforall
       % the path ends with a moveto to where the pen went, which is not ink:
       % a moveto to a point of the first outline replaces it
-      mark { exit } { exit } { exit } { exit } pathforall
-      counttomark 2 eq { moveto pop pathbbox true } { cleartomark false } ifelse
+      { mark { exit } { exit } { exit } { exit } pathforall moveto pop pathbbox true } { false } ifelse
     grestore
   } stopped { cleartomark grestore false } {
     { 5 -1 roll pop true } { pop false } ifelse
@@ -65,7 +75,7 @@
 % - capheight -> h       how tall the capitals of the current font are, as
 %                        drawn (measured, so right for any face). The words
 %                        that set a line in a box take 0.72 of the size.
-/capheight { .capems fontsize mul } bind def
+/capheight { .capems .emsize mul } bind def
 % (str) .marked? -> bool        has it characters of several code points (a
 %   letter and a combining accent)? `ashow` spaces those apart
 /.marked? {
@@ -76,7 +86,7 @@
 % (str) track .trackshow -     show with `track` ems more after each character
 /.trackshow {
   dup 0 eq { pop show } {
-    fontsize mul 1 index .marked? { { pop show } eachspaced } { 0 3 -1 roll ashow } ifelse
+    .emsize mul 1 index .marked? { { pop show } eachspaced } { 0 3 -1 roll ashow } ifelse
   } ifelse
 } bind def
 % (str) textbox -> box   the box the string covers if shown at the current point
@@ -394,7 +404,7 @@ end
 /textlayout { 0 .textlayout } bind def
 /.textlayout {           % (text) box opts track(ems) -> lines
   14 dict begin
-    fontsize mul /tl-tk exch def
+    .emsize mul /tl-tk exch def
     dup type /nametype eq { /tl-al exch def /tl-o 0 dict def } { /tl-o exch def /tl-al tl-o /Align /left .opt def } ifelse
     aload pop /tl-h exch def /tl-w exch def /tl-y exch def /tl-x exch def
     /tl-lines exch tl-w { tl-tk spacedwidth } .wrap def
@@ -507,6 +517,27 @@ end
 % ems .tfpast -> ems      how far a line reaches past its capitals' box: a round
 %   letter's overshoot is not counted
 /.tfpast { dup 0.03 lt { pop 0 } if } bind def
+% - .tfends -     which characters of tf-s reach furthest left and right when it
+%   is set tf-t loose: with a long overhang and tight tracking, not always the
+%   first and the last. Sets tf-il, tf-ir (their reach untracked) and tf-sa,
+%   tf-dr (their numbers). At 100 units, in an unscaled space.
+/.tfends {
+  /tf-e0 null def /tf-e1 null def
+  /tf-of tf-s .fontoffsets def
+  0 1 tf-of length 2 sub {
+    /tf-k exch def
+    tf-s tf-of tf-k .charat dup .inkext { pop exch pop 3 -1 roll pop true } {
+      dup ( ) eq { pop false } { 0 exch stringwidth pop true } ifelse
+    } ifelse {                                                  % l r
+      tf-s tf-of tf-k .charpre stringwidth pop
+      dup 3 -1 roll add 100 div 3 1 roll add 100 div            % r l, in the line
+      dup tf-k tf-t mul add tf-e0 null eq { true } { dup tf-e0 lt } ifelse
+        { /tf-e0 exch def /tf-il exch def /tf-sa tf-k def } { pop pop } ifelse
+      dup tf-k tf-t mul add tf-e1 null eq { true } { dup tf-e1 gt } ifelse
+        { /tf-e1 exch def /tf-ir exch def /tf-dr tf-k def } { pop pop } ifelse
+    } if
+  } for
+} bind def
 /.tfsolve {              % lo hi { x -> height } -> x     the largest x that fits the box
   /tf-p exch def /tf-hi exch def /tf-lo exch def
   40 {
@@ -541,14 +572,17 @@ end
         /tf-t /Track 0 .tfget def
         /tf-cap .capems def
         /tf-none tf-s splitwords length 0 eq def
-        tf-none { 0 0 0 0 } {
+        tf-none { 0 0 0 0 matrix currentmatrix } {
           matrix currentmatrix matrix setmatrix
           tf-s .inkext not { 0 0 tf-s stringwidth pop tf-cap 100 mul } if
-          5 -1 roll setmatrix
+          5 -1 roll
         } ifelse
+        5 1 roll
         100 div /tf-it exch def 100 div /tf-ir exch def 100 div /tf-ib exch def 100 div /tf-il exch def
         tf-s .tfspaces /tf-sb exch def /tf-sa exch def
         /tf-dr tf-s .fontcharcount 1 sub tf-sb sub 0 max def
+        tf-none tf-t 0 eq or not { .tfends } if
+        setmatrix
         /tf-iw tf-ir tf-il sub tf-dr tf-sa sub tf-t mul add 0.001 max def
         /tf-fit tf-w tf-iw div def
         /tf-fixed tf-own /Size known tf-o /Size known or def
@@ -686,7 +720,7 @@ end
 /.kn-boxed {             % (unit) track spec -> spec, with /Box the unit's ink box here
   3 1 roll gsave
     currentpoint newpath moveto
-    dup 0 eq { pop false charpath } { fontsize mul { pop false charpath } eachspaced } ifelse flattenpath
+    dup 0 eq { pop false charpath } { .emsize mul { pop false charpath } eachspaced } ifelse flattenpath
     mark { pathbbox } stopped
   grestore
   { cleartomark } {
@@ -729,7 +763,7 @@ end
 /.kinetic {              % (str) /unit gap spec i0 track -    the first unit is number i0
   8 dict begin
     /kn-t exch def /kn-i0 exch def /kn-s exch def /kn-g exch def /kn-u exch def /kn-str exch def
-    kn-t fontsize mul
+    kn-t .emsize mul
     kn-str [ kn-i0 kn-g [ /kn-s load ] kn-t /.kn-unit cvx ] cvx kn-u
   end
   dup /glyphs eq { pop 3 -1 roll dup 0 eq { pop eachglyph } { exch eachspaced } ifelse } {

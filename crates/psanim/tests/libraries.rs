@@ -5628,6 +5628,41 @@ fn a_lines_box_is_what_its_capitals_cover_whatever_its_side_and_tracking() {
     }
 }
 
+#[test]
+fn a_lines_box_holds_overhanging_and_pixel_letters() {
+    // Tight tracking: the last letter is not the one that reaches furthest.
+    // A pixel face has no outlines, and an emoji is a picture.
+    for (font, text, track) in [
+        ("Palatino-Italic", "off.", "-0.06"),
+        ("Palatino-Italic", "off.", "0.2"),
+        ("Palatino-Italic", ".joy", "-0.08"),
+        ("Times-Italic", "Wolf!", "-0.1"),
+        ("Phosphor", "READY", "0"),
+        ("Phosphor", "READY", "0.2"),
+        ("Helvetica-Bold", "GO \u{1F389}", "0"),
+        ("Helvetica-Bold", "GO \u{1F389}", "0.1"),
+    ] {
+        for align in ["left", "right"] {
+            let flow = format!(
+                "/pkpixel use /Phosphor pixelface pop /l [ ({text}) ] [ 100 50 300 700 ] << /Role /{font} /Track {track} /Align /{align} >> textflow 0 get def"
+            );
+            let b = nums(&printed(500, 800, &format!("{flow} l /Box get ==")));
+            let mut m = sized(500, 800, &format!("{flow} /scene {{ l showline }} def"));
+            let i = ink_box(&mut m, 0.0);
+            let why = format!("{font} ({text}) {track} {align}: box {b:?}, ink {i:?}");
+            // A pixel's advance has a clear column in it.
+            let near = if font == "Phosphor" {
+                0.2 * b[3] + 1.0
+            } else {
+                2.0
+            };
+            assert!((b[2] - 300.0).abs() < 0.01, "{why}");
+            assert!(i[0] >= 98.0 && i[0] <= 100.0 + near, "{why}");
+            assert!(i[2] <= 402.0 && i[2] >= 400.0 - near, "{why}");
+        }
+    }
+}
+
 /// The boxes of a flow, one per line.
 fn flow_boxes(w: u32, h: u32, flow: &str) -> Vec<Vec<f64>> {
     printed(w, h, &format!("{flow} {{ /Box get == }} forall"))
