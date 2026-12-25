@@ -26,10 +26,12 @@ const LEAST: f64 = 0.5;
 /// How much slower it may be in the next pair, as a spike is a change this
 /// many times those either side: a string that jumps and rests is a pop.
 const SLOWER: f64 = 4.0;
-/// Of the tiles under a string that was not there before, the part that may
-/// change: one that comes out of a mask shows an edge, one that pops shows
-/// whole.
-const SHOWN: f64 = 0.4;
+/// Of what a string that was not there before shows at first, at least this
+/// much again shows a frame later: one that comes out of a mask is still
+/// partly behind it, one that pops is whole at once.
+const HIDDEN: f64 = 0.15;
+/// The least difference of a pixel that counts for [`HIDDEN`].
+const SEEN: f64 = 0.02;
 /// How far a string may go in a frame and be found again, in ems.
 const NEAR: f64 = 0.5;
 /// How far above its face's ascent an accent may stand, in ems.
@@ -37,10 +39,22 @@ const ACCENT: f64 = 0.25;
 
 /// A string on its way: how far it goes in pixels from the first frame to
 /// the second (none when it is not in the first), and from the second on.
+/// `out` when it is still coming out of a mask in the second.
 struct Way {
     area: [f64; 4],
+    out: bool,
     came: Option<(f64, f64)>,
     goes: (f64, f64),
+}
+
+/// `area` cut to whole pixels of `[x0, y0, x1, y1]`.
+fn within(area: [f64; 4], [x0, y0, x1, y1]: Tile) -> Tile {
+    [
+        x0.max(area[0].ceil() as usize),
+        y0.max(area[1].ceil() as usize),
+        x1.min(area[2] as usize),
+        y1.min(area[3] as usize),
+    ]
 }
 
 impl Look {
@@ -78,14 +92,7 @@ impl Look {
     /// text went, `a`'s in `b` and `b`'s in `c`. The three frames follow each
     /// other, forwards for text that comes out of a mask and backwards for
     /// text that goes into one, so that no pixel looked for is covered.
-    /// `shown` says how much of an area changes between `a` and `b`.
-    pub fn explains(
-        &self,
-        [a, b, c]: [&Cached; 3],
-        tile: Tile,
-        change: f32,
-        shown: impl Fn([f64; 4]) -> f64,
-    ) -> bool {
+    pub fn explains(&self, [a, b, c]: [&Cached; 3], tile: Tile, change: f32) -> bool {
         let [x0, y0, x1, y1] = tile;
         let ways: Vec<Way> = b
             .text
@@ -103,20 +110,25 @@ impl Look {
                 let came = self.to(t, a).map(|(x, y)| (-x, -y));
                 let far = |d: (f64, f64)| d.0.hypot(d.1);
                 let on_its_way = far(goes) >= LEAST
-                    && match came {
-                        Some(d) => {
-                            far(d) >= LEAST
-                                && far(goes) * SLOWER >= far(d)
-                                && d.0 * goes.0 + d.1 * goes.1 > 0.0
-                        }
-                        None => shown(area) <= SHOWN && even(self, a, tile, area),
-                    };
-                on_its_way.then_some(Way { area, came, goes })
+                    && came.is_none_or(|d| {
+                        far(d) >= LEAST
+                            && far(goes) * SLOWER >= far(d)
+                            && d.0 * goes.0 + d.1 * goes.1 > 0.0
+                    });
+                // It may be drawn in `a` and be wholly behind its mask there.
+                let out = on_its_way && self.comes_out([a, b, c], area, goes);
+                (on_its_way && (out || came.is_some())).then_some(Way {
+                    area,
+                    out,
+                    came,
+                    goes,
+                })
             })
             .collect();
         if ways.is_empty() {
             return false;
         }
+        let ground = self.middle(a, (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))));
         let mut left = 0.0;
         for y in y0..y1 {
             for x in x0..x1 {
@@ -129,7 +141,10 @@ impl Look {
                     if px < ax - 1.0 || px > bx + 1.0 || py < ay - 1.0 || py > by + 1.0 {
                         return f64::INFINITY;
                     }
-                    let before = way.came.map_or(0.0, |d| self.differ(a, b, (x, y), d));
+                    // Where a string comes out, nothing else was to be seen.
+                    let was = way.came.map(|d| self.differ(a, b, (x, y), d));
+                    let bare = way.out.then(|| self.off(a, (x, y), ground));
+                    let before = was.into_iter().chain(bare).fold(f64::INFINITY, f64::min);
                     before.max(self.differ(b, c, (x, y), way.goes))
                 };
                 let least = ways.iter().map(unexplained).fold(f64::INFINITY, f64::min);
@@ -162,21 +177,55 @@ impl Look {
             .sum();
         sum / (4.0 * 255.0)
     }
-}
+    /// Whether a string is still partly hidden in `b`: more of its ink shows
+    /// in `c`, at the place it `goes` to, where `b` still has what `a` has.
+    fn comes_out(&self, [a, b, c]: [&Cached; 3], area: [f64; 4], goes: (f64, f64)) -> bool {
+        let [x0, y0, x1, y1] = within(area, [0, 0, self.w, self.h]);
+        let (mut shows, mut rest) = (Vec::new(), Vec::new());
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if self.differ(a, b, (x, y), (0.0, 0.0)) > SEEN {
+                    shows.push((x, y));
+                } else {
+                    rest.push((x, y));
+                }
+            }
+        }
+        if shows.is_empty() {
+            return false;
+        }
+        let ink = self.middle(b, shows.iter().copied());
+        let hidden = rest
+            .iter()
+            .filter(|&&(x, y)| {
+                let more = self.differ(b, c, (x, y), goes);
+                let to = |v: usize, by: f64, n: usize| {
+                    (v as f64 + by).round().clamp(0.0, (n - 1) as f64) as usize
+                };
+                let at = (to(x, goes.0, self.w), to(y, goes.1, self.h));
+                more > SEEN && self.off(c, at, ink) < 0.5 * more
+            })
+            .count();
+        hidden as f64 >= HIDDEN * shows.len() as f64
+    }
 
-/// Whether nothing shows in the part of `tile` within `area`: one colour, or
-/// nearly.
-fn even(look: &Look, frame: &Cached, [x0, y0, x1, y1]: Tile, area: [f64; 4]) -> bool {
-    let (x0, y0) = (
-        x0.max(area[0].ceil() as usize),
-        y0.max(area[1].ceil() as usize),
-    );
-    let (x1, y1) = (x1.min(area[2] as usize), y1.min(area[3] as usize));
-    (0..3).all(|k| {
-        let of = |y: usize| (x0..x1).map(move |x| frame.flat[(y * look.w + x) * 4 + k]);
-        let (lo, hi) = (y0..y1)
-            .flat_map(of)
-            .fold((255, 0), |(lo, hi), v| (v.min(lo), v.max(hi)));
-        hi <= lo || hi - lo <= 24
-    })
+    /// The colour in the middle of those `at` some pixels, channel by
+    /// channel: that of most of them, where little else is there.
+    fn middle(&self, frame: &Cached, at: impl Iterator<Item = (usize, usize)> + Clone) -> [u8; 4] {
+        std::array::from_fn(|k| {
+            let px = |(x, y): (usize, usize)| frame.flat[(y * self.w + x) * 4 + k];
+            let mut all: Vec<u8> = at.clone().map(px).collect();
+            all.sort_unstable();
+            all.get(all.len() / 2).copied().unwrap_or(0)
+        })
+    }
+
+    /// How far the pixel at `at` is from the colour `from`, as [`Look::differ`] counts.
+    fn off(&self, frame: &Cached, at: (usize, usize), from: [u8; 4]) -> f64 {
+        let i = (at.1 * self.w + at.0) * 4;
+        let sum: u32 = (0..4)
+            .map(|k| u32::from(frame.flat[i + k].abs_diff(from[k])))
+            .sum();
+        f64::from(sum) / (4.0 * 255.0)
+    }
 }

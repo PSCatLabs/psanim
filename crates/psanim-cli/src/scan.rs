@@ -279,17 +279,6 @@ impl Scanner {
                 (y + self.tile).min(self.h),
             ]
         };
-        // The part of the tiles in an area that change.
-        let shown = |[x0, y0, x1, y1]: [f64; 4]| {
-            let within = (0..changes.len()).filter(|t| {
-                let [a, b, c, d] = pixels(*t).map(|v| v as f64);
-                a < x1 && c > x0 && b < y1 && d > y0
-            });
-            let (n, on) = within.fold((0, 0), |(n, on), t| {
-                (n + 1, on + usize::from(changes[t] >= raster::MIN_CHANGE))
-            });
-            f64::from(on as u32) / f64::from(n.max(1) as u32)
-        };
         let (Some(from), Some(to)) = (self.get(p), self.get(p + 1)) else {
             return false;
         };
@@ -302,7 +291,7 @@ impl Scanner {
             [coming, going]
                 .into_iter()
                 .flatten()
-                .any(|frames| look.explains(frames, pixels(t), changes[t], shown))
+                .any(|frames| look.explains(frames, pixels(t), changes[t]))
         })
     }
 

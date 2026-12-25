@@ -1173,7 +1173,8 @@ where each frame drew each string, so it looks for the pixels that changed
 where the string went; if they are there, the string moved. A string that
 appears whole, or jumps and rests, is still reported, as is anything that
 changes beside it. This is asked of text only: a picture or a shape that
-comes out of a mask can still be reported. Small changes (at most 8 tiles) that recur within a
+comes out of a mask can still be reported, and so can an accent that stands
+clear of its letter and comes out whole in one frame. Small changes (at most 8 tiles) that recur within a
 tile of each other (a counter, typed letters, lights coming on one by one)
 are one note naming the area and the frames. And more than one pair in
 twenty popping is a style (sparkle, particles): one note. A persistent

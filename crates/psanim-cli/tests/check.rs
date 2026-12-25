@@ -1356,10 +1356,10 @@ fn slow_frames_leave_out_transition_ends_before_beat_starts() {
 /// A large accented line that rises out of its mask, `/mask-up`: one tile
 /// between the accent and the letter changes in one pair of frames, which is
 /// the letters on their way and no pop (#756). `extra` draws beside it.
-fn masked_line(text: &str, how: &str, fps: u32, extra: &str) -> String {
+fn masked_line(face: &str, text: &str, how: &str, fps: u32, extra: &str) -> String {
     format!(
         "<< /Size [1920 1080] /Duration 2 /FPS {fps} >> animation /pktype use
-        /l [ [ ({text}) << /Role /display >> ] ] canvasbox 7 vmin inset
+        /l [ [ ({text}) << /Role /{face} >> ] ] canvasbox 7 vmin inset
           << /VAlign /middle >> textflow def
         /bx l 0 get /Box get def
         /line {{ /fg ink l 0 get showline }} def
@@ -1369,24 +1369,29 @@ fn masked_line(text: &str, how: &str, fps: u32, extra: &str) -> String {
 
 #[test]
 fn a_large_accented_line_that_rises_into_place_is_no_pop() {
+    // AvantGarde's accents stand above the box its ascent gives, and its
+    // letters stand close enough to share a tile with the next.
+    let (sans, geometric) = ("display", "AvantGarde-Demi");
     let films = [
-        ("ÉTÉ", "/glyphs 0.05", 30),
+        (sans, "ÉTÉ", "/glyphs 0.05", 30),
         // Four pairs in a row change the whole frame by about 0.1: no cut.
-        ("ÉTÉ", "/whole 0", 60),
-        ("À Ö", "/glyphs 0.05", 30),
-        ("À Ö", "/whole 0", 30),
-        ("ÇÀ ÊTRE", "/glyphs 0.05", 30),
-        ("NAÏVE É", "/glyphs 0.05", 30),
-        ("NAÏVE É", "/whole 0", 30),
+        (sans, "ÉTÉ", "/whole 0", 60),
+        (sans, "À Ö", "/glyphs 0.05", 30),
+        (sans, "À Ö", "/whole 0", 30),
+        (sans, "ÇÀ ÊTRE", "/glyphs 0.05", 30),
+        (sans, "NAÏVE É", "/whole 0", 30),
+        (geometric, "ÇÀ ÊTRE", "/glyphs 0.05", 60),
+        (geometric, "NAÏVE É", "/glyphs 0.05", 30),
+        (geometric, "ŽÅR", "/whole 0", 30),
     ];
-    for (k, (text, unit, fps)) in films.into_iter().enumerate() {
+    for (k, (face, text, unit, fps)) in films.into_iter().enumerate() {
         let how = format!("/fg ink 0.3 {{ l 0 get {unit} [/mask-up 0.45] kinetic }} after");
-        let src = masked_line(text, &how, fps, "");
+        let src = masked_line(face, text, &how, fps, "");
         let json = run(&format!("mask_up_{k}"), &src, &["--all"]);
         assert_eq!(
             abrupt(&json, "warnings"),
             Vec::<String>::new(),
-            "{text} {unit} at {fps}"
+            "{face} {text} {unit} at {fps}"
         );
     }
 }
@@ -1420,8 +1425,34 @@ fn a_pop_as_large_as_a_rising_line_is_reported() {
         ("beside_rise", rise.into(), mark),
     ];
     for (name, how, extra) in films {
-        let src = masked_line("ÇÀ ÊTRE", &how, 30, extra);
+        let src = masked_line("display", "ÇÀ ÊTRE", &how, 30, extra);
         let json = run(&format!("large_pop_{name}"), &src, &["--all"]);
+        assert!(!abrupt(&json, "warnings").is_empty(), "{name}: {json}");
+    }
+}
+
+/// Text that is there at once and then moves is a pop, whatever part of its
+/// box its ink takes, and though something moves behind it.
+#[test]
+fn text_that_appears_and_then_moves_is_reported() {
+    let moving = "0.1 0.1 0.2 setrgbcolor now 200 mul 200 900 700 rectfill";
+    let (faint, bright) = ("0.3 0.3 0.36", "0.95 0.95 0.9");
+    let side = "now 0.5 sub 400 mul 0";
+    let eased = "0 1 now 0.5 sub 3 mul sub dup mul 1 exch sub 60 mul";
+    let films = [
+        ("faint", "BIG", faint, side, ""),
+        ("faint_moving", "BIG", faint, side, moving),
+        ("dot", "i", faint, "0 now 0.5 sub 300 mul", ""),
+        ("eased", "BIG", bright, eased, moving),
+    ];
+    for (name, text, ink, by, behind) in films {
+        let src = format!(
+            "<< /Size [1920 1080] /Duration 0.8 /FPS 30 >> animation
+            /scene {{ 0.05 0.05 0.1 setrgbcolor 0 0 1920 1080 rectfill {behind}
+              0.5 {{ {ink} setrgbcolor {by} translate
+                /Helvetica-Bold 300 selectfont 300 300 moveto ({text}) show }} after }} def"
+        );
+        let json = run(&format!("text_pop_{name}"), &src, &["--all"]);
         assert!(!abrupt(&json, "warnings").is_empty(), "{name}: {json}");
     }
 }
