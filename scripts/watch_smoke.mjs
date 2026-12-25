@@ -1,0 +1,435 @@
+#!/usr/bin/env node
+// `psanim watch` as a person uses it (#748): the real program, serving a
+// film that is saved while its page is open in a headless browser. The
+// server's side is tested in crates/psanim-cli/tests/watch.rs; the page's
+// script runs only here.
+//
+//   cargo build --release
+//   node scripts/watch_smoke.mjs [--psanim FILE] [chromium|firefox|webkit ...]
+//   node scripts/watch_smoke.mjs --prove [chromium]
+//
+// It needs ffmpeg and ffprobe (the soundtrack), and the `playwright`
+// package, or PLAYWRIGHT_DIR=<its folder>, as scripts/browser_smoke.mjs.
+// With no names it runs chromium, which is what CI's `watch-smoke` job
+// runs. A browser that cannot start is reported as NOT RUN. Exits 1 if
+// anything failed, 2 if nothing ran.
+//
+// `--prove` tests the test: it breaks the page's script in one place at a
+// time (BREAKS below), on its way to the browser, and expects the checks
+// named there to fail. It takes a minute or two; run it after changing
+// either.
+//
+// Every wait is for something to come true, for up to WAIT ms: nothing
+// here says how fast. A machine that is slow makes it late, not wrong.
+
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const args = process.argv.slice(2);
+const prove = args.includes("--prove");
+const at = args.indexOf("--psanim");
+const root = fileURLToPath(new URL("..", import.meta.url));
+const psanim = at >= 0 ? args.splice(at, 2)[1] : join(root, "target/release/psanim");
+const names = args.filter((a) => !a.startsWith("--"));
+const WAIT = Number(process.env.WATCH_SMOKE_WAIT ?? (prove ? 5000 : 60_000));
+
+const dir = mkdtempSync(join(tmpdir(), "psanim-watch-smoke-"));
+const started = performance.now();
+const say = (line) => console.log(`[${((performance.now() - started) / 1000).toFixed(1).padStart(5)} s] ${line}`);
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// --- The film ---
+
+const FPS = 30;
+const SECONDS = 4;
+const FRAMES = FPS * SECONDS;
+
+/** A film whose pictures say which they are: a white column at x = the
+ * frame's number, over one colour. */
+const film = (colour, more = "") => `%!PS
+<< /Size [${FRAMES} 40] /Duration ${SECONDS} /FPS ${FPS} >> animation
+/scene {
+  ${colour} setrgbcolor 0 0 ${FRAMES} 40 rectfill
+  1 setgray now ${FPS} mul round 0 1 40 rectfill
+  ${more}
+} def
+`;
+const RED = "1 0 0";
+const GREEN = "0 1 0";
+const BLUE = "0 0 1";
+
+/** A quiet tone, as long as the film. */
+function tone() {
+  const rate = 8000;
+  const n = rate * SECONDS;
+  const b = Buffer.alloc(44 + n * 2);
+  b.write("RIFF", 0);
+  b.writeUInt32LE(36 + n * 2, 4);
+  b.write("WAVEfmt ", 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write("data", 36);
+  b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(3000 * Math.sin((2 * Math.PI * 220 * i) / rate)), 44 + i * 2);
+  const file = join(dir, "tone.wav");
+  writeFileSync(file, b);
+  return file;
+}
+
+// --- The program and its page ---
+
+class Failed extends Error {}
+const must = (ok, message) => {
+  if (!ok) throw new Failed(message);
+};
+
+/** Before the page's own script: keep the sounds it makes, which are in no
+ * document, where the checks can look at them. */
+function spy() {
+  const Real = window.Audio;
+  window.__audio = [];
+  window.Audio = function (...a) {
+    const e = new Real(...a);
+    window.__audio.push(e);
+    return e;
+  };
+}
+
+/** Watch a film saved as `text` in a page of `browser`, and give `body` the
+ * two; `edit` changes the page's script on its way. */
+async function watching(browser, { text, flags = [], edit }, body) {
+  const file = join(dir, "film.ps");
+  writeFileSync(file, text);
+  const p = spawn(psanim, ["watch", file, "--port", "0", "--json", ...flags], { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  p.stdout.on("data", (d) => (out += d));
+  p.stderr.on("data", (d) => (err += d));
+  const gone = new Promise((done) => {
+    p.on("exit", (code, signal) => done(`${code ?? signal}`));
+    p.on("error", (e) => done(e.message));
+  });
+  const context = await browser.newContext({ viewport: { width: 700, height: 500 } });
+  try {
+    let ended = null;
+    gone.then((how) => (ended = how));
+    while (!out.includes("\n")) {
+      if (ended !== null) throw new Failed(`psanim watch ended (${ended}): ${err}`);
+      await sleep(20);
+    }
+    const { url } = JSON.parse(out.split("\n")[0]);
+    const page = await context.newPage();
+    const wrong = [];
+    page.on("pageerror", (e) => wrong.push(e.message));
+    page.on("console", (m) => {
+      if (m.type() === "error") wrong.push(m.text());
+    });
+    await page.addInitScript(spy);
+    if (edit) {
+      await page.route("**/page.js", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, body: edit(await response.text()) });
+      });
+    }
+    const w = new Watched(page, file);
+    try {
+      await page.goto(url);
+      await body(w);
+    } catch (e) {
+      const text = await page.locator("body").innerText().catch(() => "");
+      throw new Failed(`${e.message}\n    the page: ${JSON.stringify(text)}${wrong.length ? `\n    its errors: ${wrong.join("; ")}` : ""}${err ? `\n    psanim said: ${err}` : ""}`);
+    }
+    must(wrong.length === 0, `errors in the page: ${wrong.join("; ")}`);
+  } finally {
+    await context.close();
+    p.kill("SIGINT");
+    // Ctrl-C ends it; the time limit is only so that a hang is reported.
+    const how = await Promise.race([gone, sleep(WAIT).then(() => "hung")]);
+    if (how === "hung") {
+      p.kill("SIGKILL");
+      throw new Failed("psanim watch did not end at Ctrl-C");
+    }
+  }
+}
+
+class Watched {
+  constructor(page, file) {
+    this.page = page;
+    this.file = file;
+  }
+
+  save(text) {
+    writeFileSync(this.file, text);
+  }
+
+  text(id) {
+    return this.page.locator(`#${id}`).textContent();
+  }
+
+  /** What is on the canvas: the frame its white column names, and the
+   * colour under it as "r g b"; null before there is a picture. */
+  picture() {
+    return this.page.evaluate((width) => {
+      const c = document.getElementById("picture");
+      if (c.width === 1) return null;
+      const d = c.getContext("2d").getImageData(0, c.height >> 1, c.width, 1).data;
+      const at = (x) => [d[x * 4], d[x * 4 + 1], d[x * 4 + 2]].map((v) => (v > 127 ? 1 : 0)).join(" ");
+      const step = c.width / width;
+      let frame = -1;
+      for (let k = 0; k < width; k++) if (at(Math.floor((k + 0.5) * step)) === "1 1 1") frame = k;
+      return { frame, colour: at(Math.floor((frame === 0 ? 1.5 : 0.5) * step)) };
+    }, FRAMES);
+  }
+
+  /** The soundtrack that plays, or the newest that has been asked for. */
+  sound() {
+    return this.page.evaluate(() => {
+      const a = window.__audio.findLast((e) => !e.paused) ?? window.__audio.at(-1);
+      return a ? { paused: a.paused, ended: a.ended, at: a.currentTime, seconds: a.duration } : null;
+    });
+  }
+
+  /** Wait until `look()` gives something true, and return it. */
+  async until(what, look) {
+    const from = performance.now();
+    for (;;) {
+      const r = await look();
+      if (r) return r;
+      if (performance.now() - from > WAIT) throw new Failed(`waited ${WAIT / 1000} s: ${what}`);
+      await sleep(15);
+    }
+  }
+
+  /** Wait for a picture of this colour, and of this frame if one is named. */
+  shows(colour, frame = null) {
+    return this.until(`frame ${frame ?? "(any)"} on "${colour}" shows`, async () => {
+      const p = await this.picture();
+      return p?.colour === colour && (frame === null || p.frame === frame) && p;
+    });
+  }
+
+  /** Drag the slider to a frame, which also pauses. */
+  async scrub(k) {
+    await this.page.locator("#scrub").evaluate((s, v) => {
+      s.value = v;
+      s.dispatchEvent(new Event("input"));
+    }, String(k));
+    // Else a film that plays on would come past the frame by itself.
+    must((await this.text("play")) === "Play", "the slider did not pause the film");
+  }
+
+  /** Watch the pictures go by until one is earlier than the one before. */
+  async round() {
+    const seen = new Set();
+    let last = -1;
+    await this.until("the film comes to its end and starts again", async () => {
+      const p = await this.picture();
+      if (!p) return false;
+      const wrapped = p.frame < last;
+      last = p.frame;
+      seen.add(p.frame);
+      return wrapped;
+    });
+    return seen;
+  }
+}
+
+/** Where the page says the playhead is. */
+const face = (k) => `${(k / FPS).toFixed(2)} / ${SECONDS.toFixed(2)} s, frame ${k} of ${FRAMES}`;
+
+// --- The checks ---
+
+const CHECKS = {
+  "the film plays by itself, and again from the start": async (browser, edit) => {
+    await watching(browser, { text: film(RED), edit }, async (w) => {
+      await w.shows(RED);
+      const seen = await w.round();
+      must(seen.size > 3, `only ${seen.size} different pictures before the end`);
+      must((await w.text("play")) === "Pause", "the button does not offer to pause");
+      return `${seen.size} different pictures seen in a round`;
+    });
+  },
+
+  "the slider and the keys go to a frame": async (browser, edit) => {
+    await watching(browser, { text: film(RED), edit }, async (w) => {
+      await w.shows(RED);
+      await w.scrub(90);
+      await w.shows(RED, 90);
+      must((await w.text("time")) === face(90), `the time reads ${await w.text("time")}`);
+      await w.page.keyboard.press("ArrowRight");
+      await w.shows(RED, 91);
+      await w.page.keyboard.press("Shift+ArrowLeft");
+      await w.shows(RED, 61);
+      await w.page.keyboard.press("Home");
+      await w.shows(RED, 0);
+      await w.page.keyboard.press("Space");
+      await w.until("the film plays on", async () => (await w.picture()).frame > 5);
+    });
+  },
+
+  "an edit shows where the playhead was, in the same page": async (browser, edit) => {
+    await watching(browser, { text: film(RED), edit }, async (w) => {
+      await w.shows(RED);
+      await w.page.evaluate(() => (window.__same = true));
+      await w.scrub(75);
+      await w.shows(RED, 75);
+      w.save(film(GREEN));
+      await w.shows(GREEN, 75);
+      must((await w.text("play")) === "Play", "the save started the film");
+      // And while it plays, it plays on.
+      await w.page.locator("#play").click();
+      await w.until("the film plays", async () => (await w.picture()).frame > 80);
+      w.save(film(BLUE));
+      const p = await w.shows(BLUE);
+      await w.until("it plays on after the save", async () => (await w.picture()).frame !== p.frame);
+      must((await w.text("play")) === "Pause", "the save paused the film");
+      must(await w.page.evaluate(() => window.__same === true), "the page was loaded again");
+    });
+  },
+
+  "an error shows over the last good picture, and clears": async (browser, edit) => {
+    await watching(browser, { text: film(RED), edit }, async (w) => {
+      await w.shows(RED);
+      await w.scrub(40);
+      await w.shows(RED, 40);
+      must(await w.page.locator("#error").isHidden(), "an error shows before there is one");
+      w.save(film(GREEN).replace("animation", "animation\nnosuchname"));
+      await w.until("the error shows", () => w.page.locator("#error").isVisible());
+      const said = `${await w.text("error-title")} ${await w.text("error-message")}`;
+      must(said.includes("nosuchname") && said.includes("line 3"), `the error reads: ${said}`);
+      const p = await w.picture();
+      must(p.colour === RED && p.frame === 40, `the last good picture is gone: ${JSON.stringify(p)}`);
+      // An error in a frame, which loads.
+      w.save(film(GREEN, "now 1 gt { 1 0 div pop } if"));
+      await w.until("the frame's error shows", async () => (await w.text("error-title")).includes("frame 40"));
+      w.save(film(BLUE));
+      await w.shows(BLUE, 40);
+      await w.until("the error clears", () => w.page.locator("#error").isHidden());
+    });
+  },
+
+  "the soundtrack runs with the picture": async (browser, edit) => {
+    await watching(browser, { text: film(RED), flags: ["--audio", tone()], edit }, async (w) => {
+      await w.shows(RED);
+      await w.until("there is a soundtrack", async () => (await w.sound())?.seconds > 0);
+      // A click, which a browser may want before it plays sound.
+      await w.scrub(0);
+      await w.shows(RED, 0);
+      await w.page.locator("#play").click();
+      const first = await w.until("the sound plays", async () => {
+        const s = await w.sound();
+        return !s.paused && s.at > 0.1 && s;
+      });
+      await w.until("the sound goes on", async () => (await w.sound()).at > first.at + 0.5);
+      await w.until("the picture goes with it", async () => (await w.picture()).frame > (first.at + 0.4) * FPS);
+      await w.page.locator("#play").click();
+      await w.until("the sound pauses with the film", async () => (await w.sound()).paused);
+      must(!(await w.sound()).ended, "the sound played to its end after the pause");
+      await w.scrub(60);
+      await w.shows(RED, 60);
+      const s = await w.sound();
+      must(Math.abs(s.at - 2) < 0.02 && s.paused, `at 2 s the sound is at ${s.at} s, paused: ${s.paused}`);
+      // A save keeps it.
+      await w.page.locator("#play").click();
+      await w.until("the sound plays again", async () => !(await w.sound()).paused);
+      w.save(film(GREEN));
+      await w.shows(GREEN);
+      const kept = (await w.sound()).at;
+      await w.until("the sound goes on after a save", async () => {
+        const n = await w.sound();
+        return !n.paused && n.at !== kept;
+      });
+      must((await w.page.evaluate(() => window.__audio.length)) === 1, "the save fetched the same sound again");
+    });
+  },
+};
+
+// --- The breaks, for --prove ---
+
+/** What to break in page.js, and the checks that must see it: each `from`
+ * is in the script exactly once. */
+const BREAKS = [
+  { name: "the script does not parse", from: "// The page of `psanim watch`.", to: ") // ", fails: Object.keys(CHECKS) },
+  { name: "the clock does not run", from: "base + (t - from) / 1000", to: "base", fails: ["the film plays by itself, and again from the start"] },
+  { name: "the film does not start again", from: "if (running() && t >= end) {", to: "if (false) {", fails: ["the film plays by itself, and again from the start"] },
+  { name: "the slider does nothing", from: '$("scrub").oninput = ', to: "const unused = ", fails: ["the slider and the keys go to a frame"] },
+  { name: "a key steps the wrong way", from: "go(at + (e.shiftKey ? second : 1))", to: "go(at - (e.shiftKey ? second : 1))", fails: ["the slider and the keys go to a frame"] },
+  { name: "a new version is not taken up", from: "if (s.film && s.film.gen !== film?.gen) newFilm(s.film);", to: "if (s.film && !film) newFilm(s.film);", fails: ["an edit shows where the playhead was, in the same page"] },
+  { name: "a save goes back to the start", from: "if (base > end) seek(end);", to: "seek(0);", fails: ["an edit shows where the playhead was, in the same page"] },
+  { name: "the error is never shown", from: '$("error").hidden = !e;', to: "", fails: ["an error shows over the last good picture, and clears"] },
+  { name: "the error stays", from: '$("error").hidden = !e;', to: 'if (e) $("error").hidden = false;', fails: ["an error shows over the last good picture, and clears"] },
+  { name: "the sound is not started", from: "audio.play().then(", to: "Promise.resolve().then(", fails: ["the soundtrack runs with the picture"] },
+  { name: "the sound does not follow the slider", from: "if (audio) audio.currentTime = t;", to: "", fails: ["the soundtrack runs with the picture"] },
+  { name: "the sound plays on when paused", from: "  if (!running()) {\n    audio.pause();", to: "  if (!running()) {", fails: ["the soundtrack runs with the picture"] },
+];
+
+function broken({ name, from, to }) {
+  return (script) => {
+    const parts = script.split(from);
+    if (parts.length !== 2) throw new Error(`"${name}": its text is in page.js ${parts.length - 1} times, not once; mend BREAKS`);
+    return parts.join(to);
+  };
+}
+
+// --- The run ---
+
+const require = createRequire(process.env.PLAYWRIGHT_DIR ? join(process.env.PLAYWRIGHT_DIR, "x.js") : import.meta.url);
+const playwright = require(process.env.PLAYWRIGHT_DIR ?? "playwright");
+
+const run = async (browser, name, edit) => {
+  try {
+    await CHECKS[name](browser, edit);
+    return null;
+  } catch (e) {
+    return e.message;
+  }
+};
+
+let ran = 0;
+let bad = 0;
+try {
+  for (const name of names.length ? names : ["chromium"]) {
+    let browser;
+    try {
+      browser = await playwright[name].launch();
+    } catch (e) {
+      say(`${name}: NOT RUN: ${e.message}`);
+      continue;
+    }
+    say(`${name} ${browser.version()}`);
+    if (prove) {
+      const script = readFileSync(join(root, "crates/psanim-cli/src/watch/page.js"), "utf8");
+      for (const b of BREAKS) {
+        broken(b)(script);
+        for (const check of b.fails) {
+          ran += 1;
+          const why = await run(browser, check, broken(b));
+          if (why === null) bad += 1;
+          say(`${why === null ? "NOT SEEN" : "seen"}: ${b.name}\n    by "${check}"${why === null ? "" : `: ${why.split("\n")[0]}`}`);
+        }
+      }
+    } else {
+      for (const check of Object.keys(CHECKS)) {
+        ran += 1;
+        say(`start  ${check}`);
+        const why = await run(browser, check);
+        if (why !== null) bad += 1;
+        say(why === null ? `ok     ${check}` : `FAILED ${check}\n    ${why}`);
+      }
+    }
+    await browser.close();
+  }
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
+say(prove ? `${ran - bad} of ${ran} breaks seen` : `${ran - bad} of ${ran} passed`);
+process.exit(bad ? 1 : ran ? 0 : 2);

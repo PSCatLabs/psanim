@@ -141,7 +141,7 @@ What an orchestrating session adds, as the owner asked on 2026-11-27:
    `docs/merge-checklist.md`, which the skill reads before every merge;
    a session merging by hand follows it too.
 5. A merge waits for `ci-ok`, the one required check, which covers `test`,
-   `test-macos`, `test-windows`, `ffi-macos`, `wasm-smoke` and `msrv` (the
+   `test-macos`, `test-windows`, `ffi-macos`, `wasm-smoke`, `watch-smoke` and `msrv` (the
    workspace checked on the `rust-version` in `Cargo.toml`), not for the
    Pages build, except for a change to a film, the catalog or a widget
    (`widgets/`); after a merge, whoever merged cancels the merged branch's own Pages run (both in
@@ -368,14 +368,15 @@ merged as a git dependency.
 ### Moving the Playwright pin
 
 CI's `wasm-smoke` job opens the playground in Playwright's browsers
-(#457). The version is pinned by hand in one place: `PLAYWRIGHT_VERSION`
-in the job's Playwright step in `ci.yml` (1.65.2 today). The job installs
+(#457), and `watch-smoke` the page of `psanim watch` in its Chromium
+(#748). The version is pinned by hand in one place: `PLAYWRIGHT_VERSION`
+in the `env` at the top of `ci.yml` (1.65.2 today). Each job installs
 that `playwright` package outside the checkout, caches the browsers it
 downloads under a key holding the version, and installs their system
 libraries on every run (`scripts/ci_install_playwright.sh`, #547: the
 packages Playwright names for the runner's Ubuntu, through apt with time
 limits and one retry, then the browsers). Nothing else reads
-the number: `scripts/browser_smoke.mjs` takes whatever package
+the number: `scripts/browser_smoke.mjs` and `scripts/watch_smoke.mjs` take whatever package
 `PLAYWRIGHT_DIR` names, locally too.
 
 Nothing moves it for you; move it in a pull request of its own when the
