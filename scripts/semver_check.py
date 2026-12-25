@@ -20,11 +20,15 @@ the last version on crates.io. The tool is always asked for every break
 X.Y.Z-rc.N is judged as X.Y.Z. A check that could not be made fails.
 """
 import argparse
+import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -52,12 +56,15 @@ def baseline(target, published):
     """The version to compare `target` with, or None when there is none.
     `published` is [(version, yanked)]. The same version when it is out,
     else the highest one below it (a patch to an older series is compared
-    with that series); a yanked one only when nothing else is left."""
+    with that series). One it must be compatible with comes first, yanked or
+    not: a lock file keeps a yanked version, and 0.4.1 replaces a yanked
+    0.4.0. In the same way, a yanked one counts last among the others."""
     finals = [(tuple(map(int, v.split("."))), y) for v, y in published if FINAL.fullmatch(v)]
     if any(v == target for v, _ in finals):
         return target
     below = [(v, y) for v, y in finals if v < target]
-    return max([v for v, y in below if not y] or [v for v, _ in below], default=None)
+    best = max(below, key=lambda b: (not may_break(b[0], target), not b[1], b[0]), default=None)
+    return best and best[0]
 
 
 def may_break(old, new):
@@ -85,22 +92,38 @@ def judge(old, new, status, release):
                    "or release a breaking version")
 
 
-def published(name):
-    """[(version, yanked)] from crates.io's sparse index. Only a definite
-    404 means the crate was never published."""
-    n = name.lower()
-    at = {1: "1", 2: "2", 3: f"3/{n[0]}"}.get(len(n), f"{n[:2]}/{n[2:4]}")
-    request = urllib.request.Request(f"https://index.crates.io/{at}/{n}", headers={"User-Agent": "release-semver-check"})
+def fetch(url, what):
+    """The bytes at `url`, or None on a definite 404."""
+    request = urllib.request.Request(url, headers={"User-Agent": "release-semver-check"})
     try:
         with urllib.request.urlopen(request, timeout=60) as answer:
-            lines = answer.read().decode().splitlines()
+            return answer.read()
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            return []
-        sys.exit(f"::error::could not ask crates.io's index about {name} (HTTP {e.code})")
+            return None
+        sys.exit(f"::error::could not get {what} from crates.io (HTTP {e.code})")
     except OSError as e:
-        sys.exit(f"::error::could not ask crates.io's index about {name} ({e})")
-    return [(v["vers"], v["yanked"]) for v in map(json.loads, filter(None, lines))]
+        sys.exit(f"::error::could not get {what} from crates.io ({e})")
+
+
+def published(name):
+    """{version: its line} from crates.io's sparse index; empty when the
+    crate was never published."""
+    n = name.lower()
+    at = {1: "1", 2: "2", 3: f"3/{n[0]}"}.get(len(n), f"{n[:2]}/{n[2:4]}")
+    index = fetch(f"https://index.crates.io/{at}/{n}", f"the index of {name}") or b""
+    return {v["vers"]: v for v in map(json.loads, filter(None, index.decode().splitlines()))}
+
+
+def unpack(name, version, checksum, into):
+    """The published crate's source, in a folder of `into`. Fetched here
+    because the tool cannot take a yanked version from crates.io itself."""
+    crate = fetch(f"https://static.crates.io/crates/{name}/{name}-{version}.crate", f"{name} {version}")
+    if crate is None or hashlib.sha256(crate).hexdigest() != checksum:
+        sys.exit(f"::error::{name} {version} from crates.io is missing or is not the file its index names")
+    with tarfile.open(fileobj=io.BytesIO(crate), mode="r:gz") as tar:
+        tar.extractall(into, filter="data")
+    return Path(into) / f"{name}-{version}"
 
 
 def say(text):
@@ -124,13 +147,16 @@ def check(release):
         if not any({"lib", "rlib", "proc-macro"} & set(t["kind"]) for t in p["targets"]):
             say(f"Rust API of {name}: none, it has no library")
             continue
-        old = baseline(new, published(name))
+        index = published(name)
+        old = baseline(new, [(v, line["yanked"]) for v, line in index.items()])
         if old is None:
             say(f"Rust API of {name} {p['version']}: nothing on crates.io to compare it with")
             continue
-        run = subprocess.run(["cargo", "semver-checks", "--package", name, "--baseline-version", dotted(old),
-                              "--release-type", "minor", "--color", "never"],
-                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        with tempfile.TemporaryDirectory() as folder:
+            source = unpack(name, dotted(old), index[dotted(old)]["cksum"], folder)
+            run = subprocess.run(["cargo", "semver-checks", "--package", name, "--baseline-root", str(source),
+                                  "--release-type", "minor", "--color", "never"],
+                                 cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(run.stdout, flush=True)
         passes, what = judge(old, new, run.returncode, release)
         if not passes:
@@ -154,6 +180,8 @@ def self_test():
         ("0.3.0", out, (0, 3, 0)),          # already out
         ("0.10.0", [("0.9.0", False), ("0.2.0", False)], (0, 9, 0)),
         ("0.3.2", out[2:3], (0, 3, 1)),     # only a yanked one
+        ("0.3.2", [out[0], out[2]], (0, 3, 1)),  # its own series, yanked, before another
+        ("0.4.0", out[:1] + out[2:3], (0, 2, 0)),  # in no series yet: not the yanked one
         ("0.1.0", out, None),               # nothing below it
         ("0.1.0", [], None),                # never published
     ]:
