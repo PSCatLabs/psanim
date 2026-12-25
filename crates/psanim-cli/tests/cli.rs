@@ -96,7 +96,9 @@ fn check_notes_a_random_length_under_a_declared_seed() {
         let args = [&["check", "--sweep", "1"], args].concat();
         let json = run_json("seeded_length", src, &args);
         assert_eq!(json["ok"], true, "{json}");
-        json["notes"].to_string().contains("read at seed 1")
+        json["notes"]
+            .to_string()
+            .contains("read at the default seed")
     };
     assert!(noted(&[]));
     assert!(!noted(&["--seed", "7"]));

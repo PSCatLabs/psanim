@@ -662,6 +662,14 @@ fn without_a_seed_asked_for_the_declaration_is_read_at_seed_1() {
         let asked = seeded(length, Some(7), Some(7)).0;
         assert!((asked.meta().duration - real).abs() < 1e-4, "{length}");
     }
+    // The noise operators start at 0 there, a new interpreter's state, and
+    // at 1 in the frames: `noiseseed` above `animation` settles both.
+    let zero = seeded(NOISE_LENGTH, None, Some(0)).0;
+    let (plain, real) = seeded(NOISE_LENGTH, None, None);
+    assert_eq!(plain.meta().duration, zero.meta().duration);
+    assert!((plain.meta().duration - real).abs() > 1e-3);
+    let (own, real) = seeded(&format!("5 noiseseed {NOISE_LENGTH}"), None, None);
+    assert!((own.meta().duration - real).abs() < 1e-4);
     // A length that is not random has nothing to say, whatever the seed is.
     assert_eq!(seeded("2.5", Some(7), None).0.seed_note(), None);
 }

@@ -1190,8 +1190,8 @@ impl Movie {
     }
 
     /// A remark for a movie that declares a `/Seed` and computes its
-    /// declaration from random numbers: the declaration was read at seed 1,
-    /// before that `/Seed` was known, and comes out otherwise at the seed the
+    /// declaration from random numbers: the declaration was read at the default
+    /// seed, before that `/Seed` was known, and comes out otherwise at the seed the
     /// frames use. `None` when it is the same, or when [`Options::seed`] was
     /// given, which both take. Reads the declaration again to find out.
     pub fn seed_note(&self) -> Option<String> {
@@ -1229,7 +1229,7 @@ impl Movie {
         }
         (!moved.is_empty()).then(|| {
             format!(
-                "the declaration depends on random numbers and was read at seed 1, before its /Seed {seed} was known, while the frames use seed {seed}. Different there: {}. `--seed {seed}` gives both the same seed; so does computing them from a seed written in the code, not from `movieseed` or `rand`",
+                "the declaration depends on random numbers and was read at the default seed, before its /Seed {seed} was known, while the frames use seed {seed}. Different there: {}. `--seed {seed}` gives both the same seed; so does computing them from a seed written in the code, not from `movieseed` or `rand`",
                 moved.join(", ")
             )
         })
@@ -3019,9 +3019,11 @@ struct Probed {
 ///
 /// `seed` is the one asked for ([`Options::seed`]), so what the declaration
 /// computes from random numbers is what the film will draw (#781). With
-/// `None` the pass runs on a new interpreter's own state, seed 1, whatever
-/// `/Seed` the program declares: it is not known until the pass has read it
-/// ([`Movie::seed_note`] says when that shows).
+/// `None` the pass runs on a new interpreter's own state, whatever `/Seed`
+/// the program declares: it is not known until the pass has read it
+/// ([`Movie::seed_note`] says when that shows). That state is seed 1, but 0
+/// for PSCat's noise operators (`gnoise2`), whose frames then use 1; seeding
+/// them here would change the length of films rendered with no seed asked for.
 fn probe(
     source: &str,
     options: &Options,

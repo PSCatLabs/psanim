@@ -487,7 +487,9 @@ Full reasoning in `docs/architecture.md`.
    The pass runs at scale 1, and at the seed asked for (`Options::seed`,
    `--seed`), so a length computed from random numbers is the one the frames
    need (#781). With none asked for it runs at seed 1 even when the program
-   declares a `/Seed`, which is not known until the pass has read it.
+   declares a `/Seed`, which is not known until the pass has read it (and
+   PSCat's noise operators, `gnoise2` and its kin, at 0, a new
+   interpreter's state, though the frames use 1).
    Reading it again at that seed would change the length of films rendered
    without `--seed`; `check` notes it instead (`Movie::seed_note`).
 6. **`backdrop` respects the CTM and clip** so reels can wipe and push
