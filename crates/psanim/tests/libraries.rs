@@ -3834,6 +3834,34 @@ fn a_waffle_fades_as_one_picture_and_no_cell_jumps_when_it_is_full() {
             }
         }
     }
+    // Nor at the edges, where a box off the pixels' grid leaves a trace of the
+    // backing: the last step is like the one before it, over the whole frame.
+    for shape in ["/square", "/disc"] {
+        for alpha in ["0.5", "1"] {
+            let [a, b, c] = ["0.998", "0.999", "1"].map(|u| {
+                let mut m = load(&format!(
+                    "/scene {{ {alpha} setalpha [ 1 ] [ 20.3 20.6 79.5 79.5 ] << /Cells 1 /Gap 0
+                       /Shape {shape} /Role [0 0 1] /Empty [1 0 0] /Stagger 0 /Ease /linear
+                       /Grow {u} >> waffle }} def"
+                ));
+                pixels(&mut m, 0.0)
+            });
+            let step = |x: &[u8], y: &[u8]| x.iter().zip(y).map(|(p, q)| p.abs_diff(*q)).max();
+            let (before, last) = (step(&a, &b).unwrap(), step(&b, &c).unwrap());
+            assert!(
+                last <= before + 4,
+                "{shape} at {alpha}: the last step is {last}, the one before it {before}"
+            );
+        }
+    }
+    // Cells under two pixels wide have their whole backing until they grow.
+    let tiny = |options: &str| {
+        let mut m = load(&format!(
+            "/scene {{ [ 0 ] [ 20 20 20 20 ] << /Cells 400 /Cols 20 /Gap 0 /Empty [1 0 0] {options} >> waffle }} def"
+        ));
+        pixels(&mut m, 0.0)[4 * (90 * 200 + 30)]
+    };
+    assert_eq!(tiny(""), 255);
     // The caller's opacity and blend mode are as they were.
     let after = eval_at(
         "",
