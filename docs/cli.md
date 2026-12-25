@@ -569,7 +569,9 @@ The sound is read a part at a time, so memory grows with the analysis, not
 with the sound file. With `--max-memory-mb N` (or `--untrusted`, 1 GiB) an
 analysis that needs more than that is refused with an error that says so
 (exit 2; `info` warns). Ten minutes of 48 kHz stereo WAV fit in 64 MiB and
-an hour in 320 MiB. For a longer one, raise the limit, or run `psanim
+an hour in 320 MiB. The copies of the signals that the movie itself holds,
+one or two for each thread that renders, come on top and are not counted:
+an hour rendered on 4 threads took 0.9 GB in all. For a longer one, raise the limit, or run `psanim
 analyze FILE --rate 10` once: its smaller CSV beside the sound is read
 first.
 

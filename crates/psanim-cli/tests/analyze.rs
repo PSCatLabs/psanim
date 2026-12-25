@@ -169,6 +169,33 @@ fn a_long_sound_is_analysed_in_little_memory_or_refused() {
     std::fs::remove_file(wav).unwrap();
 }
 
+/// A round of the analysis is refused before it is made, not after (#734):
+/// a quarter of an hour at 1 kHz comes in one round, and its million rows
+/// of 64 bands would take over 500 MB.
+#[test]
+fn an_analysis_too_large_is_refused_before_it_is_made() {
+    let d = dir("dense");
+    let wav = d.join("low.wav");
+    std::fs::write(&wav, fx::wav(&vec![0.1; 1_000_000], 1000)).unwrap();
+    let csv = d.join("out.csv");
+    let args = [
+        os("analyze"),
+        wav.as_os_str(),
+        os("-o"),
+        csv.as_os_str(),
+        os("--rate"),
+        os("1000"),
+        os("--bands"),
+        os("64"),
+    ];
+    let (code, said, most) = run_within(&d.join("cache"), "32", &args);
+    assert_eq!(code, 2, "{said}");
+    assert!(said.contains("32 MiB"), "{said}");
+    if let Some(most) = most {
+        assert!(most < 100 << 20, "{} MiB", most >> 20);
+    }
+}
+
 /// The kept analyses stay within 256 MiB (#734): a new one drops those not
 /// used for longest, and one that is read counts as used.
 #[test]

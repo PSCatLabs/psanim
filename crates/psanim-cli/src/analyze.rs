@@ -119,7 +119,9 @@ impl Failure {
     }
 }
 
-const INTERRUPTED: &str = "interrupted while the sound was analysed";
+fn interrupted() -> Failure {
+    Failure::Machine("interrupted while the sound was analysed".into())
+}
 
 /// The heap an analysis may add to the process, for `--max-memory-mb`
 /// (#734). The sound itself is read a part at a time; what grows with its
@@ -598,6 +600,9 @@ fn par_map<T: Send>(
             .map(|from| {
                 let f = &f;
                 s.spawn(move || {
+                    // Else what it allocates last is never counted, and
+                    // [`Room`] misses more with every round.
+                    pscat::memtrack::fold_at_thread_exit();
                     let (mut re, mut im) = (vec![0.0; size], vec![0.0; size]);
                     (from..(from + chunk).min(range.end))
                         .take_while(|i| i % 256 != 0 || !stopped())
@@ -710,6 +715,11 @@ const ROUND: usize = 1 << 20;
 struct Analyzer<'a> {
     rate: u32,
     o: Options,
+    /// Asked before each round, since one of a slow or a dense sound may be
+    /// hundreds of megabytes.
+    room: &'a Room,
+    /// The sound's file, for a refusal.
+    path: &'a Path,
     round: usize,
     stopped: &'a (dyn Fn() -> bool + Sync),
     sound: Stretch,
@@ -730,10 +740,18 @@ struct Analyzer<'a> {
 }
 
 impl<'a> Analyzer<'a> {
-    fn new(rate: u32, o: Options, stopped: &'a (dyn Fn() -> bool + Sync)) -> Analyzer<'a> {
+    fn new(
+        rate: u32,
+        o: Options,
+        room: &'a Room,
+        path: &'a Path,
+        stopped: &'a (dyn Fn() -> bool + Sync),
+    ) -> Analyzer<'a> {
         Analyzer {
             rate,
             o,
+            room,
+            path,
             round: ROUND,
             stopped,
             sound: Stretch {
@@ -753,14 +771,14 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// The next samples. Whether they made a round (so memory grew).
-    fn push(&mut self, block: &[f32]) -> bool {
+    /// The next samples. An error when the analysis does not fit, or
+    /// `stopped` (Ctrl-C) came up.
+    fn push(&mut self, block: &[f32]) -> Result<(), Failure> {
         self.sound.samples.extend_from_slice(block);
-        let round = self.sound.end() - self.seen >= self.round;
-        if round {
-            self.advance(false);
+        if self.sound.end() - self.seen >= self.round {
+            self.advance(false)?;
         }
-        round
+        Ok(())
     }
 
     /// Row `r`'s time, and the first sample of its window.
@@ -773,7 +791,7 @@ impl<'a> Analyzer<'a> {
     /// Compute the rows and frames whose windows the sound now fills, or
     /// all that are left when it has ended, and forget the samples no later
     /// one reads.
-    fn advance(&mut self, ended: bool) {
+    fn advance(&mut self, ended: bool) -> Result<(), Failure> {
         let end = self.sound.end();
         self.seen = end;
         let (rows, frames) = if ended {
@@ -790,6 +808,21 @@ impl<'a> Analyzer<'a> {
             }
             (rows, end / self.hop)
         };
+        // What the round adds: its numbers, and the lists that hold them,
+        // which are there twice while they are joined and may double.
+        let size = |n: usize, item: usize, bands: usize| n * (3 * item + 8 * bands);
+        self.room.fits(
+            size(
+                rows.saturating_sub(self.rows.len()),
+                size_of::<Row>(),
+                self.o.bands,
+            ) + size(
+                frames.saturating_sub(self.frames.len()),
+                size_of::<Vec<f64>>(),
+                audio::ONSET_BANDS,
+            ),
+            self.path,
+        )?;
         let of = &self.of_rows;
         let more = par_map(self.rows.len()..rows, of.size, self.stopped, |r, re, im| {
             let (t, first) = self.row_window(r);
@@ -815,16 +848,18 @@ impl<'a> Analyzer<'a> {
             .1
             .min(first(self.frames.len()));
         self.sound.drop_before(next.max(0) as usize);
+        // Stopped, the round is short of rows.
+        if (self.stopped)() {
+            return Err(interrupted());
+        }
+        Ok(())
     }
 
-    /// The analysis, the sound having ended: `None` when `stopped`
-    /// (Ctrl-C) came up before it was done.
-    fn finish(mut self) -> Option<(Analysis, usize)> {
-        self.advance(true);
-        // Stopped, a round is short of rows.
-        if (self.stopped)() {
-            return None;
-        }
+    /// The analysis, the sound having ended, and how many samples it had.
+    fn finish(mut self) -> Result<(Analysis, usize), Failure> {
+        self.advance(true)?;
+        // The onsets and the beats take about a dozen numbers a frame.
+        self.room.fits(self.frames.len() * 12 * 8, self.path)?;
         let samples = self.sound.end();
         let bands = self.frames;
         let flux = (0..bands.len()).map(|j| rise(&bands, j, 1.0)).collect();
@@ -842,7 +877,10 @@ impl<'a> Analyzer<'a> {
             rows: self.rows,
             events: vec![(audio::ONSET, onsets), (audio::BEAT, beats)],
         };
-        (!(self.stopped)()).then_some((a, samples))
+        if (self.stopped)() {
+            return Err(interrupted());
+        }
+        Ok((a, samples))
     }
 }
 
@@ -1113,19 +1151,12 @@ pub fn analyze_file(
     stopped: &(dyn Fn() -> bool + Sync),
 ) -> Result<Made, Failure> {
     let path = file.path.clone();
-    let interrupted = || Failure::Machine(INTERRUPTED.into());
     let sound = file.sound()?;
-    let mut a = Analyzer::new(sound.rate, o, stopped);
+    let mut a = Analyzer::new(sound.rate, o, room, &path, stopped);
     // What ended the reading early, if that was not the file's end.
     let mut ended = Ok(());
     let read = file.blocks(&sound, stopped, &mut |block| {
-        if a.push(block) {
-            ended = if stopped() {
-                Err(interrupted())
-            } else {
-                room.fits(0, &path)
-            };
-        }
+        ended = a.push(block);
         ended.is_ok()
     });
     ended.and(read)?;
@@ -1135,7 +1166,7 @@ pub fn analyze_file(
             path.display()
         )));
     }
-    let (a, samples) = a.finish().ok_or_else(interrupted)?;
+    let (a, samples) = a.finish()?;
     if file.changed() {
         return Err(Failure::File(format!(
             "{} was written to while it was read; try again",
@@ -1462,12 +1493,13 @@ mod tests {
     /// The analysis of `samples`, which come in blocks of these lengths, in
     /// turn, looked at every `round` samples.
     fn analysis(samples: &[f32], rate: u32, o: Options, blocks: &[usize], round: usize) -> String {
-        let mut a = Analyzer::new(rate, o, &|| false);
+        let room = Room::new(None);
+        let mut a = Analyzer::new(rate, o, &room, Path::new(""), &|| false);
         a.round = round;
         let (mut left, mut turn) = (samples, blocks.iter().cycle());
         while !left.is_empty() {
             let (block, rest) = left.split_at((*turn.next().unwrap()).min(left.len()));
-            a.push(block);
+            a.push(block).unwrap();
             left = rest;
         }
         let (a, n) = a.finish().unwrap();
@@ -1482,6 +1514,20 @@ mod tests {
             samples: n,
             decoder: ends,
         })
+    }
+
+    /// What the workers allocate is counted, though each lives shorter than
+    /// the count's 64 KiB step (#734): else [`Room`] sees too little.
+    #[test]
+    fn what_the_workers_allocate_is_counted() {
+        let before = pscat::memtrack::live_bytes();
+        let kept: Vec<Vec<Vec<u8>>> = (0..200)
+            .map(|_| par_map(0..8, 1, &|| false, |_, _, _| vec![1u8; 60_000]))
+            .collect();
+        let counted = pscat::memtrack::live_bytes().saturating_sub(before);
+        let made: usize = kept.iter().flatten().map(Vec::len).sum();
+        // Other tests allocate at the same time, far less than this.
+        assert!(counted > made / 2, "{counted} of {made} bytes");
     }
 
     /// The sound comes in blocks of any length and only its last seconds
@@ -1610,8 +1656,10 @@ mod tests {
             .map(|i| (0.15 * (330.0 * at(i)).sin() * (1.0 + (0.23 * at(i)).sin())) as f32)
             .collect();
         for sound in [tone, swell] {
-            let mut a = Analyzer::new(48_000, Options::default(), &|| false);
-            a.push(&sound);
+            let room = Room::new(None);
+            let none = Path::new("");
+            let mut a = Analyzer::new(48_000, Options::default(), &room, none, &|| false);
+            a.push(&sound).unwrap();
             let (a, _) = a.finish().unwrap();
             assert_eq!(a.track(audio::BEAT), [0.0; 0]);
         }
