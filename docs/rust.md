@@ -11,10 +11,10 @@ psanim = "0.3"                           # from crates.io, once published (docs/
 # or, from a checkout: psanim = { path = "crates/psanim" }
 ```
 
-The Rust API is **Experimental** ([STABILITY.md](STABILITY.md)): a
-release may change it until the release pipeline checks it with
-`cargo semver-checks`; the release's `CHANGELOG.md` section says what
-changed.
+The Rust API is **Experimental** ([STABILITY.md](STABILITY.md)): a minor
+release (0.3 to 0.4) may change it, and its `CHANGELOG.md` section says
+what changed. The release pipeline refuses a patch release in which
+`cargo semver-checks` finds a break.
 
 ## Load and render
 

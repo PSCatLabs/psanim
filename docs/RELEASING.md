@@ -71,7 +71,7 @@ Pushing the tag starts `.github/workflows/release.yml`:
 
 | Job | What it does | Permissions |
 |---|---|---|
-| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1; `SDLC.md`'s `toolchain`, which `verify` reads with `scripts/toolchain.py`, after its `--check`, and hands the later jobs as `RELEASE_TOOLCHAIN`; and `docs/DEVELOPMENT.md`, "Moving the toolchain", says how to move it). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
+| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1; `SDLC.md`'s `toolchain`, which `verify` reads with `scripts/toolchain.py`, after its `--check`, and hands the later jobs as `RELEASE_TOOLCHAIN`; and `docs/DEVELOPMENT.md`, "Moving the toolchain", says how to move it). `scripts/semver_check.py`: the Rust API against the last version on crates.io ([below](#the-rust-api-check)). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
 | `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. For Linux it also fails if any symbol needs a glibc newer than 2.28, and runs the binary in Debian 10 (`--version`, `check`) and Debian 12 (the same, and a GIF render with ffmpeg). | read |
 | `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node (which also fails past the module's size budget, or when `docs/wasm.md`, `docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB off, or 0.3 MB gzipped), then the zip. Then the npm package: `scripts/build_npm.sh --no-build --pack npm-pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
 | `assemble` | `SHA256SUMS` over the assets, the npm tarball included. | read |
@@ -289,7 +289,7 @@ is a GitHub **pre-release**, as in PSCat:
 |---|---|---|
 | `Cargo.toml`, `Cargo.lock`, `npm/package.json`, the plugin's files | `X.Y.Z` | `X.Y.Z-rc.N` |
 | `CHANGELOG.md` | new section | unchanged |
-| Gates in `verify` (quality gate, `cargo publish --dry-run`) and the smoke tests in `binaries` and `wasm` | run | run, the same |
+| Gates in `verify` (quality gate, the Rust API check, `cargo publish --dry-run`) and the smoke tests in `binaries` and `wasm` | run | run, the same |
 | The archives, the web zip, the npm tarball, `SHA256SUMS` | GitHub Release | GitHub **pre-release** |
 | `release` environment approval | yes | yes |
 | crates.io, npm | published (once set up) | **never** |
@@ -587,6 +587,51 @@ first release needs an API token instead, as the `release` environment's
 secret `CARGO_REGISTRY_TOKEN`; while that secret is set it is used, and
 trusted publishing otherwise. Only the `publish` job, in the `release`
 environment, can read it.
+
+### The Rust API check
+
+`verify` runs `scripts/semver_check.py` (#406): `cargo semver-checks`
+compares the public API of each published crate that has a library with
+the last version on crates.io, the highest final one below the version
+being released (a patch to an older series is compared with that series).
+A yanked version is skipped, since a break may be why it was yanked, unless
+it is the only one of its series: `0.4.1` is compared with a yanked `0.4.0`.
+`psanim-cli` is only a binary, so it has no Rust API and the script says
+so; its commands and flags are reviewed by hand ([STABILITY.md](STABILITY.md)).
+What a break does depends on the version, by Cargo's rules for `0.x`:
+
+| Release | A break in the API |
+|---|---|
+| a patch, `0.3.0` to `0.3.1` (and from 1.0 a minor, `1.2.0` to `1.3.0`) | fails `verify` |
+| a minor of `0.x`, `0.3.1` to `0.4.0` (and from 1.0 a major) | passes; the breaks are in the run's log and summary, and `CHANGELOG.md` must name them |
+| a dry run whose version is already on crates.io (`main` between two releases) | reported only: the next version is not chosen yet |
+
+A project that depends on `psanim = "0.3"` gets `0.3.1` from `cargo update`
+but never `0.4.0`: that is why the two differ.
+A candidate `X.Y.Z-rc.N` is judged as `X.Y.Z`, so a break shows at the
+first candidate. The release pull request's dry run judges the new version
+too, before there is a tag. A check that could not be made (crates.io does
+not answer, or a crate does not build) fails: re-run it.
+
+It reads the API with every feature on except those the tool takes for
+unstable by name. So `psanim`'s `test-panic`, which is for tests, counts:
+its `#[doc(hidden)]` function may change, but removing or renaming the
+feature is a break.
+
+What it does not see, so a pass is not a proof:
+
+- a changed type in a signature or a field. A function returning
+  `Box<[u8]>` instead of `Vec<u8>` passes a patch release (tried,
+  cargo-semver-checks 0.52.0). `cargo public-api` lists such changes;
+- PSCat's types, which psanim's API uses (`pscat::page::Page`,
+  `pscat::host::Value`): moving to an incompatible PSCat version breaks
+  callers that name them;
+- code for another target: it reads the API of the Linux runner's build;
+- from 1.0, an addition in a patch release: it looks for breaks only.
+
+To run it by hand: `cargo install --locked cargo-semver-checks --version
+0.52.0`, then `python3 scripts/semver_check.py` (`--release` to judge the
+version in `Cargo.toml` as one being released).
 
 ### One-time setup (owner)
 
