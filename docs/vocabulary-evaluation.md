@@ -573,7 +573,7 @@ the template's code:
 | Test | Fails when | Round-2 template (main `e7f20c0`) | Round-1 template (`3ae7b11`) |
 |---|---|---|---|
 | `the_card_never_shows_two_notes_legibly_at_once` | in a handoff, the outgoing text is still legible in place while other ink is legible | fails: 1 to 3 frames at every handoff, 50 in all; the brief's at frames 334-335, 479-480, 639-640 | fails on one frame of one film, where the reading is still rising alone (a false positive of the measure on rising text) |
-| `the_card_is_never_empty_for_more_than_a_blink` | no legible ink on the card for more than 2 frames | passes (its handoffs overlap instead) | passes (one empty frame per handoff, the frame both reviews caught at 13.0 s) |
+| `the_card_is_never_empty_for_more_than_a_blink` (now `the_card_is_never_empty_even_for_one_frame`, which allows none, #157) | no legible ink on the card for more than 2 frames | passes (its handoffs overlap instead) | passes (one empty frame per handoff, the frame both reviews caught at 13.0 s) |
 | `no_sentence_is_shown_unfinished` | a text sits still, unfinished, for more than 6 frames before it is whole | fails on 27 of the 28 texts of the seven films, for 1.2 to 6.7 s each | passes |
 | `the_finished_picture_holds_as_long_as_the_reading_takes_to_read` | the picture is still for less than the reading's time (0.24 s a word) + 1.5 s or more than + 3.5 s | fails on all seven: 2.7 to 4.2 s | fails on all seven: 5.6 to 12.8 s |
 | `the_poem_card_adds_no_quotation_marks` | the template's code adds a quotation mark | fails (adds curly marks) | fails (adds straight marks) |
