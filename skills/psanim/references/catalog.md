@@ -712,6 +712,7 @@ Twiddle, the twiddle project's mascot: a round clay-orange staticling who dances
 | /From | `0` | seconds into his clock when the tempo's music starts (asleep before) |
 | /Level | `0.9` | loudness 0..1, or a signal name to read it from (/level) |
 | /Period | `0.5` | with /Beat: about how long a beat is, in seconds |
+| /Range | `[0 1]` | with /Beat: the /Level readings he takes as silent and as loudest. A song keeps to a part of the scale ([0.55 0.72]); given it, his hops follow its quiet and its loud |
 | /State | `/dance` | /dance (to the beat), /wave (a splash: no music), /sleep |
 | /Tempo | `120` | beats a minute, from his clock; 0 is no music. Loops at multiples of 15 |
 | /Until | `0` | seconds into his clock when the tempo's music stops (0: it never does) |
