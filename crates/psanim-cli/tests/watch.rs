@@ -832,6 +832,43 @@ fn a_step_can_sound_a_file_of_the_map() {
     assert!(a.json()["error"].as_str().unwrap().contains("/mine"));
 }
 
+/// A sample that is missing is waited for: the map, which names it, is as
+/// it was.
+#[test]
+fn a_missing_file_of_the_map_is_followed() {
+    if !has_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg and ffprobe");
+        return;
+    }
+    let d = scratch("missing-sample");
+    let cued = film("1 0 0", "").replace("/FPS 10", "/FPS 10 /Cues [ [1 /mine] ]");
+    std::fs::write(d.join("a.ps"), cued).unwrap();
+    std::fs::write(d.join("b.ps"), bounce("/mine")).unwrap();
+    std::fs::write(d.join("map.json"), r#"{"mine": "mine.wav"}"#).unwrap();
+    let cue = Watch::start(&d, &["a.ps", "--sounds", "map.json"]);
+    let step = Watch::start(&d, &["b.ps", "--sounds", "map.json"]);
+    let said = |s: &Value| s.to_string().contains("no such file");
+    let gone = || {
+        cue.state_when("why the cue is silent", |s| said(&s["sound_note"]));
+        step.state_when("why the step is silent", |s| said(&s["film"]["warnings"]));
+    };
+    let there = || {
+        cue.state_when("the cue's sound", |s| s["sound"].is_object());
+        until("the step's sound", || {
+            let facts = step.frame(89).picture().0;
+            facts["sounds"]["list"][0][1].as_u64()
+        });
+        assert!(!said(&step.state()["film"]["warnings"]));
+    };
+    gone();
+    std::fs::write(d.join("mine.wav"), clicks(1)).unwrap();
+    there();
+    std::fs::remove_file(d.join("mine.wav")).unwrap();
+    gone();
+    std::fs::write(d.join("mine.wav"), clicks(1)).unwrap();
+    there();
+}
+
 /// A script that wants the address reads one line and no more: the pipe
 /// fills, and the page must not notice.
 #[test]

@@ -142,12 +142,17 @@ impl SoundMap {
         Ok(SoundMap { entries })
     }
 
-    /// Read a map's file, and check that each file it names is one.
-    pub fn read(path: &Path) -> Result<SoundMap, String> {
+    /// Read a map's file. The files it names are not looked at.
+    pub fn read_names(path: &Path) -> Result<SoundMap, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let base = path.parent().unwrap_or(Path::new(""));
-        let map = SoundMap::parse(&text, base).map_err(|e| format!("{}: {e}", path.display()))?;
+        SoundMap::parse(&text, base).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Read a map's file, and check that each file it names is one.
+    pub fn read(path: &Path) -> Result<SoundMap, String> {
+        let map = SoundMap::read_names(path)?;
         for (name, e) in &map.entries {
             if !e.file.is_file() {
                 return Err(format!(

@@ -32,7 +32,7 @@ pub struct Key {
 }
 
 /// The files the sound is made from: the soundtrack, the `--sounds` map
-/// and the files it names.
+/// and the files it names, whether they are there or not.
 pub fn inputs(c: &Common) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = c
         .extra
@@ -42,7 +42,7 @@ pub fn inputs(c: &Common) -> Vec<PathBuf> {
         .collect();
     if let Some(map) = c.extra.get("sounds") {
         files.push(map.into());
-        if let Ok(m) = crate::sound_map(c) {
+        if let Ok(m) = mix::SoundMap::read_names(map.as_ref()) {
             files.extend(m.entries.into_values().map(|e| e.file));
         }
     }

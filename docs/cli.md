@@ -837,9 +837,8 @@ become shorter goes to its last frame. Ctrl-C ends it.
   each time the film plays past it: not for a frame you drag or step to,
   and not again after a pause or a save, which cut what is ringing. A
   simulation that cannot keep up plays its sounds with its pictures, late
-  as they are: none is left out, and those of frames passed over keep their
-  distance, so they end at most about a quarter of a second after the
-  picture. Only when the page was held up for half a second or more, or was
+  as they are: none is left out, and those of frames passed over follow one
+  another as in the film, about a quarter of a second late at most. Only when the page was held up for half a second or more, or was
   out of sight, are the sounds it missed left out. At most 32 ring at once.
   `render` turns the mix down where it would clip, and the page does not:
   many loud sounds at once may crackle here and not in the film. A name

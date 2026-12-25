@@ -129,6 +129,7 @@ function spy() {
     return connect.call(this, to, ...rest);
   };
   AudioBufferSourceNode.prototype.start = function (when = 0, ...rest) {
+    window.__player = this.context;
     const frame = Number(document.getElementById("scrub").value);
     const which = Math.round(this.__to.gain.value * 10);
     window.__steps.push({ which, frame, at: this.context.currentTime, when, seconds: this.buffer.duration });
@@ -141,8 +142,9 @@ function spy() {
 }
 
 /** Watch a film saved as `text` in a page of `browser`, and give `body` the
- * two; `edit` changes the page's script on its way. */
-async function watching(browser, { text, flags = [], edit }, body) {
+ * two; `edit` changes the page's script on its way, and `frames` is given
+ * each request for a frame. */
+async function watching(browser, { text, flags = [], edit, frames }, body) {
   const file = join(dir, "film.ps");
   writeFileSync(file, text);
   const p = spawn(psanim, ["watch", file, "--port", "0", "--json", ...flags], { stdio: ["ignore", "pipe", "pipe"] });
@@ -177,6 +179,7 @@ async function watching(browser, { text, flags = [], edit }, body) {
         await route.fulfill({ response, body: edit(await response.text()) });
       });
     }
+    if (frames) await page.route(/\/frame\?/, frames);
     const w = new Watched(page, file);
     try {
       await page.goto(url);
@@ -396,7 +399,70 @@ const CHECKS = {
   },
 };
 
+/** Answer a request for a frame `late` ms late, and say it took `ms` to
+ * draw, as one of a film too heavy to play would: a machine's own speed is
+ * then no part of the check. */
+async function heavy(route, ms, late) {
+  const response = await route.fetch();
+  const body = await response.body();
+  const n = body.readUInt32LE(0);
+  const facts = Buffer.from(JSON.stringify({ ...JSON.parse(body.subarray(4, 4 + n)), ms }));
+  const head = Buffer.alloc(4);
+  head.writeUInt32LE(facts.length);
+  await sleep(late);
+  await route.fulfill({ response, body: Buffer.concat([head, facts, body.subarray(4 + n)]) });
+}
+
 Object.assign(CHECKS, {
+  "a film too heavy to play goes on after each stall": async (browser, edit) => {
+    // It skips frames, so where it stalls is mostly not one it asks for.
+    let late = 0;
+    const frames = (route) => heavy(route, 600, late).catch(() => {});
+    return watching(browser, { text: film(RED), edit, frames }, async (w) => {
+      await w.shows(RED);
+      // The page goes by a mean of the frames before.
+      for (let k = 100; k < 115; k++) {
+        await w.scrub(k);
+        await w.shows(RED, k);
+      }
+      late = 600;
+      for (const from of [5, 34, 63]) {
+        await w.scrub(from);
+        await w.shows(RED, from);
+        await w.page.locator("#play").click();
+        await w.until(`the film goes on from frame ${from}`, async () => (await w.picture()).frame > from + 20);
+      }
+    });
+  },
+
+  "a stall with a soundtrack ends, however few frames are kept": async (browser, edit) => {
+    // Large pictures at a high rate: the page keeps fewer than it would
+    // like to have before the sound goes on.
+    const text = `<< /Size [${FRAMES} ${FRAMES}] /Duration 2 /FPS 60 >> animation
+/scene { 1 0 0 setrgbcolor 0 0 ${FRAMES} ${FRAMES} rectfill 1 setgray now 60 mul round 0 1 ${FRAMES} rectfill } def
+`;
+    let held = null;
+    const frames = async (route) => {
+      await held;
+      await route.continue().catch(() => {});
+    };
+    return watching(browser, { text, flags: ["--width", "960", "--audio", tone()], edit, frames }, async (w) => {
+      await w.until("there is a soundtrack", async () => (await w.sound())?.seconds > 0);
+      await w.scrub(0);
+      await w.shows(RED, 0);
+      let go;
+      held = new Promise((done) => (go = done));
+      await w.page.locator("#play").click();
+      // A save drops the frames the page has, so it must stall.
+      w.save(text.replace("1 0 0", "0 1 0"));
+      await w.until("the sound waits for the picture", async () => (await w.text("play")) === "Pause" && (await w.sound()).paused);
+      go();
+      await w.until("the sound goes on", async () => !(await w.sound()).paused);
+      const { frame } = await w.shows(GREEN);
+      await w.until("the picture goes on", async () => (await w.picture()).frame !== frame);
+    });
+  },
+
   "a step's sounds play as the film comes to them, once a round": async (browser, edit) => {
     return watching(browser, { text: sounding(RED), edit }, async (w) => {
       await w.shows(RED);
@@ -404,6 +470,9 @@ Object.assign(CHECKS, {
       await w.shows(RED, 0);
       const n = (await w.steps()).length;
       await w.page.locator("#play").click();
+      // The system may put sound to rest at any time.
+      await w.until("the first sound", async () => (await w.steps(n)).length > 0);
+      await w.page.evaluate(() => window.__player.suspend());
       // Into the second round, and all four.
       const heard = await w.until("the step's sounds play", async () => {
         const s = await w.steps(n);
@@ -495,12 +564,13 @@ Object.assign(CHECKS, {
       });
       const all = JSON.stringify(heard);
       must(heard.map((x) => x.which).join() === "1,2,3,4,5,6,7,8", `not each once, in order: ${all}`);
-      // Those that came with one picture are as far apart as in the film.
+      // However many came with one picture, they are as far apart as in the
+      // film, or half as far where they catch up.
       let together = 0;
       for (const [i, s] of heard.entries()) {
-        if (i === 0 || s.at !== heard[i - 1].at) continue;
-        together += 1;
-        must(Math.abs(s.when - heard[i - 1].when - 1 / FPS) < 0.002, `late sounds are piled up: ${all}`);
+        if (i === 0) continue;
+        together += s.at === heard[i - 1].at;
+        must(s.when - heard[i - 1].when > 0.5 / FPS - 0.002, `late sounds are piled up: ${all}`);
       }
       must(together > 0, `the simulation was not slow: ${all}`);
       return `${together} of 7 came with the one before, over ${(heard[7].when - heard[0].when).toFixed(2)} s`;
@@ -524,6 +594,8 @@ function inTurn(heard) {
 
 // --- The breaks, for --prove ---
 
+const HEAVY = "a film too heavy to play goes on after each stall";
+const STALL = "a stall with a soundtrack ends, however few frames are kept";
 const ONCE = "a step's sounds play as the film comes to them, once a round";
 const AGAIN = "a step's sounds are not played again by a pause, the slider or a save";
 const SLOW = "a simulation slower than the film sounds with its pictures";
@@ -542,6 +614,9 @@ const BREAKS = [
   { name: "the error stays", from: '$("error").hidden = !e;', to: 'if (e) $("error").hidden = false;', fails: ["an error shows over the last good picture, and clears"] },
   { name: "the sound is not started", from: "audio.play().then(", to: "Promise.resolve().then(", fails: ["the soundtrack runs with the picture"] },
   { name: "the sound does not follow the slider", from: "if (audio) audio.currentTime = t;", to: "", fails: ["the soundtrack runs with the picture"] },
+  { name: "a stalled film waits for a frame it never asks for", from: "const list = waiting ? [at] : [];", to: "const list = [];", fails: [HEAVY] },
+  { name: "a stall waits for more frames than are asked for", from: "const list = wanted(at).filter((k) => k >= at);", to: "const list = Array.from({ length: 30 }, (_, j) => at + j);", fails: [STALL] },
+  { name: "a player put to rest is not woken", from: "if (playing && atRest()) player.resume().catch(() => {});\n    };", to: "};", fails: [ONCE] },
   { name: "a step's sounds are not played", from: "  if (running()) sound(t);", to: "", fails: [ONCE, AGAIN, SLOW] },
   { name: "a step's sounds do not come again in the next round", from: "    jump(t % end);", to: "    seek(t % end);", fails: [ONCE] },
   { name: "a step's sounds play again and again", from: "  heard = to;", to: "", fails: [ONCE, AGAIN, SLOW] },
@@ -550,7 +625,7 @@ const BREAKS = [
   { name: "the slider sounds the frames it goes over", from: "  jump(Math.max(0, Math.min(last(), k)) / film.movie.fps);", to: "  jump(Math.max(0, Math.min(last(), k)) / film.movie.fps);\n  sound(base);", fails: [AGAIN] },
   { name: "a save plays the sounds before it again", from: "  heard = frameAt(base) - turn;", to: "  heard = -1;", fails: [AGAIN] },
   { name: "a save keeps the sounds of the version before", from: "  said = new Map();", to: "", fails: [AGAIN] },
-  { name: "late sounds start all at once", from: "  for (const s of due) ring(s, start + at(s));", to: "  for (const s of due) ring(s, 0);", fails: [SLOW] },
+  { name: "late sounds start all at once", from: "    ring(s, when);", to: "    ring(s, 0);", fails: [SLOW] },
   { name: "the sound plays on when paused", from: "  if (!running()) {\n    audio.pause();", to: "  if (!running()) {", fails: ["the soundtrack runs with the picture"] },
 ];
 
