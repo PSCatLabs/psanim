@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::files::{Sig, sign};
 use super::lock;
+use super::steps::{Making, Steps};
 use crate::Fail;
 
 /// The preview's longest side, in pixels, when no size is asked for: a
@@ -79,6 +80,8 @@ pub struct Made {
     pub files: Vec<(PathBuf, Sig)>,
     /// Held while a sound is made.
     pub sounding: Arc<Mutex<()>>,
+    /// What the step's sounds are made with, if they are to be.
+    pub steps: Option<Making>,
 }
 
 struct Job {
@@ -259,7 +262,7 @@ impl Film {
     /// Draw what is asked for until the film is retired.
     pub fn serve(&self, mut movie: Movie) {
         let matte = crate::matte(&self.meta);
-        let mut sounded = false;
+        let mut steps = (self.made.steps.clone()).map(|m| Steps::new(m, &self.meta));
         loop {
             let job = {
                 let mut q = lock(&self.queue);
@@ -286,16 +289,18 @@ impl Film {
                 let _ = movie.take_printed();
                 drawn = draw(&mut movie, job.index, matte);
             }
+            // Of a frame that failed too: its ticks may have run.
+            let sounds = movie.take_sounds();
+            if let Some(s) = &mut steps {
+                s.take(sounds);
+            }
             let drawn = match drawn {
                 Ok((mut facts, pixels)) => {
                     facts["printed"] = json!(movie.take_printed().text);
                     let mut warnings = movie.text_warnings();
-                    sounded |= !movie.take_sounds().list.is_empty();
-                    if sounded {
-                        warnings.push(
-                            "the movie's step makes sounds (`sound`): `render` mixes them into the film, and this preview does not play them"
-                                .into(),
-                        );
+                    if let Some(s) = &steps {
+                        warnings.extend(s.warnings());
+                        facts["sounds"] = s.with(job.index);
                     }
                     facts["warnings"] = json!(warnings);
                     Drawn::Picture(facts, pixels)
@@ -348,6 +353,7 @@ mod tests {
             let made = Made {
                 files: Vec::new(),
                 sounding: Arc::default(),
+                steps: None,
             };
             let f = Arc::new(Film::new(1, &mut m, source, o, made, stop, 0));
             tx.send(f.clone()).unwrap();

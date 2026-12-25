@@ -33,7 +33,7 @@ const SETTLED: u64 = 40;
 const SETTLED_IF_GONE: u64 = 1000;
 
 /// What a file is, as far as a change goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Sig {
     /// Not there, or not a file.
     Missing,

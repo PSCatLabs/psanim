@@ -471,7 +471,14 @@ fn only_the_page_on_this_machine_is_answered() {
     let gen_ = w.state()["film"]["gen"].as_u64().unwrap();
     let frame = format!("/frame?gen={gen_}&k=0");
     // Another name for this address (DNS rebinding), and no name.
-    for path in ["/", "/page.js", "/events", &frame, "/sound?id=1"] {
+    for path in [
+        "/",
+        "/page.js",
+        "/events",
+        &frame,
+        "/sound?id=1",
+        "/voice?id=1",
+    ] {
         for host in ["Host: evil.example\r\n", "Host: 127.0.0.1:1\r\n", ""] {
             let a = w.raw(&format!("GET {path} HTTP/1.1\r\n{host}\r\n"));
             assert_eq!(a.status, 403, "{path} {host}");
@@ -689,6 +696,177 @@ fn the_soundtrack_is_served_as_the_render_would_mix_it() {
     let ink = |k| w.frame(k).picture().1;
     assert_eq!(ink(3)[..3], GREEN);
     assert_eq!(ink(8)[..3], RED);
+}
+
+/// The ball of `docs/cli.md`, "Sounds a movie makes": it lands with a
+/// `voice`, louder or softer.
+fn bounce(voice: &str) -> String {
+    format!(
+        "<< /Size [160 90] /Duration 3 /FPS 30 /StepRate 60 >> animation\n\
+         /x 20 def /y 80 def /vx 50 def /vy 0 def\n\
+         /step {{ /vy vy -900 dt mul add def /x x vx dt mul add def /y y vy dt mul add def\n\
+         y 6 lt vy 0 lt and {{ /y 6 def /vy vy neg 0.8 mul def\n\
+         vy 40 gt {{ {voice} << /Gain vy 400 div 1 min /Pan x 80 sub 80 div >> sound }} if }} if }} def\n\
+         /scene {{ newpath x y 6 0 360 arc fill }} def\n"
+    )
+}
+
+/// What sounds with frame `k` alone: `[frame, voice, after, gain, pan]`.
+fn sounds_of(w: &Watch, k: u64) -> Vec<Value> {
+    let facts = w.frame(k).picture().0;
+    let list = facts["sounds"]["list"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{facts}"));
+    list.iter().filter(|s| s[0] == k).cloned().collect()
+}
+
+#[test]
+fn what_the_step_sounds_comes_with_its_frames_as_in_a_render() {
+    let d = scratch("steps");
+    let f = d.join("a.ps");
+    std::fs::write(&f, bounce("/thud")).unwrap();
+    // Into pictures, which needs no ffmpeg; it counts them all the same.
+    let render = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .current_dir(&d)
+        .args([
+            "render", "a.ps", "-o", "frames", "--format", "png", "--json",
+        ])
+        .output()
+        .unwrap();
+    let render: Value = serde_json::from_slice(&render.stdout).unwrap();
+    let count = render["sounds"]["count"].as_u64().unwrap() as usize;
+    assert!(count > 3, "{render}");
+
+    let w = Watch::start(&d, &["a.ps"]);
+    // The last frame first: the order asked in is no matter.
+    let last = sounds_of(&w, 89);
+    let all: Vec<_> = (0..90).map(|k| sounds_of(&w, k)).collect();
+    assert_eq!(all[89], last);
+    let all: Vec<Value> = all.into_iter().flatten().collect();
+    assert_eq!(all.len(), count);
+    for s in &all {
+        let (after, gain, pan) = (s[2].as_f64(), s[3].as_f64(), s[4].as_f64());
+        assert!((0.0..1.0 / 30.0).contains(&after.unwrap()), "{s}");
+        assert!((0.1..=1.0).contains(&gain.unwrap()), "{s}");
+        assert!((-1.0..=1.0).contains(&pan.unwrap()), "{s}");
+        assert_eq!(s[1], all[0][1], "one voice, whatever its gain and pan");
+    }
+    assert!(all[0][3].as_f64() > all[count - 1][3].as_f64(), "softer");
+    // Its samples, which a new version of the film shares.
+    let voice = format!("/voice?id={}", all[0][1]);
+    let a = w.get(&voice);
+    assert!(
+        a.status == 200 && a.head.contains("audio/wav"),
+        "{}",
+        a.head
+    );
+    assert!(a.body.starts_with(b"RIFF") && a.body.len() > 5000);
+    assert_eq!(w.get("/voice?id=99").status, 410);
+    assert_eq!(w.get("/voice").status, 410);
+    std::fs::write(&f, bounce("/thud").replace("80 def /vx", "40 def /vx")).unwrap();
+    let frame = |s: &Value| s[0].as_u64().unwrap();
+    let new = until("the new film", || {
+        let new: Vec<Value> = (0..40).flat_map(|k| sounds_of(&w, k)).collect();
+        (frame(&new[0]) != frame(&all[0])).then_some(new)
+    });
+    assert_eq!(new[0][1], all[0][1]);
+    // A name nothing is called: the picture is there, and says why.
+    std::fs::write(&f, bounce("/nosuchvoice")).unwrap();
+    until("why it is silent", || {
+        let (facts, _) = w.frame(89).picture();
+        let said = facts["warnings"].to_string();
+        (said.contains("nosuchvoice") && facts["sounds"]["list"] == Value::Array(vec![]))
+            .then_some(())
+    });
+    // And none at all when none are wanted, or none can be made.
+    let quiet = Watch::start(&d, &["a.ps", "--no-sounds"]);
+    let (facts, _) = quiet.frame(89).picture();
+    assert!(
+        facts["sounds"].is_null() && facts["warnings"] == Value::Array(vec![]),
+        "{facts}"
+    );
+}
+
+#[test]
+fn a_step_can_sound_a_file_of_the_map() {
+    if !has_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg and ffprobe");
+        return;
+    }
+    let d = scratch("step-files");
+    std::fs::write(d.join("a.ps"), bounce("/mine")).unwrap();
+    std::fs::write(d.join("mine.wav"), clicks(1)).unwrap();
+    std::fs::write(
+        d.join("map.json"),
+        r#"{"mine": {"file": "mine.wav", "gain": 0.5}}"#,
+    )
+    .unwrap();
+    let w = Watch::start(&d, &["a.ps", "--sounds", "map.json"]);
+    let voice = || {
+        let facts = w.frame(89).picture().0;
+        facts["sounds"]["list"][0][1].as_u64()
+    };
+    let first = until("a sound", voice);
+    let made = w.get(&format!("/voice?id={first}"));
+    let level = |a: &Answer| {
+        (a.body[44..].as_chunks::<2>().0.iter())
+            .map(|b| i16::from_le_bytes(*b).unsigned_abs())
+            .max()
+            .unwrap()
+    };
+    // One second, at half its level.
+    assert_eq!(made.body.len(), 44 + 2 * 48_000);
+    assert!((7_990..8_010).contains(&level(&made)), "{}", level(&made));
+    // Another recording under the same name is another voice.
+    std::fs::write(d.join("mine.wav"), clicks(2)).unwrap();
+    let second = until("the new file", || voice().filter(|v| *v != first));
+    let made = w.get(&format!("/voice?id={second}"));
+    assert_eq!(made.body.len(), 44 + 2 * 96_000);
+    // One ffmpeg cannot read: said, not refused.
+    std::fs::write(d.join("mine.wav"), "no sound").unwrap();
+    let third = until("the broken file", || {
+        voice().filter(|v| *v != first && *v != second)
+    });
+    let a = w.get(&format!("/voice?id={third}"));
+    assert_eq!(a.status, 200);
+    assert!(a.json()["error"].as_str().unwrap().contains("/mine"));
+}
+
+/// A sample that is missing is waited for: the map, which names it, is as
+/// it was.
+#[test]
+fn a_missing_file_of_the_map_is_followed() {
+    if !has_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg and ffprobe");
+        return;
+    }
+    let d = scratch("missing-sample");
+    let cued = film("1 0 0", "").replace("/FPS 10", "/FPS 10 /Cues [ [1 /mine] ]");
+    std::fs::write(d.join("a.ps"), cued).unwrap();
+    std::fs::write(d.join("b.ps"), bounce("/mine")).unwrap();
+    std::fs::write(d.join("map.json"), r#"{"mine": "mine.wav"}"#).unwrap();
+    let cue = Watch::start(&d, &["a.ps", "--sounds", "map.json"]);
+    let step = Watch::start(&d, &["b.ps", "--sounds", "map.json"]);
+    let said = |s: &Value| s.to_string().contains("no such file");
+    let gone = || {
+        cue.state_when("why the cue is silent", |s| said(&s["sound_note"]));
+        step.state_when("why the step is silent", |s| said(&s["film"]["warnings"]));
+    };
+    let there = || {
+        cue.state_when("the cue's sound", |s| s["sound"].is_object());
+        until("the step's sound", || {
+            let facts = step.frame(89).picture().0;
+            facts["sounds"]["list"][0][1].as_u64()
+        });
+        assert!(!said(&step.state()["film"]["warnings"]));
+    };
+    gone();
+    std::fs::write(d.join("mine.wav"), clicks(1)).unwrap();
+    there();
+    std::fs::remove_file(d.join("mine.wav")).unwrap();
+    gone();
+    std::fs::write(d.join("mine.wav"), clicks(1)).unwrap();
+    there();
 }
 
 /// A script that wants the address reads one line and no more: the pipe
