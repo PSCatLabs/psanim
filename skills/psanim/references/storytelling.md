@@ -254,20 +254,20 @@ page 0.18 splity /pic exch def /head exch def
 /spot { pic 3 1 roll 0.1 0.18 subbox } def                       % fx fy spot box
 /heading { /title 7 vmin face /fg ink head /w showin } def       % (text) heading -
 /ends { beatspan exch pop } def                                  % /beat ends t
-/in  [/mask-up join /cubic-inout] def                            % the headings roll
-/out [/mask-down join /cubic-inout] def
+/rolls { << /Motion 3 -1 roll /Seconds join /Ease /cubic-inout /Box head >> } def
+/in /mask-up rolls def  /out /mask-down rolls def                % the headings roll in their box
 
 /scene {
   /cloud  { ground  0.06 0.72 0.4 0.2 /line slab } inbeat
-  /sand   { ground  0 0.12 1 0.6 /surface slab } inbeat
-  /clay   { ground  0 0.12 1 0.6 /surface slab  0 0 1 0.14 /line slab } inbeat
-  /spring { ground  0 0.12 0.7 0.6 /surface slab  0 0 1 0.14 /line slab } inbeat
+  /sand   { ground  0 0.16 1 0.56 /surface slab } inbeat
+  /clay   { ground  0 0.16 1 0.56 /surface slab  0 0 1 0.14 /line slab } inbeat
+  /spring { ground  0 0.16 0.7 0.56 /surface slab  0 0 1 0.14 /line slab } inbeat
 
   % carried: it moves while two beats share the screen, and rests in each
   /accent ink
   [ /sand beat    0.21 0.52 spot   /cloud ends  0.40 0.35 spot  /cubic-inout
-    /clay beat    0.40 0.35 spot   /sand ends   0.55 0.13 spot  /cubic-inout
-    /spring beat  0.55 0.13 spot   /clay ends   0.82 0.13 spot  /cubic-inout
+    /clay beat    0.40 0.35 spot   /sand ends   0.55 0.14 spot  /cubic-inout
+    /spring beat  0.55 0.14 spot   /clay ends   0.82 0.14 spot  /cubic-inout
   ] keyframes /c boxpoint 3.5 vmin disc
 
   % a heading for each beat: it comes and goes in the time the beats share
@@ -285,12 +285,16 @@ page 0.18 splity /pic exch def /head exch def
 - **A heading, or a lower third, for one beat** is `/name beatspan in out {
   ... } onstage`. The spans of two beats overlap by the transition, so the
   old heading rolls up and out while the new one rolls in under it: never
-  none, never two on top of each other. Use a `/mask-up` and a `/mask-down`
-  as long as the transition, with the same `-inout` easing. With `/rise` and
-  `/fade` the two show through each other. Between beats with no transition
-  a heading leaves, then the next arrives: keep something else on screen.
+  none, never two on top of each other. It takes a `/mask-up` and a
+  `/mask-down` as long as the transition, with one `-inout` easing and one
+  `/Box`, about twice the type's size high: without the box each line rolls
+  by its own height, and the two touch. With `/rise` and `/fade` they show
+  through each other, which `check` cannot see: look at a sheet. Between
+  beats with no transition a heading leaves, then the next arrives.
 - **A thing for some of the beats**: `/sand beat /clay ends /fade /fade {
   ... } onstage`. For the rest of the film: `/sand { ... } frombeat`.
+- **If everything is carried**, no beat needs an `inbeat` or a ground of its
+  own: the transition in the list then only sets the time two beats share.
 
 ## Planning a film
 

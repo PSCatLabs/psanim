@@ -254,8 +254,8 @@ libraries are about 2,000 lines of PostScript.
 - **Words for what stays across storyboard beats** (#33). A transition
   between beats is an entry of the storyboard. An element carried over it,
   and a section heading or lower third that lives as long as its beat, are
-  existing words on the film's clock, drawn after the beats: `/this ends`
-  and `/next beat` are the transition's two times, and `/name beatspan in
+  existing words on the film's clock, drawn after the beats: the next
+  beat's start and this one's end are the transition's two times, and `/name beatspan in
   out { } onstage` overlaps two headings by exactly the transition
   (`storytelling.md`, "Carry something across the beats"). Rejected: a
   `crossbeat` (a second way to write the transition); a transition that
@@ -265,7 +265,9 @@ libraries are about 2,000 lines of PostScript.
   `keyframes` track); a heading word (one line already, and it would fix a
   look); and a word for a beat less half of each transition (how-it-works
   works that out by hand for its headings; the overlapping spans make it
-  unnecessary).
+  unnecessary). A fresh agent given a film of fades and the skill joined its
+  beats, kept their times and gave each a heading in two attempts, with
+  these words.
 - **Auto-layout of graphs.** Explainers want deliberate layouts, and
   grids of boxes give them. A layered-graph layout is on the roadmap for
   data-driven diagrams.
