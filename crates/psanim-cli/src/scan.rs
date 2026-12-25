@@ -148,13 +148,17 @@ impl Scanner {
         self.pairs.get(&index).map(|p| p.motion)
     }
 
-    /// Whether the pairs either side of (`index`, `index + 1`) both change
-    /// by a good part of `motion`: the picture is on the move there, which
-    /// is no cut. (A flash has a still pair on one side of each change.)
+    /// Whether the picture is on the move at the pair (`index`,
+    /// `index + 1`), whose change is `motion`: one of the pairs either side
+    /// changes about as much, and the other half as much. That is no cut. (A
+    /// flash has a still pair on one side of each change, and a jump in a
+    /// picture that moves is larger than both.)
     pub fn amid_motion(&self, index: u64, motion: f64) -> bool {
-        let near = |k: Option<u64>| k.and_then(|k| self.motions.get(&k));
-        let moves = |m: Option<&f64>| m.is_some_and(|m| *m >= 0.5 * motion);
-        moves(near(index.checked_sub(1))) && moves(near(index.checked_add(1)))
+        let near = |k: Option<u64>| k.and_then(|k| self.motions.get(&k)).copied();
+        match (near(index.checked_sub(1)), near(index.checked_add(1))) {
+            (Some(a), Some(b)) => a.min(b) >= 0.5 * motion && a.max(b) >= 0.7 * motion,
+            _ => false,
+        }
     }
 
     /// The whole-frame change of every pair of frames measured so far.

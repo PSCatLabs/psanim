@@ -1321,6 +1321,49 @@ fn a_blank_frame_after_a_short_transition_is_reported_once() {
     }
 }
 
+/// A transition as long as the beat before it: the two beats start together,
+/// and their names do not say which comes first.
+#[test]
+fn a_transition_over_a_whole_beat_ends_where_that_beat_does() {
+    for (first, second) in [("a", "b"), ("z", "a")] {
+        let src = format!(
+            "[ /{first} 3 [3 /dissolve] /{second} 4.37 /c 1 ] storyboard
+            << /Size [640 360] /Duration storylength /FPS 30 >> animation
+            /paper {{ 0.05 0.05 0.1 setrgbcolor 0 0 640 360 rectfill 1 setgray }} def
+            /scene {{
+              /{first} {{ paper 40 40 now 40 mul 60 add 100 rectfill }} inbeat
+              /{second} {{ paper 0 2.999 {{ 40 200 100 100 rectfill }} during
+                   3.03 {{ 100 100 now 60 mul 60 add 100 rectfill }} after }} inbeat
+              /c {{ paper 200 100 now 60 mul 60 add 100 rectfill }} inbeat
+            }} def"
+        );
+        let json = run(
+            &format!("whole_{first}"),
+            &src,
+            &["--count", "1", "--sweep", "0"],
+        );
+        assert_eq!(json["movie"]["beats"][0]["name"], first, "{json}");
+        let want = format!(
+            "blank frame [90] (t=3.00s) where the transition into storyboard beat /{second} ends"
+        );
+        assert!(warned(&json).iter().any(|w| w.starts_with(&want)), "{json}");
+    }
+}
+
+/// A range that starts inside a transition has that transition's end before
+/// any beat start: it still leaves the starts their time.
+#[test]
+fn a_transition_end_first_in_the_range_costs_no_beat_start() {
+    // About 200 ms a frame on an M4: one look is 1 s of the 2 s.
+    let src = "[ /a 2 [0.5 /dissolve] /b 2 /c 2 /d 2 ] storyboard
+        << /Size [64 48] /Duration storylength /FPS 10 /Background [1 1 1] >> animation
+        /scene { 0 1 8000000 { pop } for
+                 0 setgray now 8 mul 40 fmod 10 8 8 rectfill } def";
+    let json = run("end_first", src, &["--from", "1.6", "--count", "1"]);
+    assert_eq!(json["beat_scan"]["transition_ends"], 1, "{json}");
+    assert_eq!(json["beat_scan"]["ends_skipped"], 1, "{json}");
+}
+
 /// The looks around the transitions' ends share the beat starts' 2 s, and
 /// take only what the starts leave.
 #[test]
@@ -1455,6 +1498,25 @@ fn text_that_appears_and_then_moves_is_reported() {
         let json = run(&format!("text_pop_{name}"), &src, &["--all"]);
         assert!(!abrupt(&json, "warnings").is_empty(), "{name}: {json}");
     }
+}
+
+/// A jump of the whole frame in a picture that moves more than half as
+/// much anyway is a cut all the same.
+#[test]
+fn a_whole_frame_jump_amid_motion_is_reported() {
+    // A mark drifts; the ground brightens by 0.08 a frame from 2 s to 2.3 s,
+    // and by 0.06 more after frame 63.
+    let src = "<< /Size [640 360] /Duration 3 /FPS 30 >> animation
+        /scene { now 2 sub 0 0.3 clamp 2.4 mul 0.1 add now 2.12 gt { 0.06 add } if
+          setgray 0 0 640 360 rectfill
+          1 setgray now 60 mul 100 40 40 rectfill } def";
+    let json = run("jump_amid", src, &["--all"]);
+    assert!(
+        abrupt(&json, "warnings")
+            .iter()
+            .any(|w| w.contains("after frame 63 ")),
+        "{json}"
+    );
 }
 
 /// A flash is two whole-frame changes, each with a still pair beside it.

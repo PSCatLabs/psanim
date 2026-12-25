@@ -980,9 +980,10 @@ both passes and its time counts toward the 50 ms. `info --json` and `check --jso
 
 **Abrupt change.** Two kinds. A change that fills the frame (a cut) is a
 whole-frame difference many times the typical one, seen among the sampled
-frames, or a tile pop over more than half the tiles. (Where the pairs
-before and after both change by at least half as much, the picture is on
-the move there, and the whole-frame difference is no cut.) A cut is always a
+frames, or a tile pop over more than half the tiles. (Where one of the
+pairs before and after changes at least 0.7 times as much and the other
+half as much, the picture is on the move there, and the whole-frame
+difference is no cut.) A cut is always a
 warning, because films rarely mean one by accident. A local pop is found
 tile by tile: the preview is cut into tiles about a twentieth of its width
 (16 pixels at the default 320), and a pair of adjacent frames is flagged

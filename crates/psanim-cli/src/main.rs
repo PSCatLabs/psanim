@@ -2014,10 +2014,20 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             }
             Job::End(i) => {
                 // The beat starts still to come go first: a transition's end
-                // takes only what they leave, at what a look costs so far.
-                let look = beat_ms / f64::from((beats_looked + ends_looked).max(1));
+                // takes only what they leave, at what a look costs so far, or
+                // five of the frames sampled before the first look.
+                let looks = beats_looked + ends_looked;
+                let look = if looks > 0 {
+                    beat_ms / f64::from(looks)
+                } else {
+                    let slowest = samples.iter().map(|s| s.millis).max_by(f64::total_cmp);
+                    5.0 * slowest.unwrap_or(BEAT_BUDGET_MS)
+                };
                 let to_come = beat_starts.len() - beats_looked as usize - beats_skipped;
-                if fixed.is_none() && beat_ms + look * (to_come + 1) as f64 > BEAT_BUDGET_MS {
+                let need = look * (to_come + 1) as f64;
+                // With no start to come, it is bounded as a start is.
+                let by_then = if to_come > 0 { beat_ms + need } else { beat_ms };
+                if fixed.is_none() && by_then > BEAT_BUDGET_MS {
                     continue;
                 }
                 at = at.max(key);
