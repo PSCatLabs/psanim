@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>psanim watch</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="page.css">
+<script type="module" src="page.js"></script>
+</head>
+<body>
+<header>
+  <h1 id="title">psanim watch</h1>
+  <span id="facts"></span>
+  <span id="status" role="status">connecting</span>
+</header>
+<main>
+  <div id="stage"><canvas id="picture" width="1" height="1" role="img" aria-label="The film"></canvas></div>
+  <section id="error" role="alert" hidden>
+    <h2 id="error-title"></h2>
+    <p id="error-message"></p>
+    <p id="error-hint"></p>
+    <pre id="error-detail"></pre>
+  </section>
+  <details id="notes" hidden>
+    <summary id="notes-title"></summary>
+    <ul id="warnings"></ul>
+    <pre id="printed"></pre>
+  </details>
+</main>
+<footer>
+  <button id="play" title="Play or pause (space)">Play</button>
+  <input id="scrub" type="range" min="0" max="0" step="1" value="0" aria-label="Frame">
+  <output id="time"></output>
+  <button id="mute" title="Sound on or off (m)" hidden>Mute</button>
+  <select id="zoom" aria-label="Zoom" title="Zoom (0 fits, 1 to 4)">
+    <option value="fit">Fit</option>
+    <option value="0.5">50%</option>
+    <option value="1">100%</option>
+    <option value="2">200%</option>
+    <option value="4">400%</option>
+  </select>
+</footer>
+</body>
+</html>

@@ -46,6 +46,7 @@ const SWITCHES: &[&str] = &[
     "all",
     "sheet",
     "no-sounds",
+    "open",
 ];
 
 impl Common {
@@ -174,11 +175,26 @@ impl Common {
         } else {
             std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?
         };
-        // PostScript is bytes; a movie program is text. Latin-1 bytes in
-        // strings survive as the characters they are.
-        let text = String::from_utf8(bytes)
-            .unwrap_or_else(|e| e.into_bytes().iter().map(|b| *b as char).collect());
-        Ok((path, text))
+        Ok((path, program_text(bytes)))
+    }
+
+    /// The folders the program may read from: its own, and nothing else,
+    /// unless told otherwise. An untrusted one reads only the built-in
+    /// libraries.
+    pub fn may_read(&self) -> Option<Vec<PathBuf>> {
+        if !self.read_roots.is_empty() {
+            Some(self.read_roots.clone())
+        } else if self.untrusted {
+            Some(Vec::new())
+        } else {
+            self.file.as_ref().and_then(|f| f.parent()).map(|d| {
+                vec![if d.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    d.to_path_buf()
+                }]
+            })
+        }
     }
 
     /// The engine options these flags ask for. `default_scale` applies when
@@ -216,21 +232,6 @@ impl Common {
             budget.setup = budget.setup.with_max_memory(1 << 30);
             budget.frame = budget.frame.with_max_memory(1 << 30);
         }
-        // A program reads files beside itself, and nothing else, unless told
-        // otherwise. An untrusted one reads only the built-in libraries.
-        let read_roots = if !self.read_roots.is_empty() {
-            Some(self.read_roots.clone())
-        } else if self.untrusted {
-            Some(Vec::new())
-        } else {
-            self.file.as_ref().and_then(|f| f.parent()).map(|d| {
-                vec![if d.as_os_str().is_empty() {
-                    PathBuf::from(".")
-                } else {
-                    d.to_path_buf()
-                }]
-            })
-        };
         let motion_blur = if self.has("no-blur") {
             Some(None)
         } else {
@@ -252,7 +253,7 @@ impl Common {
             signals,
             budget,
             motion_blur,
-            read_roots,
+            read_roots: self.may_read(),
             base_dir: self
                 .file
                 .as_ref()
@@ -264,6 +265,12 @@ impl Common {
             clock: Some(clock),
         })
     }
+}
+
+/// A program's bytes as text. PostScript is bytes; a movie program is text.
+/// Latin-1 bytes in strings survive as the characters they are.
+pub fn program_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|b| *b as char).collect())
 }
 
 /// Seconds since the first call: the clock the engine times a program's

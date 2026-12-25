@@ -39,6 +39,8 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
                                        #    a smaller GIF
 ```
 
+- When a person is watching, `psanim watch movie.ps --open` plays the film
+  in a page that follows every save. It does not replace `check` and `sheet`.
 - `check` is cheap (milliseconds per frame) and catches most mistakes
   before you look at anything: errors with the frame number and a
   backtrace through your own procedures, blank frames, a movie that never

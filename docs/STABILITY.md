@@ -101,6 +101,8 @@ release may add a word whose name a movie already uses for its own.
   are polished freely. The website too.
 - **Timings and the defaults of limits**: speed, step counts, the default
   budgets. Set a limit explicitly when a host relies on it.
+- **The lines `psanim watch --json` writes** ([cli.md](cli.md), "`watch`,
+  in detail").
 - **The results of the MCP tools** (their fields), and **anything the docs
   mark experimental**.
 
@@ -112,6 +114,8 @@ release may add a word whose name a movie already uses for its own.
   dictionaries, and anything the prelude defines that the vocabulary
   table does not list. A movie that relies on one may break in any
   release.
+- **What the page of `psanim watch` asks its server for**: the addresses
+  and the answers.
 - `psanim-wasm`'s Rust API, the Rust modules, and the repository's file
   layout.
 
