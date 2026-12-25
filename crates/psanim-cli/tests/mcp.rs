@@ -1337,8 +1337,8 @@ fn a_size_read_from_the_sound_is_held_to_the_pixel_limit() {
 }
 
 /// `audio_gain` still finds the `audio` it needs, and the render still
-/// muxes it. Into FFV1 and FLAC: ffmpeg 9.1's AAC encoder never finishes
-/// this sound, a mono tone after a quarter second of silence.
+/// muxes it: into an MP4, for this sound, a mono tone after a quarter
+/// second of silence, is one ffmpeg 9.1 could encode for ever (#733).
 #[test]
 fn a_render_job_takes_a_soundtrack_and_its_level() {
     if !have_ffmpeg() {
@@ -1355,13 +1355,13 @@ fn a_render_job_takes_a_soundtrack_and_its_level() {
     assert!(msg.contains("audio_gain needs audio"), "{msg}");
     let (t, _) = c.call_ok(
         "start_render",
-        json!({"source": LEVEL, "out_path": "a.mkv", "format": "ffv1", "audio": "tone.wav",
+        json!({"source": LEVEL, "out_path": "a.mp4", "audio": "tone.wav",
                "audio_offset": 0.25, "audio_gain": -3}),
     );
     let job = facts(&t)["job_id"].as_str().unwrap().to_string();
     wait_for(&mut c, &job, "done");
     let (t, _) = c.call_ok("render_result", json!({"job_id": job}));
-    assert_eq!(facts(&t)["audio"]["codec"], "flac", "{t}");
+    assert_eq!(facts(&t)["audio"]["codec"], "aac", "{t}");
     let l = levels(&t);
     assert!(l[0] < 0.03 && (l[5] - 0.9).abs() < 0.03, "{l:?}");
 }

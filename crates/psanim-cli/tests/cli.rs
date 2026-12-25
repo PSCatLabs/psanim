@@ -709,6 +709,106 @@ fn render_audio_muxes_a_soundtrack_in_sync_with_the_frames() {
     );
 }
 
+/// An MP4 with sound ends, with its sound as it was, for sounds that kept
+/// ffmpeg 9.1's AAC encoder busy for ever (#733): each starts after
+/// silence. With the `twoloop` coder the two tones hung, and the sound
+/// that differs side to side; with 9.1's default coder and rate, the
+/// tones and the noise. CI's macOS and Windows jobs have 9.1.
+#[test]
+fn an_mp4_ends_for_sounds_that_start_after_silence() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let ps = movie(
+        "after_silence",
+        "<< /Size [64 48] /Duration 1.5 /FPS 30 >> animation /scene { } def",
+    );
+    let sine = |hz: f64, i: usize| (std::f64::consts::TAU * hz * i as f64 / 48_000.0).sin();
+    // Noise, the same on every run (xorshift64).
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let noise: Vec<f64> = (0..48_000)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as f64 / u64::MAX as f64 * 2.0 - 1.0
+        })
+        .collect();
+    let both = |i: usize| vec![0.95 * sine(1000.0, i), 0.95 * sine(220.0, i).signum()];
+    type Sound<'a> = &'a dyn Fn(usize) -> Vec<f64>;
+    for (name, offset, sound) in [
+        ("tone", 0.25, &(|i| vec![0.12 * sine(1000.0, i)]) as Sound),
+        ("low", 0.25, &|i| vec![0.9 * sine(220.0, i)]),
+        ("sides", 0.4, &both),
+        ("noise", 0.25, &|i| vec![0.5 * noise[i]]),
+    ] {
+        let channels = sound(0).len();
+        let mut raw = Vec::new();
+        for i in 0..48_000 {
+            for v in sound(i) {
+                raw.extend_from_slice(&((v * 32767.0).round() as i16).to_le_bytes());
+            }
+        }
+        // A WAV of `raw`: 16-bit PCM at 48 kHz.
+        let mut wav = b"RIFF".to_vec();
+        wav.extend_from_slice(&(36 + raw.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0");
+        wav.extend_from_slice(&(channels as u16).to_le_bytes());
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&(96_000 * channels as u32).to_le_bytes());
+        wav.extend_from_slice(&(2 * channels as u16).to_le_bytes());
+        wav.extend_from_slice(b"\x10\0data");
+        wav.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&raw);
+        let track = dir.join(format!("after_silence_{name}.wav"));
+        std::fs::write(&track, wav).unwrap();
+        let out = dir.join(format!("after_silence_{name}.mp4"));
+        let offset_arg = offset.to_string();
+        let (code, r, _) = run_raw(&[
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--audio".as_ref(),
+            track.as_os_str(),
+            "--audio-offset".as_ref(),
+            offset_arg.as_ref(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ]);
+        assert_eq!(code, 0, "{name}: {r}");
+        assert_eq!(r["audio"]["codec"], "aac", "{name}: {r}");
+        // The film's sound, with the channels the file had.
+        let decoded = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-map", "0:a", "-f", "s16le", "-"])
+            .output()
+            .unwrap();
+        assert!(decoded.status.success(), "{name}");
+        let got: Vec<f64> = (decoded.stdout.as_chunks::<2>().0.iter())
+            .map(|s| f64::from(i16::from_le_bytes(*s)) / 32767.0)
+            .collect();
+        let seconds = got.len() as f64 / channels as f64 / 48_000.0;
+        assert!((seconds - 1.5).abs() < 0.05, "{name}: {seconds} s");
+        let start = (offset * 48_000.0) as usize;
+        for c in 0..channels {
+            // The level of what plays, away from its ends, and the silence.
+            let rms = |from: usize, to: usize, at: &dyn Fn(usize) -> f64| {
+                let sum: f64 = (from..to).map(|i| at(i) * at(i)).sum();
+                (sum / (to - from) as f64).sqrt()
+            };
+            let played = |i: usize| got[i * channels + c];
+            let level = rms(start + 9_600, start + 38_400, &played);
+            let want = rms(9_600, 38_400, &|i| sound(i)[c]);
+            let db = 20.0 * (level / want).log10();
+            assert!(db.abs() < 0.5, "{name}, channel {c}: {db} dB off");
+            let before = rms(0, start - 4_800, &played);
+            assert!(before < 0.01, "{name}, channel {c}: {before} in silence");
+        }
+    }
+}
+
 /// A simulation at 60 ticks a second, filmed at 30, that clicks every
 /// 0.75 s (ticks 0, 45, 90, 135), each panned as `pan` says.
 fn clicking(name: &str, extra: &str) -> PathBuf {
