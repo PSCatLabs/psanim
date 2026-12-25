@@ -694,7 +694,7 @@ const BREAKS = [
   { name: "a step's sounds are not played", from: "  if (running()) sound(t);", to: "", fails: [ONCE, AGAIN, SLOW] },
   { name: "a step's sounds do not come again in the next round", from: "    jump(t % end);", to: "    seek(t % end);", fails: [ONCE] },
   { name: "a step's sounds play again and again", from: "  heard = to;", to: "", fails: [ONCE, AGAIN, SLOW] },
-  { name: "every voice has the same samples", from: "const v = voice(id);", to: "const v = voices.values().next().value;", fails: [ONCE] },
+  { name: "every voice has the same samples", from: "const v = voice(queue[0].id);", to: "const v = voices.values().next().value;", fails: [ONCE] },
   { name: "a step's sound rings on when paused", from: "  for (const r of ringing) fade(r);", to: "", fails: [AGAIN] },
   { name: "the slider sounds the frames it goes over", from: "  jump(Math.max(0, Math.min(last(), k)) / film.movie.fps);", to: "  jump(Math.max(0, Math.min(last(), k)) / film.movie.fps);\n  sound(base);", fails: [AGAIN] },
   { name: "a save plays the sounds before it again", from: "  heard = frameAt(base) - 1;\n  $", to: "  heard = done = -1;\n  $", fails: [AGAIN] },
@@ -728,6 +728,11 @@ const run = async (browser, name, edit) => {
   }
 };
 
+// Each break still finds its text: looked at in every run, so that a
+// change to the page that moves it is seen at once.
+const script = readFileSync(join(root, "crates/psanim-cli/src/watch/page.js"), "utf8").replaceAll("\r\n", "\n");
+for (const b of BREAKS) broken(b)(script);
+
 let ran = 0;
 let bad = 0;
 try {
@@ -741,9 +746,7 @@ try {
     }
     say(`${name} ${browser.version()}`);
     if (prove) {
-      const script = readFileSync(join(root, "crates/psanim-cli/src/watch/page.js"), "utf8");
       for (const b of BREAKS) {
-        broken(b)(script);
         for (const check of b.fails) {
           ran += 1;
           const { why } = await run(browser, check, broken(b));
