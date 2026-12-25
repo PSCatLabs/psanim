@@ -251,13 +251,18 @@ note: the film ends at 20.00 s and the song at 12.00 s: the last 8.00 s have no 
 It is no warning and changes no exit code: a film may well use a part of
 its song. `--audio-offset` moves the song's end, and the frames drawn are
 what is compared: with `--from` and `--to`, only whether the song covers
-them, since a range that stops early cuts it on purpose. Nothing is said
-of a difference under a tenth of a second or a frame and a half, nor where
-the song gave the film its length, such as four seconds after the last
-beat. To tell, the movie is loaded once more without its signals: it has
-another length then, or does not load. (That load is bounded, for a movie
-that waits in setup for a sound.) The song's length is its analysis's, so
-`check` needs no ffprobe for it.
+them, since a range that stops early cuts it on purpose. A difference under
+a tenth of a second, or a frame and a half, is not one. A GIF or a PNG
+sequence has no sound, so `render` says nothing there.
+
+Nothing is said either where the film's length was worked out from the
+song: cut on one of its beats, or, for a film that goes on after it, from
+where it ends (four seconds after the last beat). A film cut on a beat the
+song does not have gets the note. To tell, the movie is loaded once more:
+without the song, or without its levels and its last beat and onset. The
+length then differs, or the movie does not load. (That load is bounded, for
+a movie that waits in setup for a sound.) The song's length is its
+analysis's, so `check` needs no ffprobe for it.
 
 Sync was measured on a movie that flashes white on every whole second,
 muxed with a WAV that clicks on every whole second (the test

@@ -1036,17 +1036,18 @@ fn check_notes_a_film_and_a_song_of_two_lengths() {
     none(&long, &["--audio-offset", "4"]);
     one(&long, &["--audio-offset", "-2"], "the song at 6.00 s");
     one(&long, &["--audio-offset", "-9"], "none of the song plays");
-    one(
-        &short,
-        &["--audio-offset", "6"],
-        "the song starts at 6.00 s",
-    );
+    one(&short, &["--audio-offset", "6"], "it starts at 6.00 s");
     // The frames drawn: a part of a film that has its song throughout says
     // nothing, and `--to` is what cuts it.
     none(&long, &["--from", "1", "--to", "7"]);
     none(&short, &["--to", "3"]);
     one(&long, &["--to", "10"], "the frames end at 10.00 s");
     one(&long, &["--from", "9"], "none of the song plays");
+    one(
+        &long,
+        &["--audio-offset", "4", "--to", "3"],
+        "it starts at 4.00 s",
+    );
     // Signals that are given leave the song's length known.
     std::fs::write(d.join("own.csv"), "t,audio.level\n0,0.5\n").unwrap();
     let own = d.join("own.csv");
@@ -1055,12 +1056,32 @@ fn check_notes_a_film_and_a_song_of_two_lengths() {
         &["--signals", own.to_str().unwrap()],
         "the song at 8.00 s",
     );
-    // The song gave the length: some time after its last beat. And a movie
-    // that waits for its sound ends the look without it.
-    let beat = "/T /audio.beat 15 eventtime dup 1e5 gt { pop 3 } { 4 add } ifelse def";
-    none(&film("beat", beat, "T"), &[]);
+    // The song gave the length: a beat to cut on, some time after the last
+    // beat there is, or where the level falls. And a movie that waits for
+    // its sound ends the look without it.
+    let beatat = "/audio.beat tempo /beatat { /audio.beat 1 index eventtime dup 1e5 gt { pop counts } { exch pop } ifelse } def /n 0 def { /audio.beat n eventtime 1e5 gt { exit } if /n n 1 add def } loop";
+    let on = |name: &str, length: &str| film(name, beatat, length);
+    none(&on("on_a_beat", "7 beatat 0.3 add"), &[]);
+    none(&on("after_the_last", "n 1 sub beatat 4 add"), &[]);
+    let level = "/T 1 def 0 0.1 7 { dup /audio.level exch signalat 0 gt { /T exch def } { pop } ifelse } for";
+    none(&film("by_the_level", level, "T 5 add"), &[]);
     let waits = "/T 0 def { /T T 0.01 add def /audio.level T signalat 0.1 gt { exit } if } loop";
     none(&film("waits", waits, "T 4 add"), &[]);
+    // But not a beat the song does not have: the fallback made the length.
+    one(
+        &on("past_the_last", "28 beatat"),
+        &[],
+        "the song at 8.00 s: the last ",
+    );
+    // Nor signals of the author's own.
+    std::fs::write(d.join("end.csv"), "t,end\n0,11\n").unwrap();
+    let end = d.join("end.csv");
+    let own = film("own", "", "/end signal 0 eq { 3 } { /end signal } ifelse");
+    one(
+        &own,
+        &["--signals", end.to_str().unwrap()],
+        "the film ends at 11.00 s",
+    );
     // No song, no note.
     assert!(notes(&long, &[]).is_empty());
 }

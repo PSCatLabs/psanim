@@ -479,7 +479,7 @@ where both can read them, above `animation`: a `storyboard`'s names
 ## The film and the song are not the same length
 
 `check` and `render` print a note with both lengths, and it may be what you
-meant. A film longer than the song ends in silence, with no beats
+meant (a length worked out from the song's own beats gets none). A film longer than the song ends in silence, with no beats
 (`kick` stays 0); a shorter one cuts the song off, with a fade of a
 twentieth of a second. `psanim analyze song.ogg` prints the song's length,
 and where its sound ends:
