@@ -3789,6 +3789,151 @@ fn a_rulers_ticks_cross_fade_while_its_range_moves() {
 }
 
 #[test]
+fn bars_keep_the_callers_opacity_from_the_first_to_the_last() {
+    let up = "[ 20 20 160 80 ] [ 0 4 ] [ 0 40 ] plotframe";
+    let across = "[ 20 20 160 80 ] [ 0 40 ] [ 0 4 ] plotframe";
+    let flat = "[ 30 30 30 30 ] <<";
+    let parts = "[ [ 30 15 ] [ 30 15 ] [ 30 15 ] [ 30 15 ] ] <<";
+    let stacked = "[ [ 15 15 ] [ 15 15 ] [ 15 15 ] [ 15 15 ] ] << /Stack true";
+    // A pixel in the first bar and one in the last, clear of the numbers.
+    let (columns, rows) = ([(28, 94), (148, 94)], [(22, 34), (22, 94)]);
+    for (frame, data, word, spots) in [
+        (up, flat, "bars", columns),
+        (across, flat, "hbars", rows),
+        (up, stacked, "bars", columns),
+        (across, stacked, "hbars", rows),
+        (up, parts, "bars", columns),
+        (across, parts, "hbars", rows),
+    ] {
+        let at = |alpha: &str| {
+            let mut m = load(&format!(
+                "/scene {{ {alpha} setalpha {frame} {data} /Values true >> {word} }} def"
+            ));
+            pixels(&mut m, 0.0)
+        };
+        let (full, faded) = (at("1"), at("0.3"));
+        let like = |i: usize| (f64::from(faded[i]) - 0.3 * f64::from(full[i])).abs() <= 5.0;
+        for (x, y) in spots {
+            let i = 4 * (y * 200 + x);
+            assert!(
+                full[i..i + 3].iter().any(|&c| c > 40),
+                "{data} {word}: a bar at {x} {y}"
+            );
+            assert!(
+                (i..i + 3).all(like),
+                "{data} {word}: the bar at {x} {y} is {:?} of {:?}",
+                &faded[i..i + 3],
+                &full[i..i + 3]
+            );
+        }
+        // A stack's numbers lie on its parts; the others' stand clear, so the
+        // whole picture is the opaque one at 0.3 (a few levels off where two
+        // digits touch).
+        if data != stacked {
+            let off = (0..full.len()).filter(|i| i % 4 != 3 && !like(*i)).count();
+            assert_eq!(off, 0, "{data} {word}: the numbers keep it too");
+        }
+    }
+}
+
+#[test]
+fn library_words_draw_at_the_callers_opacity_and_leave_it_alone() {
+    // (setup, words): each paints something at 1, nothing at 0, and the
+    // opacity after it is the one before it.
+    const FRAME: &str = "[ 40 30 120 60 ] [ 0 4 ] [ 0 40 ] plotframe";
+    const LINE: &str = "[ [ 0 5 ] [ 1 20 ] [ 4 33 ] ]";
+    const CODE: &str = "/code (let a = 1;\nlet b = 2;) /rust codetokens def
+        /rows (let a = 1;) (let c = 1;) /rust diffrows def";
+    let mut rows: Vec<(String, String)> = [
+        ("", "FRAME << /XLabel (x) /YLabel (y) >> plotaxes"),
+        ("", "FRAME << /XNames [ (a) (b) ] /YLabel (y) /YLabelAt /top /Fade true >> plotaxes"),
+        ("", "FRAME [ 10 20 30 ] << >> bars"),
+        ("", "[ 40 30 120 60 ] [ 0 40 ] [ 0 3 ] plotframe [ 10 20 30 ] << /Names [ (a) (b) (c) ] >> hbars"),
+        ("", "FRAME [ [ 5 10 ] [ 10 5 ] ] << /Stack true /Parts [ (a) (b) ] >> bars"),
+        ("", "[ 30 20 ] [ 20 20 160 80 ] << /Parts [ (a) (b) ] >> waffle"),
+        ("", "[ 20 40 160 40 ] [ 0 10 ] << /Minor 2 >> ruler"),
+        ("", "[ 3 2 1 ] [ 20 20 160 80 ] << /Center (a) >> donut"),
+        ("", "FRAME << /Y 20 /Label (x) >> plotrule"),
+        ("", "FRAME << /X 2 /Label (x) >> plotrule"),
+        ("", "FRAME 2 20 << /Label (x) >> plotmark"),
+        ("", "FRAME [ LINE [ [ 0 5 ] [ 4 32 ] ] ] [ (one) (two) ] << >> serieslabels"),
+        ("", "FRAME LINE 2 << /XDecimals 0 >> tracer"),
+        ("", "[ 1 4 2 5 ] [ 20 20 160 80 ] << >> sparkline"),
+        ("", "[ 1 4 2 -5 3 ] [ 20 20 160 80 ] << >> horizon"),
+        ("", "[ [ 1 2 ] [ 3 4 ] ] [ 20 20 160 80 ] << >> heatmap"),
+        ("", "60 [ 20 20 160 80 ] << /Unit (%) /Label (x) >> dial"),
+        ("", "100 60 20 /good statuslight"),
+        ("", "[ 20 20 160 80 ] << /Title (x) /Status /good >> panel pop"),
+        ("", "60 [ 20 20 160 80 ] << /Title (x) /Delta 3 /Spark [ 1 2 3 2 ] >> stattile"),
+        ("CODE", "code [ 20 20 160 80 ] << /Title (a.rs) /Numbers true /Focus [ 1 ] /Reveal 0.8 >> codeblock"),
+        ("CODE", "rows [ 20 20 160 80 ] << /Title (a.rs) >> 0.5 codediff"),
+        ("", "[ 60 40 40 30 ] 0.6 spotlight"),
+        ("", "[ 60 40 40 30 ] << /Amount 0.6 /Feather 8 >> spotlight"),
+        ("", "[ [ -1 2 (hello) ] ] [ 20 20 160 80 ] << >> captions"),
+        ("", "[ [/pair (Role) (Name)] ] << /Size 12 /Gutter 40 /Fade 0 >> 73 creditsat"),
+        ("", "[ [/proc { 1 0 0 setrgbcolor -5 -5 10 10 rectfill } 20] ] << /Fade 0 >> 70 creditsat"),
+        ("/m << >> pachinkonew def", "100 60 0 m /Skin get /nail get exec"),
+        (
+            "/m << /Pockets [ << /Cup [ 100 60 ] /Role /win /Pay 1 >> ] >> pachinkonew def",
+            "m m /Skin get /pockets get exec",
+        ),
+        (
+            "/m << >> pachinkonew def m /World << /Balls [ [ 100 60 500 0 1 false ] ] >> put m /Flights [ [ 60 60 0 ] ] put",
+            "m m /Skin get /balls get exec",
+        ),
+    ]
+    .iter()
+    .map(|(setup, words)| {
+        let words = words.replace("FRAME", FRAME).replace("LINE", LINE);
+        (setup.replace("CODE", CODE), words)
+    })
+    .collect();
+    let names = eval_at("", "emojinames { =only ( ) print } forall", 0.0);
+    assert!(names.split_whitespace().count() >= 12, "{names}");
+    for name in names.split_whitespace() {
+        rows.push((
+            String::new(),
+            format!("/title 40 face 60 40 moveto /{name} emoji"),
+        ));
+    }
+    let mut wrong = Vec::new();
+    for (setup, words) in rows {
+        let at = |before: &str, words: &str, after: &str| {
+            let mut m = load(&format!(
+                "{setup} /scene {{ 0.35 0.5 0.2 setrgbcolor 0 0 width height rectfill
+                   {before} {words} {after} }} def"
+            ));
+            m.take_output();
+            let f = m
+                .render_at(0.0)
+                .unwrap_or_else(|e| panic!("{words}: {e}"))
+                .premultiplied
+                .to_vec();
+            (f, m.take_output())
+        };
+        let (bare, _) = at("", "", "");
+        let differs = |f: &[u8]| f.iter().zip(&bare).any(|(a, b)| a.abs_diff(*b) > 1);
+        assert!(
+            differs(&at("", &words, "").0),
+            "{words} draws nothing at all"
+        );
+        let (none, left) = at("0 setalpha", &words, "currentalpha 0 eq ==");
+        if differs(&none) {
+            wrong.push(format!("paints at 0: {words}"));
+        }
+        let (_, left_part) = at(
+            "0.3 setalpha",
+            &words,
+            "currentalpha 0.3 sub abs 1e-6 lt ==",
+        );
+        if left.trim() != "true" || left_part.trim() != "true" {
+            wrong.push(format!("changes the opacity: {words}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_waffle_fades_as_one_picture_and_no_cell_jumps_when_it_is_full() {
     // One cell, 20 to 80, its backing red and its fill blue.
     let frame = |before: &str, options: &str| {
