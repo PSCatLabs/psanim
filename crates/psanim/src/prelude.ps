@@ -1730,3 +1730,17 @@ end
 % The prelude's own words, as the libraries' will be when they load: a
 % component sees these whatever names the movie defines (see .mkinst).
 /.base userdict dup length 256 add dict copy def
+
+% /name value .redefined -> bool
+%   whether value, what the movie's /name is now, took the place of an
+%   operator or of a word of psanim's (see redefined_hint in engine.rs).
+%   Run after an error, when the movie's names may be anything: all here is
+%   bound. The painters `onplane` puts in front of the built-ins do not count.
+/.redefined {
+  1 index .planeops exch 2 copy known { get 1 index eq } { pop pop false } ifelse
+  { pop pop false } {
+    1 index .base exch 2 copy known
+    { get dup xcheck { eq not exch pop } { pop pop pop false } ifelse }
+    { pop pop pop //systemdict exch known } ifelse
+  } ifelse
+} bind def

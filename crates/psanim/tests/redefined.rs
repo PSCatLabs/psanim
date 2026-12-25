@@ -325,3 +325,71 @@ fn every_failing_frame_says_it_and_the_movie_goes_on() {
     }
     m.render_frame(8).unwrap();
 }
+
+#[test]
+fn the_question_is_asked_whatever_the_movie_has_named() {
+    // The words the engine asks with are the movie's by now.
+    for name in [
+        "begin",
+        "end",
+        "known",
+        "get",
+        "eq",
+        "not",
+        "pop",
+        "exch",
+        "index",
+        "copy",
+        "xcheck",
+        "ifelse",
+        "systemdict",
+        "userdict",
+    ] {
+        let e = error(&format!(
+            "/{name} (mine) def /sub [0 0 9 9] def /scene {{ 5 3 sub 1 add newpath }} def"
+        ));
+        assert_eq!(named(&e), "sub (line 2)", "{name}: {e}");
+    }
+}
+
+#[test]
+fn a_frame_after_a_failed_one_is_the_frame_it_would_have_been() {
+    // The failure is in what draws, not in what keeps the state.
+    let fails = "now 0.25 lt { 5 3 sub 1 add pop } if";
+    let ball = "0.2 0.6 0.9 setrgbcolor n 9 mul 40 60 60 rectfill";
+    for (extra, body) in [
+        (
+            "",
+            format!("/n {{ now 10 mul }} def /scene {{ {fails} {ball} }} def"),
+        ),
+        (
+            "/StepRate 10",
+            format!("/n 0 def /step {{ /n n 1 add def }} def /scene {{ {fails} {ball} }} def"),
+        ),
+        (
+            "/Persist true",
+            format!("/n 0 def /scene {{ /n n 1 add def {ball} }} def /overlay {{ {fails} }} def"),
+        ),
+    ] {
+        let source = format!(
+            "<< /Size [320 180] /Duration 2 /FPS 10 {extra} >> animation
+             /sub [0 0 9 9] def {body}"
+        );
+        let load = || Movie::load(&source, &Options::default()).unwrap();
+        let (mut failed, mut clean) = (load(), load());
+        for k in 0..2 {
+            let e = failed.render_frame(k).unwrap_err();
+            assert_eq!(named(&e), "sub (line 2)", "{extra}: {e}");
+        }
+        for k in [5, 8] {
+            let (a, b) = (
+                failed.render_frame(k).unwrap(),
+                clean.render_frame(k).unwrap(),
+            );
+            assert!(
+                a.premultiplied == b.premultiplied,
+                "{extra}: frame {k} differs"
+            );
+        }
+    }
+}

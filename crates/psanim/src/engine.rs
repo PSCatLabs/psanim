@@ -3072,20 +3072,12 @@ fn is_redefined(interp: &mut Interp, name: &str) -> bool {
     if matches!(&now, Value::Other(o) if o.type_name() == "operatortype") {
         return false;
     }
-    // The painters `onplane` puts in front of the built-ins are its own.
-    let probe = format!(
-        "systemdict begin
-         .planeops /{name} known {{ dup .planeops /{name} get eq }} {{ false }} ifelse
-         {{ pop false }} {{
-           .base /{name} known
-           {{ .base /{name} get dup xcheck {{ eq not }} {{ pop pop false }} ifelse }}
-           {{ pop systemdict /{name} known }} ifelse
-         }} ifelse end"
-    );
+    let below = interp.operand_count();
+    interp.push_name(name);
     let yes = interp.push_value(&now).is_ok()
-        && interp.run_str(&probe).is_ok()
+        && interp.run_str(".redefined").is_ok()
         && matches!(interp.pop_value(), Ok(Value::Bool(true)));
-    interp.clear_operands();
+    while interp.operand_count() > below && interp.pop_value().is_ok() {}
     yes
 }
 

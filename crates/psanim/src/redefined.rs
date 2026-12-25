@@ -259,13 +259,7 @@ fn takes_and_leaves(name: &str) -> Option<(usize, usize)> {
         "pathbbox" => (0, 4),
         "pop" | "show" | "print" | "=" | "==" | "begin" | "setfont" | "setgray" | "rotate"
         | "setlinewidth" | "setlinecap" | "setlinejoin" | "setalpha" | "setmatrix" | "concat"
-        | "run" | "if" | "repeat" | "loop" | "forall" | "for" | "srand" | "setmiterlimit" => {
-            match name {
-                "if" | "repeat" | "forall" => (2, 0),
-                "for" => (4, 0),
-                _ => (1, 0),
-            }
-        }
+        | "run" | "srand" | "setmiterlimit" => (1, 0),
         "neg" | "abs" | "round" | "ceiling" | "floor" | "truncate" | "sqrt" | "sin" | "cos"
         | "ln" | "log" | "not" | "length" | "cvi" | "cvr" | "cvn" | "cvx" | "cvlit" | "type"
         | "xcheck" | "load" | "array" | "string" | "dict" | "findfont" => (1, 1),
@@ -286,14 +280,14 @@ fn takes_and_leaves(name: &str) -> Option<(usize, usize)> {
 }
 
 /// How many operands one side of a stack note lists: `box [ v0 v1 ] opts`
-/// is three, `-` none. `None` when it depends (`x | null`).
+/// is three, `-` none. `None` when it depends (`x | null`, `t v ...`).
 fn operands(side: &str) -> Option<usize> {
     let (mut depth, mut n) = (0i32, 0);
     for word in side.split_whitespace() {
         if depth == 0 {
             match word {
                 "-" => continue,
-                "|" | "or" => return None,
+                "|" | "or" | "..." => return None,
                 _ => n += 1,
             }
         }
@@ -494,13 +488,7 @@ impl<'a> Reader<'a> {
         if depth > DEPTH || !self.seen.insert((body, to)) {
             return None;
         }
-        // Within its statement: a `def` before it took what was there.
-        let tokens = &self.p.bodies[body].tokens;
-        let from = tokens[..to]
-            .iter()
-            .rposition(|t| is_def(&t.item))
-            .map_or(0, |k| k + 1)
-            .max(to.saturating_sub(WINDOW));
+        let from = self.statement(body, to);
         let mut next: Vec<&str> = Vec::new();
         let mut blocks = Vec::new();
         // What failed is itself such a name: not for a word that takes
@@ -527,6 +515,8 @@ impl<'a> Reader<'a> {
                 if self.meant_as_the_operator(body, at, name) && self.p.looked_up(body, name) {
                     return Some(name.clone());
                 }
+            } else if self.effect(body, at, 0).is_some_and(|e| e.1 == 0) {
+                // It left nothing to take.
             } else if ours {
                 next.push(name);
             } else {
@@ -630,7 +620,12 @@ impl<'a> Reader<'a> {
         if to >= self.p.bodies[body].tokens.len() {
             return above == 0;
         }
-        let takes = self.effect(body, to, 0).map_or(1, |e| e.0);
+        let takes = match self.item(body, to) {
+            Some(Item::Name(n)) if n == "for" => 4,
+            Some(Item::Name(n)) if n == "ifelse" => 3,
+            Some(Item::Name(n)) if matches!(n.as_str(), "if" | "forall" | "repeat") => 2,
+            _ => self.effect(body, to, 0).map_or(1, |e| e.0),
+        };
         takes + under > above
     }
 
@@ -654,9 +649,27 @@ impl<'a> Reader<'a> {
                 return Some((1, self.effect(body, at + 2, nesting + 1)?.0 + 1));
             }
             "ifelse" => {
-                let b = block(self, 1)?;
-                let (takes, leaves) = self.body_effect(b, nesting + 1)?;
-                return Some((takes + 3, leaves));
+                let yes = self.body_effect(block(self, 2)?, nesting + 1)?;
+                let no = self.body_effect(block(self, 1)?, nesting + 1)?;
+                // The branches may reach down differently for the same sum.
+                let takes = yes.0.max(no.0);
+                let leaves = takes - yes.0 + yes.1;
+                return (leaves == takes - no.0 + no.1).then_some((takes + 3, leaves));
+            }
+            // Known when their procedure leaves the stack as high as it was.
+            "if" => {
+                let (takes, leaves) = self.body_effect(block(self, 1)?, nesting + 1)?;
+                return (takes == leaves).then_some((takes + 2, leaves));
+            }
+            "for" | "forall" | "repeat" | "loop" => {
+                let (own, given) = match name.as_str() {
+                    "for" => (4, 1),
+                    "forall" => (2, 1),
+                    "repeat" => (2, 0),
+                    _ => (1, 0),
+                };
+                let effect = self.body_effect(block(self, 1)?, nesting + 1)?;
+                return (effect == (given, 0)).then_some((own, 0));
             }
             "exec" => {
                 let b = block(self, 1)?;
@@ -693,15 +706,22 @@ impl<'a> Reader<'a> {
         }
         // For one that calls itself.
         self.effects.insert(body, None);
-        let effect = self.read_effect(body, nesting);
+        let effect = self.read_effect(body, 0, self.p.bodies[body].tokens.len(), nesting);
         self.effects.insert(body, effect);
         effect
     }
 
-    fn read_effect(&mut self, body: usize, nesting: usize) -> Option<(usize, usize)> {
+    /// What the elements of `body` from `from` to before `to` take and leave.
+    fn read_effect(
+        &mut self,
+        body: usize,
+        from: usize,
+        to: usize,
+        nesting: usize,
+    ) -> Option<(usize, usize)> {
         let (mut takes, mut has) = (0usize, 0usize);
         let mut marks = Vec::new();
-        for k in 0..self.p.bodies[body].tokens.len() {
+        for k in from..to {
             let (t, l) = match self.item(body, k)? {
                 Item::Name(n) if n == "[" || n == "<<" => {
                     marks.push(has);
@@ -723,6 +743,34 @@ impl<'a> Reader<'a> {
         Some((takes, has))
     }
 
+    /// Whether the movie's own procedure is called for what it is: with all
+    /// it takes in the statement before it, unless that is what the operator
+    /// takes too. One that cannot be read counts as called so.
+    fn called_as_itself(&mut self, body: usize, at: usize, name: &str) -> bool {
+        let Some((takes, _)) = self.effect(body, at, 0) else {
+            return true;
+        };
+        if takes_and_leaves(name).is_some_and(|e| e.0 == takes) {
+            return false;
+        }
+        let from = self.statement(body, at);
+        match self.read_effect(body, from, at, 0) {
+            Some((0, has)) => has == takes,
+            Some(_) => false,
+            None => true,
+        }
+    }
+
+    /// Where the statement `to` is in starts: a `def` before it took what
+    /// was there.
+    fn statement(&self, body: usize, to: usize) -> usize {
+        self.p.bodies[body].tokens[..to]
+            .iter()
+            .rposition(|t| is_def(&t.item))
+            .map_or(0, |k| k + 1)
+            .max(to.saturating_sub(WINDOW))
+    }
+
     /// Whether `name` at `at` can have been written for the operator, by
     /// what stands before it.
     fn meant_as_the_operator(&mut self, body: usize, at: usize, name: &str) -> bool {
@@ -731,12 +779,12 @@ impl<'a> Reader<'a> {
             // A number in place of `width` or `count` fits where that did.
             return self.names.kind(name) != Some(Kind::Number);
         }
-        // An operand of the caller's, if it is the procedure's first. The
-        // movie's own procedure that takes none is called as itself there.
+        if self.names.kind(name) == Some(Kind::Code) && self.called_as_itself(body, at, name) {
+            return false;
+        }
+        // An operand of the caller's, if it is the procedure's first.
         let Some(before) = at.checked_sub(1) else {
-            return body != 0
-                && (self.names.kind(name) != Some(Kind::Code)
-                    || self.effect(body, at, 0).is_some_and(|e| e.0 > 0));
+            return body != 0;
         };
         let kind = match self.item(body, before) {
             Some(Item::Number) => Kind::Number,
@@ -968,4 +1016,38 @@ fn is_number(word: &str) -> bool {
             base.parse::<u32>()
                 .is_ok_and(|b| (2..=36).contains(&b) && u64::from_str_radix(n, b).is_ok())
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_says_what_a_word_takes_and_leaves() {
+        for (name, effect) in [
+            ("tween", Some((3, 1))),
+            ("subbox", Some((5, 1))),
+            ("ground", Some((0, 0))),
+            ("now", Some((0, 1))),
+            ("cellbounds", None),
+            ("keyframes", Some((1, 1))),
+        ] {
+            assert_eq!(takes_and_leaves(name), effect, "{name}");
+        }
+        // Every note reads, but for those that say it depends.
+        for w in crate::api::API {
+            let depends = w
+                .stack
+                .split_whitespace()
+                .any(|t| matches!(t, "|" | "or" | "..."));
+            assert!(
+                depends || takes_and_leaves(w.name).is_some(),
+                "{}: {}",
+                w.name,
+                w.stack
+            );
+        }
+        assert_eq!(operands("a ... b"), None);
+        assert_eq!(operands("[ a ... ] << /K v >> (two words)"), Some(3));
+    }
 }
