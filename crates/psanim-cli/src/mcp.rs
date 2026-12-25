@@ -806,20 +806,23 @@ fn tool_list(cfg: &Config) -> Value {
                 "count": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Frames to sample (default 16)."},
                 "from": {"type": "number", "minimum": 0, "description": "Start of the time range, seconds."},
                 "to": {"type": "number", "minimum": 0, "description": "End of the time range, seconds."},
-                "sweep": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Scan exactly N runs of frames for pops, and look around every storyboard beat start and reel clip start, with no time limit: the same findings on any machine."}
+                "sweep": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Scan exactly N runs of frames for pops, and look around every storyboard beat start and reel clip start, with no time limit: the same findings on any machine."},
+                "sync": {"type": "string", "maxLength": MAX_TRACK, "description": "Compare the picture with the sound: how many frames early or late the picture's nearest peak of change is at each event of this track (at most 64 of them), with a warning when it is off as a rule. An event track of `audio` or `signals` (audio.beat, audio.onset, or a CSV's own), `cues` for the movie's /Cues, or one cue's name."},
+                "sync_frames": {"type": "integer", "minimum": 0, "maximum": 1000, "description": "How many frames off is still in time, for sync (default 1/15 s, at least 1)."}
             }), &[], true),
             "annotations": annotations("Check a movie", true)
         },
         {
             "name": "sheet",
             "title": "Contact sheet",
-            "description": format!("Render several frames of a movie onto one labelled contact sheet and return it as a PNG you can look at, with the facts as JSON. The way to judge motion and layout from stills: look at it after every check. {roots}"),
+            "description": format!("Render several frames of a movie onto one labelled contact sheet and return it as a PNG you can look at, with the facts as JSON. The way to judge motion and layout from stills: look at it after every check. With `audio` (or signals that hold a sound's) a strip under each row shows the sound's loudness, a tick at each frame shown, and marks at the beats, onsets and /Cues. {roots}"),
             "inputSchema": schema(json!({
                 "count": {"type": "integer", "minimum": 1, "maximum": MAX_SHEET_FRAMES, "description": "Frames spread evenly over the range (default 12)."},
                 "at": {"type": "array", "items": {"type": "number", "minimum": 0}, "maxItems": MAX_SHEET_FRAMES, "description": "Exact times in seconds, instead of count."},
                 "from": {"type": "number", "minimum": 0, "description": "Start of the range, seconds."},
                 "to": {"type": "number", "minimum": 0, "description": "End of the range, seconds."},
                 "seam": {"type": "integer", "minimum": 1, "maximum": 24, "description": "The last N frames then the first N: a loop's join."},
+                "events": {"type": "string", "maxLength": MAX_TRACK, "description": format!("Show the frame at each event of this track and the one before it, instead of at or seam: audio.beat, audio.onset, a signals CSV's own track, `cues` for the movie's /Cues, or one cue's name. count is then how many events (default 8, at most {}), the first ones from `from` on.", MAX_SHEET_FRAMES / 2)},
                 "cols": {"type": "integer", "minimum": 1, "maximum": MAX_SHEET_COLS, "description": "Columns (default 4)."},
                 "thumb": {"type": "integer", "minimum": 32, "maximum": MAX_THUMB, "description": "Width of each frame in pixels (default 320)."},
                 "out_path": out_path(".png")
@@ -955,6 +958,19 @@ const MAX_TEXT_LEN: usize = 512;
 /// All the texts together, as the child's command line holds them (a `"`
 /// or `\` counted twice).
 const MAX_TEXTS_WRITTEN: usize = 12 * 1024;
+
+/// The longest name of an event track (`sync`, `events`), in bytes.
+const MAX_TRACK: usize = 128;
+
+/// An argument that names an event track.
+fn opt_track<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, ToolError> {
+    match opt_str(args, key)? {
+        Some(n) if n.is_empty() || n.len() > MAX_TRACK || n.contains('\0') => {
+            Err(format!("{key} must be the name of an event track, 1 to {MAX_TRACK} bytes").into())
+        }
+        n => Ok(n),
+    }
+}
 
 /// A number as the command line reads it.
 fn num_arg(n: f64) -> String {
@@ -1585,7 +1601,11 @@ fn image_reply(
 fn check(cfg: &Config, args: &Value, cancel: &AtomicBool) -> Result<Value, ToolError> {
     reject_unknown(
         args,
-        &[&PROGRAM_KEYS[..], &["count", "from", "to", "sweep"]].concat(),
+        &[
+            &PROGRAM_KEYS[..],
+            &["count", "from", "to", "sweep", "sync", "sync_frames"],
+        ]
+        .concat(),
     )?;
     let prog = program(cfg, args)?;
     let mut more = Vec::new();
@@ -1594,6 +1614,15 @@ fn check(cfg: &Config, args: &Value, cancel: &AtomicBool) -> Result<Value, ToolE
     }
     if let Some(n) = opt_int(args, "sweep", 1, 64)? {
         more.extend(["--sweep".to_string(), n.to_string()]);
+    }
+    if let Some(name) = opt_track(args, "sync")? {
+        more.extend(["--sync".to_string(), name.to_string()]);
+    }
+    if let Some(n) = opt_int(args, "sync_frames", 0, 1000)? {
+        if !more.iter().any(|a| a == "--sync") {
+            return Err("sync_frames needs sync".into());
+        }
+        more.extend(["--sync-frames".to_string(), n.to_string()]);
     }
     for k in ["from", "to"] {
         if let Some(t) = opt_num(args, k, 0.0, 1e7)? {
@@ -1616,7 +1645,7 @@ fn sheet(cfg: &Config, args: &Value, cancel: &AtomicBool) -> Result<Value, ToolE
         &[
             &PROGRAM_KEYS[..],
             &[
-                "count", "at", "from", "to", "seam", "cols", "thumb", "out_path",
+                "count", "at", "from", "to", "seam", "events", "cols", "thumb", "out_path",
             ],
         ]
         .concat(),
@@ -1650,6 +1679,14 @@ fn sheet(cfg: &Config, args: &Value, cancel: &AtomicBool) -> Result<Value, ToolE
     if let Some(n) = opt_int(args, "seam", 1, 24)? {
         frames = 2 * n as u64;
         more.extend(["--seam".to_string(), n.to_string()]);
+    }
+    if let Some(name) = opt_track(args, "events")? {
+        // Two frames an event.
+        frames = 2 * count.unwrap_or(8) as u64;
+        if frames > MAX_SHEET_FRAMES {
+            return Err(format!("count: 1 to {} with events", MAX_SHEET_FRAMES / 2).into());
+        }
+        more.extend(["--events".to_string(), name.to_string()]);
     }
     if let Some(n) = opt_int(args, "cols", 1, MAX_SHEET_COLS as i64)? {
         more.extend(["--cols".to_string(), n.to_string()]);

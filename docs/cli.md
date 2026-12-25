@@ -48,7 +48,9 @@ is kept per command; past that the text ends with
 | `--count N` | N frames spread evenly (12 for sheet, 16 for check) | sheet, check, render with `--contact-sheet` |
 | `--from T --to T` | a time range | sheet, render, check, bench |
 | `--seam N` | the last N frames, then the first N | sheet |
+| `--events NAME` | the frame at each event of a track, and the one before it; `--count` is then how many events (default 8) | sheet |
 | `--all` | every frame | check |
+| `--sync NAME` | the events the picture is compared with ("Sync", below) | check |
 | `--sweep N` | exactly N runs of 24 frames scanned for pops, and every beat start and reel clip start, the same on any machine | check |
 
 ## Size and timing
@@ -117,6 +119,51 @@ quality (lower is better; default 16 for MP4, 28 for WebM);
 dither", below). `-j N`
 threads (default one per core; stateful and persistent movies use one).
 `-q` quiet. `--cols N`, `--thumb PX` for sheets.
+
+### The sound under a sheet
+
+With `--audio FILE`, or `--signals` that hold a sound's level, beats or
+onsets, `sheet` draws a strip under each row of frames, so sync can be
+judged from a still (#196). `render --contact-sheet` draws the same.
+
+- **Time.** A black arrow and a dotted line stand under the middle of each
+  frame, at its time. Time runs evenly from one to the next. A row's strip
+  starts half way from the frame before it and ends half way to the next
+  row's first frame, so nothing falls between two rows. Where the frames
+  are not evenly spaced, the seconds between two of them are written under
+  the strip. Where the next frame is not later (`--seam`) the strip breaks.
+- **Marks.** A beat (`audio.beat`) is a red triangle with a line through
+  the strip, an onset (`audio.onset`) a blue ring under it, one of the
+  movie's `/Cues` a green diamond, and an event of another track named with
+  `--events` a purple square. Each kind has its own lane, so a beat and its
+  onset both show. Where marks are too close for all their shapes, the
+  lines are thin and only some have one: that says nothing of the beat.
+- **Loudness** is `audio.level` as amplitude, against the sound's loudest
+  moment. It is smoothed (measured over about 45 ms), so on a sheet of
+  neighbouring frames it swells some 40 ms before a hit: read the time from
+  the marks.
+
+To see whether a cut is on the beat, take every frame around it. The
+picture is late by the frames from the beat's line to the first frame that
+changed:
+
+```sh
+psanim sheet film.ps --audio song.ogg --from 1.8 --to 2.6 --count 24 --cols 6
+psanim sheet film.ps --audio song.ogg --events audio.beat    # the first 8 beats
+```
+
+`--events NAME` takes the frame at each event, which is the first drawn at
+or after it, and the frame before it: a film that cuts on the beat shows
+two pictures in each pair. A late film shows the same one twice, which
+does not say how late. NAME is an event track (`audio.beat`,
+`audio.onset`, or a CSV's own, with or without its `!`), `cues` for all of
+the declaration's `/Cues`, or one cue's sound (`thud`). `--from T` starts
+later. A name nothing has is a usage error that lists what there is; so is
+a sound with no such event in the range. `--json` adds `events` (`name`,
+`shown`, `in_range`).
+
+A sheet with no sound among its signals is what it always was, byte for
+byte.
 
 ### A poster and a contact sheet in the same run
 
@@ -843,6 +890,52 @@ a note says so. The look has its own 2 s limit like the beats', and none
 under `--sweep N`. `--json` has it as `reel_scan` (`clip_starts`, the
 clip starts in the checked range after its first frame that are not on a
 beat start's frame; `looked_at`; `ms`); `--all` looks at every frame and skips it.
+
+**Sync.** `check --sync NAME` says how far the picture's changes are from
+the events of a track (names as for `sheet --events`), in a pass of its
+own that changes nothing else in the report:
+
+```sh
+psanim check film.ps --audio song.ogg --sync audio.beat
+```
+
+```
+  sync with audio.beat: 15 of 15 events looked at; where the picture changes most near each
+       0.500s  frame    15  3 frames (0.10 s) late
+       1.000s  frame    30  3 frames (0.10 s) late
+  ...
+    typically 3 frames (0.10 s) late
+```
+
+It compares each frame near an event with the one before it, over the whole
+frame. The nearest peak of that change, at least half way up from the usual
+change there to the largest, is the picture's answer to the event. It is
+counted in frames from the first frame that can show the event: a cut on it
+is `on it`. The search goes half way to the event on either side, and no
+further than half a second. At most 64 events are looked at, spread over
+the range; `--all` takes every one. A range picks the events reported and
+changes no answer: the change may be outside it. Slow frames end the look
+after about 20 seconds, and a note says how many events were left out;
+`--all` and `--sweep N` have no such limit.
+
+The typical offset is the one most events share. Past the tolerance (a
+fifteenth of a second, at least one frame; `--sync-frames N` sets it) it is
+a warning. Single events that are off are a warning for `/Cues` and tracks
+of your own, and a note for `audio.beat` and `audio.onset`, since no film
+answers every beat.
+
+**It is a measurement, not a verdict.** An entrance timed to settle on the
+beat moves most before it, and one that eases in from the beat moves most
+after it. A small change is lost in a large one. The beats are found by
+analysis: a fast song can be read at half its tempo and a slow one at twice
+it (`docs/audio.md`, "Beats"), and they can be the off-beats. Look at the
+sheet the message names before changing anything.
+
+`--json` has `sync` only when it was asked for: `name`,
+`tolerance_frames`, `events` (in the range), `looked_at`, `skipped` (the
+time was up), `typical_frames` and `typical_seconds` (null when no offset
+is shared; above 0 is late), and `looks`, one for each event: `t`, `frame`, `offset_frames` and
+`offset_seconds` (null when no change stands out) and `change`.
 
 **Text.** `check` records the text each sampled frame draws (PSCat's
 record of what `show` painted: the string, its font, its em and its box)

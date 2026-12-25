@@ -1146,6 +1146,72 @@ fn stills_read_the_soundtrack() {
     assert!(!ws.join("cache").exists(), "nothing to keep");
 }
 
+/// `sheet`'s `events` and `check`'s `sync` are the command line's (#196),
+/// on the soundtrack `audio` gives.
+#[test]
+fn events_and_sync_read_the_soundtrack() {
+    let ws = fresh_dir("events");
+    let mut sound = vec![0.0; fx::RATE as usize / 2];
+    sound.extend(fx::tone(fx::RATE, 1000.0, fx::AMPLITUDE, 0.5));
+    std::fs::write(ws.join("late.wav"), fx::wav(&sound, fx::RATE)).unwrap();
+    let cache = ws.join("cache");
+    let mut c = Client::start_with(&ws, &[], &[("PSANIM_CACHE_DIR", cache.as_os_str())]);
+    let film = "<< /Size [64 48] /Duration 1 /FPS 30 >> animation
+/scene { now 0.599 gt { 1 } { 0 } ifelse setgray 0 0 64 48 rectfill } def";
+    let on = |more: Value| with(r#"{"audio": "late.wav"}"#, more);
+    let (t, r) = c.call_ok(
+        "sheet",
+        on(json!({"source": film, "events": "audio.onset"})),
+    );
+    assert!(image_bytes(&r).starts_with(PNG));
+    assert_eq!(facts(&t)["frames"], json!([14, 15]), "{t}");
+    let (t, _) = c.call_ok("check", on(json!({"source": film, "sync": "audio.onset"})));
+    let report = facts(&t);
+    assert_eq!(report["sync"]["typical_frames"], 3, "{t}");
+    assert!(
+        report["warnings"].to_string().contains("may be late"),
+        "{t}"
+    );
+    let (t, _) = c.call_ok(
+        "check",
+        on(json!({"source": film, "sync": "audio.onset", "sync_frames": 4})),
+    );
+    assert!(
+        !facts(&t)["warnings"].to_string().contains("may be late"),
+        "{t}"
+    );
+    for (tool, args, says) in [
+        (
+            "sheet",
+            json!({"source": film, "events": "nope"}),
+            "audio.onset (1)",
+        ),
+        (
+            "sheet",
+            json!({"source": film, "events": ""}),
+            "name of an event track",
+        ),
+        (
+            "sheet",
+            json!({"source": film, "events": "audio.onset", "count": 40}),
+            "with events",
+        ),
+        (
+            "sheet",
+            json!({"source": film, "events": "audio.onset", "seam": 2}),
+            "--events and --seam",
+        ),
+        (
+            "check",
+            json!({"source": film, "sync_frames": 2}),
+            "needs sync",
+        ),
+    ] {
+        let e = c.call_err(tool, on(args));
+        assert!(e.contains(says), "{tool}: {e}");
+    }
+}
+
 /// The files `audio` may name are the same for every tool: inside the
 /// read roots, and a sound that holds all it plays.
 #[test]
