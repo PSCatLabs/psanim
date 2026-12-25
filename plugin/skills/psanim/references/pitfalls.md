@@ -478,10 +478,12 @@ where both can read them, above `animation`: a `storyboard`'s names
 
 ## The film and the song are not the same length
 
-Nothing warns. A film longer than the song ends in silence, with no beats
+`check` and `render` print a note with both lengths, and it may be what you
+meant. A film longer than the song ends in silence, with no beats
 (`kick` stays 0); a shorter one cuts the song off, with a fade of a
-twentieth of a second. `psanim analyze song.ogg` prints the song's length:
-set `/Duration` to it, or end the film on a beat you chose and let the
+twentieth of a second. `psanim analyze song.ogg` prints the song's length,
+and where its sound ends:
+set `/Duration` to one of them, or end the film on a beat you chose and let the
 picture finish there. To fade the song out, do it in the file (`ffmpeg -i
 song.ogg -t 20 -af afade=t=out:st=18:d=2 part.wav`) and give the film
 `part.wav`. `render --json` says what happened: `audio.source_seconds`, and

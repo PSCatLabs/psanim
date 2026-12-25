@@ -426,6 +426,9 @@ pub struct Row {
 /// An analysis: its rows and its event tracks.
 pub struct Analysis {
     pub rows: Vec<Row>,
+    /// As in [`Made`].
+    pub sound_end: Option<f64>,
+    pub rests: Vec<(f64, f64)>,
     /// The event tracks, each a name (without the `!`) and its times in
     /// seconds, written as columns in this order after the bands:
     /// `audio.onset`, `audio.beat`. A new track is pushed after them, so a
@@ -580,6 +583,30 @@ fn onsets(frames: &Frames, rate: u32) -> Vec<f64> {
     out
 }
 
+/// Where the sound ends (none in silence), and its rests before that, those
+/// that hold no beats by the beats' own rule. A frame is silent when the
+/// whole window behind it is, so a silence starts half a window before the
+/// first such frame's: within a frame or two of where the ear puts it.
+fn sounding(f: &Frames, samples: usize, rate: u32) -> (Option<f64>, Vec<(f64, f64)>) {
+    let rate = f64::from(rate);
+    let half = audio::onset_window(rate) as f64 / 2.0;
+    let from = |i: usize| (((i * f.hop) as f64 - half) / rate).max(0.0);
+    let to = |i: usize| (i * f.hop) as f64 / rate;
+    let n = f.bands.len();
+    let mut end = Some(samples as f64 / rate);
+    let mut rests = Vec::new();
+    for s in crate::beats::silences(&f.bands, rate / f.hop as f64) {
+        if s.end == n {
+            end = (s.start > 0).then(|| from(s.start));
+        } else if s.start > 0 {
+            rests.push((from(s.start), to(s.end)));
+        } else if to(s.end) >= crate::beats::REST {
+            rests.push((0.0, to(s.end)));
+        }
+    }
+    (end, rests)
+}
+
 /// The analysis of one channel of sound at `rate`.
 /// `None` when `stopped` (Ctrl-C) came up before it was done.
 pub fn analyze(
@@ -595,7 +622,10 @@ pub fn analyze(
     }
     let onsets = onsets(&f, rate);
     let beats = crate::beats::beats(&f.bands, &f.flux, &onsets, f.hop, rate, stopped);
+    let (sound_end, rests) = sounding(&f, samples.len(), rate);
     let a = Analysis {
+        sound_end,
+        rests,
         rows,
         events: vec![(audio::ONSET, onsets), (audio::BEAT, beats)],
     };
@@ -773,6 +803,10 @@ pub struct Made {
     pub onsets: usize,
     /// The beats' times, in seconds.
     pub beats: Vec<f64>,
+    /// Where the sound ends, in seconds, and its rests of two seconds or
+    /// more before that. Not in the CSV, whose levels say as much.
+    pub sound_end: Option<f64>,
+    pub rests: Vec<(f64, f64)>,
 }
 
 /// Analyse the sound file at `path`, whose bytes are `bytes`.
@@ -805,6 +839,8 @@ pub fn analyze_file(
         rows: a.rows.len(),
         onsets: a.track(audio::ONSET).len(),
         beats: a.track(audio::BEAT).to_vec(),
+        sound_end: a.sound_end,
+        rests: a.rests,
         header,
     })
 }
@@ -866,6 +902,28 @@ fn cache_file(dir: &Path, sha: &str, o: Options) -> PathBuf {
 fn current(text: &str, sha: &str) -> Option<Header> {
     Header::parse(text)
         .filter(|h| h.version == VERSION && h.sha256 == sha && h.options.check().is_ok())
+}
+
+/// How long the sound file `audio` is, in seconds: by its analysis, beside
+/// it or in the cache (where `--audio` has just put it), else as a WAV file,
+/// else by ffprobe. None when none of them can say.
+pub fn seconds_of(audio: &Path) -> Option<f64> {
+    let bytes = std::fs::read(audio).ok()?;
+    let sha = sha256(&bytes);
+    let cached = cache_dir().map(|d| cache_file(&d, &sha, Options::default()));
+    [Some(sidecar(audio)).filter(|s| s != audio), cached]
+        .into_iter()
+        .flatten()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .filter_map(|text| current(&text, &sha))
+        .find(|h| h.sample_rate > 0)
+        .map(|h| (h.samples, h.sample_rate))
+        .or_else(|| {
+            let s = read_wav(&bytes).ok()??;
+            Some((s.samples.len(), s.rate))
+        })
+        .map(|(samples, rate)| samples as f64 / f64::from(rate))
+        .or_else(|| crate::encode::Soundtrack::probe(audio).ok())
 }
 
 /// The analysis of the sound file `audio` as CSV text, for `--audio`:
@@ -1157,6 +1215,8 @@ mod tests {
         assert_eq!(time_text(1.0 / 3.0), "0.333333");
         assert_eq!(time_text(0.123), "0.123");
         let a = Analysis {
+            sound_end: None,
+            rests: Vec::new(),
             rows: vec![
                 Row {
                     t: 0.0,

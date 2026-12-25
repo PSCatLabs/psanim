@@ -733,6 +733,22 @@ fn is_sentence(command: &str) -> bool {
     command.trim().contains(' ')
 }
 
+/// The hint for `countnow 4 mod`: two numbers, of which one is a real (one
+/// the stack shows as `0` too). `top`: the operands, the top one first.
+fn mod_of_a_real(kind: &str, command: Option<&str>, top: &[Value]) -> Option<String> {
+    let number = |v: &Value| matches!(v, Value::Int(_) | Value::Real(_));
+    if (kind, command) != ("typecheck", Some("mod")) || top.len() < 2 || !top.iter().all(number) {
+        return None;
+    }
+    let real = top.iter().rev().find_map(|v| match v {
+        Value::Real(r) => Some(r),
+        _ => None,
+    })?;
+    Some(format!(
+        "`mod` takes two integers, and {real:?} here is a real, as `now`, `countnow` and most of what is worked out from them are. `fmod` is the remainder of reals (`countnow 4 fmod`); `floor cvi` before `mod` makes an integer, for `get` (`countnow floor cvi 4 mod`)."
+    ))
+}
+
 fn explain(kind: &str, command: Option<&str>) -> Option<String> {
     if let Some(c) = command.filter(|c| is_sentence(c)) {
         // PSCat's libraries: `X needs (lib/Y.ps) run first`.
@@ -2860,9 +2876,15 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         .collect();
     // What the failing operator was looking at.
     let mut stack = Vec::new();
+    let mut top = Vec::new();
     while stack.len() < 6 {
         match interp.pop_value() {
-            Ok(v) => stack.push(short_repr(&v)),
+            Ok(v) => {
+                stack.push(short_repr(&v));
+                if top.len() < 2 {
+                    top.push(v);
+                }
+            }
             Err(_) => break,
         }
     }
@@ -2873,7 +2895,8 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     e.hint = if is_raised {
         None
     } else {
-        hint.or_else(|| explain(d.name, d.command.as_deref()))
+        hint.or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
+            .or_else(|| explain(d.name, d.command.as_deref()))
     };
     e
 }

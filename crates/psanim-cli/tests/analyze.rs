@@ -915,3 +915,152 @@ fn setup_reads_the_beats() {
     assert!((60.0 / beat - 90.0).abs() < 1e-3, "{beat}");
     assert!(fifth >= 1e6, "{fifth}");
 }
+
+/// #738: where the sound ends and its rests, by the beats' rule for silence,
+/// in the text and in `--json`; the CSV says nothing new.
+#[test]
+fn analyze_says_where_the_sound_ends_and_rests() {
+    let d = dir("rests");
+    let tone = |s: f64, a: f64| -> Vec<f32> {
+        (0..(s * f64::from(fx::RATE)) as usize)
+            .map(|i| {
+                (a * (i as f64 * 440.0 * std::f64::consts::TAU / f64::from(fx::RATE)).sin()) as f32
+            })
+            .collect()
+    };
+    let facts = |name: &str, parts: &[(f64, f64)]| -> (String, serde_json::Value) {
+        let sound: Vec<f32> = parts.iter().flat_map(|(s, a)| tone(*s, *a)).collect();
+        let (wav, csv) = (d.join(format!("{name}.wav")), d.join("out.csv"));
+        std::fs::write(&wav, fx::wav(&sound, fx::RATE)).unwrap();
+        let args = [os("analyze"), wav.as_os_str(), os("-o"), csv.as_os_str()];
+        let (_, text, _) = run(&d.join("cache"), &args);
+        let (code, json, err) = run(&d.join("cache"), &[&args[..], &[os("--json")]].concat());
+        assert_eq!(code, 0, "{err}");
+        (text, serde_json::from_str(&json).unwrap())
+    };
+    let near = |v: &serde_json::Value, t: f64| {
+        assert!((v.as_f64().unwrap() - t).abs() <= 0.05, "{v} is not {t}");
+    };
+    // Loud and near the floor: silence to open, a rest, a gap too short to
+    // be one, and silence to close.
+    for (name, a) in [("loud", 0.9), ("soft", 0.004)] {
+        let parts = [
+            (3.0, 0.0),
+            (2.0, a),
+            (2.5, 0.0),
+            (1.0, a),
+            (1.0, 0.0),
+            (1.0, a),
+            (4.0, 0.0),
+        ];
+        let (text, j) = facts(name, &parts);
+        near(&j["sound_end"], 10.5);
+        let rests = j["rests"].as_array().unwrap();
+        assert_eq!(rests.len(), 2, "{j}");
+        for (r, (from, to)) in rests.iter().zip([(0.0, 3.0), (5.0, 7.5)]) {
+            near(&r["from"], from);
+            near(&r["to"], to);
+        }
+        assert!(text.contains("the sound ends at 10.5"), "{text}");
+        assert!(text.contains("rests of 2 s or more: 0.00 to 3.0"), "{text}");
+    }
+    let (text, j) = facts("steady", &[(3.0, 0.5)]);
+    assert_eq!(
+        (&j["sound_end"], j["rests"].as_array().unwrap().len()),
+        (&3.0.into(), 0)
+    );
+    assert!(text.contains("no rest of 2 s or more"), "{text}");
+    let (text, j) = facts("silence", &[(3.0, 0.0)]);
+    assert!(
+        j["sound_end"].is_null() && text.contains("silence throughout"),
+        "{j}{text}"
+    );
+}
+
+/// #738: `check` notes a film and a song of two lengths, by the frames it
+/// draws and where the song starts, and never one the song gave its length.
+#[test]
+fn check_notes_a_film_and_a_song_of_two_lengths() {
+    let d = dir("lengths");
+    // Clicks at 120 a minute for 8 s.
+    let song: Vec<f32> = (0..8 * fx::RATE)
+        .map(|i| {
+            let t = f64::from(i % (fx::RATE / 2)) / f64::from(fx::RATE);
+            ((-40.0 * t).exp() * (t * 100.0 * std::f64::consts::TAU).sin()) as f32
+        })
+        .collect();
+    let wav = d.join("song.wav");
+    std::fs::write(&wav, fx::wav(&song, fx::RATE)).unwrap();
+    let film = |name: &str, before: &str, duration: &str| {
+        let p = d.join(format!("{name}.ps"));
+        let src = format!(
+            "{before} << /Size [64 48] /Duration {duration} /FPS 30 >> animation /scene {{ now 5 mul 9 9 9 rectfill }} def"
+        );
+        std::fs::write(&p, src).unwrap();
+        p
+    };
+    let notes = |film: &Path, extra: &[&str]| -> Vec<String> {
+        let mut args = vec![os("check"), film.as_os_str(), os("--json")];
+        args.extend([os("--count"), os("2"), os("--sweep"), os("1")]);
+        args.extend(extra.iter().map(|a| os(a)));
+        let (code, out, err) = run(&d.join("cache"), &args);
+        assert_eq!(code, 0, "{out}{err}");
+        let j: serde_json::Value = serde_json::from_str(&out).unwrap();
+        j["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap().to_string())
+            .filter(|n| n.contains("the song"))
+            .collect()
+    };
+    let audio = ["--audio", wav.to_str().unwrap()];
+    let (long, short) = (film("long", "", "12"), film("short", "", "5"));
+    let one = |film: &Path, extra: &[&str], says: &str| {
+        let n = notes(film, &[&audio[..], extra].concat());
+        assert!(n.len() == 1 && n[0].contains(says), "{extra:?}: {n:?}");
+    };
+    let none = |film: &Path, extra: &[&str]| {
+        let n = notes(film, &[&audio[..], extra].concat());
+        assert!(n.is_empty(), "{extra:?}: {n:?}");
+    };
+    one(
+        &long,
+        &[],
+        "the film ends at 12.00 s and the song at 8.00 s: the last 4.00 s",
+    );
+    one(&short, &[], "cuts the song's last 3.00 s");
+    none(&film("same", "", "8"), &[]);
+    none(&film("near", "", "8.05"), &[]);
+    // Where the song starts.
+    none(&long, &["--audio-offset", "4"]);
+    one(&long, &["--audio-offset", "-2"], "the song at 6.00 s");
+    one(&long, &["--audio-offset", "-9"], "none of the song plays");
+    one(
+        &short,
+        &["--audio-offset", "6"],
+        "the song starts at 6.00 s",
+    );
+    // The frames drawn: a part of a film that has its song throughout says
+    // nothing, and `--to` is what cuts it.
+    none(&long, &["--from", "1", "--to", "7"]);
+    none(&short, &["--to", "3"]);
+    one(&long, &["--to", "10"], "the frames end at 10.00 s");
+    one(&long, &["--from", "9"], "none of the song plays");
+    // Signals that are given leave the song's length known.
+    std::fs::write(d.join("own.csv"), "t,audio.level\n0,0.5\n").unwrap();
+    let own = d.join("own.csv");
+    one(
+        &long,
+        &["--signals", own.to_str().unwrap()],
+        "the song at 8.00 s",
+    );
+    // The song gave the length: some time after its last beat. And a movie
+    // that waits for its sound ends the look without it.
+    let beat = "/T /audio.beat 15 eventtime dup 1e5 gt { pop 3 } { 4 add } ifelse def";
+    none(&film("beat", beat, "T"), &[]);
+    let waits = "/T 0 def { /T T 0.01 add def /audio.level T signalat 0.1 gt { exit } if } loop";
+    none(&film("waits", waits, "T 4 add"), &[]);
+    // No song, no note.
+    assert!(notes(&long, &[]).is_empty());
+}

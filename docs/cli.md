@@ -219,8 +219,9 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
   starts at the first frame's time (`first / fps`) and lasts as long as
   the frames do, so a part rendered alone is in sync on its own.
 - A file longer than the render is cut at its end with a 50 ms fade; a
-  shorter one is padded with silence. Neither is a warning: `--json`
-  has both lengths, below. The video and audio streams are
+  shorter one is padded with silence. A note names both lengths when they
+  differ ("A film and a song of two lengths", below), and `--json` has
+  them. The video and audio streams are
   the same length to within a frame.
 - A GIF, APNG, WebP or a PNG sequence has no sound: `--audio` prints a
   warning and the frames are written anyway. ProRes takes it as 16-bit
@@ -238,6 +239,25 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
   `opus`, `pcm_s16le` or `flac`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
   time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
   past the end and was faded). It is `null` without a soundtrack.
+  `"notes"` is a list, empty but for the note on the lengths.
+
+**A film and a song of two lengths** (#738). `render` (before the first
+frame) and `check` print a note, and `--json` has it in `notes`:
+
+```
+note: the film ends at 20.00 s and the song at 12.00 s: the last 8.00 s have no sound from it. To end with the song, set /Duration to 12.00
+```
+
+It is no warning and changes no exit code: a film may well use a part of
+its song. `--audio-offset` moves the song's end, and the frames drawn are
+what is compared: with `--from` and `--to`, only whether the song covers
+them, since a range that stops early cuts it on purpose. Nothing is said
+of a difference under a tenth of a second or a frame and a half, nor where
+the song gave the film its length, such as four seconds after the last
+beat. To tell, the movie is loaded once more without its signals: it has
+another length then, or does not load. (That load is bounded, for a movie
+that waits in setup for a sound.) The song's length is its analysis's, so
+`check` needs no ffprobe for it.
 
 Sync was measured on a movie that flashes white on every whole second,
 muxed with a WAV that clicks on every whole second (the test
@@ -465,6 +485,13 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
   over the piece, and is found between 60 and 200 with 120 favoured, so
   slow music may be counted twice as fast and very fast music half as
   fast; how it is found and how well, in `docs/audio.md`, "Beats".
+- **The end and the rests** (#738). A second line says where the sound
+  ends, often before the file does, and its rests of two seconds or more
+  before that (`the sound ends at 13.02 s; rests of 2 s or more: 0.00 to
+  3.00 s, 5.02 to 7.50 s`; the first eight, `--json` has them all). Silence is what the
+  beats take for it: every band under -60 dB. On tones and noise between
+  silences, loud and near that floor, the times were within 0.03 s. They
+  are not in the CSV, whose levels are 0 there.
 - **The file.** Its first line is a `#` line, which a `--signals` reader
   skips: the analyzer's version, the options, the SHA-256 of the sound
   file's bytes, the sample rate, channels and samples decoded, and the
@@ -494,7 +521,8 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
   The beats add about 0.06 s to that WAV's length of sound (0.24 to
   0.26 s without them, 0.29 to 0.31 s with, five runs of each).
 - With `--json`: `output`, `version`, `bands`, `rate`, `rows`, `onsets`,
-  `beats` (how many), `bpm` and `first_beat` (null with no beat), `seconds`, `sample_rate`, `decoder`, `sha256` and `elapsed` (seconds).
+  `beats` (how many), `bpm` and `first_beat` (null with no beat),
+  `sound_end` (null in silence), `rests` (a list of `from` and `to`), `seconds`, `sample_rate`, `decoder`, `sha256` and `elapsed` (seconds).
 
 **`--audio FILE`** on `frame`, `sheet`, `check` and `render` puts the
 file's analysis among the signals, unless `--signals` already gives one
@@ -948,7 +976,8 @@ It compares each frame near an event with the one before it, over the whole
 frame. The nearest peak of that change, at least half way up from the usual
 change there to the largest, is the picture's answer to the event. It is
 counted in frames from the first frame that can show the event: a cut on it
-is `on it`. The search goes half way to the event on either side, and no
+is `on it`. The text lists the first and the last twelve events looked at
+and says how many are between them. The search goes half way to the event on either side, and no
 further than half a second. At most 64 events are looked at, spread over
 the range; `--all` takes every one. A range picks the events reported and
 changes no answer: the change may be outside it. Slow frames end the look

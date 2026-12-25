@@ -13,6 +13,7 @@ mod encode;
 mod events;
 mod group;
 mod interrupt;
+mod length;
 mod loudness;
 mod mcp;
 mod mix;
@@ -1003,6 +1004,20 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     }
     let mut printed = movie.take_printed();
     let (first, end) = range(&c, &meta)?;
+    // Said before the work, which it may save.
+    let length_note = audio_file
+        .as_ref()
+        .zip(source_seconds)
+        .and_then(|(f, probed)| {
+            // The length `check` goes by, so the two agree.
+            let seconds = analyze::seconds_of(f).unwrap_or(probed);
+            length::note(&source, &opts, &meta, (first, end), (audio_offset, seconds))
+        });
+    if let Some(n) = &length_note
+        && !c.quiet
+    {
+        eprintln!("note: {n}");
+    }
     let frames: Vec<u64> = (first..end).collect();
     let threads = effective_threads(&meta, c.threads, frames.len());
     // The poster: one of the frames this render draws, kept as `frame`
@@ -1333,7 +1348,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                    "render_seconds": render_secs, "total_seconds": total_secs,
                    "frames_per_second": total as f64 / render_secs.max(1e-9), "bytes": bytes,
                    "printed": printed.text, "output_truncated": printed.truncated,
-                   "poster": poster_json, "contact_sheet": sheet_json})
+                   "poster": poster_json, "contact_sheet": sheet_json,
+                   "notes": length_note.iter().collect::<Vec<_>>()})
         );
     } else if !c.quiet {
         eprintln!(
@@ -1449,6 +1465,8 @@ fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
             json!({"ok": true, "output": out, "version": h.version, "bands": o.bands,
                    "rate": o.rows, "rows": made.rows, "onsets": made.onsets,
                    "beats": made.beats.len(), "bpm": bpm, "first_beat": first,
+                   "sound_end": made.sound_end.map(hundredths),
+                   "rests": made.rests.iter().map(|(a, b)| json!({"from": hundredths(*a), "to": hundredths(*b)})).collect::<Vec<_>>(),
                    "seconds": seconds, "sample_rate": h.sample_rate,
                    "decoder": h.decoder, "sha256": h.sha256,
                    "elapsed": (elapsed * 1000.0).round() / 1000.0})
@@ -1471,8 +1489,37 @@ fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
             h.sample_rate,
             h.decoder
         );
+        const SHOWN: usize = 8;
+        let mut rests: Vec<String> = made
+            .rests
+            .iter()
+            .take(SHOWN)
+            .map(|(a, b)| format!("{a:.2} to {b:.2} s"))
+            .collect();
+        if made.rests.len() > SHOWN {
+            rests.push(format!(
+                "{} more (--json has them all)",
+                made.rests.len() - SHOWN
+            ));
+        }
+        match made.sound_end {
+            Some(end) => outln!(
+                "  the sound ends at {end:.2} s; {}",
+                if rests.is_empty() {
+                    "no rest of 2 s or more before it".to_string()
+                } else {
+                    format!("rests of 2 s or more: {}", rests.join(", "))
+                }
+            ),
+            None => outln!("  silence throughout"),
+        }
     }
     Ok(())
+}
+
+/// To a hundredth, as the plain text has a time.
+fn hundredths(t: f64) -> f64 {
+    (t * 100.0).round() / 100.0
 }
 
 fn cmd_voice(rest: &[String]) -> Result<(), Fail> {
@@ -1737,6 +1784,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let (path, source) = c.source().map_err(usage)?;
     // The sound map a render would get, so its names are not reported.
     let sound_map = sound_map(&c)?;
+    let offset = analyze::offset(&c).map_err(analysis_failure)?;
     // Small frames: a check is about whether the movie works, not how it looks.
     let opts = movie_options(&c, Scale::Width(320))?;
     let load_started = Instant::now();
@@ -2484,6 +2532,16 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     warnings.extend(movie.key_warnings());
     warnings.extend(movie.setup_warnings());
     events::silent(&movie, &opts.signals, &mut warnings, &mut notes);
+    let song = c.extra.get("audio");
+    if let Some(seconds) = song.and_then(|f| analyze::seconds_of(Path::new(f))) {
+        notes.extend(length::note(
+            &source,
+            &opts,
+            &meta,
+            (first, end),
+            (offset, seconds),
+        ));
+    }
     let synced = match sync_track {
         Some(track) => {
             let all = c.has("all");

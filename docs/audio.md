@@ -233,7 +233,8 @@ break, below.
 **No beat.** A tone, a chord, noise, speech (16 s of the Mac's `say`) and
 silence give no event: the column is there and empty. Fewer than four beats
 are none. Two seconds of silence or more hold no beats, nor does the
-silence before the first sound and after the last; a shorter rest keeps
+silence before the first sound and after the last (`psanim analyze` prints
+where these rests are, and where the sound ends); a shorter rest keeps
 them, and so does a quiet passage in which the tempo goes on.
 
 **How well.** Measured with the program (tests and synthetic pieces with a
