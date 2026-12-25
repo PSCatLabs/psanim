@@ -139,8 +139,8 @@ judged from a still (#196). `render --contact-sheet` draws the same.
   onset both show. Where marks are too close for their shapes, only their
   lines are drawn.
 - **Loudness** is `audio.level` as amplitude, against the sound's loudest
-  moment. It is measured over about 45 ms, so on a sheet of neighbouring
-  frames it begins to swell up to a frame before a hit: read the time from
+  moment. It is smoothed (measured over about 45 ms), so on a sheet of
+  neighbouring frames it swells some 40 ms before a hit: read the time from
   the marks.
 
 To see whether a cut is on the beat, take every frame around it. The
@@ -913,8 +913,9 @@ change there to the largest, is the picture's answer to the event. It is
 counted in frames from the first frame that can show the event: a cut on it
 is `on it`. The search goes half way to the event on either side, and no
 further than half a second. At most 64 events are looked at, spread over
-the range; `--all` takes every one. That is up to about 30 frames drawn
-small for each event at 30 a second, so on a slow film give a range.
+the range; `--all` takes every one. Slow frames end the look after about
+20 seconds, and a note says how many events were left out; `--all` and
+`--sweep N` have no such limit.
 
 The typical offset is the one most events share. Past the tolerance (a
 fifteenth of a second, at least one frame; `--sync-frames N` sets it) it is
@@ -930,9 +931,9 @@ it (`docs/audio.md`, "Beats"), and they can be the off-beats. Look at the
 sheet the message names before changing anything.
 
 `--json` has `sync` only when it was asked for: `name`,
-`tolerance_frames`, `events` (in the range), `looked_at`, `typical_frames`
-and `typical_seconds` (null when no offset is shared; above 0 is late), and
-`looks`, one for each event: `t`, `frame`, `offset_frames` and
+`tolerance_frames`, `events` (in the range), `looked_at`, `skipped` (the
+time was up), `typical_frames` and `typical_seconds` (null when no offset
+is shared; above 0 is late), and `looks`, one for each event: `t`, `frame`, `offset_frames` and
 `offset_seconds` (null when no change stands out) and `change`.
 
 **Text.** `check` records the text each sampled frame draws (PSCat's

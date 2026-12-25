@@ -2485,7 +2485,17 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let synced = match sync_track {
         Some(track) => {
             let all = c.has("all");
-            let r = sync::look(&source, &opts, track, (first, end), matte, sync_frames, all)?;
+            let limit = (!all && fixed.is_none()).then_some(sync::BUDGET);
+            let r = sync::look(
+                &source,
+                &opts,
+                track,
+                (first, end),
+                matte,
+                sync_frames,
+                all,
+                limit,
+            )?;
             r.judge(&meta, &mut warnings, &mut notes);
             Some(r)
         }

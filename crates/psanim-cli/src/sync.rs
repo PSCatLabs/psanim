@@ -8,6 +8,7 @@
 //! it at all, so what it reports says so.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use psanim::{Meta, Movie, Options, audio, raster};
 use serde_json::json;
@@ -19,6 +20,9 @@ const MAX_EVENTS: usize = 64;
 /// How far from an event its answer is looked for, in seconds, and never
 /// more than half way to the next event.
 const REACH: f64 = 0.5;
+/// How long the look may take where the check has time limits: frames this
+/// slow leave the later events out.
+pub const BUDGET: Duration = Duration::from_secs(20);
 /// How far off a change may be before it is reported, in seconds: two frames
 /// at 30 a second.
 const TOLERANCE: f64 = 1.0 / 15.0;
@@ -43,6 +47,8 @@ pub struct Report {
     /// The events in the range that a frame before them can be compared at.
     events: usize,
     looks: Vec<Look>,
+    /// Events left out because the time was up.
+    skipped: usize,
     /// The track's usual interval.
     interval: Option<f64>,
 }
@@ -55,6 +61,7 @@ fn default_tolerance(fps: f64) -> u64 {
 
 /// Look at the events of `track` in the frames `first..end` of a movie. It
 /// loads a movie of its own, so the rest of the report does not depend on it.
+/// It stops after `limit`, with the events it has got to.
 #[allow(clippy::too_many_arguments)]
 pub fn look(
     source: &str,
@@ -64,6 +71,7 @@ pub fn look(
     matte: [u8; 3],
     tolerance: Option<u64>,
     all: bool,
+    limit: Option<Duration>,
 ) -> Result<Report, Fail> {
     let mut movie = Movie::load(source, opts)?;
     let meta = movie.meta().clone();
@@ -84,16 +92,8 @@ pub fn look(
             .map(|i| i as usize)
             .collect()
     };
-    // The frames each event's answer may be on.
-    let window = |i: usize| -> (u64, u64) {
-        let f = found[i].1;
-        let half = |other: Option<&(f64, u64)>| {
-            other.map_or(reach, |o| (o.1.abs_diff(f) / 2).clamp(1, reach))
-        };
-        let back = half(i.checked_sub(1).map(|j| &found[j]));
-        let on = half(found.get(i + 1));
-        (f.saturating_sub(back).max(first + 1), (f + on).min(end - 1))
-    };
+    let frames: Vec<u64> = found.iter().map(|f| f.1).collect();
+    let window = |i: usize| window(&frames, i, reach, (first + 1, end - 1));
     // A peak needs the change either side of it, and a change the frame
     // before: in order, since a movie with history cannot go back cheaply.
     let needed: BTreeSet<u64> = picked
@@ -103,9 +103,11 @@ pub fn look(
             lo.saturating_sub(2).max(first)..=(hi + 1).min(end - 1)
         })
         .collect();
-    let changes = changes(&mut movie, &needed, matte)?;
-    let looks = picked
+    let deadline = limit.map(|l| Instant::now() + l);
+    let (changes, done) = changes(&mut movie, &needed, matte, deadline)?;
+    let looks: Vec<Look> = picked
         .iter()
+        .filter(|&&i| done.is_none_or(|d| (window(i).1 + 1).min(end - 1) <= d))
         .map(|&i| {
             let (t, frame) = found[i];
             let peak = nearest_peak(&changes, window(i), frame);
@@ -122,21 +124,42 @@ pub fn look(
         fps: meta.fps,
         tolerance: tolerance.unwrap_or_else(|| default_tolerance(meta.fps)),
         events: found.len(),
+        skipped: picked.len() - looks.len(),
         looks,
         interval: psanim::signals::beat_length(&times),
     })
 }
 
+/// The frames, within `ends`, that event `i`'s answer may be on: up to half
+/// way to the events beside it, and no further than `reach`. The frame half
+/// way belongs to the earlier event alone, so one change answers one event.
+fn window(events: &[u64], i: usize, reach: u64, ends: (u64, u64)) -> (u64, u64) {
+    let f = events[i];
+    let back = i.checked_sub(1).map_or(reach, |j| {
+        ((f - events[j]).saturating_sub(1) / 2).min(reach)
+    });
+    let on = events
+        .get(i + 1)
+        .map_or(reach, |next| ((next - f) / 2).min(reach));
+    (f.saturating_sub(back).max(ends.0), (f + on).min(ends.1))
+}
+
 /// How much each of `frames` differs from the frame before it, for those
-/// whose frame before is among them too.
+/// whose frame before is among them too; and where the `deadline` cut it
+/// short, the last frame measured.
+#[allow(clippy::type_complexity)]
 fn changes(
     movie: &mut Movie,
     frames: &BTreeSet<u64>,
     matte: [u8; 3],
-) -> Result<BTreeMap<u64, f64>, Fail> {
+    deadline: Option<Instant>,
+) -> Result<(BTreeMap<u64, f64>, Option<u64>), Fail> {
     let mut out = BTreeMap::new();
     let (mut last, mut before, mut flat) = (None, Vec::new(), Vec::new());
     for &k in frames {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Ok((out, Some(last.unwrap_or(0))));
+        }
         let frame = movie.render_frame(k)?;
         raster::flatten_onto(frame.premultiplied, matte, &mut flat);
         if last.is_some_and(|l: u64| l + 1 == k) {
@@ -145,7 +168,7 @@ fn changes(
         last = Some(k);
         std::mem::swap(&mut before, &mut flat);
     }
-    Ok(out)
+    Ok((out, None))
 }
 
 /// The frame in `lo..=hi` nearest to `at` where the change peaks, and the
@@ -247,6 +270,15 @@ impl Report {
             ));
             return;
         }
+        if self.skipped > 0 {
+            notes.push(format!(
+                "frames this slow left {} of the {} {} events unlooked at (the look takes about {} s): give a range with --from and --to, or `--all` for every one",
+                self.skipped,
+                self.skipped + self.looks.len(),
+                self.name,
+                BUDGET.as_secs()
+            ));
+        }
         let (name, answered) = (&self.name, self.offsets().len());
         let silent = self.looks.len() - answered;
         if silent > 0 {
@@ -319,6 +351,7 @@ impl Report {
             "tolerance_frames": self.tolerance,
             "events": self.events,
             "looked_at": self.looks.len(),
+            "skipped": self.skipped,
             "typical_frames": self.typical(),
             "typical_seconds": self.typical().map(|o| ms(self.seconds(o))),
             "looks": self.looks.iter().map(|l| json!({
@@ -401,6 +434,49 @@ mod tests {
         assert_eq!(peak(&two, (5, 15), 10), Some(12));
         // A window of one frame.
         assert_eq!(peak(&cut, (13, 13), 13), Some(13));
+    }
+
+    #[test]
+    fn a_change_half_way_between_two_events_is_one_events() {
+        let w = |i| window(&[10, 20, 25, 26], i, 15, (1, 60));
+        assert_eq!(
+            [w(0), w(1), w(2), w(3)],
+            [(1, 15), (16, 22), (23, 25), (26, 41)]
+        );
+        assert_eq!(window(&[10], 0, 15, (5, 20)), (5, 20));
+        let mut one = [0.0; 40];
+        one[15] = 0.3;
+        assert_eq!(
+            (peak(&one, w(0), 10), peak(&one, w(1), 20)),
+            (Some(15), None)
+        );
+    }
+
+    #[test]
+    fn a_look_out_of_time_says_what_it_left_out() {
+        let film = "<< /Size [64 48] /Duration 4 /FPS 10 >> animation
+            /scene { now floor cvi 2 mod setgray 0 0 64 48 rectfill } def";
+        let opts = Options::default();
+        let at = |limit| {
+            let track = ("key".to_string(), vec![1.0, 2.0, 3.0]);
+            match look(film, &opts, track, (0, 40), [0; 3], None, false, limit) {
+                Ok(r) => r,
+                Err(_) => panic!("the film loads"),
+            }
+        };
+        let meta = Movie::load(film, &opts).unwrap().meta().clone();
+        let judged = |r: &Report| {
+            let (mut warnings, mut notes) = (Vec::new(), Vec::new());
+            r.judge(&meta, &mut warnings, &mut notes);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            notes
+        };
+        let all = at(None);
+        assert_eq!((all.offsets(), all.skipped), (vec![0, 0, 0], 0));
+        assert!(judged(&all).is_empty());
+        let none = at(Some(Duration::ZERO));
+        assert_eq!((none.looks.len(), none.skipped), (0, 3));
+        assert!(judged(&none)[0].contains("left 3 of the 3 key events"));
     }
 
     #[test]
