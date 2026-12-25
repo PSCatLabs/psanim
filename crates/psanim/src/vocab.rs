@@ -1360,6 +1360,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         // Counted even when refused: a `cachedlayer` first drawn inside a
         // moving motion must not be kept, or at rest it would tag nothing.
         c.hit_tags += 1;
+        // A component's too: a button is there to be pressed.
+        c.silent.note_host();
         drop(c);
         i.push_bool(placed);
         Ok(())

@@ -303,8 +303,14 @@ fn sheet_and_frame_return_pngs_and_save_them_inside_the_root() {
     assert_eq!(f["width"], 128);
     assert_eq!(f["frame"], 5);
     assert!(!t.contains("wrote"), "no out_path, no file: {t}");
+    assert_eq!(f["warnings"], json!([]));
     let (_, r) = c.call_ok("frame", json!({"source": MOVIE, "frame": 9}));
     assert!(image_bytes(&r).starts_with(PNG));
+    // What setup left on the stack comes with the picture (#447).
+    let (t, r) = c.call_ok("frame", json!({"source": format!("{MOVIE}\n7 8")}));
+    assert!(image_bytes(&r).starts_with(PNG));
+    let w = facts(&t)["warnings"][0].to_string();
+    assert!(w.contains("setup left 2 operands"), "{t}");
 }
 
 /// `texts` is the command line's `--text NAME=VALUE` (#643), for every

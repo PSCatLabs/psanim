@@ -119,6 +119,10 @@ pub struct Signals {
     /// bytes of UTF-8, read with `textsignal`. A host's
     /// [`Signals::set_text`] gives a constant; a CSV a track.
     pub texts: BTreeMap<String, TextTrack>,
+    /// What `eventtime` answers on this one track for an event that is not
+    /// there, in place of a million: how `Movie::silent_tracks` finds the
+    /// times that rest on it.
+    pub(crate) stand_in: Option<(String, f64)>,
 }
 
 /// The oldest events of a live event track, no longer kept one by one.
