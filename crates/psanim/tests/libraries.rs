@@ -5823,6 +5823,120 @@ fn capheight_is_the_height_the_capitals_are_drawn_at() {
     assert!((nums(&out)[0] - 36.0).abs() < 0.01, "{out}");
 }
 
+/// Every face there is: PSCat's own (as it lists them), the seven drawn faces
+/// of `lib/fonts`, and the pixel faces of `pixelface`, with a variant of one.
+const ALL_FACES: &str = "/pkpixel use
+  [ (circuitry) (confetti) (constellation) (lapidary) (marquee) (neon) (stitchwork) ]
+    { (lib/fonts/) exch strcat (.ps) strcat 60 dict begin run end } forall
+  .pxfaces { pop pixelface pop } forall
+  /Phosphor-Round /Phosphor << /DotShape /round >> pixelvariant
+  /faces 200 dict def
+  (*) { cvn faces exch true put } 100 string /Font resourceforall
+  FontDirectory { pop faces exch true put } forall";
+
+#[test]
+fn fontsize_is_the_size_that_was_set_in_every_face() {
+    // Each way a size is set: `face`, `scalefont`, and scaled twice.
+    let out = printed(
+        100,
+        100,
+        &format!(
+            "{ALL_FACES} faces {{ pop /f exch def
+               [ 7 12.3 40 133.7 ] {{ /s exch def
+                 f s face fontsize
+                 f findfont s scalefont setfont fontsize
+                 f findfont 4 scalefont s 4 div scalefont setfont fontsize
+                 3 {{ s div 1 sub abs 1e-6 gt {{ f = s = }} if }} repeat
+               }} forall }} forall
+             faces length = [ /Phosphor /Phosphor-Round /Diode5 /Neon /Helvetica ] {{ faces exch known = }} forall"
+        ),
+    );
+    let v: Vec<&str> = out.lines().collect();
+    let (count, known) = (v[v.len() - 6], &v[v.len() - 5..]);
+    assert_eq!(known, ["true"; 5], "{out}");
+    assert!(count.parse::<usize>().unwrap() > 70, "{out}");
+    assert_eq!(v.len(), 6, "wrong in: {out}");
+}
+
+#[test]
+fn fontsize_of_an_outline_face_is_the_same_number_as_ever() {
+    // To the last bit, at sizes no one would type: positions come from it.
+    let out = printed(
+        640,
+        360,
+        &format!(
+            "{ALL_FACES} /n 0 def faces {{ pop dup .pxfaces exch known 1 index /Phosphor-Round eq or {{ pop }} {{
+               /f exch def [ 0.1 7 3 div 41.7 1000 7 div ] {{ f exch face
+                 fontsize currentfont /FontMatrix get 0 get 1000 mul eq {{ /n n 1 add def }} {{ f = }} ifelse }} forall
+               (Hello) [0 0 317 91] f fitface
+               fontsize currentfont /FontMatrix get 0 get 1000 mul eq not {{ f = }} if
+             }} ifelse }} forall n 250 gt ="
+        ),
+    );
+    assert_eq!(out, "true\n");
+}
+
+#[test]
+fn a_type_3_font_that_is_not_registered_is_taken_as_1000_to_the_em() {
+    let out = printed(
+        100,
+        100,
+        "/pkpixel use /Phosphor pixelface pop
+         /bits << /FontType 3 /FontMatrix [0.001 0 0 0.001 0 0] /FontBBox [0 0 0 0]
+           /Encoding 256 array 0 1 255 { 1 index exch /.notdef put } for
+           /BuildChar { pop pop 500 0 0 0 500 500 setcachedevice } >> def
+         /Bits bits definefont pop /Bits 30 face fontsize =
+         /Other bits dup length 1 add dict copy dup /FontName /Nowhere put definefont pop
+         /Other 30 face fontsize = FontDirectory /Nowhere known =",
+    );
+    assert_eq!(out, "30.0\n30.0\nfalse\n");
+}
+
+#[test]
+fn type_in_a_pixel_face_is_placed_as_in_any_other() {
+    // `body` at 32 units (16 to the em, so capitals 20 tall) in a 400x300 page.
+    let ink = |body: &str| {
+        let mut m = sized(
+            400,
+            300,
+            &format!(
+                "/pkpixel use /Phosphor pixelface pop /scene {{ 1 setgray /Phosphor 32 face {body} }} def"
+            ),
+        );
+        assert!(ink_at(&mut m, 3.0).is_some(), "nothing on the page: {body}");
+        ink_box(&mut m, 3.0)
+    };
+    // Lines 1.3 sizes apart, the first at the top of the box.
+    let two = ink("(HH\\nHH) [ 40 40 320 220 ] /left paragraph");
+    let one = ink("(HH) [ 40 40 320 220 ] /left paragraph");
+    assert!((one[3] - 260.0).abs() <= 4.0, "{one:?}");
+    assert!(
+        (one[1] - two[1] - 32.0 * 1.3).abs() <= 1.0,
+        "{one:?} {two:?}"
+    );
+    // In the middle of a box, whichever word puts it there.
+    for put in ["showin", "placetext (HH) show"] {
+        let b = ink(&format!("(HH) [ 40 40 320 220 ] /c {put}"));
+        assert!(((b[1] + b[3]) / 2.0 - 150.0).abs() <= 2.0, "{put}: {b:?}");
+    }
+    // The box of a string holds it, and its rule is just below.
+    let b = nums(&printed(
+        400,
+        300,
+        "/pkpixel use /Phosphor pixelface pop /Phosphor 32 face 40 100 moveto (Hg) textbox ==",
+    ));
+    let i = ink("40 100 moveto (Hg) show");
+    assert!(b[1] <= i[1] + 1.0 && b[1] + b[3] >= i[3], "{b:?} {i:?}");
+    assert!((b[3] - 32.0 * 0.98).abs() < 0.01, "{b:?}");
+    let u = ink("40 100 moveto (HH) textbox 1 underline");
+    assert!(u[1] > 88.0 && u[3] < 96.0, "{u:?}");
+    // The caret of `typewrite`, an emoji and a sign are as tall as the type.
+    for draw in ["(H) 0.99 typewrite", "/heart emoji", "/times sym"] {
+        let b = ink(&format!("40 100 moveto {draw}"));
+        assert!(b[1] > 88.0 && b[3] < 136.0, "{draw}: {b:?}");
+    }
+}
+
 #[test]
 fn a_lines_box_is_what_its_capitals_cover_whatever_its_side_and_tracking() {
     // Round letters at the ends, whose bearings differ from the straight ones.
