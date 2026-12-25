@@ -2021,3 +2021,110 @@ fn a_titlecard_takes_only_the_tones_and_entrances_it_knows() {
     // a tone it knows changes the rule and the kicker
     assert_ne!(titlecard_at(&[("Tone", Text("bad".into()))], 2.0), want);
 }
+
+/// What a film prints with `==` in its setup, line by line.
+fn setup_prints(body: &str) -> Vec<String> {
+    let mut m = Movie::load(
+        &format!("<< /Size [64 64] >> animation\n{body}\n/scene {{ }} def"),
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{body}: {e}"));
+    m.take_output().lines().map(str::to_string).collect()
+}
+
+#[test]
+fn every_published_value_is_documented_and_every_documented_one_is_published() {
+    let mut some = 0;
+    for (name, src) in CATALOG {
+        // The error lists what an instance does publish.
+        let e = Movie::load(
+            &format!(
+                "<< /Size [64 64] >> animation /x /{name} component /x /- componentvalue /scene {{ }} def"
+            ),
+            &Options::default(),
+        )
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| panic!("/{name} publishes /-"));
+        let published: Vec<String> = e
+            .split_once("/x publishes no /-: it publishes ")
+            .unwrap_or_else(|| panic!("/{name}: {e}"))
+            .1
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .filter_map(|w| w.strip_prefix('/').map(str::to_string))
+            .filter(|_| !e.contains("it publishes nothing"))
+            .collect();
+        let notes = catalog::publish_notes(src);
+        assert_eq!(
+            published,
+            notes.keys().cloned().collect::<Vec<_>>(),
+            "/{name}: each value of /Publish << has a line and a comment of its own"
+        );
+        assert!(notes.values().all(|n| !n.is_empty()), "/{name}: {notes:?}");
+        some += published.len();
+    }
+    assert!(some >= 7, "{some}");
+}
+
+#[test]
+fn the_celebrations_publish_their_bursts() {
+    assert_eq!(
+        setup_prints(
+            "/a /fireworks component /a /Bursts componentvalue ==
+             /b /fireworks << /Params << /Bursts [0.5 2] >> >> instance /b /Bursts componentvalue ==
+             /c /confetti component /c /Bursts componentvalue ==
+             /d /confetti << /Params << /Style /rain >> >> instance /d /Bursts componentvalue =="
+        ),
+        [
+            "[0.8 1.45 2.05 2.7 3.25 3.8]",
+            "[0.5 2]",
+            "[0.25 1.7]",
+            "[]"
+        ]
+    );
+}
+
+#[test]
+fn chat_publishes_when_each_message_arrives() {
+    assert_eq!(
+        setup_prints(
+            "/a /chat << /Params << /Script [ [/them (hi) << /At 2 >>] [/me (yo) << /At 3.5 >>] ] >> >> instance
+             /a /Arrivals componentvalue =="
+        ),
+        ["[2 3.5]"]
+    );
+}
+
+#[test]
+fn a_terminal_publishes_its_marks_and_a_plan_that_answers_as_the_screen_does() {
+    let out = setup_prints(
+        "/s [ [/type (ls)] [/mark /ran] [/out (a\\nb)] [/mark /done] ] def
+         /a /terminal << /Seed 4 /Params << /Session s /Prompt ($ ) >> >> instance
+         /p /a /Plan componentvalue def /m /a /Marks componentvalue def
+         p /ran planmark m /ran get eq == p /done planmark m /done get eq ==
+         m /ran get 0 gt == m /done get m /ran get gt ==
+         p planlength 1.5 add /a componentduration eq ==
+         p m /done get 6 20 screenat pop pop ==
+         % the plan is what a host would have made with the same seed and options
+         p /Events get s 4 << /Prompt ($ ) /Typos 0.03 /Tail 0.4 >> sessionplan /Events get
+         2 copy length exch length eq == 0 exch { 2 index 2 index get ne { (differs) == } if 1 add } forall",
+    );
+    assert_eq!(&out[..5], ["true"; 5], "{out:?}");
+    assert!(out[5].starts_with("[($ ls) (a) (b)"), "{out:?}");
+    assert_eq!(&out[6..], ["true"], "{out:?}");
+    // Any mark that names a moment does (`/1` reads as a number), and text
+    // past ASCII comes through the copy as it was.
+    let out = setup_prints(
+        "/a /terminal << /Params << /Prompt (> ) /Session [
+             [/type (é→)] [/mark /1] [/out (señal)] [/mark /día]
+         ] >> >> instance
+         /p /a /Plan componentvalue def /m /a /Marks componentvalue def
+         p /1 planmark m /1 get eq == p /día planmark m /día get eq ==
+         p 1000 6 20 screenat pop pop dup 0 get (> é→) eq == 1 get (señal) eq ==
+         /b /terminal << /Params << /Plan p >> >> instance /b /Marks componentvalue /1 get m /1 get eq ==",
+    );
+    assert_eq!(out, ["true"; 5]);
+}

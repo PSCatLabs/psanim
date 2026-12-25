@@ -63,9 +63,9 @@ Everything else is a catalog entry (`/terminal`, `/testdots`, `/pipeline`,
   second after the screen clears, and the movie lasts as long as the finale
   does (`fstart /cheer componentduration add`). Instances are made before the
   declaration so that it can read this.
-- **Reacting to events**: the finale's burst times are an array the host
-  passes as `/Bursts` and also keeps (`hostbursts`, shifted to the movie's
-  clock). `hostbursts sincelast` is how long ago the last burst was, so the
+- **Reacting to events**: the finale publishes its burst times, and the host reads
+  them on the movie's clock (`/hostbursts /cheer /Bursts << /At fstart >>
+  componentvalue def`). `hostbursts sincelast` is how long ago the last burst was, so the
   dashboard kicks a little bigger on every burst and settles. In the failing
   film the one event is the moment the result prints (`[tt] sincelast`), and
   it makes the red flash.

@@ -170,23 +170,92 @@ its edge).
 
 ### Reacting to a catalog entry's events
 
-The celebrations (`/fireworks`, `/confetti`) take their burst times as a
-parameter, `/Bursts`. Pass your own array and the same array is an event
-track your movie owns: `sincelast` says how long ago the latest one was,
-on the clock of the scope it is called in, so read it inside the same
-delay the instance is placed at.
+A movie often has to know when things happen inside a component it places.
+Ask the instance: `/name /Key componentvalue` is a value it publishes.
+`psanim catalog` and [catalog.md](catalog.md) say what each entry
+publishes: `/fireworks` and `/confetti` their `/Bursts`, `/terminal` the
+`/Marks` of its session, `/chat` the `/Arrivals` of its messages,
+`/dotmatrix` when each page `/Tears` off. A name it does not publish is an
+error that lists the ones it does.
+
+Published times are **on the instance's own clock**, 0 when it starts: the
+same instance may be placed twice. Give `componentvalue` the options you
+give `place` and the times come back on the movie's clock (the clock of
+the scope you place it in), /At and /Speed taken into account. Keep the
+options in one dictionary and the two cannot disagree. `sincelast` then
+says how long ago the latest one was.
 
 ```postscript
 %!PS
 << /Size [640 360] /Duration 5 /Background [0.04 0.04 0.08] >> animation
-/booms [0.8 1.6 2.3] def
-/show /fireworks << /Params << /Bursts booms /Message (Shipped) /Detail () /Sky false >> >> instance
+/show /fireworks << /Params << /Style /finale /Message (Shipped) /Detail () /Sky false >> >> instance
+/when << /At 0.5 /Speed 1.2 /After /hold >> def         % how it is placed
+/booms /show /Bursts when componentvalue def            % its bursts, on this movie's clock
 /scene {
-  /show << /At 0.5 >> place
-  0.5 {                                   % on the instance's clock
-    booms sincelast -6 mul 2.718 exch exp  % 1 at each burst, falling away
-    1 0.8 0.3 setrgbcolor 0.6 mul setalpha 0 0 width 12 rectfill
-  } delayed
+  /show when place
+  booms sincelast -6 mul 2.718 exch exp                 % 1 at each burst, falling away
+  0.6 mul setalpha 1 0.8 0.3 setrgbcolor 0 0 width 12 rectfill
+} def
+```
+
+It can be read as soon as the instance is made, before the movie's own
+`animation` too, so the film can be as long as what it shows. A length is
+the difference of two moments; `[start end]` pairs are published for parts
+that last.
+
+```postscript
+%!PS
+/tty /terminal << /Params << /Session [
+  [/type (make)] [/mark /started] [/lines (cc a.c\ncc b.c) 0.6] [/mark /built] [/wait 1]
+] >> >> instance
+/on << /At 0.5 /Box [20 40 600 440] /After /hold >> def
+/marks /tty /Marks on componentvalue def                % << /started t /built t >>, on this movie's clock
+<< /Size [640 480] /Duration marks /built get 2 add /Background [0.04 0.05 0.06] >> animation
+/scene {
+  /tty on place
+  0.3 0.8 0.5 setrgbcolor                               % a bar that fills while it builds
+  20 16 600 marks /started get marks /built get /linear tween mul 10 rectfill
+} def
+```
+
+The options are only for times: a value that holds text (the terminal's
+`/Plan`) is an error with them, and a count or a size would be moved too.
+With `/After /loop` they give the first pass. What you get is a copy, a
+new one each time: change it as you like, and read it in setup, not every
+frame.
+
+### Publishing from your own component
+
+List what a movie may read under /Publish in the declaration. That list is
+the component's promise: everything else in it stays private. Values are
+data (numbers, text, names, arrays and dictionaries of them, whose keys
+are names), copied when its setup ends.
+
+```postscript partial
+/hits [0.4 1.1 1.6] def
+<< /Size [200 200] /Duration 3
+   /Publish << /Hits hits >>              % [t ...]: when the ball lands
+>> animation
+```
+
+For values worked out after `animation` (they need `width`, or come from
+an inline component's /Setup) give a procedure that leaves the dictionary.
+It runs once, when the setup ends, with the component's own names:
+
+```postscript
+%!PS
+<< /Size [400 200] /Duration 4 /Background [0.06 0.06 0.1] >> animation
+/ball << /Size [100 200] /Duration 4
+  /Setup { /Gap 0.8 param /gap exch def  /hits [ 1 1 4 { gap mul } for ] def }
+  /Publish { << /Hits hits >> }
+  /Scene { now gap div dup floor sub 0.5 sub 2 mul dup mul 1 exch sub      % its height: 0 on each hit
+           150 mul 25 add 50 exch 20 0 360 arc 1 0.6 0.2 setrgbcolor fill }
+>> component
+/ground << /At 0.4 /Box [150 0 100 200] >> def
+/hits /ball /Hits ground componentvalue def
+/scene {
+  /ball ground place
+  1 setgray hits sincelast -5 mul 2.718 exch exp setalpha 100 0 200 5 rectfill
 } def
 ```
 
@@ -205,7 +274,9 @@ delay the instance is placed at.
 `place` is itself drawing: wrap it in `faded`, `blurred`, a motion from
 pkmotion or a camera like any other drawing. It respects the time scope it
 is called in, so `2 { /flame << >> place } delayed` starts the flame two
-seconds later. Use `componentduration` to time the movie around one.
+seconds later. Use `componentduration` to time the movie around one, and
+`componentvalue` for the moments inside it. An instance placed with /At
+and /Speed ends at /At + duration / /Speed.
 
 `place` keeps the component's shape, so a box of another shape leaves
 bars on two sides. The catalog's panels take /Width and /Height
@@ -248,8 +319,9 @@ pattern:
    a bar the screen prints, and its label reads the step reached:
    `gallery/ship-it/ship-it.ps` drives its bar from the screen's progress
    line so.
-5. **React to an event** by owning its track: the same `/Bursts` array goes
-   to the entry and, shifted to the movie's clock, to `sincelast`.
+5. **React to an event** inside a part by reading its track: the finale
+   publishes its `/Bursts`, and `componentvalue` with the finale's own
+   `/At` puts them on the movie's clock, for `sincelast`.
 
 ```postscript partial
 /result (pass) param cvn /result exch def  /ok result /pass eq def     % --param result=fail
@@ -278,9 +350,9 @@ pattern:
 /dots0 /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Mode /value /Value -1 >> >> instance  % before the run
 /dots  /testdots << /Params << /Fails ok { [] } { [12] } ifelse      % each test when its line is printed
          /Times tr [(test )] 24 linetimes >> >> instance
-/cheer /fireworks << /Params << /Style /finale /Bursts bursts /Message (Huzzah!) >> >> instance
+/cheer /fireworks << /Params << /Style /finale /Message (Huzzah!) >> >> instance
 /fstart tt 2 add def                                                  % the finale, on the movie's clock
-/hostbursts [ bursts { fstart add } forall ] def                      % the same event track, to react to
+/hostbursts /cheer /Bursts << /At fstart >> componentvalue def        % its bursts on the movie's clock, to react to
 /finish ok { fstart /cheer componentduration add } { tt 5 add } ifelse def
 
 /scene {

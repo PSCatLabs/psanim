@@ -3226,10 +3226,10 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
     if c.json {
         let list: Vec<_> = entries
             .iter()
-            .map(|(name, _, m)| {
+            .map(|(name, src, m)| {
                 json!({"name": name, "title": m.title, "description": m.description,
                        "size": [m.width, m.height], "duration": m.duration, "loop": m.looping,
-                       "params": m.params})
+                       "params": m.params, "publishes": psanim::catalog::publish_notes(src)})
             })
             .collect();
         outln!("{}", json!(list));
@@ -3257,11 +3257,21 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
                 }
                 outln!();
             }
+            let published = psanim::catalog::publish_notes(src);
+            if !published.is_empty() {
+                outln!(
+                    "| Published | What a movie reads with `/x /Name componentvalue` |\n|---|---|"
+                );
+                for (k, note) in &published {
+                    outln!("| /{k} | {note} |");
+                }
+                outln!();
+            }
         }
         return Ok(());
     }
     outln!("Catalog (place with  /x /name component  then  /x << /Box [x y w h] >> place):\n");
-    for (name, _, m) in &entries {
+    for (name, src, m) in &entries {
         outln!(
             "  /{name:<12} {}x{} {}s{}  {}",
             m.width,
@@ -3273,6 +3283,11 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
         let p = params(m);
         if !p.is_empty() {
             outln!("  {:<13} params: {}", "", p.join("  "));
+        }
+        let published = psanim::catalog::publish_notes(src);
+        if !published.is_empty() {
+            let names: Vec<_> = published.keys().map(|k| format!("/{k}")).collect();
+            outln!("  {:<13} publishes: {}", "", names.join("  "));
         }
     }
     outln!("\n`psanim catalog NAME` prints an entry's source.");

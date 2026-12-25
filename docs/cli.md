@@ -21,7 +21,7 @@ working directory.
 | `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs; the sounds a simulation's step makes and the declaration's `/Cues` are mixed in, from the built-in voices or a `--sounds` map of files ("Sounds a movie makes"). |
 | `bench` | Times loading and rendering, serial and on all cores. `--from`/`--to` time one stretch. A stateful or persistent movie times the stretch's first `--count` frames in order; given a `--from` past frame 0 it first reaches it (`catch_up_ms`, not counted in the frame times) and skips the pass on all cores (`parallel_fps` is null). |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
-| `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
+| `catalog` | Lists the ready-made elements a movie places as components, with their parameters and what each publishes for `componentvalue`; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
 | `analyze` | Analyses a sound file into the audio signals a movie reads (`audio.level`, the `audio.band` bank, `audio.onset`, `audio.beat`) as a `--signals` CSV ("`psanim analyze`", below). |
 | `voice` | Writes a built-in voice, the sound `sound` makes, to a WAV file; with no name, lists the voices ("`psanim voice`", below). |
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
@@ -569,10 +569,13 @@ The sound is read a part at a time, so memory grows with the analysis, not
 with the sound file. With `--max-memory-mb N` (or `--untrusted`, 1 GiB) an
 analysis that needs more than that is refused with an error that says so
 (exit 2; `info` warns). Ten minutes of 48 kHz stereo WAV fit in 64 MiB and
-an hour in 320 MiB. The copies of the signals that the movie itself holds,
-one or two for each thread that renders, come on top and are not counted:
-an hour rendered on 4 threads took 0.9 GB in all. For a longer one, raise
-the limit, or run `psanim analyze FILE --rate 10` once: its smaller CSV
+an hour in 320 MiB. The movies of a render share one copy of the signals,
+whatever the number of threads, and that copy comes on top: it is there
+before the program starts, so it does not count as the program's memory,
+and a limit that is enough on one thread is not used up by the signals on
+eight. An hour's signals take 104 MB a copy (the command holds a second),
+and its analysis and 120 frames of a 360x180 film together took 0.4 GB on 1
+thread and on 4 (Apple M4). For a longer one, raise the limit, or run `psanim analyze FILE --rate 10` once: its smaller CSV
 beside the sound is read first.
 
 `--audio-offset S` moves the signals with the soundtrack: its first

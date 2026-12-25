@@ -59,6 +59,10 @@ A phone conversation of text messages: bubbles in two colours with tails, bounci
 | /Subtitle | `(online)` | under the name; "typing..." takes its place while they type |
 | /Theme | `/light` | /light /dark /mint /sunset, or a dictionary of colours changing one of them: << /me [0.9 0.3 0.5] >> |
 
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Arrivals | [t ...]: when each message of /Script arrives, in its order: its bubble begins to open, and reads about 0.3 s later |
+
 ## `/clock-analog`: Analog clock
 
 A round clock face with tapered hour and minute hands and a red second hand that either ticks with a little overshoot, like quartz, or sweeps. Themes, optional numerals. Time of day from a start time and the movie's own time, or from a host signal.
@@ -142,6 +146,10 @@ Confetti that tumbles, sways and flutters down around a message, which arrives w
 | /Message | `(Huzzah!)` | the headline; () for none |
 | /Palette | `/festive` | /festive, a theme name (its accents and fonts), or [[r g b] ...] |
 | /Style | `/cannons` | /cannons (from both bottom corners), /burst (from behind the message), /rain (a steady fall) |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Bursts | [t ...]: when each blast fires; empty for /rain |
 
 ## `/counter`: Counter
 
@@ -288,6 +296,11 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /Top | `3` | blank lines fed before the first printed one |
 | /Window | `[720 640]` | the picture's size: width height |
 
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /BannerPrint | [start end]: when the big letters of /Banner print; null without one, or with /Sheet |
+| /Tears | [[start end] ...]: when each page tears off, in order; empty with /Tear /none or /Sheet |
+
 ## `/eyes`: Eyes
 
 A pair of eyes whose pupils follow the pointer anywhere on the screen and which blink now and then, in a switchable style: normal, sexy, creepy, scary, cartoon, robot, sleepy, googly.
@@ -338,6 +351,10 @@ Shells rise on trails and burst into glowing stars that fall and fade behind a m
 | /Sky | `true` | paint a night sky; false to burst over your own picture |
 | /Style | `/show` | /show (six shells), /single (one, for a small success), /finale (a crescendo) |
 | /Weight | `1` | line weight of the stars and trails: more for a small placement |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Bursts | [t ...]: when each shell bursts |
 
 ## `/gauge`: Gauge
 
@@ -592,7 +609,7 @@ An old video terminal: phosphor text with glow, scanlines, a bowed screen, persi
 | /Hold | `1.5` | seconds to rest on the last screen |
 | /Persistence | `0.6` | 0 to 1: how long text lingers as it scrolls, is erased or the cursor blinks off |
 | /Phosphor | `/green` | /green /amber /white, or [r g b] |
-| /Plan | `null` | a plan made in the movie with sessionplan, used instead of Session (so the movie can read its marks) |
+| /Plan | `null` | a plan made in the movie with sessionplan, used instead of Session (to show one session on two terminals) |
 | /PowerOff | `0` | seconds the tube takes to switch off at the end, after /Hold (the picture squeezes to a bright line, then a dot, and goes dark); 0 for none. The entry lasts that much longer, and its last frame is a dark screen |
 | /PowerOn | `0` | seconds the tube takes to warm up at the start (a bright line opening to the screen); 0 for none |
 | /Prompt | `(hacker@vax:~$ )` | the prompt printed before each typed command |
@@ -601,6 +618,11 @@ An old video terminal: phosphor text with glow, scanlines, a bowed screen, persi
 | /Session | `[...]` | the script: [/type (cmd)] [/out (text)] [/lines (text) gap] [/progress (frames) gap] [/wait s] [/clear] [/mark /name] |
 | /Speed | `1` | typing speed, 1 is brisk |
 | /Typos | `0.03` | chance of a slip per letter, noticed, backspaced and fixed |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Marks | << /name t ... >>: when the session reaches each [/mark /name] |
+| /Plan | the plan on the screen, for `planmark`, `planlength`, `screenat` and `typedat` |
 
 ## `/testdots`: Test dots
 
