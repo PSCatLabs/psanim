@@ -379,7 +379,8 @@ fn twiddle_range_spreads_a_songs_narrow_level_over_his_steps() {
     );
     // A step keeps the loudness its beat had: what the level does later in
     // the beat changes nothing.
-    let dips = "t,level,beat!\n0,0.9,x\n0.2,0.9,\n0.3,0.1,\n0.5,0.9,x\n0.7,0.9,\n0.8,0.1,\n1,0.9,x\n";
+    let dips =
+        "t,level,beat!\n0,0.9,x\n0.2,0.9,\n0.3,0.1,\n0.5,0.9,x\n0.7,0.9,\n0.8,0.1,\n1,0.9,x\n";
     let flat = dips.replace(",0.1,", ",0.9,");
     let mut a = twiddle("/Beat /beat /Level /level", Some(dips));
     let mut b = twiddle("/Beat /beat /Level /level", Some(&flat));
