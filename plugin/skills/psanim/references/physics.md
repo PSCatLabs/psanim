@@ -174,14 +174,15 @@ without jitter. A sleeping ball wakes when:
 - a ball it touches drops into a pocket or leaves the bounds;
 - the ball it rests on wakes: a stack wakes from its foot up.
 
-Without gravity nothing is under anything, and only a strike, a pocket or
-the bounds wake a ball. So what a ball holds up falls when it goes, and a heap whose balls only
+So what a ball holds up falls when it goes, and a heap whose balls only
 jostle sleeps on. A ball pushed so gently that it stops while still
 touching the one on it (under 11 units a second along a floor, with the
-defaults) leaves that one resting on it, a little off centre. A resting ball rolls:
-nothing holds it on a slope, and rolling slows it to rest on a floor in a
-second or two. In a crowded heap a few balls may go on jostling and never
-sleep: do not wait for `worldmoving` to be 0 there without a time limit.
+defaults) leaves that one resting on it, a little off centre. A resting
+ball rolls: nothing holds it on a slope, and rolling slows it to rest on a
+floor in a second or two. In a crowded heap a few balls may go on jostling
+and never sleep: do not wait for `worldmoving` to be 0 there without a
+time limit. Without gravity nothing is under anything: only a strike, or
+a ball taken out, wakes a ball.
 
 A live board at rest can sleep: `stepsettled` (modes.md, "Sleeping at rest").
 

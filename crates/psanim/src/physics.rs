@@ -1228,10 +1228,9 @@ fn held(
     let r = &st.rules;
     let slop = WAKE_SLOP * r.radius;
     let b = &balls[q];
-    // From each side: the steepest push, its rise over its run, and the
-    // least room there is beside the ball's centre line.
-    let mut steepest = [f64::NEG_INFINITY; 2];
-    let mut room = [f64::INFINITY; 2];
+    // From each side, two of what it touches: the one with the steepest
+    // push and the one that leaves the least room beside its centre line.
+    let mut sides: [[Option<Prop>; 2]; 2] = [[None; 2]; 2];
     let mut under = false;
     // Something round of radius `size` (0: a wall's nearest point) whose
     // centre is (dx, dy) from the ball's, if the two touch.
@@ -1243,9 +1242,19 @@ fn held(
         }
         let run = dx * up.1 - dy * up.0;
         if run.abs() > slop {
-            let side = usize::from(run > 0.0);
-            steepest[side] = steepest[side].max(rise / run.abs());
-            room[side] = room[side].min(run.abs() - size);
+            let prop = Prop {
+                at: (dx, dy),
+                size,
+                slope: rise / run.abs(),
+                room: run.abs() - size,
+            };
+            let [steepest, nearest] = &mut sides[usize::from(run > 0.0)];
+            if steepest.is_none_or(|p| prop.slope > p.slope) {
+                *steepest = Some(prop);
+            }
+            if nearest.is_none_or(|p| prop.room < p.room) {
+                *nearest = Some(prop);
+            }
         } else if rise > 0.0 {
             under = true;
         }
@@ -1268,7 +1277,28 @@ fn held(
             }
         }
     }
-    under || (steepest[0] + steepest[1] > 0.0 && room[0] + room[1] < 2.0 * r.radius)
+    let [left, right] = &sides;
+    under
+        || left.iter().flatten().any(|a| {
+            right.iter().flatten().any(|b| {
+                let (dx, dy) = (a.at.0 - b.at.0, a.at.1 - b.at.1);
+                let wide = a.size + b.size + 2.0 * r.radius;
+                a.slope + b.slope > 0.0 && dx * dx + dy * dy < wide * wide
+            })
+        })
+}
+
+/// Something a ball touches on one side, for [`held`].
+#[derive(Clone, Copy)]
+struct Prop {
+    /// From its centre (a wall's nearest point) to the ball's.
+    at: (f64, f64),
+    /// Its radius; 0 for a wall.
+    size: f64,
+    /// Its push on the ball: the rise over the run.
+    slope: f64,
+    /// The room it leaves beside the ball's centre line.
+    room: f64,
 }
 
 /// Wake the sleeping balls resting on the balls `woke` names, those
@@ -2144,28 +2174,31 @@ mod tests {
         }
     }
 
-    /// Pins 10.6 apart do not hold a ball 10 across that the ball under it
-    /// leaves, slowly or fast (from the review of PR #741).
+    /// Two pins do not hold a ball 10 across when the opening between them
+    /// is wider, level or one above the other, however slowly the ball under
+    /// it leaves (from the review of PR #741).
     #[test]
     fn a_ball_drops_between_pins_too_far_apart_to_hold_it() {
-        let st = Statics::from_spec(&spec(vec![
-            ("Walls", Value::Array(vec![nums(&[0.0, 0.0, 200.0, 0.0])])),
-            (
-                "Pins",
-                Value::Array(vec![nums(&[42.7, 14.9, 2.0]), nums(&[57.3, 14.9, 2.0])]),
-            ),
-        ]))
-        .unwrap();
-        for vx in [12.0, 15.0, 20.0, 25.0, 40.0, 60.0] {
-            let mut top = ball(50.0, 15.0, 0.0, 0.0, 1);
-            top.rest = st.rules.sleep_time;
-            let mut balls = vec![ball(50.0, 5.0, vx, 0.0, 0), top];
-            let (mut lag, mut t) = (0.0, 0.0);
-            for _ in 0..240 {
-                step(&st, &mut balls, &mut lag, &mut t, 1.0 / 60.0);
+        for pins in [
+            [[42.7, 14.9, 2.0], [57.3, 14.9, 2.0]],
+            [[43.9, 10.8, 2.0], [57.4, 15.2, 2.0]],
+        ] {
+            let st = Statics::from_spec(&spec(vec![
+                ("Walls", Value::Array(vec![nums(&[0.0, 0.0, 200.0, 0.0])])),
+                ("Pins", Value::Array(pins.iter().map(|p| nums(p)).collect())),
+            ]))
+            .unwrap();
+            for vx in [12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 60.0] {
+                let mut top = ball(50.0, 15.0, 0.0, 0.0, 1);
+                top.rest = st.rules.sleep_time;
+                let mut balls = vec![ball(50.0, 5.0, vx, 0.0, 0), top];
+                let (mut lag, mut t) = (0.0, 0.0);
+                for _ in 0..240 {
+                    step(&st, &mut balls, &mut lag, &mut t, 1.0 / 60.0);
+                }
+                let foot = (balls[1].x - balls[0].x).hypot(balls[1].y - balls[0].y);
+                assert!(balls[1].y < 5.5 || foot < 10.5, "{vx} {pins:?}: {balls:?}");
             }
-            let held_by_foot = (balls[1].x - balls[0].x).hypot(balls[1].y - balls[0].y) < 10.5;
-            assert!(balls[1].y < 5.5 || held_by_foot, "{vx}: {balls:?}");
         }
     }
 
