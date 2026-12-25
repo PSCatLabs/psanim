@@ -2048,7 +2048,7 @@ impl Movie {
     }
 
     /// In a replay (`crate::silent::look`), the late times used so far.
-    pub(crate) fn late_times(&self) -> Vec<f64> {
+    pub(crate) fn late_times(&self) -> crate::silent::Counts {
         self.ctx.borrow().silent.used()
     }
 

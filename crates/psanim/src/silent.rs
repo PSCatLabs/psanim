@@ -57,13 +57,22 @@ const STAND_IN: f64 = 2_718_281.0;
 const MAX_REPLAYS: usize = 8;
 /// The most moments a replay draws.
 const MAX_MOMENTS: usize = 16;
-/// The most late times a replay keeps.
+/// The most late times that differ a replay keeps count of.
 const MAX_USED: usize = 1 << 16;
 /// How many interpreter steps a replay may take: this many times what the
 /// movie took as it is, and some. One that takes more waits for the million
 /// itself (`{ /name k eventtime 1000000 eq { exit } if ... } loop`).
 const PACE: u64 = 4;
 const SLACK: u64 = 1_000_000;
+
+/// Late times, by their bits, and how often each came.
+pub(crate) type Counts = BTreeMap<u64, u64>;
+
+fn count(counts: &mut Counts, times: impl Iterator<Item = f64>) {
+    for t in times.filter(|t| is_late(*t)) {
+        *counts.entry(t.to_bits()).or_default() += 1;
+    }
+}
 
 fn is_late(t: f64) -> bool {
     t.is_finite() && t >= LATE
@@ -85,8 +94,8 @@ pub(crate) struct Silent {
     stride: Cell<usize>,
     seen: Cell<usize>,
     last: Cell<Option<f64>>,
-    /// In a replay, every late time used, in order.
-    used: RefCell<Vec<f64>>,
+    /// In a replay, the late times used.
+    used: RefCell<Counts>,
 }
 
 impl Silent {
@@ -120,14 +129,14 @@ impl Silent {
     /// The movie uses `times` as moments, at `now` on its own clock; `replay`
     /// when this is one.
     pub fn note_times(&self, times: &[f64], now: f64, replay: bool) {
-        let mut late = times.iter().copied().filter(|t| is_late(*t)).peekable();
-        if late.peek().is_none() {
+        if !times.iter().any(|t| is_late(*t)) {
             return;
         }
         if replay {
             let mut used = self.used.borrow_mut();
-            let room = MAX_USED - used.len();
-            used.extend(late.take(room));
+            if used.len() < MAX_USED {
+                count(&mut used, times.iter().copied());
+            }
             return;
         }
         if self.last.replace(Some(now)) == Some(now) {
@@ -150,7 +159,7 @@ impl Silent {
     }
 
     /// In a replay, the late times used so far.
-    pub fn used(&self) -> Vec<f64> {
+    pub fn used(&self) -> Counts {
         self.used.borrow().clone()
     }
 
@@ -187,8 +196,8 @@ fn declared(meta: &Meta) -> Vec<f64> {
 /// What a movie did in a replay: the late times it declares and used, and
 /// the steps it took.
 struct Replay {
-    declared: Vec<f64>,
-    used: Vec<f64>,
+    declared: Counts,
+    used: Counts,
     steps: u64,
 }
 
@@ -222,8 +231,10 @@ fn replay(
         }
     }
     let used = movie.late_times();
-    (used.len() < MAX_USED).then(|| Replay {
-        declared: declared(movie.meta()),
+    let mut lengths = Counts::new();
+    count(&mut lengths, declared(movie.meta()).into_iter());
+    (used.len() < MAX_USED).then_some(Replay {
+        declared: lengths,
         used,
         steps: taken,
     })
@@ -232,18 +243,9 @@ fn replay(
 /// Whether some late time in `was` is not in `is`, as often. One that is
 /// new in `is` says nothing: a guard that looks for the million itself
 /// (`1000000 eq`) lets another number through.
-fn moved(was: &[f64], is: &[f64]) -> bool {
-    let sorted = |times: &[f64]| {
-        let mut v: Vec<f64> = times.iter().copied().filter(|t| is_late(*t)).collect();
-        v.sort_by(f64::total_cmp);
-        v
-    };
-    let is = sorted(is);
-    let mut left = is.iter().peekable();
-    sorted(was).iter().any(|t| {
-        while left.next_if(|x| *x < t).is_some() {}
-        left.next_if(|x| *x == t).is_none()
-    })
+fn moved(was: &Counts, is: &Counts) -> bool {
+    was.iter()
+        .any(|(t, n)| is.get(t).is_none_or(|left| left < n))
 }
 
 /// The tracks `movie` follows that have no events. A late time may be the

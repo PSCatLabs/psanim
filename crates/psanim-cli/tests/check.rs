@@ -1682,6 +1682,11 @@ fn a_million_of_the_movies_own_is_not_a_missing_event() {
         );
         only_warning(name, &src, &[], "audio.beat");
     }
+    // Used a great many times in one frame.
+    let src = format!(
+        "{SHORT}/T /audio.beat 4 eventtime def /scene {{ {DOT} 9000 {{ T {{ }} after }} repeat }} def"
+    );
+    only_warning("often", &src, &[], "audio.beat");
     // Of two tracks, the one that is not provided for is warned about.
     let src =
         format!("{SHORT}{guard} /scene {{ {DOT} T {{ }} after /hit 1 eventtime {{ }} after }} def");
