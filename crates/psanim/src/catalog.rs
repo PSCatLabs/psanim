@@ -101,37 +101,60 @@ pub fn source(name: &str) -> Option<&'static str> {
     Some(src)
 }
 
+/// A line's code and the comment at its end. The comment starts at the
+/// first % outside a (string), so `(%)` is code.
+fn code_and_note(line: &str) -> Option<(&str, &str)> {
+    let mut depth = 0i32;
+    let at = line.char_indices().find_map(|(k, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '%' if depth <= 0 => return Some(k),
+            _ => {}
+        }
+        None
+    })?;
+    Some((&line[..at], line[at + 1..].trim()))
+}
+
+/// The name a line of code starts with, without its slash.
+fn first_name(code: &str) -> Option<&str> {
+    code.strip_prefix('/')?.split_whitespace().next()
+}
+
 /// What an entry says about each of its parameters: the comment at the
 /// end of the line that reads it (`/Style /ring param /style exch def  % /ring /dots`).
 pub fn param_notes(source: &str) -> std::collections::BTreeMap<String, String> {
     let mut notes = std::collections::BTreeMap::new();
     for line in source.lines() {
-        let line = line.trim_start();
-        // The comment starts at the first % outside a (string), so `(%)` is code.
-        let mut depth = 0i32;
-        let Some(at) = line.char_indices().find_map(|(k, c)| {
-            match c {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                '%' if depth <= 0 => return Some(k),
-                _ => {}
-            }
-            None
-        }) else {
+        let Some((code, note)) = code_and_note(line.trim_start()) else {
             continue;
         };
-        let (code, note) = (&line[..at], &line[at + 1..]);
         if !code.split_whitespace().any(|w| w == "param") {
             continue;
         }
-        if let Some(name) = code
-            .strip_prefix('/')
-            .and_then(|r| r.split_whitespace().next())
-        {
-            notes.insert(name.to_string(), note.trim().to_string());
+        if let Some(name) = first_name(code) {
+            notes.insert(name.to_string(), note.to_string());
         }
     }
     notes
+}
+
+/// What an entry says about each value it publishes: the comment at the end
+/// of its line in the declaration's `/Publish <<`, one value a line, closed
+/// by a line that starts with `>>`.
+pub fn publish_notes(source: &str) -> std::collections::BTreeMap<String, String> {
+    source
+        .lines()
+        .map(str::trim_start)
+        .skip_while(|l| !l.starts_with("/Publish <<"))
+        .skip(1)
+        .take_while(|l| !l.starts_with(">>"))
+        .filter_map(|l| {
+            let (code, note) = code_and_note(l)?;
+            Some((first_name(code)?.to_string(), note.to_string()))
+        })
+        .collect()
 }
 
 pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {

@@ -46,6 +46,10 @@
 /plan plan0 null eq { session movieseed << /Prompt prompt /Speed speed /Typos typos /Tail 0.4 >> sessionplan } { plan0 } ifelse def
 
 << /Size [960 720] /Duration plan planlength hold add poweroff add /Background /transparent
+   /Publish <<
+     /Marks plan /Marks get                      % << /name t ... >>: when the session reaches each [/mark /name]
+     /Plan plan                                  % the plan on the screen, for `planmark`, `planlength`, `screenat` and `typedat`
+   >>
    /Title (Terminal)
    /Description (An old video terminal: phosphor text with glow, scanlines, a bowed screen, persistence and grain, and a session typed as a person types it, slips and backspaces included, with output scrolling up the screen.)
 >> animation

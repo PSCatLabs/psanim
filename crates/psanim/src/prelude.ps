@@ -1064,6 +1064,18 @@ end
   .compcur /size get aload pop .viewpush
   .compcur /view true put
 } bind def
+% /Publish .pubsnap -> dict | null     what a component publishes, copied (.pubcopy).
+%                                     A procedure is run for it, once, where its
+%                                     setup ends: in the instance's names, on its
+%                                     canvas, at its time 0.
+/.pubsnap {
+  dup xcheck {
+    mark exch exec
+    counttomark 1 ne { (a /Publish procedure leaves one dictionary and nothing else) .comperror } if
+    exch pop
+  } if
+  .pubcopy
+} bind def
 % src seed params .mkinst -> record     set up one instance. src is the
 %                                       component's dictionary or file name;
 %                                       seed and params may be null.
@@ -1109,6 +1121,10 @@ end
     } ifelse } ifelse
   end
   .compcur /decl known not { << >> .companimation } if
+  .compcur /ns get begin
+    .compcur /decl get /Publish null .dget .pubsnap
+  end
+  .compcur exch /pub exch put
   .compcur /view get { .viewpop } if
   .comppop
   .compst /n 2 copy get 1 sub put
@@ -1159,6 +1175,19 @@ end
 } bind def
 /componentduration { .compget /dur get } bind def      % /name -> seconds
 /componentsize { .compget /size get aload pop } bind def % /name -> w h
+% /name /Key componentvalue -> value         what the instance publishes under
+% /name /Key opts componentvalue -> value    Key, a new copy each time; with
+%                                     `place`'s opts, its times moved to the
+%                                     clock the instance is placed on.
+/componentvalue {
+  dup type /dicttype ne { null } if
+  3 -1 roll dup .compget /pub null .dget
+  dup null eq { pop 0 dict } if
+  4 -1 roll                                       % opts /name dict /Key
+  2 copy known not { .pubmissing } if
+  dup 3 -1 roll exch get                          % opts /name /Key v
+  4 -1 roll .pubread
+} bind def
 % (path)  readtext  (text)   a text file read whole from beside the movie, as a
 % component's file is (the read roots decide): a program's own source, to show.
 /readtext {

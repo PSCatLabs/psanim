@@ -85,13 +85,13 @@
 } def
 
 % ---- the parts -----------------------------------------------------------------------------
-/bursts [0.5 1.0 1.4 1.8 2.1 2.4 2.7 3.0 3.3] def                  % the finale's event track
-/cheer /fireworks << /Seed 7 /Params << /Style /finale /Bursts bursts /Message (Huzzah!)
+/cheer /fireworks << /Seed 7 /Params << /Style /finale /Bursts [0.5 1.0 1.4 1.8 2.1 2.4 2.7 3.0 3.3] /Message (Huzzah!)
     /Detail (The builds passed) >> >> instance
+/bursts /cheer /Bursts componentvalue def                           % the finale's event track, on its own clock
 /paper /confetti << /Seed 3 /Params << /Style /cannons /Message () /Detail () /Backdrop /none
     /Bursts [ bursts 0 get bursts 4 get ] >> >> instance
 /fstart tc 0.8 add def                                              % the finale starts on the movie's clock
-/hostbursts [ bursts { fstart add } forall ] def                    % and so do the bursts, for us to react to
+/hostbursts /cheer /Bursts << /At fstart >> componentvalue def      % and so do the bursts, for us to react to
 /finish ok { fstart /cheer componentduration add 0.8 add } { session planlength 5 add } ifelse def
 
 << /Size [1280 720] /Duration finish /FPS 30 /Seed 5 /Background [0.02 0.03 0.04]

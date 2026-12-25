@@ -17,6 +17,9 @@ bursts null eq {
 << /Size [1280 720]
    /Duration style /rain eq { 6 } { lastburst 4.85 add 5 max } ifelse
    /Background /transparent
+   /Publish <<
+     /Bursts bursts                               % [t ...]: when each blast fires; empty for /rain
+   >>
    /Title (Confetti)
    /Description (Confetti that tumbles, sways and flutters down around a message, which arrives with the first blast and pulses on every one. Styles: cannons from both corners, one burst from behind the message, a steady rain. It lasts until the last pieces are gone (6.55 s for the cannons); place it with /After /hold to keep the message up after that. /Seed on the instance changes the pieces.)
 >> animation

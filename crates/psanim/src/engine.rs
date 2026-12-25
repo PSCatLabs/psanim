@@ -955,6 +955,15 @@ impl Movie {
         // Dropped below, before the first frame: noted here for `check`,
         // while only the program's own operands can be on the stack.
         let setup_left = (interp.operand_count(), top_operands(&mut interp));
+        // What a movie that places this one could read (`componentvalue`):
+        // nobody reads it here, but a mistake in it is this file's, so it is
+        // made as it would be there, and dropped.
+        let publish = (ctx.borrow().decl.as_ref()).and_then(|d| d.get("Publish").cloned());
+        if let Some(publish) = publish {
+            let pushed = interp.push_value(&publish);
+            debug_assert!(pushed.is_ok(), "it came from this interpreter");
+            run(&mut interp, &ctx, Phase::Setup, ".pubsnap pop")?;
+        }
         if trace {
             let roots: String = std::iter::once(decl.scene.as_str())
                 .chain(decl.step.as_deref())
@@ -3005,6 +3014,7 @@ const DECLARATION_KEYS: &[&str] = &[
     "Persist",
     "MotionBlur",
     "Shutter",
+    "Publish",
 ];
 
 impl Declaration {
@@ -3199,6 +3209,9 @@ impl Declaration {
                         .as_f64()
                         .ok_or_else(|| bad("Shutter", "a fraction of the frame, 0..1"))?
                 }
+                // Read by a movie that places this one (`componentvalue`);
+                // checked when setup ends.
+                "Publish" => {}
                 other => {
                     let mut e = Error::new(
                         Phase::Load,
