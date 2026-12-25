@@ -1735,12 +1735,14 @@ end
 %   whether value, what the movie's /name is now, took the place of an
 %   operator or of a word of psanim's (see redefined_hint in engine.rs).
 %   Run after an error, when the movie's names may be anything: all here is
-%   bound. The painters `onplane` puts in front of the built-ins do not count.
+%   bound, and systemdict is found as the lowest dictionary: `//systemdict`
+%   would lead string_snapshot into it. The painters `onplane` puts in front of
+%   the built-ins do not count.
 /.redefined {
   1 index .planeops exch 2 copy known { get 1 index eq } { pop pop false } ifelse
   { pop pop false } {
     1 index .base exch 2 copy known
     { get dup xcheck { eq not exch pop } { pop pop pop false } ifelse }
-    { pop pop pop //systemdict exch known } ifelse
+    { pop pop pop countdictstack array dictstack 0 get exch known } ifelse
   } ifelse
 } bind def
