@@ -240,6 +240,9 @@ fn frame_and_sheet_say_when_they_were_asked_for_a_moment_past_the_end() {
             "--frame 10 is past the end (the film has 10 frames)",
         ),
         ("sheet", ["--at", "0,7.5"], 9, "--at 7.5 is past the end"),
+        // `frame` shows the first of a list, and speaks of that one only.
+        ("frame", ["--at", "0,7.5"], 0, ""),
+        ("frame", ["--frame", "0,10"], 0, ""),
         // The end itself is the last frame by any reading.
         ("frame", ["--at", "1"], 9, ""),
         ("frame", ["--at", "0.95"], 9, ""),

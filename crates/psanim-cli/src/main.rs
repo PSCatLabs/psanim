@@ -541,8 +541,9 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
 /// What `--at` and `--frame` asked for past the film's end, where
 /// [`select_frames`] takes the last frame: a still of the wrong moment
 /// looks like any other. The end itself (`--at` the duration) is the last
-/// frame by any reading, and goes unremarked.
-fn past_the_end(c: &Common, meta: &Meta) -> Result<Vec<String>, Fail> {
+/// frame by any reading, and goes unremarked. `used`: how many of the
+/// listed moments the command shows (`frame` takes the first).
+fn past_the_end(c: &Common, meta: &Meta, used: usize) -> Result<Vec<String>, Fail> {
     let last = meta.frames.saturating_sub(1);
     let shown = format!("frame {last}, at {:.3} s", meta.time_of(last));
     let listed = |flag: &str| match c.extra.get(flag) {
@@ -558,6 +559,7 @@ fn past_the_end(c: &Common, meta: &Meta) -> Result<Vec<String>, Fail> {
     };
     let notes = frames
         .iter()
+        .take(used)
         .filter(|k| **k as u64 > last)
         .map(|k| {
             format!(
@@ -565,7 +567,7 @@ fn past_the_end(c: &Common, meta: &Meta) -> Result<Vec<String>, Fail> {
                 meta.frames
             )
         })
-        .chain(times.iter().filter(|t| **t > meta.duration + 1e-3).map(|t| {
+        .chain(times.iter().take(used).filter(|t| **t > meta.duration + 1e-3).map(|t| {
             format!(
                 "--at {t} is past the end (the film is {:.3} s long): shown is the last, {shown}",
                 meta.duration
@@ -613,7 +615,7 @@ fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
     }
     let mut warnings = movie.text_warnings();
     warnings.extend(movie.setup_warnings());
-    let notes = past_the_end(&c, &meta)?;
+    let notes = past_the_end(&c, &meta, 1)?;
     if !c.json {
         for w in &warnings {
             eprintln!("warning: {w}");
@@ -712,7 +714,7 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
     let elapsed = started.elapsed().as_secs_f64();
     let notes = match &picked {
         Some(_) => Vec::new(),
-        None => past_the_end(&c, &meta)?,
+        None => past_the_end(&c, &meta, usize::MAX)?,
     };
     if !c.json {
         for n in &notes {
