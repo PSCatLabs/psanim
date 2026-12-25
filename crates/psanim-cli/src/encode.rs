@@ -289,9 +289,9 @@ enum AacCoder {
 
 impl AacCoder {
     /// The one for the ffmpeg on PATH: `-aac_rc` came with 9.1's coder.
-    /// ffmpeg is asked only for a format whose sound is AAC.
-    fn of_ffmpeg(format: Format) -> AacCoder {
-        if format.audio_codec() != Some("aac") {
+    /// ffmpeg is asked only for a film with `sound` in AAC.
+    fn of_ffmpeg(format: Format, sound: bool) -> AacCoder {
+        if !sound || format.audio_codec() != Some("aac") {
             return AacCoder::TwoLoop;
         }
         let help = Command::new("ffmpeg")
@@ -969,7 +969,7 @@ impl Encoder {
         let patience = patience(&mut cmd, sound, &staged);
         cmd.args(ffmpeg_args(
             format,
-            AacCoder::of_ffmpeg(format),
+            AacCoder::of_ffmpeg(format, sound),
             named,
             shape,
             quality,
@@ -1074,7 +1074,7 @@ impl Encoder {
         let patience = patience(&mut cmd, true, &staged);
         cmd.args(mux_args(
             format,
-            AacCoder::of_ffmpeg(format),
+            AacCoder::of_ffmpeg(format, true),
             named,
             video.path(),
             rate,
