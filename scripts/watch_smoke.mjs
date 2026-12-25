@@ -6,7 +6,7 @@
 //
 //   cargo build --release
 //   node scripts/watch_smoke.mjs [--psanim FILE] [chromium|firefox|webkit ...]
-//   node scripts/watch_smoke.mjs --prove [chromium]
+//   node scripts/watch_smoke.mjs --prove [--only TEXT] [chromium]
 //
 // It needs ffmpeg and ffprobe (the soundtrack), and the `playwright`
 // package, or PLAYWRIGHT_DIR=<its folder>, as scripts/browser_smoke.mjs.
@@ -16,8 +16,8 @@
 //
 // `--prove` tests the test: it breaks the page's script in one place at a
 // time (BREAKS below), on its way to the browser, and expects the checks
-// named there to fail. It takes a minute or two; run it after changing
-// either.
+// named there to fail. It takes some five minutes (`--only` takes the
+// breaks whose names hold a text); run it after changing either.
 //
 // Every wait is for something to come true, for up to WAIT ms: nothing
 // here says how fast. A machine that is slow makes it late, not wrong.
@@ -31,6 +31,8 @@ import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const prove = args.includes("--prove");
+// Only the breaks whose names hold this text.
+const only = args.includes("--only") ? args.splice(args.indexOf("--only"), 2)[1] : "";
 const at = args.indexOf("--psanim");
 const root = fileURLToPath(new URL("..", import.meta.url));
 const psanim = at >= 0 ? args.splice(at, 2)[1] : join(root, "target/release/psanim");
@@ -553,7 +555,7 @@ Object.assign(CHECKS, {
     });
   },
 
-  "a pause in the middle of a frame keeps the sounds still to come": async (browser, edit) => {
+  "a pause in the middle of a frame keeps the sounds still to come, and only those": async (browser, edit) => {
     // Two frames a second and 60 ticks: each frame's sound is 0.4 s after
     // its picture, but is handed over with it.
     const text = `<< /Size [${FRAMES} 40] /Duration ${SECONDS} /FPS 2 /StepRate 60 >> animation
@@ -580,6 +582,14 @@ Object.assign(CHECKS, {
       const second = await w.until("the next sound", async () => (await w.steps(n))[1]);
       const want = first.when > cut ? first.which : first.which + 1;
       must(second.which === want, `sound ${second.which} came next, not ${want}: ${JSON.stringify([first, cut, second])}`);
+      // And just after one, in the same frame still: it is not to come again.
+      await w.page.evaluate(async (when) => {
+        while (window.__player.currentTime < when + 0.01) await new Promise(requestAnimationFrame);
+        document.getElementById("play").click();
+      }, second.when);
+      await w.page.locator("#play").click();
+      const third = await w.until("the sound after it", async () => (await w.steps(n))[2]);
+      must(third.which === second.which + 1, `sound ${third.which} came after ${second.which}: ${JSON.stringify([second, third])}`);
       return first.when > cut ? "paused before the sound" : "paused after the sound";
     });
   },
@@ -668,7 +678,7 @@ function inTurn(heard) {
 
 const HEAVY = "a film too heavy to play goes on after each stall";
 const STALL = "a stall with a soundtrack ends, however few frames are kept";
-const MIDDLE = "a pause in the middle of a frame keeps the sounds still to come";
+const MIDDLE = "a pause in the middle of a frame keeps the sounds still to come, and only those";
 const LATE = "sounds whose samples come late keep their distance";
 const ONCE = "a step's sounds play as the film comes to them, once a round";
 const AGAIN = "a step's sounds are not played again by a pause, the slider or a save";
@@ -702,7 +712,7 @@ const BREAKS = [
   { name: "late sounds start all at once", from: "  const when = Math.max(wish, player.currentTime, gap < 0 ? 0 : latest.when + gap);", to: "  const when = player.currentTime;", fails: [SLOW, LATE] },
   { name: "samples that come late start all at once", from: "gap < 0 ? 0 : latest.when + gap", to: "0", fails: [LATE] },
   { name: "a pause loses the sounds still to come", from: "  if (film) heard = frameAt(base) - 1;", to: "", fails: [MIDDLE] },
-  { name: "a pause plays the frame it is in again", from: "  done = base;", to: "", fails: [AGAIN] },
+  { name: "a pause plays the frame it is in again", from: "  done = base;", to: "", fails: [MIDDLE] },
   { name: "the sound plays on when paused", from: "  if (!running()) {\n    audio.pause();", to: "  if (!running()) {", fails: ["the soundtrack runs with the picture"] },
 ];
 
@@ -746,7 +756,7 @@ try {
     }
     say(`${name} ${browser.version()}`);
     if (prove) {
-      for (const b of BREAKS) {
+      for (const b of BREAKS.filter((b) => b.name.includes(only))) {
         for (const check of b.fails) {
           ran += 1;
           const { why } = await run(browser, check, broken(b));
