@@ -46,6 +46,7 @@ const SWITCHES: &[&str] = &[
     "all",
     "sheet",
     "no-sounds",
+    "open",
 ];
 
 impl Common {
@@ -174,11 +175,7 @@ impl Common {
         } else {
             std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?
         };
-        // PostScript is bytes; a movie program is text. Latin-1 bytes in
-        // strings survive as the characters they are.
-        let text = String::from_utf8(bytes)
-            .unwrap_or_else(|e| e.into_bytes().iter().map(|b| *b as char).collect());
-        Ok((path, text))
+        Ok((path, program_text(bytes)))
     }
 
     /// The engine options these flags ask for. `default_scale` applies when
@@ -264,6 +261,12 @@ impl Common {
             clock: Some(clock),
         })
     }
+}
+
+/// A program's bytes as text. PostScript is bytes; a movie program is text.
+/// Latin-1 bytes in strings survive as the characters they are.
+pub fn program_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|b| *b as char).collect())
 }
 
 /// Seconds since the first call: the clock the engine times a program's

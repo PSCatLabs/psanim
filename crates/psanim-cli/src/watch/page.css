@@ -1,0 +1,33 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: #0b0d12; color: #e8e6df;
+       font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; }
+header, footer { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: #12151c; }
+h1 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#facts, #time { color: #a3acbd; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#status { margin-left: auto; white-space: nowrap; color: #8fd19e; }
+#status[data-kind=busy] { color: #ffc94d; }
+#status[data-kind=bad] { color: #ff9c8f; }
+main { position: relative; flex: 1; min-height: 0; }
+#stage { position: absolute; inset: 0; overflow: auto; display: flex; padding: 12px; }
+canvas { margin: auto; display: block; flex: none; background: #000; }
+canvas.big { image-rendering: pixelated; }
+#error { position: absolute; left: 12px; right: 12px; bottom: 12px; max-height: 55%; overflow: auto;
+         padding: 12px 16px; border-radius: 6px; background: #3b0f14f2; color: #ffe1dc;
+         border: 1px solid #b4483f; }
+#error h2 { margin: 0 0 4px; font-size: 14px; color: #ffb4a8; }
+#error p { margin: 0 0 6px; overflow-wrap: anywhere; }
+#error p:empty, pre:empty, ul:empty { display: none; }
+pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+#notes { position: absolute; top: 8px; right: 12px; max-width: min(520px, 80%); max-height: 40%; overflow: auto;
+         padding: 4px 12px; border-radius: 6px; background: #171b24f2; border: 1px solid #39415a; }
+#notes summary { cursor: pointer; color: #ffc94d; }
+#notes ul { margin: 6px 0; padding-left: 20px; }
+button, select { font: inherit; color: inherit; background: #232836; border: 1px solid #39415a;
+                 border-radius: 5px; padding: 4px 10px; }
+button { min-width: 64px; cursor: pointer; }
+button:hover, select:hover { background: #2d3448; }
+:focus-visible { outline: 2px solid #ffc94d; outline-offset: 1px; }
+#scrub { flex: 1; min-width: 60px; accent-color: #ffc94d; }

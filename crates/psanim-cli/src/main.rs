@@ -20,6 +20,7 @@ mod scan;
 mod strip;
 mod sync;
 mod text;
+mod watch;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
@@ -81,6 +82,10 @@ COMMANDS
            or with no glyph, and the cost of the heaviest frame. The first thing
            to run on a new or edited program.
   frame    Render one frame to a PNG:  psanim frame a.ps --at 2.5 -o still.png
+  watch    Show the movie in a page on this machine that follows the file: save, and
+           the new version is drawn where the old one was; an error is shown over
+           the last good picture. With --audio it plays the soundtrack in step.
+           psanim watch a.ps [--port N] [--open]
   sheet    Render several frames onto one labelled contact sheet PNG. With --audio (or
            --signals of a sound) a strip under each row shows the sound: its loudness,
            a tick at each frame, and marks at the beats, onsets and /Cues.
@@ -152,6 +157,9 @@ INPUTS
                       ffmpeg's loudnorm; --json measures it either way    (render)
   --no-sounds         leave out the sounds the movie makes (`sound`, /Cues): the
                       film has only --audio, if any                         (render)
+  --port N            the port on 127.0.0.1 to serve the page on (default 7726, or
+                      the next one free; 0 for any)                         (watch)
+  --open              open the page in the browser                          (watch)
   --sounds MAP.json   sound files by name, looked up before the built-in voices:
                       {\"c4\": \"c4.wav\", \"thud\": {\"file\": \"t.wav\", \"gain\": 0.8}}
                                                                     (render, check)
@@ -248,6 +256,7 @@ fn main() -> ExitCode {
         "catalog" => cmd_catalog(rest),
         "voice" => cmd_voice(rest),
         "analyze" => cmd_analyze(rest),
+        "watch" => watch::run(rest),
         other => Err(usage(format!(
             "unknown command '{other}' (see `psanim help`)"
         ))),
@@ -830,6 +839,22 @@ fn credit_flags(c: &Common) -> Result<credit::Credit, Fail> {
     Ok(credit)
 }
 
+/// `--audio-gain DB`: the soundtrack's level under the movie's sounds.
+fn audio_gain(c: &Common) -> Result<Option<f64>, Fail> {
+    let gain: Option<f64> = c.extra_num("audio-gain").map_err(usage)?;
+    if let Some(g) = gain {
+        if !g.is_finite() || g.abs() > 60.0 {
+            return Err(usage(format!(
+                "--audio-gain: '{g}' is not a level in dB from -60 to 60"
+            )));
+        }
+        if !c.has("audio") {
+            return Err(usage("--audio-gain needs --audio FILE"));
+        }
+    }
+    Ok(gain)
+}
+
 fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let c = parse(
         rest,
@@ -939,17 +964,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     }
     // The soundtrack's level under the sounds, and the final mix's
     // loudness (#195).
-    let audio_gain: Option<f64> = c.extra_num("audio-gain").map_err(usage)?;
-    if let Some(g) = audio_gain {
-        if !g.is_finite() || g.abs() > 60.0 {
-            return Err(usage(format!(
-                "--audio-gain: '{g}' is not a level in dB from -60 to 60"
-            )));
-        }
-        if !c.has("audio") {
-            return Err(usage("--audio-gain needs --audio FILE"));
-        }
-    }
+    let audio_gain = audio_gain(&c)?;
     let loudness: Option<f64> = c.extra_num("loudness").map_err(usage)?;
     if let Some(l) = loudness.filter(|l| !loudness::TARGETS.contains(l)) {
         return Err(usage(format!(
@@ -1714,6 +1729,20 @@ struct Join {
     frames: Vec<(u64, f64, bool)>,
 }
 
+/// What is wrong with a movie that redefines words of psanim's.
+fn shadowed_warning(meta: &Meta) -> String {
+    format!(
+        "the program redefines psanim's own word{} {}: its code now gets its definition, not the engine's. Rename (for example /{}-x)",
+        if meta.shadowed.len() == 1 { "" } else { "s" },
+        meta.shadowed
+            .iter()
+            .map(|w| format!("`{w}`"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        meta.shadowed[0]
+    )
+}
+
 fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let c = parse(
         rest,
@@ -2059,12 +2088,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         warnings.push(w);
     }
     if !meta.shadowed.is_empty() {
-        warnings.push(format!(
-            "the program redefines psanim's own word{} {}: its code now gets its definition, not the engine's. Rename (for example /{}-x)",
-            if meta.shadowed.len() == 1 { "" } else { "s" },
-            meta.shadowed.iter().map(|w| format!("`{w}`")).collect::<Vec<_>>().join(", "),
-            meta.shadowed[0]
-        ));
+        warnings.push(shadowed_warning(&meta));
     }
     let moving = samples.iter().filter(|s| s.motion > 1e-5).count()
         + scan.pair_motions().iter().filter(|m| **m > 1e-5).count();
