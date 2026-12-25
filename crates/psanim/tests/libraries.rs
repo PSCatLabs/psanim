@@ -3594,6 +3594,25 @@ fn a_stacks_total_is_past_the_end_on_the_side_of_its_sign() {
 }
 
 #[test]
+fn a_parts_number_is_all_there_or_not_there() {
+    // Red numbers on a black part, through every height near where they
+    // start to fit: full strength, or none.
+    let mut seen = [false; 2];
+    for v in 10..60 {
+        let mut m = load(&format!(
+            "<< /bg [0 0 0] /fg [1 0 0] /accent [0 0 0] >> usetheme
+             /scene {{ [ 20 20 160 80 ] [ 0 1 ] [ 0 200 ] plotframe
+               [ [ {v} ] ] << /Stack true /Total false /Size 12 >> bars }} def"
+        ));
+        let f = m.render_at(0.0).unwrap();
+        let red = f.premultiplied.chunks(4).map(|p| p[0]).max().unwrap();
+        assert!(red == 0 || red > 230, "{v}: {red}");
+        seen[(red > 0) as usize] = true;
+    }
+    assert_eq!(seen, [true; 2], "left out when small, drawn when large");
+}
+
+#[test]
 fn a_rulers_ticks_cross_fade_while_its_range_moves() {
     // With /Fade each tick is as strong as `fadeticks` says for the range of
     // the moment, so one step of ticks gives way to the next.

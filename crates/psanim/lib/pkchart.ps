@@ -465,11 +465,10 @@
                 pb-values {
                   /pb-s pb-val pb-num def /pb-tw pb-s pb-font .textwide pb-nsize 0.5 mul add def
                   /pb-room pb-q pb-p sub abs def
-                  % on the part, coming in as there is room for it
-                  pb-hz { pb-nsize pb-bt le pb-room pb-tw sub } { pb-tw pb-bt le pb-room pb-nsize 1.1 mul sub } ifelse
-                  pb-nsize 0.04 mul div 0 1 clamp exch not { pop 0 } if /pb-fit exch def
-                  pb-fit 0 gt {
-                    [ pb-rgb .onfill aload pop pb-fit pb-al mul pb-font
+                  % on the part if there is room for it: never part of the way, since
+                  % data at rest would then hold a number too faint to read
+                  pb-hz { pb-nsize pb-bt le pb-tw } { pb-tw pb-bt le pb-nsize 1.1 mul } ifelse pb-room le and {
+                    [ pb-rgb .onfill aload pop pb-al pb-font
                       pb-p pb-q add 2 div pb-c0 pb-bt 2 div add pb-hz not { exch } if
                       pb-nsize 0.36 mul sub exch pb-tw pb-nsize 0.5 mul sub 2 div sub exch pb-s ]
                   } if
