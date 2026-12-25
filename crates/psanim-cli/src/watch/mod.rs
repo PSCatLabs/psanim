@@ -26,6 +26,7 @@ use std::io::{BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -80,6 +81,30 @@ impl Failure {
     }
 }
 
+/// A line for the terminal, or for whoever reads it.
+enum Line {
+    Out(Value),
+    Err(String),
+}
+
+/// Write the lines on a thread of their own: a caller that reads the
+/// address from a pipe and then no more fills it, and that must hold up
+/// nothing but the lines.
+fn write_lines() -> Sender<Line> {
+    let (lines, from) = channel();
+    std::thread::spawn(move || {
+        for line in from {
+            match line {
+                Line::Out(v) => crate::emit(format_args!("{v}\n")),
+                Line::Err(m) => {
+                    let _ = writeln!(std::io::stderr(), "{m}");
+                }
+            }
+        }
+    });
+    lines
+}
+
 struct Sound {
     id: u64,
     seconds: f64,
@@ -125,6 +150,7 @@ struct Hub {
     /// Threads that may have an ffmpeg running.
     helpers: AtomicUsize,
     connections: AtomicUsize,
+    lines: Sender<Line>,
 }
 
 /// One of a counter's, given back when dropped.
@@ -201,7 +227,8 @@ pub fn run(rest: &[String]) -> Result<(), Fail> {
     interrupt::install();
     let url = format!("http://127.0.0.1:{port}/");
     if c.json {
-        said(&json!({"ok": true, "event": "serving", "url": url, "port": port, "file": file}));
+        let line = json!({"ok": true, "event": "serving", "url": url, "port": port, "file": file});
+        crate::emit(format_args!("{line}\n"));
     } else {
         crate::emit(format_args!("{url}\n"));
         if !c.quiet {
@@ -226,6 +253,7 @@ pub fn run(rest: &[String]) -> Result<(), Fail> {
         sounding: Mutex::default(),
         helpers: AtomicUsize::new(0),
         connections: AtomicUsize::new(0),
+        lines: write_lines(),
     });
     {
         let hub = hub.clone();
@@ -243,11 +271,6 @@ fn first_free(first: u16, n: u16) -> std::io::Result<TcpListener> {
     (first..first.saturating_add(n))
         .find_map(|p| TcpListener::bind((Ipv4Addr::LOCALHOST, p)).ok())
         .map_or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)), Ok)
-}
-
-/// One line of `--json`.
-fn said(v: &Value) {
-    crate::emit(format_args!("{v}\n"));
 }
 
 /// Show `url` in the user's browser.
@@ -393,6 +416,11 @@ impl Hub {
 
     // --- What is shown ---
 
+    fn say(&self, line: Line) {
+        // The writer lasts as long as the process.
+        let _ = self.lines.send(line);
+    }
+
     fn tell(&self, s: &mut State) {
         s.version += 1;
         self.changed.notify_all();
@@ -412,15 +440,15 @@ impl Hub {
         self.tell(&mut s);
         let m = &film.meta;
         if self.c.json {
-            said(
-                &json!({"ok": true, "event": "loaded", "gen": film.gen_, "load_ms": film.load_ms,
-                         "warnings": film.warnings, "movie": m.to_json()}),
-            );
+            self.say(Line::Out(json!({
+                "ok": true, "event": "loaded", "gen": film.gen_, "load_ms": film.load_ms,
+                "warnings": film.warnings, "movie": m.to_json(),
+            })));
         } else if !self.c.quiet {
-            eprintln!(
+            self.say(Line::Err(format!(
                 "loaded in {:.0} ms: {} frames at {} fps, {}x{} px",
                 film.load_ms, m.frames, m.fps, m.pixel_width, m.pixel_height
-            );
+            )));
         }
         true
     }
@@ -440,9 +468,10 @@ impl Hub {
             return;
         };
         if self.c.json {
-            said(&json!({"ok": false, "event": "error", "gen": s.latest, "error": f.json}));
+            let line = json!({"ok": false, "event": "error", "gen": s.latest, "error": f.json});
+            self.say(Line::Out(line));
         } else {
-            eprintln!("psanim: {}", f.text);
+            self.say(Line::Err(format!("psanim: {}", f.text)));
         }
         s.loading = None;
         s.error = Some(f.json);
@@ -470,7 +499,7 @@ impl Hub {
         let (wav, note) = match made {
             Ok(wav) => (wav, None),
             Err(m) => {
-                eprintln!("warning: no sound: {m}");
+                self.say(Line::Err(format!("warning: no sound: {m}")));
                 (None, Some(m))
             }
         };

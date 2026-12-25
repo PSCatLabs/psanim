@@ -790,7 +790,8 @@ become shorter goes to its last frame. Ctrl-C ends it.
 - **The sound** is the one `render` would mix: `--audio` with
   `--audio-offset` and `--audio-gain`, and the declaration's `/Cues`
   (`--sounds`, `--no-sounds`). The picture follows its clock. A soundtrack
-  needs ffmpeg; without it the film plays silent and the page says why.
+  needs ffmpeg; without it, and for a film over 20 minutes long, it plays
+  silent and the page says why.
   What a simulation's step sounds (`sound`) is not played. A browser wants
   one click or key in a page before it plays sound.
 - **Keys**: space plays and pauses, the arrows step a frame (with shift, a

@@ -503,8 +503,10 @@ fn only_the_page_on_this_machine_is_answered() {
 fn wav(bytes: &[u8]) -> (usize, i32) {
     assert_eq!(&bytes[..4], b"RIFF");
     let loudest = bytes[44..]
-        .chunks_exact(2)
-        .map(|s| i32::from(i16::from_le_bytes([s[0], s[1]])).abs());
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|s| i32::from(i16::from_le_bytes(*s)).abs());
     ((bytes.len() - 44) / 4, loudest.max().unwrap_or(0))
 }
 
@@ -555,6 +557,14 @@ fn the_cues_are_heard_and_a_new_picture_leaves_the_sound_alone() {
             && s["sound_note"]
                 .as_str()
                 .is_some_and(|n| n.contains("nosuchvoice"))
+    });
+    // A day of film: no day of sound is made.
+    let day = with("0 0 1", "[1 /tick]").replace("/Duration 2 ", "/Duration 86400 ");
+    std::fs::write(&f, day).unwrap();
+    w.state_when("a film too long to hear", |s| {
+        s["sound_note"]
+            .as_str()
+            .is_some_and(|n| n.contains("86400 s long"))
     });
     std::fs::write(&f, with("0 0 1", "")).unwrap();
     w.state_when("no cues", |s| {
@@ -613,7 +623,9 @@ fn the_soundtrack_is_served_as_the_render_would_mix_it() {
     // Cut to the film, and a quarter of a second late, on both sides.
     assert_eq!(wav(&a.body).0, 96_000);
     let first = a.body[44..]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .position(|f| f.iter().any(|b| *b != 0))
         .unwrap();
     assert!((11_990..12_010).contains(&first), "{first}");
@@ -621,6 +633,46 @@ fn the_soundtrack_is_served_as_the_render_would_mix_it() {
     let ink = |k| w.frame(k).picture().1;
     assert_eq!(ink(3)[..3], GREEN);
     assert_eq!(ink(8)[..3], RED);
+}
+
+/// A script that wants the address reads one line and no more: the pipe
+/// fills, and the page must not notice.
+#[test]
+fn a_reader_that_stops_reading_holds_up_nothing() {
+    let d = scratch("unread");
+    let f = d.join("a.ps");
+    let long = |ink: &str| {
+        let title = "x".repeat(60_000);
+        film(ink, "").replace("/FPS 10", &format!("/FPS 10 /Title ({title})"))
+    };
+    std::fs::write(&f, long("1 0 0")).unwrap();
+    let mut child = Watch::command(&d, &["a.ps"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A byte at a time: a buffered reader would read ahead.
+    let mut first = Vec::new();
+    let out = child.stdout.as_mut().unwrap();
+    let mut b = [0];
+    while out.read(&mut b).unwrap() == 1 && b[0] != b'\n' {
+        first.push(b[0]);
+    }
+    let first: Value = serde_json::from_slice(&first).unwrap();
+    let w = Watch {
+        child,
+        port: first["port"].as_u64().unwrap() as u16,
+        said: Arc::default(),
+    };
+    for (ink, rgb) in [
+        ("0 1 0", GREEN),
+        ("0 0 1", BLUE),
+        ("1 0 0", RED),
+        ("0 1 0", GREEN),
+    ] {
+        std::fs::write(&f, long(ink)).unwrap();
+        w.shows("a film whose lines nobody reads", rgb);
+    }
 }
 
 #[test]

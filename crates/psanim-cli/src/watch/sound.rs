@@ -17,6 +17,11 @@ use crate::args::Common;
 use crate::encode::Soundtrack;
 use crate::{Fail, credit, mix};
 
+/// The longest film whose sound is made, in seconds: it is held in memory,
+/// 0.2 MB a second and twice as much again while it is mixed. A movie
+/// meant to run for ever may declare a day.
+const LONGEST: f64 = 20.0 * 60.0;
+
 /// What a sound was made from: the same again needs no new one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Key {
@@ -70,6 +75,12 @@ pub fn make(
     key: &Key,
     stopped: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, String> {
+    if key.seconds > LONGEST {
+        return Err(format!(
+            "the film is {:.0} s long, and the preview plays the sound of one up to {LONGEST} s; --duration makes it shorter",
+            key.seconds
+        ));
+    }
     let words = |f: Fail| match f {
         Fail::Usage(m) | Fail::Output(m) => m,
         Fail::Program(e) => e.message,
