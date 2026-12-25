@@ -1592,19 +1592,19 @@ pub const API: &[ApiEntry] = &[
         "pktype",
         "textflow",
         "[ item ... ] box /role|opts  textflow  [ line ... ]",
-        "Stack lines of type from the top of a box down, each placed by the one above it: a title block that holds at any aspect ratio. An item is (text), set at the largest size that fits the box's width; [ (text) << ... >> ], with options of its own; or a number, an empty slot that high and as wide as the lines stand together (for a rule or a picture; [ number << /Gap g >> ] with a gap of its own). Returns one line for each item, in order: show it with `showline`, bring it in with `kinetic`, or read its /Box, the box its capitals cover, to place something by it. Compute it in setup or in the scene; it draws nothing. opts, all optional: /Role /display (a theme role or a font name); /Size, set lines at this size instead of fitting them (smaller only if the box is too narrow); /Track 0, extra space between letters in ems (0.1 is loose capitals); /Gap, the space above a line (3 vmin); /Align /left /center /right; for the whole stack only, /VAlign /top /middle /bottom and /OneSize true, one size for all the fitted lines. If the stack is too tall for the box the fitted lines shrink together, and only when they are down to the size of the largest line with a /Size does everything shrink. Lines stand flush by their ink (a very short one is held to 8 times the size of the smallest fitted one, and may not reach the others' edge), a descender or an accent hangs in the gap (which opens if it would fill more than half of it) and stays inside the box, and an empty string takes no room.",
+        "Stack lines of type from the top of a box down, each placed by the one above it: a title block that holds at any aspect ratio. An item is (text), set at the largest size that fits the box's width; [ (text) << ... >> ], with options of its own; or a number, an empty slot that high and as wide as the lines stand together (for a rule or a picture; [ number << /Gap g >> ] with a gap of its own). Returns one line for each item, in order: show it with `showline`, bring it in with `kinetic`, or read its /Box, the box its capitals cover, to place something by it. Compute it in setup or in the scene; it draws nothing. opts, all optional: /Role /display (a theme role or a font name); /Size, set lines at this size instead of fitting them (smaller only if the box is too narrow); /Track 0, extra space between letters in ems (0.1 is loose capitals); /Gap, the space above a line (3 vmin); /Align /left /center /right; /Outline 0.02, the type as an outline that many ems thick, inside the letters' own edge, and /Fill u, how far the inside has filled: 0 is hollow, 1 plain type (`kinetic` takes both too, as numbers that change); for the whole stack only, /VAlign /top /middle /bottom, /OneSize true, one size for all the fitted lines, and /Turn 90 or -90, the stack turned to read up or down the box, which stays the box on the page, as each line's /Box does. If the stack is too tall for the box the fitted lines shrink together, and only when they are down to the size of the largest line with a /Size does everything shrink. Lines stand flush by their ink (a very short one is held to 8 times the size of the smallest fitted one, and may not reach the others' edge), a descender or an accent hangs in the gap (which opens if it would fill more than half of it) and stays inside the box, and an empty string takes no room.",
     ),
     e(
         "pktype",
         "showline",
         "line  showline  -",
-        "Show a line of a `textflow` in its place, in its own face, size and tracking, in the current colour: `title { showline } forall`. It leaves the line's font selected.",
+        "Show a line of a `textflow` in its place, in its own face, size, tracking, outline and turn, in the current colour: `title { showline } forall`. It leaves the line's font selected.",
     ),
     e(
         "pktype",
         "placeline",
         "line  placeline  (text)",
-        "Select the face of a line of a `textflow`, move to where it starts and leave its text, for whatever takes a string at the current point: `line placeline 0 2 ramp typewrite`, `line placeline true charpath`. These set it untracked, and it is placed for that; `showline` and `kinetic` keep the line's /Track.",
+        "Select the face of a line of a `textflow`, move to where it starts and leave its text, for whatever takes a string at the current point: `line placeline 0 2 ramp typewrite`, `line placeline true charpath`. These set it untracked, and it is placed for that; `showline` and `kinetic` keep the line's /Track and /Outline. A line of a /Turn'd stack leaves the coordinates turned for what is drawn with it: put gsave and grestore around.",
     ),
     e(
         "pktype",
@@ -1616,13 +1616,13 @@ pub const API: &[ApiEntry] = &[
         "pktype",
         "kinetic",
         "(text) /unit gap spec  kinetic  -    or  line /unit gap spec  kinetic  -",
-        "Show text at the current point with each /glyphs, /words or the /whole entering by a motion, gap seconds apart: `(MOVE) /glyphs 0.05 /mask-up kinetic`. A spec dictionary with /Vector true gives each unit its own /Box, the ink box of its outline where it is shown, so every unit moves sharp, about its own centre: `(MOVE) /glyphs 0.05 << /Motion /pop /Vector true >> kinetic`. In a spec dictionary /Track sets the text looser by that many ems between letters (tighter below 0); give it a number that changes and the line tracks out or in: `<< /Motion /fade /Track 0 3 /cubic-out tween 0.05 0.4 between >>`. A line of a `textflow` goes in place of the text: its face, place and tracking are used, and with a /Track in the spec it opens from the side it is aligned by, or from its middle, at the same size. Its clock is the current scope's: wrap it in `after` or `then` to start it later, in `leaving` to take it away.",
+        "Show text at the current point with each /glyphs, /words or the /whole entering by a motion, gap seconds apart: `(MOVE) /glyphs 0.05 /mask-up kinetic`. A spec dictionary with /Vector true gives each unit its own /Box, the ink box of its outline where it is shown, so every unit moves sharp, about its own centre: `(MOVE) /glyphs 0.05 << /Motion /pop /Vector true >> kinetic`. In a spec dictionary /Track sets the text looser by that many ems between letters (tighter below 0); give it a number that changes and the line tracks out or in: `<< /Motion /fade /Track 0 3 /cubic-out tween 0.05 0.4 between >>`. /Outline w draws it as an outline w ems thick (0.02 when only /Fill is given), inside the letters' own edge, so it is as large as plain type, and /Fill u fills it in as u goes 0 to 1, where it is plain type again: `<< /Motion /fade /Outline 0.02 /Fill 1 2 ramp >>`. A line of a `textflow` goes in place of the text: its face, place, turn, tracking and outline are used where the spec gives none, and with a /Track in the spec it opens from the side it is aligned by, or from its middle, at the same size. Its clock is the current scope's: wrap it in `after` or `then` to start it later, in `leaving` to take it away.",
     ),
     e(
         "pktype",
         "kineticparagraph",
         "(text) box opts /unit gap spec  kineticparagraph  -",
-        "A wrapped paragraph whose /glyphs, /words or /lines enter one after another by a motion. opts as for `textlayout`; a /Track in a spec dictionary, as for `kinetic`, is counted in the wrapping.",
+        "A wrapped paragraph whose /glyphs, /words or /lines enter one after another by a motion. opts as for `textlayout`; a /Track in a spec dictionary, as for `kinetic`, is counted in the wrapping; /Outline and /Fill work as there.",
     ),
     e(
         "pktype",

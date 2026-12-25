@@ -191,10 +191,12 @@ agent with the report it came from (summarised in
    `/softwipe-*` transitions. Still missing: a front whose progress
    varies along its length (a stroke, not a band), and a pooled, darker
    wet edge.
-4. **Typography**: vertical and rotated text in a box; outline type as a
-   state. Done (#34): tracking in `kinetic`, a number that can change
-   (`/Track`); `capheight`; and `textflow`, a stack of fitted lines that
-   place their neighbours, each with the box its capitals cover.
+4. **Typography**: done (#34). Tracking in `kinetic`, a number that can
+   change (`/Track`); `capheight`; `textflow`, a stack of fitted lines that
+   place their neighbours, each with the box its capitals cover; the same
+   stack turned to read up or down its box (`/Turn`), and letters stacked
+   upright as a list of letters; outline type as a state between hollow and
+   filled (`/Outline`, `/Fill`).
 5. **Charts**: done. Names at line ends kept clear of each
    other (`serieslabels`) and a tracer with its readout (`tracer`,
    `lineat`), #105; cross-fading ticks (`plotaxes /Fade`); stacked and
