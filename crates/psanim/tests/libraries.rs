@@ -3717,25 +3717,26 @@ fn numbers_side_by_side_change_smoothly_as_the_range_moves() {
 
 #[test]
 fn a_fading_rulers_labels_keep_their_decimals() {
-    // Each tick has its own, so none changes when the ticks between have gone.
-    let at = |hi: f64| {
-        let mut m = load(&format!(
-            "/scene {{ [ 20 40 160 40 ] [ 0 {hi} ] << /Fade true /Values [ 0 1 ] >> ruler }} def"
-        ));
-        let mut n = load(&format!(
-            "/scene {{ [ 20 40 160 40 ] [ 0 {hi} ] << /Decimals 0 /Values [ 0 1 ] >> ruler }} def"
-        ));
-        pixels(&mut m, 0.0) == pixels(&mut n, 0.0)
+    // At 4.02 the ticks at the halves are still there, too faint to see; at
+    // 4.11 they are gone. The whole numbers are written 0 1 2 3 4 at both.
+    let most = |hi: f64, a: &str, b: &str| {
+        let mut m = |options: &str| {
+            pixels(
+                &mut load(&format!(
+                    "/scene {{ [ 20 40 160 40 ] [ 0 {hi} ] << /Fade true {options} >> ruler }} def"
+                )),
+                0.0,
+            )
+        };
+        let (a, b) = (m(a), m(b));
+        a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max().unwrap()
     };
-    assert!(at(4.02) && at(4.11));
-    let mut a =
-        load("/scene { [ 20 40 160 40 ] [ 0 1 ] << /Fade true /Values [ 0 0.5 1 ] >> ruler } def");
-    let mut b =
-        load("/scene { [ 20 40 160 40 ] [ 0 1 ] << /Decimals 0 /Values [ 0 0.5 1 ] >> ruler } def");
-    assert!(
-        pixels(&mut a, 0.0) != pixels(&mut b, 0.0),
-        "0.5 is written 0.5"
-    );
+    for hi in [4.02, 4.11] {
+        assert!(most(hi, "", "/Decimals 0") < 8, "{hi}: no decimals");
+        assert!(most(hi, "", "/Decimals 1") > 40, "{hi}: not one decimal");
+    }
+    // A tick that has a decimal is written with it.
+    assert!(most(1.0, "", "/Decimals 0") > 40);
 }
 
 #[test]
