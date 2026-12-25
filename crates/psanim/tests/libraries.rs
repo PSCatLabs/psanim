@@ -6884,3 +6884,193 @@ fn log_axes_a_ruler_a_heatmap_and_cues_follow_the_scale() {
     assert!(cell("10", "1 100 /log") == cell("0.5", "0 1"));
     assert!(cell("10", "1 100 /log") != cell("10", "1 100"));
 }
+
+// --- the numbers on a linear axis (#777) ---------------------------------------
+
+/// `plotaxes` with `opts` in a frame over the given ranges.
+fn axes_pixels(x: &str, y: &str, opts: &str) -> Vec<u8> {
+    let mut m = load(&format!(
+        "/scene {{ [ 50 30 120 75 ] {x} {y} plotframe << /Size 9 {opts} >> plotaxes }} def"
+    ));
+    assert!(ink_at(&mut m, 0.0).is_some());
+    pixels(&mut m, 0.0)
+}
+
+#[test]
+fn an_axis_has_the_decimals_its_ticks_need_unless_told() {
+    let base = axes_pixels("[0 1]", "[0 1]", "/XTicks 2");
+    assert!(base == axes_pixels("[0 1]", "[0 1]", "/XTicks 2 /Decimals 1 /XDecimals 1"));
+    assert!(base != axes_pixels("[0 1]", "[0 1]", "/XTicks 2 /XDecimals 1 /Decimals 0"));
+    assert!(base != axes_pixels("[0 1]", "[0 1]", "/XTicks 2 /Decimals 1 /XDecimals 0"));
+    // Decimals that are given are kept, few or many.
+    let given = |n: &str| {
+        eval_at(
+            "",
+            &format!(
+                "[ 0 1 0.0000005 1 ] 0 1e-6 null << /Decimals {n} >> /Decimals .axisdecs
+                 {{ 0.0000005 exch /fmtfixed load .ticklabel = }} forall"
+            ),
+            0.0,
+        )
+    };
+    assert_eq!(given("0"), "0\n0");
+    assert_eq!(given("8"), "0.00000050\n0.00000050");
+    // Whole numbers stay whole, and a step of 2.5 is not written 3, 5, 8.
+    for (x, y, opts, same) in [
+        (
+            "[2017 2023]",
+            "[0 5000]",
+            "/XTicks 3",
+            "/Decimals 0 /XDecimals 0",
+        ),
+        ("[0 5]", "[0 12]", "/XTicks 3", "/Decimals 1 /XDecimals 0"),
+        (
+            "[0 1]",
+            "[0 100]",
+            "/YValues [0 100 3 div 100] /XValues [0 0.25 1]",
+            "/Decimals 1 /XDecimals 2",
+        ),
+        (
+            "[1 0]",
+            "[-1 1]",
+            "/XTicks 2 /YTicks 4",
+            "/Decimals 1 /XDecimals 1",
+        ),
+    ] {
+        assert!(
+            axes_pixels(x, y, opts) == axes_pixels(x, y, &format!("{opts} {same}")),
+            "{x} {y} {opts}"
+        );
+    }
+}
+
+/// The labels of a linear axis: each tick's value and what is written.
+fn axis_labels(lo: f64, hi: f64, ticks: &str, opts: &str) -> Vec<(f64, String)> {
+    let out = eval_at(
+        "",
+        &format!(
+            "/t {lo} {hi} 5 {ticks} def
+             /d t {lo} {hi} null << {opts} >> /Decimals .axisdecs def
+             0 1 d length 1 sub {{ /i exch def
+               t i 2 mul get dup == d i get /fmtfixed load .ticklabel = }} for"
+        ),
+        0.0,
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    lines
+        .chunks(2)
+        .map(|p| (p[0].parse().unwrap(), p[1].to_string()))
+        .collect()
+}
+
+#[test]
+fn no_two_ticks_of_an_axis_read_the_same_and_each_reads_what_it_is() {
+    let nice = "niceticks [ exch { 1 } forall ]";
+    for (lo, hi) in [
+        (0.0, 1.0),
+        (0.0, 12.0),
+        (1.0, 3.0),
+        (-0.3, 0.3),
+        (0.0, 0.004),
+        (0.0, 3e-6),
+        (0.0, 1e-7),
+        (0.0, 1e-11),
+        (1000.0, 1000.5),
+        (1e6, 1e6 + 1.0),
+        (0.0, 5e9),
+        (7.0, 2.0),
+    ] {
+        for (ticks, opts) in [(nice, ""), ("fadeticks", "/Fade true")] {
+            let labels = axis_labels(lo, hi, ticks, opts);
+            assert!(labels.len() > 2, "{lo}..{hi}: {labels:?}");
+            for (v, text) in &labels {
+                let read: f64 = text.parse().unwrap();
+                assert!(
+                    (read - v).abs() <= 2e-6 * (hi - lo).abs(),
+                    "{lo}..{hi}: {v} reads {text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tick_keeps_its_label_while_a_fading_range_moves() {
+    let mut seen: std::collections::HashMap<i64, String> = Default::default();
+    let (mut steps, mut fractions) = (0, 0);
+    for k in 0..240 {
+        // 0.5 to 20, through the steps 0.1, 0.2, 0.5, 1, 2 and 5.
+        let hi = 0.5 * 40f64.powf(k as f64 / 239.0);
+        for (v, text) in axis_labels(0.0, hi, "fadeticks", "/Fade true") {
+            fractions += text.contains('.') as usize;
+            steps += 1;
+            let was = seen.entry((v * 1e4).round() as i64).or_insert(text.clone());
+            assert_eq!(*was, text, "{v} at 0..{hi}");
+        }
+    }
+    // Computed values that the caller gives, too, however wide the range.
+    for (values, want) in [
+        ("0 100 3 div 200 3 div 100", "0 33.3 66.7 100"),
+        ("100 3 div", "33.33"),
+        ("1000.04 1000.08", "1000.04 1000.08"),
+    ] {
+        for hi in [50, 100, 2000, 1_000_000] {
+            let out = eval_at(
+                "",
+                &format!(
+                    "/v [ {values} ] def /t [ v {{ 1 }} forall ] def
+                     /d t 0 {hi} v << /Fade true >> /Decimals .axisdecs def
+                     0 1 d length 1 sub {{ dup v exch get d 3 -1 roll get /fmtfixed load .ticklabel = }} for"
+                ),
+                0.0,
+            );
+            let got: Vec<&str> = out.split_whitespace().collect();
+            assert_eq!(got.join(" "), want, "0..{hi}");
+        }
+    }
+    assert_eq!(seen[&10_000], "1");
+    assert_eq!(seen[&5_000], "0.5");
+    assert!(fractions > 0 && fractions < steps);
+}
+
+#[test]
+fn ticks_given_outside_the_range_are_left_out() {
+    let all = "[-1 0 1 2 3 4 5 6 7 8]";
+    for (x, y, inside) in [
+        ("[1 6]", "[2 5]", ["[1 2 3 4 5 6]", "[2 3 4 5]"]),
+        ("[6 1]", "[5 2]", ["[1 2 3 4 5 6]", "[2 3 4 5]"]),
+    ] {
+        assert!(
+            axes_pixels(x, y, &format!("/XValues {all} /YValues {all}"))
+                == axes_pixels(
+                    x,
+                    y,
+                    &format!("/XValues {} /YValues {}", inside[0], inside[1])
+                ),
+            "{x} {y}"
+        );
+    }
+    let all = "[0.5 1 2 3 4 5 6 7 8 100]";
+    assert!(
+        axes_pixels(
+            "[1 6 /log]",
+            "[2 5 /log]",
+            &format!("/XValues {all} /YValues {all}")
+        ) == axes_pixels(
+            "[1 6 /log]",
+            "[2 5 /log]",
+            "/XValues [1 2 3 4 5 6] /YValues [2 3 4 5]"
+        )
+    );
+    // A plot that has no height yet is no error.
+    let mut m = load(
+        "/scene { [ 50 30 120 0 ] [0 5] [0 1] plotframe
+           << /YValues [0 1] /XValues [0 5] >> plotaxes } def",
+    );
+    m.render_at(0.0).unwrap();
+    // An end that a computation missed by a hair is still an end.
+    assert!(
+        axes_pixels("[0 0.3]", "[0 1]", "/XValues [0 0.1 3 mul 0.00000001 add]")
+            == axes_pixels("[0 0.3]", "[0 1]", "/XValues [0 0.3]")
+    );
+}
