@@ -24,6 +24,7 @@ use crate::param::Param;
 use crate::raster::Accumulator;
 use crate::reads::{self, FrameReads};
 use crate::signals::Signals;
+use crate::silent::SilentTrack;
 
 /// The PostScript prelude, run before every program.
 pub const PRELUDE: &str = include_str!("prelude.ps");
@@ -508,6 +509,7 @@ pub struct Movie {
     /// What the program's setup left on the operand stack, for
     /// [`Movie::setup_warnings`]: how many, and the top few, topmost last.
     setup_left: (usize, Vec<String>),
+    setup_steps: u64,
     /// Counts the host's changes to signals and events, so that a failure
     /// after one is looked into again.
     inputs: u64,
@@ -934,6 +936,7 @@ impl Movie {
         )?;
         load_prelude(&mut interp, &ctx)?;
         load_movie(&mut interp, &ctx, source)?;
+        let setup_steps = interp.steps_used();
         // Dropped below, before the first frame: noted here for `check`,
         // while only the program's own operands can be on the stack.
         let setup_left = (interp.operand_count(), top_operands(&mut interp));
@@ -1124,6 +1127,7 @@ impl Movie {
             tracing: trace,
             culprits: Vec::new(),
             setup_left,
+            setup_steps,
             inputs: 0,
         };
         if mode == Mode::Persistent {
@@ -1643,6 +1647,7 @@ impl Movie {
     /// is the motion-blur accumulation rather than the canvas.
     fn draw(&mut self, index: u64, time: f64) -> Result<bool, Error> {
         let phase = Phase::Frame { index, time };
+        self.ctx.borrow().silent.note_frame(time);
         self.last_steps = 0;
         self.last_ticks = 0;
         // The frame shown last time may have been the painting plus an
@@ -2025,6 +2030,33 @@ impl Movie {
         vec![format!(
             "setup left {left} operand{s} on the stack{shown}, and nothing used {them}: a value pushed by mistake, or an operator given one operand too many (`arc` takes 5, artkit's `ellipsearc` 6). The frames do not see {them}. To find the line, put `count =` between the lines of setup and run `psanim frame`"
         )]
+    }
+
+    /// The event tracks the movie follows (`/name tempo`, `/name k
+    /// eventtime`), in setup or in the frames rendered so far, that had no
+    /// events when it asked: a soundtrack's beats without the soundtrack.
+    /// `sinceevent` and `eventcount` do not count, since no event yet is
+    /// their ordinary answer.
+    ///
+    /// Where a time of a million may be a missing event's, the movie is
+    /// loaded again, with the signals it was first loaded with, and up to
+    /// sixteen of its frames drawn: once as it is, and once for each track
+    /// asked (eight at most), in at most a few times the steps.
+    pub fn silent_tracks(&self) -> Vec<SilentTrack> {
+        let again = self.retrace.as_deref();
+        let c = self.ctx.borrow();
+        crate::silent::look(self, &c.silent, again.map(|(s, o)| (s.as_str(), o)))
+    }
+
+    /// In a replay (`crate::silent::look`), the late times used so far.
+    pub(crate) fn late_times(&self) -> crate::silent::Counts {
+        self.ctx.borrow().silent.used()
+    }
+
+    /// The steps the program's top level took, counted as
+    /// [`Movie::last_frame_steps`] are.
+    pub(crate) fn setup_steps(&self) -> u64 {
+        self.setup_steps
     }
 
     /// The film times, in seconds, at which a reel drawn by the frames

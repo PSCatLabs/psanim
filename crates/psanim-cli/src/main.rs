@@ -558,9 +558,10 @@ fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
             eprintln!();
         }
     }
-    let text_warnings = movie.text_warnings();
+    let mut warnings = movie.text_warnings();
+    warnings.extend(movie.setup_warnings());
     if !c.json {
-        for w in &text_warnings {
+        for w in &warnings {
             eprintln!("warning: {w}");
         }
     }
@@ -569,7 +570,7 @@ fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
             "{}",
             json!({"ok": true, "output": out, "frame": index, "time": time, "width": w, "height": h,
                    "render_seconds": elapsed, "stats": stats_json(&stats), "printed": printed.text,
-                   "output_truncated": printed.truncated, "warnings": text_warnings})
+                   "output_truncated": printed.truncated, "warnings": warnings})
         );
     } else if !c.quiet {
         eprintln!(
@@ -2482,6 +2483,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
     warnings.extend(movie.key_warnings());
     warnings.extend(movie.setup_warnings());
+    events::silent(&movie, &opts.signals, &mut warnings, &mut notes);
     let synced = match sync_track {
         Some(track) => {
             let all = c.has("all");

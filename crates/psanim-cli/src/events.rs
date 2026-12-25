@@ -1,7 +1,8 @@
 //! Finding a track of events by the name a person types: what
-//! `sheet --events NAME` and `check --sync NAME` take.
+//! `sheet --events NAME` and `check --sync NAME` take; and what `check` says
+//! of a track a movie follows that has none.
 
-use psanim::{Meta, Signals, audio};
+use psanim::{Meta, Movie, Signals, SilentTrack, audio};
 
 /// The movie's own sounds as one track: every entry of `/Cues`.
 pub const CUES: &str = "cues";
@@ -31,11 +32,7 @@ pub fn find(name: &str, signals: &Signals, meta: &Meta) -> Result<(String, Vec<f
     if [audio::BEAT, audio::ONSET].contains(&name) && crate::analyze::has_audio(signals) {
         return Ok((name.to_string(), Vec::new()));
     }
-    let mut have: Vec<String> = signals
-        .events
-        .iter()
-        .map(|(n, t)| format!("{n} ({})", t.len()))
-        .collect();
+    let mut have = listed(signals);
     if !meta.cues.is_empty() {
         have.push(format!("{CUES} ({})", meta.cues.len()));
     }
@@ -50,6 +47,134 @@ pub fn find(name: &str, signals: &Signals, meta: &Meta) -> Result<(String, Vec<f
             have.join(", ")
         )
     })
+}
+
+/// The event tracks of `signals`, each with how many events it has.
+fn listed(signals: &Signals) -> Vec<String> {
+    signals
+        .events
+        .iter()
+        .map(|(n, t)| format!("{n} ({})", t.len()))
+        .collect()
+}
+
+/// The most tracks `check` speaks of, and the most it lists.
+const MOST: usize = 8;
+
+/// What `check` says of the event tracks `movie` follows that have no
+/// events (#447), once its frames are drawn: a warning for each it does not
+/// provide for, a note for one it may (a tempo of its own, or an
+/// `eventtime` of a million that was not seen used as a time).
+pub fn silent(
+    movie: &Movie,
+    signals: &Signals,
+    warnings: &mut Vec<String>,
+    notes: &mut Vec<String>,
+) {
+    let mut tracks = movie.silent_tracks();
+    // The host sends the events, but none before setup is over: only a
+    // timeline built on one is wrong there too.
+    tracks.retain(|t| !t.hosted || t.timeline);
+    let provided =
+        |t: &SilentTrack| !t.timeline && !t.waited && (t.asked || (t.own_tempo && !t.counts));
+    // The warnings first, so that none is among those left out.
+    tracks.sort_by_key(provided);
+    for track in tracks.iter().take(MOST) {
+        let name = short(&track.name);
+        let pass = what_to_pass(&track.name, signals);
+        if provided(track) {
+            let still = if track.beats {
+                ": `countnow` and `kick` are 0 throughout"
+            } else {
+                ""
+            };
+            notes.push(format!(
+                "the event track `/{name}`, which the movie asks for, has no events here{still}. That is fine if the movie provides for it. Otherwise, {}",
+                pass[..1].to_lowercase() + &pass[1..]
+            ));
+            continue;
+        }
+        let mut then = Vec::new();
+        if track.beats {
+            then.push("`countnow` and `kick` are 0 throughout".to_string());
+        }
+        if track.counts {
+            then.push(
+                "`counts` goes by 120 beats a minute, the tempo when none is set".to_string(),
+            );
+        }
+        let mut fallback = String::new();
+        if track.timeline || track.waited {
+            then.push(format!(
+                "`eventtime` is a million where there is no such event, {}",
+                if track.timeline {
+                    format!(
+                        "and the movie's length, storyboard, /Cuts or /Cues rest on it (it is {} s long)",
+                        movie.meta().duration
+                    )
+                } else {
+                    "so what is timed by it never comes".to_string()
+                }
+            ));
+            fallback = format!(
+                " To have the movie work without the track too, give the time a fallback: `/{name} 16 eventtime dup 1e5 gt {{ pop 16 counts }} if`"
+            );
+        }
+        warnings.push(format!(
+            "the movie follows the event track `/{name}`, which has no events here: {}. {pass}{fallback}",
+            then.join("; ")
+        ));
+    }
+    if tracks.len() > MOST {
+        let more = tracks.len() - MOST;
+        notes.push(format!(
+            "event tracks with no events here that the movie asks for, besides these: {more}"
+        ));
+    }
+}
+
+/// A track's name as a message shows it: a program can make one of any
+/// length, and of control characters.
+fn short(name: &str) -> String {
+    let mut chars = name.chars();
+    let shown = chars.by_ref().take(60);
+    let mut out: String = shown
+        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
+        .collect();
+    if chars.next().is_some() {
+        out.push_str("...");
+    }
+    out
+}
+
+/// How to give the track `name` its events.
+fn what_to_pass(name: &str, signals: &Signals) -> String {
+    let column = format!(
+        "a --signals CSV with its events in a column headed `{}!`",
+        short(name)
+    );
+    if [audio::BEAT, audio::ONSET].contains(&name) {
+        return if crate::analyze::has_audio(signals) {
+            format!(
+                "The signals have none: `psanim analyze` found none in the sound, or a CSV given has no such column. Set a tempo in place of the track (`96 tempo`), or pass {column}."
+            )
+        } else {
+            "Pass the soundtrack with --audio FILE, to `sheet`, `frame` and `render` as well."
+                .to_string()
+        };
+    }
+    let have = listed(signals);
+    if have.is_empty() {
+        format!(
+            "Pass {column}, to `sheet`, `frame` and `render` as well (a widget whose live host sends them needs none)."
+        )
+    } else {
+        let more = if have.len() > MOST { ", and more" } else { "" };
+        format!(
+            "The signals given have {}{more}: name one of those, or pass {column}.",
+            have[..have.len().min(MOST)].join(", ")
+        )
+    }
 }
 
 /// The first frame drawn at or after an event at `t`, the first that can

@@ -253,6 +253,16 @@ fn a_component_follows_the_track_on_the_movies_clock() {
     close(&read(&mut m, 3.0), &[2.5, 1.5, 4.0, 6.0]);
 }
 
+/// `tempo` takes what it always took: an operand that is no number fails
+/// only where the beat is read, by the word that reads it.
+#[test]
+fn a_tempo_that_is_no_number_fails_where_it_is_read() {
+    let mut m = load("null tempo /scene { 1 = } def", Signals::default());
+    close(&read(&mut m, 1.0), &[1.0]);
+    let mut m = load("null tempo /scene { kick = } def", Signals::default());
+    assert!(m.render_at(1.0).is_err());
+}
+
 /// A live host sleeps through what the words answer alike, and wakes when
 /// the track changes.
 #[test]

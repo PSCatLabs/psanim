@@ -141,7 +141,7 @@ the wrong place and leaves a value behind:
 ```
 
 Setup (the top level) is not a frame: what it leaves is dropped, and only
-`psanim check` says so (`setup left N operands on the stack`). A `clear`
+`psanim check` and `frame` say so (`setup left N operands on the stack`). A `clear`
 or `cleartomark` after a leak hides it from both.
 
 ## The value is right at the top level and wrong inside a scope
@@ -462,7 +462,8 @@ fails on the opening frames, and `countnow` is below 0 there: test
 For a beat still to come ask `/audio.beat 16 eventtime`. It is 1000000 when
 there is no beat 16: past the end of the song, or in a command without
 `--audio`. An entrance on it never starts, a storyboard built on it is a
-million seconds long, and `check` says a cue there is never heard. Give the
+million seconds long, and `check` says a cue there is never heard. Where
+the track has no events at all, `check` warns and says what to pass. Give the
 whole film one fallback ([audio.md](audio.md#cut-to-the-track), `beatat`),
 and give every command the song. A live host has sent no beats when setup
 runs, and never knows the next one.

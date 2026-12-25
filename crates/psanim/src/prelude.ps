@@ -959,13 +959,14 @@ end
 % bpm tempo       set the tempo (in setup). n counts -> seconds; kick is 1 on
 %                 every beat of the film's clock, falling to 0 before the next.
 % /track tempo    follow an event track's beats instead (src/pace.rs); the last
-%                 bpm set stands where the track has fewer than two.
+%                 bpm set stands where the track has fewer than two. A bpm
+%                 given is kept as a real: the integer 120 is no one's.
 .pk /bpm 120 put
 .pk /track null put
 /.ontrack { .pk /track get dup null eq { pop false } { .pk /bpm get true } ifelse } bind def   % -> track bpm true | false
 /tempo    {
   dup type /stringtype eq { cvn } if
-  dup type /nametype eq { .pk exch /track exch put } { .pk exch /bpm exch put  .pk /track null put } ifelse
+  dup type /nametype eq { .pk exch /track exch put } { dup type /integertype eq { cvr } if .pk exch /bpm exch put  .pk /track null put } ifelse
 } bind def
 /counts   { .ontrack { .trackbeat mul } { 60 mul .pk /bpm get div } ifelse } bind def
 /countnow { .ontrack { .trackcount } { globaltime .pk /bpm get mul 60 div } ifelse } bind def

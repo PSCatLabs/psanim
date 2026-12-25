@@ -1147,6 +1147,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".delayed", |i, ctx| {
         let body = pop_proc(i, ctx, "delayed")?;
         let d = i.pop_f64()?;
+        ctx.borrow().note_times(&[d]);
         let s = ctx.borrow().scope_unread();
         push_scope(
             ctx,
@@ -1364,6 +1365,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             Ok(p) => p,
             Err(msg) => return fail(ctx, PsError::Rangecheck, msg),
         };
+        for clip in &plan {
+            let end = clip.start + clip.dur;
+            ctx.borrow().note_times(&[clip.start, end]);
+        }
         if s.live {
             ctx.borrow_mut()
                 .note_reel_joins(t, plan.iter().skip(1).map(|c| c.start));
@@ -1445,6 +1450,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, "tween", |i, ctx| {
         let name = i.pop_name()?;
         let (b, a) = (i.pop_f64()?, i.pop_f64()?);
+        ctx.borrow().note_times(&[a, b]);
         let t = ctx.borrow().scope().t;
         let u = if b > a {
             (t - a) / (b - a)
@@ -1459,6 +1465,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     reg(interp, ctx, "ramp", |i, ctx| {
         let (b, a) = (i.pop_f64()?, i.pop_f64()?);
+        ctx.borrow().note_times(&[a, b]);
         let t = ctx.borrow().scope().t;
         let u = if b > a {
             ((t - a) / (b - a)).clamp(0.0, 1.0)
@@ -1582,6 +1589,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "sincelast takes an array of times: [1.2 2.5 4] sincelast",
             );
         };
+        ctx.borrow().note_times(&times);
         let t = ctx.borrow().scope().t;
         // "Long ago" when none has passed, as `sinceevent` says it.
         let last = times
@@ -2413,6 +2421,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let dur = i.pop_f64()?;
         let speed = i.pop_f64()?;
         let at = i.pop_f64()?;
+        ctx.borrow().note_times(&[at]);
         let placing = Placing {
             at,
             speed,
@@ -2740,6 +2749,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let mut c = ctx.borrow_mut();
         if c.running == Running::Step {
             c.step_settled = true;
+            c.silent.note_host();
         }
         Ok(())
     });
@@ -2760,8 +2770,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "eventtime wants an event's number, whole, from 0: /audio.beat 16 eventtime",
             );
         }
-        let v = ctx.borrow().ask(Probe::EventTime(name, k as i64));
-        push_answer(i, v)
+        let probe = Probe::EventTime(name, k as i64);
+        let c = ctx.borrow();
+        c.silent.note(&probe, &c.signals, false);
+        push_answer(i, c.ask(probe))
     });
     // /name bpm .trackcount -> n    countnow, kick and one counts on an event
     // track (/name tempo); bpm is the tempo where the track does not say.
@@ -2771,6 +2783,11 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         (".trackbeat", BeatOf::Length),
     ] {
         reg(interp, ctx, word, move |i, ctx| {
+            // The tempo no one set is the prelude's own integer 120; `tempo`
+            // keeps a number given as a real.
+            let bpm = i.pop_value()?;
+            let own = !matches!(bpm, Value::Int(_));
+            i.push_value(&bpm)?;
             let bpm = i.pop_f64()?;
             let name = i.pop_name()?;
             let beat = if bpm.is_finite() && bpm > 0.0 {
@@ -2778,8 +2795,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             } else {
                 0.5
             };
-            let v = ctx.borrow().ask(Probe::Tempo(name, beat, read));
-            push_answer(i, v)
+            let probe = Probe::Tempo(name, beat, read);
+            let c = ctx.borrow();
+            c.silent.note(&probe, &c.signals, own);
+            push_answer(i, c.ask(probe))
         });
     }
 

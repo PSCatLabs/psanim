@@ -211,6 +211,48 @@ fn every_example_and_gallery_piece_loads_and_renders() {
     );
 }
 
+/// The widgets (`widgets/*.ps`, and the macOS host's own) leave nothing on
+/// the stack in setup, in the panel and in the menu bar (`/Compact 1`), with
+/// their recording and without one, as a live host loads them (#447). The
+/// visualizers are held to it by `visualizers.rs`.
+#[test]
+fn every_widget_leaves_a_balanced_setup() {
+    let root = root();
+    for folder in ["widgets", "hosts/macos/widgets"] {
+        let dir = root.join(folder);
+        let widgets: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "ps"))
+            .collect();
+        assert!(!widgets.is_empty(), "no widgets in {folder}");
+        for path in widgets {
+            let what = path.strip_prefix(&root).unwrap().display().to_string();
+            let source = std::fs::read_to_string(&path).unwrap();
+            let recorded = recordings(&what, &source, &dir).unwrap();
+            for signals in [recorded, psanim::Signals::default()] {
+                for compact in [0.0, 1.0] {
+                    let mut options = Options {
+                        scale: Scale::Width(160),
+                        signals: signals.clone(),
+                        base_dir: Some(dir.clone()),
+                        ..Options::default()
+                    };
+                    let param = psanim::Param::Number(compact);
+                    options.params.insert("Compact".into(), param);
+                    let movie = Movie::load(&source, &options)
+                        .unwrap_or_else(|e| panic!("{what}, /Compact {compact}: {e}"));
+                    assert_eq!(
+                        movie.setup_warnings(),
+                        Vec::<String>::new(),
+                        "{what}, /Compact {compact}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The audio chapter's films are to music: each names the chapter's song,
 /// and draws other pictures with it than in silence. (Every one of them
 /// runs without it, so `exercise` alone would not miss a lost beat.)

@@ -779,7 +779,8 @@ Warnings: every frame blank; blank frames in the middle; a slow start or
 early end; nothing moves (no sampled frame differs from the next, nor
 from the sample before, and no pair the scan for pops looked at changes:
 typing that changes in steps between samples moves); a cut (a change that fills the frame); a write
-into a string made in setup; operands setup left on the stack; for a `/Loop true` movie, a join whose step
+into a string made in setup; operands setup left on the stack; an event track
+the movie follows that has no events (below); for a `/Loop true` movie, a join whose step
 is larger than the steps beside it and than the film's other big steps;
 code before `animation` that prints or takes more than 50 ms; a blank
 frame where a storyboard beat or a reel's clip starts; text with a character the font has
@@ -815,11 +816,32 @@ and values, with no signal or event changed since) gets the same answer
 without another pass.
 
 **Setup that leaves operands** is a warning, not an error: they are
-dropped before the first frame, so nothing drawn changes. The warning
-gives how many and the top six values, not the procedure that left them;
+dropped before the first frame, so nothing drawn changes. `frame` prints it
+too. The warning gives how many and the top six values, not the procedure that left them;
 `count =` between the lines of setup, read with `psanim frame`, finds the
 line. A `clear` or `cleartomark` anywhere discards what is there on
 purpose, and is not reported.
+
+**An event track with no events.** A movie that follows one (`/audio.beat
+tempo` or `/audio.beat 16 eventtime`, with `--audio` forgotten) still
+renders: nothing kicks, and a cut on a missing beat is a million seconds
+in. The warning names the track, says what came of it, and what to pass:
+`--audio FILE`, or a `--signals` CSV with that column. It is a note when
+the movie may provide for a missing track: a tempo of its own (`90 tempo
+/audio.beat tempo`), or an `eventtime` whose million it replaces
+(`dup 1e5 gt { pop 16 counts } if`). `check` cannot see the replacing,
+only a million that reaches the declaration, the storyboard, a time
+window, a `tween`, a `reel` or a component's `/At`; it tells one from a
+large number of the movie's own by running the movie again with another
+answer in its place. One given to `keyframes`, or compared with `now`,
+gets the note.
+
+Nothing is said of a track read only with `sinceevent` or `eventcount`, of
+`pkaudio`'s own beats, or in a movie that speaks to a live host in a frame
+`check` draws (`steadyfor` at the top of the scene, `stepsettled`,
+`hitregion`): there the events are the host's to send. None has come when
+setup runs, so a timeline built on one is still warned about. A widget that
+says none of these and follows a live track with `tempo` is warned about.
 
 **Code before `animation` runs twice.** The declaration is found by a
 first pass that runs the program in a throwaway interpreter until

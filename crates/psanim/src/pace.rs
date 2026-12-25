@@ -12,7 +12,7 @@ use crate::signals::Signals;
 
 /// The time of an event that has not come, or never will: long after any
 /// movie, as `sinceevent` says "a million" when there has been none.
-const NEVER: f64 = 1.0e6;
+pub(crate) const NEVER: f64 = 1.0e6;
 
 /// How many beats a length is measured over ([`beat_length`]).
 const SPAN: usize = 8;
@@ -150,7 +150,10 @@ impl Signals {
             .get(name)
             .and_then(|times| times.get(k - gone))
             .copied()
-            .unwrap_or(NEVER)
+            .unwrap_or_else(|| match &self.stand_in {
+                Some((track, t)) if track == name => *t,
+                _ => NEVER,
+            })
     }
 
     /// What `read` says of the beat of the track `name` at time `g`, `beat`

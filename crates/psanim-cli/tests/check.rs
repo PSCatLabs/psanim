@@ -1415,3 +1415,334 @@ fn operands_left_by_setup_are_warned_about() {
         assert!(setup_left(name, setup).is_empty(), "{name}");
     }
 }
+
+/// What `check` says of event tracks with no events: its warnings, its notes.
+fn silent(name: &str, source: &str, extra: &[&str]) -> (Vec<String>, Vec<String>) {
+    let json = run(name, source, extra);
+    let about = |key: &str| -> Vec<String> {
+        strings(&json, key)
+            .into_iter()
+            .filter(|w| w.contains("event track"))
+            .collect()
+    };
+    (about("warnings"), about("notes"))
+}
+
+const SHORT: &str = "<< /Size [64 48] /Duration 2 /FPS 10 >> animation\n";
+/// Something that moves without the track, and something that kicks.
+const DOT: &str = "1 setgray now 10 mul 10 10 10 rectfill 0 0 10 kick mul 5 rectfill";
+
+/// The one warning, which names `track`, and no note.
+fn only_warning(name: &str, source: &str, extra: &[&str], track: &str) -> String {
+    let (w, n) = silent(name, source, extra);
+    assert_eq!((w.len(), n.len()), (1, 0), "{name}: {w:?} {n:?}");
+    let named = format!("the movie follows the event track `/{track}`, which has no events here: ");
+    assert!(w[0].starts_with(&named), "{name}: {}", w[0]);
+    w[0].clone()
+}
+
+/// #447: `/audio.beat tempo` with `--audio` forgotten. Nothing fails, and
+/// nothing kicks, so `check` names the track and what to pass.
+#[test]
+fn a_track_with_no_events_is_warned_about() {
+    let kick = format!("{SHORT}/audio.beat tempo /scene {{ {DOT} }} def");
+    let w = only_warning("silent_kick", &kick, &[], "audio.beat");
+    assert!(w.contains("`countnow` and `kick` are 0"), "{w}");
+    assert!(w.contains("--audio FILE"), "{w}");
+
+    // `counts` with no tempo given goes by 120, in setup too.
+    let counts = format!(
+        "{SHORT}/audio.beat tempo /d 1 counts def /scene {{ 1 setgray now d mul 9 mul 9 9 9 rectfill }} def"
+    );
+    let w = only_warning("silent_counts", &counts, &[], "audio.beat");
+    assert!(w.contains("120 beats a minute"), "{w}");
+
+    // A cut on a missing beat: the film's length says so.
+    let cut = format!(
+        "[ /intro /audio.beat 16 eventtime /drop 4 ] storyboard
+         << /Size [64 48] /Duration storylength /FPS 10 >> animation /scene {{ {DOT} }} def"
+    );
+    let w = only_warning("silent_cut", &cut, &[], "audio.beat");
+    assert!(w.contains("it is 1000004 s long"), "{w}");
+    assert!(w.contains("dup 1e5 gt { pop 16 counts } if"), "{w}");
+    // Under a length given by hand the storyboard is as wrong.
+    only_warning("silent_cut_short", &cut, &["--duration", "2"], "audio.beat");
+
+    // An entrance that waits for one, whatever the tempo falls back on.
+    let waits = format!(
+        "{SHORT}90 tempo /audio.beat tempo /scene {{ {DOT} /audio.beat 1 eventtime 0.3 sub {{ 9 9 9 9 rectfill }} after }} def"
+    );
+    let w = only_warning("silent_waits", &waits, &[], "audio.beat");
+    assert!(w.contains("never comes"), "{w}");
+
+    for (name, waits) in [
+        (
+            "silent_tween",
+            "/T dup 0.4 add /linear tween 9 mul 9 9 9 rectfill",
+        ),
+        ("silent_delayed", "/T { 9 9 now 9 rectfill } delayed"),
+        (
+            "silent_reel",
+            "[ [ /T { } ] [ 2 { 9 9 9 9 rectfill } ] ] reel",
+        ),
+        ("silent_place", "/dot << /At /T >> place"),
+    ] {
+        let src = format!(
+            "{SHORT}/dot << /Size [9 9] /Scene {{ 9 9 9 9 rectfill }} >> component
+             /scene {{ {DOT} {} }} def",
+            waits.replace("/T", "/audio.beat 1 eventtime")
+        );
+        let w = only_warning(name, &src, &[], "audio.beat");
+        assert!(w.contains("never comes"), "{w}");
+    }
+    // A sound of the film's own on a beat that is not there.
+    let cue = format!(
+        "<< /Size [64 48] /Duration 2 /FPS 10 /Cues [ [ /audio.beat 1 eventtime /tick ] ] >> animation /scene {{ {DOT} }} def"
+    );
+    let w = only_warning("silent_cue", &cue, &[], "audio.beat");
+    assert!(w.contains("/Cues rest on it"), "{w}");
+
+    // Any other track is a CSV's, whose own tracks are named if it has some.
+    let custom = format!("{SHORT}/hit tempo /scene {{ {DOT} }} def");
+    let w = only_warning("silent_custom", &custom, &[], "hit");
+    assert!(w.contains("`hit!`") && !w.contains("--audio"), "{w}");
+    let dir = std::env::temp_dir().join(format!("psanim-check-silent-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let csv = dir.join("hits.csv");
+    std::fs::write(&csv, "t,hits!\n0.5,x\n1,x\n").unwrap();
+    let csv = csv.to_str().unwrap();
+    let w = only_warning("silent_misspelt", &custom, &["--signals", csv], "hit");
+    assert!(w.contains("The signals given have hits (2)"), "{w}");
+    // And with its events there, nothing is said.
+    let right = custom.replace("/hit ", "/hits ");
+    let said = silent("silent_right", &right, &["--signals", csv]);
+    assert_eq!(said, (vec![], vec![]));
+    // A sound that was given and has no beat is not a sound forgotten.
+    let flat = dir.join("flat.csv");
+    std::fs::write(&flat, "t,audio.level\n0,0.5\n2,0.5\n").unwrap();
+    let flat = flat.to_str().unwrap();
+    let w = only_warning("silent_flat", &kick, &["--signals", flat], "audio.beat");
+    assert!(w.contains("Set a tempo in place of the track"), "{w}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A movie that provides for a missing track is not warned about; a note
+/// says what it ran without.
+#[test]
+fn a_guard_for_a_missing_track_is_a_note() {
+    let beatat = "/beatat { /audio.beat 1 index eventtime dup 1e5 gt { pop counts } { exch pop } ifelse } def";
+    for (name, src, still) in [
+        (
+            "guard_tempo",
+            format!("{SHORT}120 tempo /audio.beat tempo /d 1 counts def /scene {{ {DOT} }} def"),
+            true,
+        ),
+        // The skill's `beatat`, in setup and in the scene (audio.md).
+        (
+            "guard_beatat",
+            format!(
+                "/audio.beat tempo {beatat} [ /a 2 beatat /b 2 ] storyboard
+                 << /Size [64 48] /Duration storylength /FPS 10 >> animation
+                 /scene {{ {DOT} 1 beatat {{ 9 9 9 9 rectfill }} after }} def"
+            ),
+            true,
+        ),
+        (
+            "guard_switch",
+            format!(
+                "{SHORT}/audio.beat 0 eventtime 1e5 lt {{ /audio.beat tempo }} {{ 120 tempo }} ifelse /scene {{ {DOT} }} def"
+            ),
+            false,
+        ),
+    ] {
+        let (w, n) = silent(name, &src, &[]);
+        assert!(w.is_empty(), "{name}: {w:?}");
+        assert_eq!(n.len(), 1, "{name}: {n:?}");
+        assert!(
+            n[0].contains("`/audio.beat`") && n[0].contains("--audio FILE"),
+            "{}",
+            n[0]
+        );
+        assert_eq!(n[0].contains("`kick` are 0"), still, "{}", n[0]);
+    }
+}
+
+/// Words that look back at a track, and a widget that speaks to a live host,
+/// are nothing to warn about: the event has not come yet.
+#[test]
+fn a_track_a_live_host_feeds_is_left_alone() {
+    for (name, body) in [
+        (
+            "live_click",
+            "/click sinceevent 1 lt /click eventcount 0 gt and { 0 0 5 5 rectfill } if",
+        ),
+        (
+            "live_steady",
+            "/click tempo 0 0 9 kick mul 5 rectfill 2 steadyfor",
+        ),
+        (
+            "live_region",
+            "/click tempo 0 0 9 kick mul 5 rectfill 0 0 9 9 rectpath /ok hitregion newpath",
+        ),
+        (
+            "live_audio",
+            "0 0 0.2 beatpulse 0.2 onsetpulse add 9 mul 5 rectfill",
+        ),
+    ] {
+        let src = format!(
+            "{SHORT}/pkaudio use /rectpath {{ 4 2 roll moveto pop 0 rlineto 0 9 rlineto closepath }} def
+             /scene {{ 1 setgray now 10 mul 10 10 10 rectfill {body} }} def"
+        );
+        assert_eq!(silent(name, &src, &[]), (vec![], vec![]), "{name}");
+    }
+    // But a storyboard cut on an event the host cannot have sent yet is a
+    // million seconds long there too.
+    let src = format!(
+        "[ /intro /click 2 eventtime /drop 4 ] storyboard
+         << /Size [64 48] /Duration storylength /FPS 10 >> animation /scene {{ {DOT} 1 steadyfor }} def"
+    );
+    only_warning("live_cut", &src, &[], "click");
+    // A component's promise is its own: the movie placing it still follows
+    // a track that is not there.
+    let src = format!(
+        "{SHORT}/eye << /Size [9 9] /Scene {{ 1 steadyfor }} >> component
+         /audio.beat tempo /scene {{ {DOT} /eye << >> place }} def"
+    );
+    only_warning("live_component", &src, &[], "audio.beat");
+}
+
+/// A long movie, and a number near a million of the movie's own, are not a
+/// missing event's.
+#[test]
+fn a_million_of_the_movies_own_is_not_a_missing_event() {
+    let guard = "/T /audio.beat 4 eventtime dup 1e5 gt { pop 1 } if def";
+    for (name, src, extra) in [
+        (
+            "own_forever",
+            format!("{SHORT}{guard} /scene {{ {DOT} 0.5 1e6 {{ 9 9 9 9 rectfill }} during }} def"),
+            &[][..],
+        ),
+        (
+            "own_month",
+            format!(
+                "<< /Size [64 48] /Duration 2592000 /FPS 1 >> animation {guard} /scene {{ {DOT} }} def"
+            ),
+            &[],
+        ),
+        (
+            "own_length",
+            format!("{SHORT}{guard} /scene {{ {DOT} }} def"),
+            &["--duration", "1000000", "--fps", "1"],
+        ),
+    ] {
+        let (w, n) = silent(name, &src, extra);
+        assert_eq!((w.len(), n.len()), (0, 1), "{name}: {w:?} {n:?}");
+    }
+    // A movie that looks for the million itself: a loop that ends on it (in
+    // setup, or in a frame), a guard.
+    let count = "/n 0 def { /audio.beat n eventtime 1000000 eq { exit } if /n n 1 add def } loop";
+    for (name, setup, scene) in [
+        ("own_loop", count, "0 1e6 { } during"),
+        (
+            "own_loop_scene",
+            "",
+            &*format!("{count} 0 1e6 {{ }} during"),
+        ),
+        (
+            "own_equal",
+            "/T /audio.beat 4 eventtime dup 1000000 eq { pop 1 } if def",
+            "0 1e6 { } during T { } after",
+        ),
+    ] {
+        let src = format!("{SHORT}{setup} /scene {{ {DOT} {scene} }} def");
+        let (w, n) = silent(name, &src, &[]);
+        assert_eq!((w.len(), n.len()), (0, 1), "{name}: {w:?} {n:?}");
+    }
+    // Nor does such a number hide one that is.
+    let src = format!(
+        "[ /intro /audio.beat 16 eventtime /drop 4 ] storyboard
+         << /Size [64 48] /Duration storylength /FPS 10 >> animation
+         /scene {{ {DOT} 2500000 1e6 div pop 0 1e6 {{ }} during }} def"
+    );
+    let w = only_warning("own_beside", &src, &[], "audio.beat");
+    assert!(w.contains("/Cues rest on it"), "{w}");
+    let src = format!(
+        "{SHORT}/scene {{ {DOT} 0 1e6 {{ }} during now 1 gt {{ /audio.beat 1 eventtime 0.3 sub {{ }} after }} if }} def"
+    );
+    let w = only_warning("own_beside_wait", &src, &[], "audio.beat");
+    assert!(w.contains("never comes"), "{w}");
+    // The same number, first used later than the movie's own; and beside
+    // one that is another each frame.
+    for (name, own) in [
+        ("own_same", "0 1e6 { } during"),
+        ("own_sliding", "0 now 1e6 add { } during"),
+    ] {
+        let src = format!(
+            "{SHORT}/scene {{ {DOT} {own} now 1 gt {{ /audio.beat 1 eventtime {{ }} after }} if }} def"
+        );
+        only_warning(name, &src, &[], "audio.beat");
+    }
+    // In a movie with a step: a frame the film never draws (at its end) is
+    // not drawn to find this out, whether it would fail or never end. And a
+    // time only the step uses.
+    let step = "<< /Size [64 48] /Duration 1 /FPS 10 /Step /step >> animation ";
+    let after = "/audio.beat 0 eventtime { } after";
+    for (name, body, scene) in [
+        (
+            "step_fails",
+            "/k 1 def",
+            &*format!("1 1 now sub div pop {after}"),
+        ),
+        (
+            "step_hangs",
+            "/k 1 def",
+            &*format!("now 1 ge {{ {{ }} loop }} if {after}"),
+        ),
+        ("step_only", after, ""),
+    ] {
+        let src = format!("{step}/step {{ {body} }} def /scene {{ {DOT} {scene} }} def");
+        only_warning(name, &src, &["--all"], "audio.beat");
+    }
+    // Used a great many times in one frame.
+    let src = format!(
+        "{SHORT}/T /audio.beat 4 eventtime def /scene {{ {DOT} 9000 {{ T {{ }} after }} repeat }} def"
+    );
+    only_warning("often", &src, &[], "audio.beat");
+    // Of two tracks, the one that is not provided for is warned about.
+    let src =
+        format!("{SHORT}{guard} /scene {{ {DOT} T {{ }} after /hit 1 eventtime {{ }} after }} def");
+    let (w, n) = silent("own_two", &src, &[]);
+    assert_eq!((w.len(), n.len()), (1, 1), "{w:?} {n:?}");
+    assert!(w[0].contains("`/hit`") && n[0].contains("`/audio.beat`"));
+    // In a simulation's step too.
+    let src = format!(
+        "{SHORT}/step {{ now 1 gt {{ /hit 1 eventtime {{ }} after }} if }} def /scene {{ {DOT} }} def"
+    );
+    only_warning("own_step", &src, &[], "hit");
+    // A live widget with a long clock is still left alone.
+    let src = format!(
+        "<< /Size [64 48] /Duration 2592000 /FPS 1 >> animation /T /click 0 eventtime 1 min def /scene {{ {DOT} 1 steadyfor }} def"
+    );
+    assert_eq!(silent("own_live", &src, &[]), (vec![], vec![]));
+}
+
+/// A program can ask for tracks of any name, and any number of them: what is
+/// said of them stays short.
+#[test]
+fn what_is_said_of_made_up_tracks_is_bounded() {
+    let src = format!(
+        "{SHORT}0 1 80 {{ /k exch def 60000 string dup 0 k 33 add put cvn 0 eventtime pop }} for /scene {{ {DOT} }} def"
+    );
+    let (w, n) = silent("made_up", &src, &[]);
+    assert!(w.is_empty() && n.len() == 9, "{} {}", w.len(), n.len());
+    let size: usize = n.iter().map(String::len).sum();
+    assert!(size < 10_000, "{size}");
+    assert!(!n.concat().contains(char::is_control));
+    // A warning is not among those left out.
+    let src = format!(
+        "{SHORT}/s 1 string def 97 1 110 {{ s exch 0 exch put s cvn 0 eventtime pop }} for /snare tempo /scene {{ {DOT} }} def"
+    );
+    let (w, n) = silent("made_up_snare", &src, &[]);
+    assert!(w.len() == 1 && w[0].contains("`/snare`"), "{w:?}");
+    assert_eq!(n.len(), 8, "{n:?}");
+}
