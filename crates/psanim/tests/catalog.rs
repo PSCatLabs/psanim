@@ -1409,6 +1409,110 @@ fn theme_given_as_text_selects_the_theme() {
     }
 }
 
+// ---- /timeseries --------------------------------------------------------------
+
+/// The numbers up the left of a /timeseries, as written, bottom first, with
+/// each one's box.
+fn y_labels(params: &[(&str, &str)], signal: Option<f64>) -> Vec<(String, [f64; 4])> {
+    let mut opts = Options::default();
+    for (k, v) in params {
+        opts.params
+            .insert((*k).into(), psanim::Param::literal(v).unwrap());
+    }
+    if let Some(v) = signal {
+        opts.params
+            .insert("Signals".into(), psanim::Param::literal("[/load]").unwrap());
+        opts.signals.set("load", v);
+    }
+    let src = catalog::source("timeseries").unwrap();
+    let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{params:?}: {e}"));
+    m.set_text_check(true);
+    m.render_at(5.0)
+        .unwrap_or_else(|e| panic!("{params:?}: {e}"));
+    m.frame_text()
+        .into_iter()
+        .filter(|t| t.text.starts_with(|c: char| c.is_ascii_digit()))
+        .map(|t| (t.text, t.bbox))
+        .collect()
+}
+
+#[test]
+fn a_time_series_axis_has_the_decimals_its_ticks_need_unless_told() {
+    let read = |params: &[(&str, &str)]| {
+        let labels: Vec<String> = y_labels(params, None).into_iter().map(|l| l.0).collect();
+        labels.join(" ")
+    };
+    assert_eq!(read(&[("Range", "[0 1]")]), "0 0.2 0.4 0.6 0.8 1");
+    assert_eq!(read(&[("Range", "[0 4]")]), "0 1 2 3 4");
+    assert_eq!(
+        read(&[("Range", "[0 1]"), ("Unit", "( s)")]),
+        "0 s 0.2 s 0.4 s 0.6 s 0.8 s 1 s"
+    );
+    // A number that is given is kept.
+    assert_eq!(
+        read(&[("Range", "[0 1]"), ("Decimals", "0")]),
+        "0 0 0 1 1 1"
+    );
+    assert_eq!(
+        read(&[("Range", "[0 4]"), ("Decimals", "1")]),
+        "0.0 1.0 2.0 3.0 4.0"
+    );
+}
+
+#[test]
+fn a_time_series_makes_room_for_its_decimals_without_a_jump() {
+    // A steady signal: the range is 0 to 1.15 times it. The labels end where
+    // the plot begins, so their right edge is the plot's place.
+    let mut before: Option<(f64, f64)> = None;
+    let (mut fractions, mut whole) = (0, 0);
+    for k in 0..=160 {
+        let v = 1.0 + 0.05 * f64::from(k);
+        let labels = y_labels(&[], Some(v));
+        for (text, bbox) in &labels {
+            assert!(bbox[0] > 4.0, "{v}: {text} runs off the card: {bbox:?}");
+        }
+        let right = labels[0].1[2];
+        if labels.iter().any(|l| l.0.contains('.')) {
+            fractions += 1;
+        } else {
+            whole += 1;
+        }
+        // (At 9.5 the top of the range is 10, which is one digit more.)
+        let top = v * 1.15;
+        if let Some((r, t)) = before.filter(|(_, t)| (*t < 9.5) == (top < 9.5)) {
+            assert!((right - r).abs() < 8.0, "{t} to {top}: {r} to {right}");
+        }
+        before = Some((right, top));
+    }
+    assert!(fractions > 10 && whole > 10, "{fractions} {whole}");
+    // Nor where 8e-7 gives way to 0.000001, which is twice as wide, nor at
+    // any later number that comes in at the top. In steps this fine a glide
+    // moves by a fraction of a unit, a jump by a digit's width.
+    for (from, by) in [(8.6e-7, 2e-10), (1e-6, 1e-9), (0.24, 3e-4), (2.5, 2e-3)] {
+        let mut before: Option<f64> = None;
+        for k in 0..=100 {
+            let v = from + by * f64::from(k);
+            let right = y_labels(&[("Least", "0")], Some(v))[0].1[2];
+            if let Some(r) = before {
+                assert!((right - r).abs() < 1.0, "{v}: {r} to {right}");
+            }
+            before = Some(right);
+        }
+    }
+}
+
+#[test]
+fn a_time_series_that_runs_down_has_the_margin_of_one_that_runs_up() {
+    for (up, down) in [("[0 1]", "[1 0]"), ("[0 1e-6]", "[1e-6 0]")] {
+        let right = |range: &str| {
+            let labels = y_labels(&[("Range", range)], None);
+            labels.iter().map(|l| l.1[2]).fold(0.0, f64::max)
+        };
+        let (u, d) = (right(up), right(down));
+        assert!((u - d).abs() < 1.0, "{up}: {u}, {down}: {d}");
+    }
+}
+
 // ---- /terminal ----------------------------------------------------------------
 
 #[test]

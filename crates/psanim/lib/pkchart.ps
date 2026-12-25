@@ -945,6 +945,24 @@
       true 0 2 4 index length 1 sub { 3 index exch get 2 index 10 exch exp mul dup round sub abs 1e-6 lt and } for
       { exit } if 1 add } loop exch pop } def
     /ru-dec ru-o /Decimals known { ru-o /Decimals get } { ru-o /Fade false .opt ru-log or ru-short or { null } { ru-tk ru-decs } ifelse } ifelse def
+    % where six decimals do not tell the ticks apart, those `plotaxes` would
+    % give each. Values the caller gave may be computed ones: only if two then
+    % read the same, or one reads 0. That does not depend on the range, so a
+    % label stays while it moves.
+    /ru-fine ru-o /Decimals known ru-log or ru-short or { false } {
+      false ru-o /Values known {
+        /ru-was null def
+        ru-o /Values get { dup 1e6 mul round dup ru-was eq exch dup /ru-was exch def 0 eq 2 index 0 ne and or exch pop or } forall
+      } {
+        0 2 ru-tk length 1 sub { ru-tk exch get 1e6 mul dup round sub abs 1e-6 ge or } for
+      } ifelse
+    } ifelse {
+      % and no fewer than it had: 1.000003 stays, beside 1e-7
+      /ru-fd ru-tk ru-lo ru-hi ru-o /Values null .opt ru-o /Decimals .axisdecs def
+      [ 0 1 ru-fd length 1 sub { /ru-i exch def
+        ru-fd ru-i get dup null ne { ru-o /Fade false .opt { [ ru-tk ru-i 2 mul get 1 ] } { ru-tk } ifelse ru-decs max } if
+      } for ]
+    } { null } ifelse def
     % v len alpha .. mark     a tick, there once the line has been drawn past it
     /ru-frac ru-log { { ru-v0 div ln ru-v1 ru-v0 div ln div } } { { ru-v0 sub ru-v1 ru-v0 sub div } } ifelse def
     /ru-in { ru-frac ru-u 1.08 mul exch sub 0.08 div 0 1 clamp } def
@@ -978,7 +996,9 @@
           ru-t ru-holds {
             ru-t ru-size 0.65 mul ru-al ru-tick
             /ru-s ru-o /Prefix () .opt ru-t
-              ru-log ru-short or { ru-dec null eq { 0 } { ru-dec } ifelse ru-short ru-o /Values known .ticktext } { ru-dec null eq { [ ru-t 1 ] ru-decs } { ru-dec } ifelse fmtfixed } ifelse strcat ru-o /Suffix () .opt strcat def
+              ru-log ru-short or { ru-dec null eq { 0 } { ru-dec } ifelse ru-short ru-o /Values known .ticktext } {
+                ru-fine null ne { ru-fine ru-i 2 idiv get /fmtfixed load .ticklabel }
+                { ru-dec null eq { [ ru-t 1 ] ru-decs } { ru-dec } ifelse fmtfixed } ifelse } ifelse strcat ru-o /Suffix () .opt strcat def
             /ru-tw ru-s ru-font .textwide def
             [ ru-ink aload pop ru-al ru-t ru-in mul ru-font
               ru-vt { ru-x ru-w add ru-size sub ru-tw sub ru-y ru-t ru-frac ru-len mul add ru-size 0.36 mul sub }
