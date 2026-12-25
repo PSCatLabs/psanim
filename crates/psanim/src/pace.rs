@@ -27,14 +27,18 @@ const NEAR: usize = 4;
 /// A gap past this many of the beats near it is a silence, not a beat.
 const GAP: f64 = 1.5;
 
+/// Of eight gaps in a row, how many are beats for certain, and of fewer in
+/// proportion: a silence is rare, so it is longer than these ([`length_of`]).
+const BEATS: usize = 6;
+
 /// The length of a beat of the track whose event times are `times`
 /// (ascending), in seconds: the median, over the track, of the mean length
 /// of eight beats in a row (of all of them, when there are fewer), a
 /// silence among them left out. The mean over eight takes out the 10 ms
 /// the times are found to; the median, of a track with two tempos, gives
-/// the longer held. `60 / beat_length` is the tempo `psanim analyze` prints, and
-/// `n counts` is `n` of these. `None` with fewer than two events, or all
-/// at one time.
+/// the longer held. `60 / beat_length` is the tempo `psanim analyze`
+/// prints, and `n counts` is `n` of these. `None` with fewer than two
+/// events, or all at one time.
 ///
 /// ```
 /// use psanim::signals::beat_length;
@@ -65,29 +69,49 @@ fn median(v: &mut [f64]) -> Option<f64> {
     }
 }
 
-/// The length of a beat around event `i` of `times`: over the gaps within
-/// [`NEAR`] of it. `beat` when there is none.
-fn length_near(times: &[f64], i: usize, beat: f64) -> f64 {
-    let near = &times[i.saturating_sub(NEAR)..(i + NEAR + 1).min(times.len())];
-    length_of(near).unwrap_or(beat)
+/// The length of a beat of a few in a row: the mean of the gaps between
+/// `times`, a silence left out, which is a gap over [`GAP`] times as long
+/// as the longest of the [`BEATS`] shortest. So up to two in eight are
+/// silences, or skipped beats; long and short in turn, a rhythm written by
+/// hand, are neither (#730). Fewer than four gaps do not show which they
+/// are, and all count. `None` when there is no gap.
+fn length_of(times: &[f64]) -> Option<f64> {
+    let mut gaps = gaps(times);
+    gaps.sort_by(f64::total_cmp);
+    let n = gaps.len();
+    let beats = if n < 4 {
+        n
+    } else {
+        let sure = gaps[(n * BEATS).div_ceil(SPAN) - 1];
+        gaps.partition_point(|d| *d <= GAP * sure)
+    };
+    (n > 0).then(|| gaps[..beats].iter().sum::<f64>() / beats as f64)
 }
 
-/// The length of a beat of a few in a row: the mean of the gaps between
-/// `times` that are about their median, so neither a silence among them
-/// nor the 10 ms grid shows. `None` when there is no gap.
-fn length_of(times: &[f64]) -> Option<f64> {
-    let mut gaps: Vec<f64> = times
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .filter(|d| *d > 0.0)
-        .collect();
-    let mid = median(&mut gaps)?;
+/// The length of a beat around event `i` of `times`: the mean of the gaps
+/// within [`NEAR`] of it that are about their median, so neither a silence
+/// among them nor, beside a change of tempo, the other tempo shows. `beat`
+/// when there is no gap.
+fn length_near(times: &[f64], i: usize, beat: f64) -> f64 {
+    let mut gaps = gaps(&times[i.saturating_sub(NEAR)..(i + NEAR + 1).min(times.len())]);
+    let Some(mid) = median(&mut gaps) else {
+        return beat;
+    };
     let alike = |d: &&f64| **d > mid / GAP && **d < mid * GAP;
     let (sum, n) = gaps
         .iter()
         .filter(alike)
         .fold((0.0, 0.0), |(s, n), d| (s + d, n + 1.0));
-    Some(if n > 0.0 { sum / n } else { mid })
+    if n > 0.0 { sum / n } else { mid }
+}
+
+/// The gaps between `times`; two events at one moment have none.
+fn gaps(times: &[f64]) -> Vec<f64> {
+    times
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|d| *d > 0.0)
+        .collect()
 }
 
 /// What the words read of a track's beat.
@@ -133,16 +157,23 @@ impl Signals {
     /// seconds long where the track itself does not say (fewer than two
     /// events).
     pub(crate) fn beat_of(&self, name: &str, beat: f64, g: f64, read: BeatOf) -> f64 {
-        let times: &[f64] = self.events.get(name).map_or(&[], Vec::as_slice);
-        if read == BeatOf::Length {
-            return beat_length(times).unwrap_or(beat);
+        match read {
+            BeatOf::Length => {
+                let times = self.events.get(name).map_or(&[][..], Vec::as_slice);
+                beat_length(times).unwrap_or(beat)
+            }
+            // With no beat nothing is counted and nothing kicks.
+            _ => self
+                .beat_at(name, beat, g, read)
+                .map_or(0.0, |b| b.read(g, read)),
         }
-        if times.is_empty() {
-            // No beat: nothing is counted and nothing kicks.
-            return 0.0;
-        }
-        let dropped = self.dropped.get(name);
-        let gone = dropped.map_or(0, |d| d.count);
+    }
+
+    /// The beat `g` is in, as `read` (the count or the kick) sees it; `None`
+    /// on a track with no events.
+    pub(crate) fn beat_at(&self, name: &str, beat: f64, g: f64, read: BeatOf) -> Option<Beat> {
+        let times = self.events.get(name).filter(|t| !t.is_empty())?;
+        let dropped = self.dropped.get(name).filter(|d| d.count > 0);
         // The event at or before g (its place among the kept, 1 the first;
         // 0 the latest let go) and the one after it.
         let at = times.partition_point(|e| *e <= g);
@@ -150,25 +181,52 @@ impl Signals {
             Some(i) => Some(times[i]),
             None => dropped.map(|d| d.last),
         };
-        let next = times.get(at).copied();
         let near = length_near(times, at.saturating_sub(1), beat);
-        let count = (gone + at) as f64 - 1.0;
-        match (read, last) {
+        let long = match (last, times.get(at)) {
+            // Before the first, and after the last so far.
+            (None, _) | (_, None) => near,
+            // The kick does not stretch over a silence; the count does.
+            (Some(e), Some(n)) if read == BeatOf::Kick && n - e > GAP * near => near,
+            (Some(e), Some(n)) => n - e,
+        };
+        Some(Beat {
+            count: last.map(|_| dropped.map_or(0, |d| d.count) + at - 1),
+            from: last.unwrap_or(times[0]),
+            long,
+        })
+    }
+}
+
+/// One beat of a track, as the count or the kick sees it: all they answer
+/// until the next event lands follows from it and the time. So a host may
+/// keep a picture that rests on them while it is the same
+/// ([`crate::reads`]): on the beat itself the count is whole and the kick 1
+/// however long the beat, so their answers there do not show that (#730).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Beat {
+    /// The number of the event it starts on; `None` before the first.
+    count: Option<usize>,
+    /// When that event was; before the first, when the first will be.
+    from: f64,
+    /// How many seconds it is taken to last.
+    long: f64,
+}
+
+impl Beat {
+    /// The count or the kick at `g`, a time in this beat.
+    fn read(self, g: f64, read: BeatOf) -> f64 {
+        let part = (g - self.from) / self.long;
+        match (read, self.count) {
             (BeatOf::Kick, None) => 0.0,
-            (BeatOf::Kick, Some(e)) => {
-                let long = next.map_or(near, |n| n - e);
-                let long = if long > GAP * near { near } else { long };
-                let left = 1.0 - ((g - e) / long).clamp(0.0, 1.0);
+            (BeatOf::Kick, Some(_)) => {
+                let left = 1.0 - part.clamp(0.0, 1.0);
                 // Two squares, as the prelude has it: `powi` may differ
                 // between platforms.
                 let square = left * left;
                 square * square
             }
-            (_, None) => (g - times[0]) / near,
-            (_, Some(e)) => {
-                let long = next.map_or(near, |n| n - e);
-                count + ((g - e) / long).max(0.0)
-            }
+            (_, None) => part,
+            (_, Some(k)) => k as f64 + part.max(0.0),
         }
     }
 }
@@ -256,6 +314,49 @@ mod tests {
             .map(|k| f64::from(k) * 0.5 + if k < 10 { 0.0 } else { 10.0 })
             .collect();
         assert_eq!(beat_length(&t), Some(0.5));
+    }
+
+    /// A rhythm written by hand (#730): n counts last as long as n of its
+    /// events, and a rare long gap is still a silence.
+    #[test]
+    fn a_length_of_uneven_events_is_their_mean() {
+        let track = |gaps: &[f64], n: usize| -> Vec<f64> {
+            let mut t = vec![0.25];
+            for k in 0..n {
+                t.push(t[k] + gaps[k % gaps.len()]);
+            }
+            t
+        };
+        for gaps in [[0.7, 0.3], [0.8, 0.2], [0.9, 0.1], [2.0 / 3.0, 1.0 / 3.0]] {
+            for n in [2, 4, 6, 8, 40] {
+                let d = beat_length(&track(&gaps, n)).unwrap();
+                assert!((d - 0.5).abs() < 1e-9, "{gaps:?} {n}: {d}");
+            }
+            // With one more long gap than short, a little over.
+            for n in [3, 5, 7] {
+                let d = beat_length(&track(&gaps, n)).unwrap();
+                let mean = (gaps[0] * (n / 2 + 1) as f64 + gaps[1] * (n / 2) as f64) / n as f64;
+                assert!((d - mean).abs() < 1e-9, "{gaps:?} {n}: {d}");
+            }
+        }
+        let mut t = track(&[0.7, 0.3], 20);
+        t.extend(track(&[0.7, 0.3], 20).iter().map(|e| e + 30.0));
+        let d = beat_length(&t).unwrap();
+        assert!((d - 0.5).abs() < 0.03, "{d}");
+        // One long gap in four is a skipped beat, not a longer one.
+        let d = beat_length(&track(&[0.4, 0.2, 0.2, 0.2], 40)).unwrap();
+        assert!((d - 0.2).abs() < 1e-9, "{d}");
+    }
+
+    /// A host may hand in a record of events let go that holds none.
+    #[test]
+    fn nothing_let_go_is_no_beat_before_the_first() {
+        let mut s = Signals::default();
+        s.push_event("b", 1.0);
+        s.push_event("b", 1.5);
+        s.dropped.insert("b".into(), Default::default());
+        assert_eq!(s.beat_of("b", 0.5, 0.5, BeatOf::Count), -1.0);
+        assert_eq!(s.beat_of("b", 0.5, 0.5, BeatOf::Kick), 0.0);
     }
 
     #[test]
