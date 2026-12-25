@@ -471,17 +471,18 @@ Full reasoning in `docs/architecture.md`.
    (`Meta::preamble_warning`; the host passes `Options::clock` because the
    engine keeps no clock). The pass stays, for these reasons (#79, measured
    2026-12-25 on an M4):
-   - PSCat fixes an interpreter's device scale when it is built, so
-     `animation` cannot size the canvas in place.
+   - PSCat 0.8.0 has no way found to change an interpreter's device scale
+     once it is built, so `animation` cannot size the canvas in place.
    - Code above `animation` sees the declared `width`, `height`, `fps`,
      `duration` and seed. Starting on defaults would change that, and a
      `playlist`, which takes the canvas's size where it is defined, shows it.
    - Reusing the pass instead of repeating it would compute the declaration
-     at the output's scale and seed. `/Duration plan /End get` then differs
-     in the fifth decimal from one `--scale` to another, enough for a frame
-     more or less.
-   - The pass costs 1.6 ms and the time of the code above `animation`:
-     34 ms at most over every program in the repository.
+     at the output's scale and seed. Directions' `/Duration plan /End get`
+     then moves by 0.00007 s between `--scale 0.25` and 1.5, so a length on
+     a frame boundary could gain or lose a frame by the size it is shown at.
+   - The pass costs 1.6 ms and the time of the code above `animation`: at
+     most 32 ms in the 131 films, widgets, templates, examples and catalog
+     elements timed.
 6. **`backdrop` respects the CTM and clip** so reels can wipe and push
    clips that start with one.
 7. **PSCat changes are general.** Nothing in `pscat::host` knows about
