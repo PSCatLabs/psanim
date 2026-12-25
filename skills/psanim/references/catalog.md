@@ -61,7 +61,7 @@ A phone conversation of text messages: bubbles in two colours with tails, bounci
 
 | Published | What a movie reads with `/x /Name componentvalue` |
 |---|---|
-| /Arrivals | [t ...]: when each message of /Script arrives, in its order |
+| /Arrivals | [t ...]: when each message of /Script arrives, in its order: its bubble begins to open, and reads about 0.3 s later |
 
 ## `/clock-analog`: Analog clock
 

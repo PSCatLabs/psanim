@@ -658,7 +658,7 @@ Plan how a person would type a string, from a seed: a key every ~0.1 s with jitt
 
 `[ item ... ] seed opts  sessionplan  plan`
 
-Plan a terminal session, from a seed. Items: [/type (cmd)] or [/type (cmd) << /Speed 1.4 /Slips [3] /Think 1 >>] (prompt, human typing, Enter); [/out (text\nmore)] (lines appear at once); [/lines (text) gap] (one line every ~gap s, a little uneven); [/progress (frame1\nframe2 ...) gap] (a line redrawn in place); [/wait s]; [/clear]; [/prompt (> )]; [/mark /name] (note the time: `plan /name planmark`). opts: << /Prompt ($ ) /Speed /Typos /Think 0.6 /Latency 0.18 (Enter to output) /Gap 0.07 /Start 0 /FinalPrompt true /Tail 0 >>. Output follows its command after the latency. The plan is data: `plan t rows cols screenat` is the grid at any time.
+Plan a terminal session, from a seed. Items: [/type (cmd)] or [/type (cmd) << /Speed 1.4 /Slips [3] /Think 1 >>] (prompt, human typing, Enter); [/out (text\nmore)] (lines appear at once); [/lines (text) gap] (one line every ~gap s, a little uneven); [/progress (frame1\nframe2 ...) gap] (a line redrawn in place); [/wait s]; [/clear]; [/prompt (> )]; [/mark /name] (note the time: `plan /name planmark`; a mark right after an [/out] has the same time as one right before it, so put a [/wait s] between two that should not fall together). opts: << /Prompt ($ ) /Speed /Typos /Think 0.6 /Latency 0.18 (Enter to output) /Gap 0.07 /Start 0 /FinalPrompt true /Tail 0 >>. Output follows its command after the latency. The plan is data: `plan t rows cols screenat` is the grid at any time.
 
 ### `planlength`
 
@@ -984,7 +984,7 @@ Draw an instance into the scene. opts (all optional): /At the movie time it star
 
 `/name  componentduration  seconds`
 
-The /Duration an instance declared, for timing the movie around it.
+The /Duration an instance declared, for timing the movie around it: placed with /At and /Speed it ends at /At + duration / /Speed. For the moments inside it, `componentvalue`.
 
 ### `componentsize`
 

@@ -2023,4 +2023,16 @@ fn a_terminal_publishes_its_marks_and_a_plan_that_answers_as_the_screen_does() {
     assert_eq!(&out[..5], ["true"; 5], "{out:?}");
     assert!(out[5].starts_with("[($ ls) (a) (b)"), "{out:?}");
     assert_eq!(&out[6..], ["true"], "{out:?}");
+    // Any mark that names a moment does (`/1` reads as a number), and text
+    // past ASCII comes through the copy as it was.
+    let out = setup_prints(
+        "/a /terminal << /Params << /Prompt (> ) /Session [
+             [/type (é→)] [/mark /1] [/out (señal)] [/mark /día]
+         ] >> >> instance
+         /p /a /Plan componentvalue def /m /a /Marks componentvalue def
+         p /1 planmark m /1 get eq == p /día planmark m /día get eq ==
+         p 1000 6 20 screenat pop pop dup 0 get (> é→) eq == 1 get (señal) eq ==
+         /b /terminal << /Params << /Plan p >> >> instance /b /Marks componentvalue /1 get m /1 get eq ==",
+    );
+    assert_eq!(out, ["true"; 5]);
 }

@@ -228,8 +228,8 @@ frame.
 
 List what a movie may read under /Publish in the declaration. That list is
 the component's promise: everything else in it stays private. Values are
-data (numbers, text, names, arrays and dictionaries of them), copied when
-its setup ends.
+data (numbers, text, names, arrays and dictionaries of them, whose keys
+are names), copied when its setup ends.
 
 ```postscript partial
 /hits [0.4 1.1 1.6] def
@@ -275,7 +275,8 @@ It runs once, when the setup ends, with the component's own names:
 pkmotion or a camera like any other drawing. It respects the time scope it
 is called in, so `2 { /flame << >> place } delayed` starts the flame two
 seconds later. Use `componentduration` to time the movie around one, and
-`componentvalue` for the moments inside it.
+`componentvalue` for the moments inside it. An instance placed with /At
+and /Speed ends at /At + duration / /Speed.
 
 `place` keeps the component's shape, so a box of another shape leaves
 bars on two sides. The catalog's panels take /Width and /Height

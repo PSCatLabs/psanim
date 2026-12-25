@@ -745,6 +745,16 @@ fn only_times_move_to_another_clock() {
         "{PUBLISHER}/pub /Note << /At 1 >> componentvalue /scene {{ }} def"
     ));
     assert!(e.contains("/pub /Note holds text"), "{e}");
+    // `place`'s options, all of them, and no others: a misspelt /At would
+    // leave the times where they were.
+    load(&format!(
+        "{PUBLISHER}/pub /Hits << /At 1 /Speed 2 /Box [0 0 9 9] /Before /hold /After /hold >> componentvalue pop
+         /scene {{ }} def"
+    ));
+    let e = load_err(&format!(
+        "{PUBLISHER}/pub /Hits << /at 1 >> componentvalue /scene {{ }} def"
+    ));
+    assert!(e.contains("unknown option /at"), "{e}");
     for opts in ["/Speed 0", "/Speed -1", "/Speed (2)", "/At /x"] {
         let e = load_err(&format!(
             "{PUBLISHER}/pub /Hits << {opts} >> componentvalue /scene {{ }} def"
@@ -758,7 +768,6 @@ fn what_cannot_be_published_is_refused_where_it_is_published() {
     for (publish, why) in [
         ("<< /P { 1 } >>", "/P holds a procedure"),
         ("<< /P [ 1 [ { } ] ] >>", "/P holds a procedure"),
-        ("<< /P << 1 2 >> >>", "keys are numbers"),
         ("<< /P 1 dict dup dup /me exch put >>", "inside itself"),
         ("[ 1 2 ]", "/Publish is a dictionary"),
         ("{ 3 }", "/Publish is a dictionary"),
@@ -777,6 +786,10 @@ fn what_cannot_be_published_is_refused_where_it_is_published() {
         };
         assert!(e.contains(why), "alone, {publish}: {e}");
     }
-    // Names such as /inf and /nan are names, not numbers.
-    load("/x << /Publish << /P << /inf 1 /nan 2 >> >> /Scene { } >> component /scene { } def");
+    // A dictionary's keys come back as names, whatever they were.
+    let mut m = load(
+        "/x << /Publish << /P << 1 (a) /2 (b) >> >> /Scene { } >> component
+         /scene { /x /P componentvalue dup /1 get == /2 get == } def",
+    );
+    assert_eq!(printed(&mut m, 0.0), "(a)\n(b)");
 }

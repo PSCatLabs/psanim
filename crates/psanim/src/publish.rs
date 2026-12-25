@@ -4,26 +4,24 @@
 //! A copy is taken both ways, so nothing a movie does to a value it read
 //! reaches the component, and nothing the component does later reaches the
 //! movie. The copy is PSCat's [`Value`], which is plain data: a procedure or
-//! a file has no such form, and is refused where it is published.
+//! a file has no such form, and is refused where it is published. A
+//! dictionary's keys come back as names: a [`Value`] keeps their text, so a
+//! key that was the number 1 cannot be told from the name `/1` (a
+//! terminal's mark may well be called that) and is not refused.
 
 use pscat::host::Value;
 use pscat::{Interp, PsError};
 
 use crate::ops::{Shared, fail, reg};
 
+/// The options `place` takes.
+const PLACE_KEYS: [&str; 5] = ["At", "Speed", "Box", "Before", "After"];
+
 /// Why `v` cannot be published, or `None` if it is plain data.
 fn unfit(v: &Value) -> Option<&'static str> {
     match v {
         Value::Array(a) => a.iter().find_map(unfit),
-        // A key comes back as text whatever it was, so a number that was a
-        // key would silently turn into a name.
-        Value::Dict(d) => d.iter().find_map(|(k, v)| {
-            if k.parse::<f64>().is_ok_and(f64::is_finite) {
-                Some("a dictionary whose keys are numbers (use names)")
-            } else {
-                unfit(v)
-            }
-        }),
+        Value::Dict(d) => d.iter().find_map(|(_, v)| unfit(v)),
         Value::Other(o) if o.is_procedure() => Some("a procedure"),
         Value::Other(o) => Some(match o.type_name() {
             "arraytype" | "packedarraytype" | "dicttype" => {
@@ -114,6 +112,20 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let who = shown(&i.pop_value()?);
         if matches!(opts, Value::Null) {
             return i.push_value(&v);
+        }
+        // A misspelt /At would give back times that were never moved.
+        if let Value::Dict(d) = &opts
+            && let Some((k, _)) = d.iter().find(|(k, _)| !PLACE_KEYS.contains(&k.as_str()))
+        {
+            return fail_as(
+                ctx,
+                "componentvalue",
+                PsError::Rangecheck,
+                format!(
+                    "unknown option /{k}: the options are those `place` takes, /{}",
+                    PLACE_KEYS.join(" /")
+                ),
+            );
         }
         let num = |k: &str, default: f64| match opts.get(k) {
             None => Some(default),
