@@ -44,8 +44,8 @@ is kept per command; past that the text ends with
 
 | Option | Meaning | Commands |
 |---|---|---|
-| `--at T[,T...]` | times in seconds | frame, sheet |
-| `--frame K[,K...]` | frame indices | frame, sheet |
+| `--at T[,T...]` | times in seconds; past the end, the last frame and a note (`"notes"` in the JSON) | frame, sheet |
+| `--frame K[,K...]` | frame indices; past the end, as `--at` | frame, sheet |
 | `--count N` | N frames spread evenly (12 for sheet, 16 for check) | sheet, check, render with `--contact-sheet` |
 | `--from T --to T` | a time range | sheet, render, check, bench |
 | `--seam N` | the last N frames, then the first N | sheet |
@@ -842,8 +842,8 @@ become shorter goes to its last frame. Ctrl-C ends it.
 - **An error** is shown with its file, line, hint and backtrace over the
   last good picture, and goes when the file is mended. A save in several
   writes is waited for. A program that never ends is stopped by the next
-  save. The warnings that cost nothing (operands left in setup, a slow
-  preamble, a redefined word, text with no glyph) and what the program
+  save. The warnings that cost nothing (operands left in setup, a
+  redefined word, text with no glyph) and what the program
   printed are at the top right; `check` still looks for the rest.
 - **The sound** is the one `render` would mix: `--audio` with
   `--audio-offset` and `--audio-gain`, and the declaration's `/Cues`
@@ -984,16 +984,16 @@ says none of these and follows a live track with `tempo` is warned about.
 first pass that runs the program in a throwaway interpreter until
 `animation` is called (the canvas must exist before the real pass can
 start). Everything above `animation` therefore runs in both passes. That
-is harmless for definitions, but a loop that builds a table, or a `print`,
-is paid for twice. `check` times the first pass and warns when that code
-prints or takes more than 50 ms (`PREAMBLE_WARN_SECONDS` in the engine);
-the fix is to move it below `animation`. What it prints is shown once (the
-first pass's output is dropped). A component's setup is the exception to
-the printing rule: a movie whose length is a component's
-(`/c componentduration`) has to make the instance above `animation`, so what
-that setup prints (a debug report) does not count, though it still runs in
-both passes and its time counts toward the 50 ms. `info --json` and `check --json` report
-`preamble_ms` and `preamble_printed` in `movie`.
+is harmless for definitions, but a loop that builds a table is paid for
+twice. When that code takes more than 50 ms (`PREAMBLE_WARN_SECONDS` in the
+engine), `check` says so in a note. It is a note and not a warning because
+some of that code may have to be there: whatever the declaration is
+computed from, such as a `storyboard`, a component's instance
+(`/c componentduration`) or a `paintplan` whose `/End` is the length. Move
+the rest below `animation`. What the code prints is shown once (the first
+pass's output is dropped). `info --json` and `check --json` report
+`preamble_ms` and `preamble_printed` (whether anything above `animation`
+printed) in `movie`.
 
 **Abrupt change.** Two kinds. A change that fills the frame (a cut) is a
 whole-frame difference many times the typical one, seen among the sampled

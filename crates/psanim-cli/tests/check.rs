@@ -38,21 +38,9 @@ fn strings(json: &serde_json::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// The start of the warning for code before `animation` that is slow
-/// (`PREAMBLE_WARN_SECONDS`, 50 ms of wall clock). A loaded runner crosses
-/// it on a preamble that takes well under a millisecond here (157 ms on
-/// macOS CI for a `storyboard` line, #617).
-const SLOW_PREAMBLE: &str = "the code before `animation` takes ";
-
-/// `check`'s warnings, but the slow-preamble one: a wall-clock limit, so no
-/// test here stands on it. `cli.rs` (`check_warns_about_a_slow_preamble`)
-/// and `engine.rs` test that warning; one that says the preamble prints
-/// ("prints", "prints and takes") is kept.
+/// `check`'s warnings.
 fn warned(json: &serde_json::Value) -> Vec<String> {
     strings(json, "warnings")
-        .into_iter()
-        .filter(|w| !w.starts_with(SLOW_PREAMBLE))
-        .collect()
 }
 
 /// Run `psanim check --json` on `source`; return its warnings (`warned`).
@@ -1742,11 +1730,10 @@ fn the_explainer_templates_check_clean() {
         let json: serde_json::Value = serde_json::from_str(&text)
             .unwrap_or_else(|e| panic!("{}: not JSON ({e}): {text}", path.display()));
         assert_eq!(json["ok"], true, "{}: {json}", path.display());
-        // The slow-preamble warning is a wall-clock limit (50 ms), which a
-        // shared CI runner crosses on a preamble that takes 17 ms on a
-        // laptop (poem-basho, 99 ms on macos-latest, #2). `warned` leaves
-        // it out; held here to ten times the limit instead, and a preamble
-        // that prints still fails.
+        // A slow preamble is a note, by a wall-clock limit (50 ms) that a
+        // shared CI runner crosses on one that takes 17 ms on a laptop
+        // (poem-basho, 99 ms on macos-latest, #2); held here to ten times
+        // the limit.
         let warnings = warned(&json);
         assert!(warnings.is_empty(), "{}: {warnings:?}", path.display());
         let preamble = json["movie"]["preamble_ms"]

@@ -221,10 +221,9 @@ pub struct Meta {
     /// pass, which runs it a second time. `None` when no clock was given
     /// in [`Options`] or the program does not call `animation`.
     pub preamble_seconds: Option<f64>,
-    /// The code before `animation` printed something, not counting what
-    /// the setup of a component (`component`, `instance`) printed: a movie
-    /// whose length depends on an instance has to make it above
-    /// `animation`, and its debug report is not the preamble's.
+    /// The code before `animation` printed something (the setup of a
+    /// component made there included). It is shown once: the probe pass's
+    /// copy is dropped.
     pub preamble_printed: bool,
 }
 
@@ -257,24 +256,24 @@ pub struct DrawnText {
     pub bbox: [f64; 4],
 }
 
-/// A preamble slower than this many seconds is worth a warning: it runs
+/// A preamble slower than this many seconds is worth a remark: it runs
 /// twice on every load.
 pub const PREAMBLE_WARN_SECONDS: f64 = 0.05;
 
 impl Meta {
-    /// A warning for a program whose code before `animation` prints or
-    /// takes more than [`PREAMBLE_WARN_SECONDS`]: the declaration is read
-    /// by a first pass that runs that code, so it runs twice.
+    /// A remark for a program whose code before `animation` takes more than
+    /// [`PREAMBLE_WARN_SECONDS`]: the declaration is read by a first pass
+    /// that runs that code, so it runs twice. `check` shows it as a note
+    /// and not as a warning, since the engine cannot tell the code a
+    /// computed `/Duration` needs from code that could move. Printing up
+    /// there is no reason for one: it is shown once.
     pub fn preamble_warning(&self) -> Option<String> {
-        let slow = self.preamble_seconds.filter(|s| *s > PREAMBLE_WARN_SECONDS);
-        let what = match (slow, self.preamble_printed) {
-            (Some(s), true) => format!("prints and takes {:.0} ms", s * 1e3),
-            (Some(s), false) => format!("takes {:.0} ms", s * 1e3),
-            (None, true) => "prints".to_string(),
-            (None, false) => return None,
-        };
+        let slow = self
+            .preamble_seconds
+            .filter(|s| *s > PREAMBLE_WARN_SECONDS)?;
         Some(format!(
-            "the code before `animation` {what}, and it runs twice: the declaration is found by a first pass that runs everything above it. Move that code after `animation`; above it keep only cheap definitions"
+            "the code before `animation` takes {:.0} ms and runs twice on every load, once to read the declaration. Keep there what the declaration is computed from (a `storyboard`, a component's instance, a `paintplan` whose /End is the length) and move the rest after `animation`",
+            slow * 1e3
         ))
     }
 
@@ -2920,9 +2919,8 @@ struct Probed {
     /// Seconds the program's code before `animation` took, when a clock
     /// was given and `animation` was called.
     seconds: Option<f64>,
-    /// That code printed something other than a component's setup does.
-    /// (The text is dropped with the probe's interpreter: the real pass
-    /// prints it again, once.)
+    /// That code printed something. (The text is dropped with the probe's
+    /// interpreter: the real pass prints it again, once.)
     printed: bool,
 }
 
@@ -2954,11 +2952,9 @@ fn probe(source: &str, options: &Options) -> Result<Probed, Error> {
         .map(|(clock, started)| clock() - started);
     let decl = ctx.borrow_mut().decl.take();
     let called = decl.is_some();
-    // What component setups printed was dropped as each ended (`.setupend`).
-    let own_printed = ctx.borrow().own_printed;
     Ok(Probed {
         seconds: seconds.filter(|_| called),
-        printed: called && (own_printed || !interp.captured_stdout().is_empty()),
+        printed: called && !interp.captured_stdout().is_empty(),
         decl,
     })
 }

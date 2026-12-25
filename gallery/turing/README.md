@@ -78,9 +78,8 @@ never halts.
   current step, counting the current step's write once the stamp has
   landed. A cell that had a mark and lost it keeps a faint smudge.
 - The instances are made above the declaration, because the film's length
-  depends on theirs. Code above `animation` runs twice, so `--param
-  report=1` passes `/Report true` to both: a component's setup is not
-  counted as the preamble printing, and the report prints once.
+  depends on theirs. Code above `animation` runs twice, but what it
+  prints is shown once, the report of `--param report=1` too.
 
 ## Render
 

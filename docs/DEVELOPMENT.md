@@ -465,16 +465,24 @@ Full reasoning in `docs/architecture.md`.
    (`.fadebegin` and friends), so a body sees its caller's stack.
 5. **The declaration is found by a probe pass**: the program runs in a
    throwaway interpreter until `animation`, which `quit`s. Code before
-   `animation` therefore runs twice; keep it to definitions. The probe's
-   printing is dropped (the real pass prints once), and `check` warns when
-   that code prints or takes over 50 ms (`Meta::preamble_warning`; the
-   host passes `Options::clock` because the engine keeps no clock). What a
-   component's setup prints does not count (`.setupbegin` / `.setupend`
-   bracket it in the probe and drop its output; #90): a movie as long as its
-   instance has to make it above `animation`. Not
-   removed: letting `animation` size the canvas in place would also have
-   to rebuild the interpreter's scale, seed and the `width` / `height`
-   the preamble sees, which is a larger change than the warning.
+   `animation` therefore runs twice; keep it to what the declaration is
+   computed from. The probe's printing is dropped (the real pass prints
+   once), and `check` notes that code when it takes over 50 ms
+   (`Meta::preamble_warning`; the host passes `Options::clock` because the
+   engine keeps no clock). The pass stays, for these reasons (#79, measured
+   2026-12-25 on an M4):
+   - PSCat 0.8.0 has no way found to change an interpreter's device scale
+     once it is built, so `animation` cannot size the canvas in place.
+   - Code above `animation` sees the declared `width`, `height`, `fps`,
+     `duration` and seed. Starting on defaults would change that, and a
+     `playlist`, which takes the canvas's size where it is defined, shows it.
+   - Reusing the pass instead of repeating it would compute the declaration
+     at the output's scale and seed. Directions' `/Duration plan /End get`
+     then moves by 0.00007 s between `--scale 0.25` and 1.5, so a length on
+     a frame boundary could gain or lose a frame by the size it is shown at.
+   - The pass costs 1.6 ms and the time of the code above `animation`: at
+     most 32 ms in the 131 films, widgets, templates, examples and catalog
+     elements timed.
 6. **`backdrop` respects the CTM and clip** so reels can wipe and push
    clips that start with one.
 7. **PSCat changes are general.** Nothing in `pscat::host` knows about
@@ -643,8 +651,8 @@ built; `docs/roadmap.md` ranks it.
   looks around beat starts and transition ends). A movie with state is scanned only around
   its sampled frames. Rendering a pure movie's frames is cheap enough
   that `--all` costs seconds; for the slowest pieces it is minutes.
-- Code before `animation` still runs twice (see decision 5); `check`
-  warns when it prints or takes over 50 ms, but nothing prevents it.
+- Code before `animation` runs twice (see decision 5); `check` notes it
+  when it takes over 50 ms, but nothing prevents it.
 - `MAX_OUTPUT` truncates printed text at 64 KB per collection. The text
   then ends with `[output truncated at 64 KB]` and `--json` says
   `"output_truncated": true`.

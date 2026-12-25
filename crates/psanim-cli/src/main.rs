@@ -538,6 +538,45 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
     Ok(())
 }
 
+/// What `--at` and `--frame` asked for past the film's end, where
+/// [`select_frames`] takes the last frame: a still of the wrong moment
+/// looks like any other. The end itself (`--at` the duration) is the last
+/// frame by any reading, and goes unremarked. `used`: how many of the
+/// listed moments the command shows (`frame` takes the first).
+fn past_the_end(c: &Common, meta: &Meta, used: usize) -> Result<Vec<String>, Fail> {
+    let last = meta.frames.saturating_sub(1);
+    let shown = format!("frame {last}, at {:.3} s", meta.time_of(last));
+    let listed = |flag: &str| match c.extra.get(flag) {
+        Some(list) => number_list(list, &format!("--{flag}")).map_err(usage),
+        None => Ok(Vec::new()),
+    };
+    // As `select_frames` does: `--frame` before `--seam` before `--at`.
+    let frames = listed("frame")?;
+    let times = if frames.is_empty() && !c.has("seam") {
+        listed("at")?
+    } else {
+        Vec::new()
+    };
+    let notes = frames
+        .iter()
+        .take(used)
+        .filter(|k| **k as u64 > last)
+        .map(|k| {
+            format!(
+                "--frame {k} is past the end (the film has {} frames): shown is the last, {shown}",
+                meta.frames
+            )
+        })
+        .chain(times.iter().take(used).filter(|t| **t > meta.duration + 1e-3).map(|t| {
+            format!(
+                "--at {t} is past the end (the film is {:.3} s long): shown is the last, {shown}",
+                meta.duration
+            )
+        }))
+        .collect();
+    Ok(notes)
+}
+
 fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &["at", "frame", "audio", "audio-offset"])?;
     let (path, source) = program(&c)?;
@@ -576,9 +615,13 @@ fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
     }
     let mut warnings = movie.text_warnings();
     warnings.extend(movie.setup_warnings());
+    let notes = past_the_end(&c, &meta, 1)?;
     if !c.json {
         for w in &warnings {
             eprintln!("warning: {w}");
+        }
+        for n in &notes {
+            eprintln!("note: {n}");
         }
     }
     if c.json {
@@ -586,7 +629,7 @@ fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
             "{}",
             json!({"ok": true, "output": out, "frame": index, "time": time, "width": w, "height": h,
                    "render_seconds": elapsed, "stats": stats_json(&stats), "printed": printed.text,
-                   "output_truncated": printed.truncated, "warnings": warnings})
+                   "output_truncated": printed.truncated, "warnings": warnings, "notes": notes})
         );
     } else if !c.quiet {
         eprintln!(
@@ -669,8 +712,17 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
     let made = made?;
     write_file(&out, &made.png)?;
     let elapsed = started.elapsed().as_secs_f64();
+    let notes = match &picked {
+        Some(_) => Vec::new(),
+        None => past_the_end(&c, &meta, usize::MAX)?,
+    };
+    if !c.json {
+        for n in &notes {
+            eprintln!("note: {n}");
+        }
+    }
     if c.json {
-        let mut facts = json!({"ok": true, "output": out, "frames": frames, "width": made.width, "height": made.height,
+        let mut facts = json!({"ok": true, "output": out, "frames": frames, "notes": notes, "width": made.width, "height": made.height,
                    "seconds": elapsed, "printed": printed.text, "output_truncated": printed.truncated});
         if let Some(p) = &picked {
             facts["events"] = json!({"name": p.track.0, "shown": p.shown, "in_range": p.in_range});
@@ -2321,9 +2373,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             notes.push("closes to the background".into());
         }
     }
-    if let Some(w) = meta.preamble_warning() {
-        warnings.push(w);
-    }
+    notes.extend(meta.preamble_warning());
     if !meta.shadowed.is_empty() {
         warnings.push(shadowed_warning(&meta));
     }

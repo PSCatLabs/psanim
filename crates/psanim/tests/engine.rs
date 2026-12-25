@@ -510,12 +510,16 @@ fn a_slow_preamble_is_measured_and_warned_about() {
     let slow = meta_with_clock(&src, Some(slow_clock));
     assert!(slow.preamble_seconds.unwrap() > psanim::PREAMBLE_WARN_SECONDS);
     assert!(!slow.preamble_printed);
-    let w = slow.preamble_warning().expect("a warning");
+    let w = slow.preamble_warning().expect("a remark");
     assert!(
         w.contains("before `animation`") && w.contains("runs twice"),
         "{w}"
     );
-    assert!(w.contains("after `animation`"), "{w}");
+    // What a computed declaration needs stays; only the rest moves.
+    assert!(
+        w.contains("computed from") && w.contains("the rest after `animation`"),
+        "{w}"
+    );
     // The meta JSON carries both facts.
     assert!(slow.to_json()["preamble_ms"].as_f64().unwrap() > 50.0);
     assert_eq!(slow.to_json()["preamble_printed"], false);
@@ -543,88 +547,49 @@ fn a_quick_quiet_preamble_is_not_warned_about() {
     assert_eq!(m.preamble_warning(), None);
 }
 
+/// The probe pass prints it too; only the real pass's output is shown, so
+/// nothing is doubled and there is nothing to warn about.
 #[test]
-fn a_printing_preamble_is_warned_about_and_printed_once() {
+fn what_is_printed_before_animation_is_shown_once_and_not_warned_about() {
     let src = format!("(preamble) =\n{HEAD}(setup) =\n/scene {{ }} def");
     let mut m = Movie::load(&src, &Options::default()).unwrap();
     assert!(m.meta().preamble_printed);
-    let w = m.meta().preamble_warning().expect("a warning");
-    assert!(w.contains("prints") && w.contains("runs twice"), "{w}");
-    // The probe pass printed it too; only the real pass's output is shown.
+    assert_eq!(m.meta().preamble_warning(), None);
     assert_eq!(m.take_output(), "preamble\nsetup\n");
-    // Printing after `animation` alone is no reason to warn.
+    // Printing after `animation` alone is not the preamble's.
     let src = format!("{HEAD}(setup) =\n/scene {{ }} def");
     let m = Movie::load(&src, &Options::default()).unwrap();
     assert!(!m.meta().preamble_printed);
-    assert_eq!(m.meta().preamble_warning(), None);
-}
-
-/// A component whose setup prints, made above `animation` so the movie's
-/// length can read `componentduration` (#90).
-const PRINTING_COMPONENT: &str =
-    "/c << /Size [64 48] /Duration 2 /Setup { (component says hi) = } /Scene { } >> component\n";
-
-#[test]
-fn a_component_that_prints_in_setup_is_not_the_preamble_printing() {
+    // A component made up there prints once an instance, not twice (#90).
+    let component =
+        "/c << /Size [64 48] /Duration 2 /Setup { (component) = } /Scene { } >> component\n";
     let src = format!(
-        "{PRINTING_COMPONENT}<< /Size [64 48] /Duration /c componentduration /FPS 10 >> animation\n/scene {{ }} def"
+        "{component}/d /c << >> instance\n\
+         << /Size [64 48] /Duration /c componentduration /FPS 10 >> animation\n/scene {{ }} def"
     );
     let mut m = Movie::load(&src, &Options::default()).unwrap();
-    assert!(!m.meta().preamble_printed);
     assert_eq!(m.meta().preamble_warning(), None);
-    assert_eq!(m.meta().to_json()["preamble_printed"], false);
-    // It still ran in both passes, and the text is shown once, by the real one.
-    assert_eq!(m.take_output(), "component says hi\n");
-    // Another instance of it, and one a component sets up in its turn.
-    let src = format!(
-        "{PRINTING_COMPONENT}/d /c << >> instance\n\
-         /outer << /Size [64 48] /Duration 1 /Setup {{ /inner /c << >> instance (outer) = }} /Scene {{ }} >> component\n\
-         {HEAD}/scene {{ }} def"
-    );
-    let mut m = Movie::load(&src, &Options::default()).unwrap();
-    assert!(!m.meta().preamble_printed);
-    assert_eq!(m.meta().preamble_warning(), None);
-    assert_eq!(
-        m.take_output(),
-        "component says hi\ncomponent says hi\ncomponent says hi\nouter\n"
-    );
+    assert_eq!(m.take_output(), "component\ncomponent\n");
 }
 
+/// Code above `animation` sees the movie the declaration makes, not the
+/// probe pass's defaults, and a playlist, which takes the canvas's size
+/// where it is defined, depends on it (#79: the reason the declaration is
+/// not applied in place).
 #[test]
-fn a_preamble_that_prints_is_still_warned_about_beside_a_component() {
-    // Its own printing before, between and after the component's.
-    for src in [
-        format!("(mine) =\n{PRINTING_COMPONENT}{HEAD}/scene {{ }} def"),
-        format!("{PRINTING_COMPONENT}(mine) =\n{HEAD}/scene {{ }} def"),
-        format!("{PRINTING_COMPONENT}/d /c << >> instance (mine) =\n{HEAD}/scene {{ }} def"),
-    ] {
-        let m = Movie::load(&src, &Options::default()).unwrap();
-        assert!(m.meta().preamble_printed, "{src}");
-        assert!(m.meta().preamble_warning().is_some(), "{src}");
-    }
-    // A component's scene is not its setup: drawn before `animation`, what
-    // it prints is the program's own.
-    let src = format!(
-        "/s << /Size [64 48] /Duration 1 /Scene {{ (draw) = }} >> component\n/s << >> place\n{HEAD}/scene {{ }} def"
-    );
-    let m = Movie::load(&src, &Options::default()).unwrap();
-    assert!(m.meta().preamble_printed);
-    // Nor does a setup that fills the probe's 64 KB of captured output
-    // hide the program's own printing after it.
-    let src = format!(
-        "/big << /Size [64 48] /Duration 1 /Setup {{ 66000 {{ (x) print }} repeat }} /Scene {{ }} >> component\n(mine) =\n{HEAD}/scene {{ }} def"
-    );
-    let m = Movie::load(&src, &Options::default()).unwrap();
-    assert!(m.meta().preamble_printed);
-    let src = format!(
-        "/big << /Size [64 48] /Duration 1 /Setup {{ 66000 {{ (x) print }} repeat }} /Scene {{ }} >> component\n{HEAD}/scene {{ }} def"
-    );
-    let m = Movie::load(&src, &Options::default()).unwrap();
-    assert!(!m.meta().preamble_printed);
-    // Printing after `animation` is not the preamble's, with or without one.
-    let src = format!("{PRINTING_COMPONENT}{HEAD}(later) =\n/scene {{ }} def");
-    let m = Movie::load(&src, &Options::default()).unwrap();
-    assert!(!m.meta().preamble_printed);
+fn code_before_animation_sees_the_declared_movie() {
+    let src = "[ width height fps duration movieseed ] ==
+        << /Size [320 200] /FPS 12 /Duration 3 /Seed 9 >> animation /scene { } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap();
+    assert_eq!(m.take_output(), "[320.0 200.0 12.0 3.0 9]\n");
+}
+
+/// A bad declaration fails there: nothing after it has run.
+#[test]
+fn a_bad_declaration_is_reported_before_the_code_after_it() {
+    let src = "<< /Size [320 200] /Fps 12 >> animation nosuchword";
+    let e = Movie::load(src, &Options::default()).err().unwrap();
+    assert!(e.to_string().contains("unknown key /Fps"), "{e}");
 }
 
 #[test]
