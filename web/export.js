@@ -247,10 +247,10 @@ async function decodeSound(url, what, signal) {
   }
   const mp3 = mp3Tag(new Uint8Array(bytes));
   // (Kept: decodeAudioData takes the bytes it is given.)
-  const frames = mp3 && (await mp3Early()) > 0 ? bytes.slice(mp3.end) : null;
-  if (frames) {
+  const extra = mp3 ? await mp3Extra() : null;
+  if (extra != null) {
     try {
-      return trimmed(await decodeBytes(frames), mp3);
+      return trimmed(await decodeBytes(bytes.slice(mp3.end)), mp3, extra);
     } catch { /* the whole file, as the browser has it */ }
   }
   try {
@@ -269,8 +269,9 @@ const decodeBytes = (bytes) => new OfflineAudioContext(2, 1, RATE).decodeAudioDa
 // decoder adds 529 more. Chromium and ffmpeg leave all of them out. WebKit
 // (27.2, macOS) does so for some files only: others came 576 samples late,
 // or, stereo at 48 kHz from ffmpeg, 1152 early. Without the tag's frame it
-// is always the same: the encoder's samples stay and the 529 go. So in a
-// browser measured to do that, the frame is taken off and the tag read here.
+// is always the same: the encoder's samples stay and the 529 go. On Linux
+// WebKit's decoder does not heed the tag, and all of them stay. So in a
+// browser measured to do either, the frame is taken off and the tag read here.
 
 /** The samples an MP3 decoder adds before the sound. */
 const MP3_DECODER = 529;
@@ -306,10 +307,11 @@ function mp3Tag(b) {
   return start && length > 0 ? { end, rate, start, length } : null;
 }
 
-/** The sound `tag` names in `buffer`, the file decoded without its frame:
- * as much of an AudioBuffer as is read here. */
-function trimmed(buffer, tag) {
-  const from = Math.round((tag.start * RATE) / tag.rate);
+/** The sound `tag` names in `buffer`, the file decoded without its frame,
+ * with `extra` samples more before it: as much of an AudioBuffer as is read
+ * here. */
+function trimmed(buffer, tag, extra) {
+  const from = Math.round(((tag.start + extra) * RATE) / tag.rate);
   const to = Math.min(buffer.length, from + Math.round((tag.length * RATE) / tag.rate));
   if (to <= from) throw new Error("the MP3 is shorter than its tag says");
   return {
@@ -327,19 +329,41 @@ const MP3_CLICK =
   "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//sUxESDwAABpAAAACAAADSAAAAEqqqqqqqqqqqqqqqqqqqq" +
   "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//sUxGoDwAABpAAAACAAADSAAAAE" +
   "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
-let mp3EarlyMeasured = null;
+/** The same behind a tag that says 576 samples: at 2000 where it is heeded. */
+function taggedClick(click) {
+  const b = new Uint8Array(96 + click.length);   // a frame is 96 bytes
+  b.set(click.subarray(0, 4));
+  b.set([0x49, 0x6e, 0x66, 0x6f, 0, 0, 0, 1, 0, 0, 0, 5], 21);   // "Info", 5 frames
+  b.set([0x4c, 0x41, 0x4d, 0x45, 0x33, 0x2e, 0x31, 0x30, 0x30], 33);   // "LAME3.100"
+  b.set([576 >> 4, 0, 0], 54);
+  b.set(click, 96);
+  return b;
+}
 
-/** How many of the decoder's samples this browser takes off an MP3 without
- * a tag: MP3_DECODER (WebKit) or 0 (Chromium), measured once a page; 0
- * too when it is neither, and its own decoding is then left alone. */
-function mp3Early() {
-  mp3EarlyMeasured ??= decodeBytes(Uint8Array.from(atob(MP3_CLICK), (c) => c.charCodeAt(0)).buffer).then((buffer) => {
-    const s = buffer.getChannelData(0);
-    let peak = 0;
-    for (let i = 1; i < s.length; i++) if (Math.abs(s[i]) > Math.abs(s[peak])) peak = i;
-    return Math.abs(3105 - MP3_DECODER - peak) <= 2 ? MP3_DECODER : 0;
-  }).catch(() => 0);
-  return mp3EarlyMeasured;
+/** Where the loudest sample of `bytes`, decoded, is. */
+async function clickAt(bytes) {
+  const s = (await decodeBytes(bytes.slice().buffer)).getChannelData(0);
+  let peak = 0;
+  for (let i = 1; i < s.length; i++) if (Math.abs(s[i]) > Math.abs(s[peak])) peak = i;
+  return peak;
+}
+
+let mp3Measured = null;
+
+/** What this browser leaves before an MP3's sound beside the samples its tag
+ * says, once the tag's frame is off: 0 (WebKit on a Mac) or the decoder's
+ * (WebKit on Linux). Null for one that heeds the tag (Chromium), and when it
+ * does none of these: its own decoding is then left alone. Measured once a page. */
+function mp3Extra() {
+  mp3Measured ??= (async () => {
+    const click = Uint8Array.from(atob(MP3_CLICK), (c) => c.charCodeAt(0));
+    const near = (a, b) => Math.abs(a - b) <= 2;
+    const bare = await clickAt(click);
+    if (near(bare, 3105 - MP3_DECODER)) return 0;
+    if (!near(bare, 3105) || near(await clickAt(taggedClick(click)), 2000)) return null;
+    return MP3_DECODER;
+  })().catch(() => null);
+  return mp3Measured;
 }
 
 const channelsOf = (buffer) => Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));

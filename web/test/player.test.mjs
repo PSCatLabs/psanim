@@ -881,6 +881,18 @@ test("the next round's cues wait with the film for the soundtrack's end (Codex, 
   await settle();
   assert.equal(p.round, 2);
   assert.deepEqual(played.map((c) => c.slice(0, 2)), [["tock", 7.99], ["tick", 8]]);
+  // The page hidden for a second then: the round's first cue is long past.
+  p.pause();
+  await p.seek(3.9);
+  played.length = 0;
+  p.play();
+  await at(3.95);
+  await at(3.98);
+  a.end();
+  tickAfter(1000);
+  await settle();
+  assert.equal(p.round, 3);
+  assert.deepEqual(played.map((c) => c.slice(0, 2)), [["tock", 11.99]]);
   p.pause();
   p.soundOut = null;
 }));

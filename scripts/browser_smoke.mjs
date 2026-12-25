@@ -1779,6 +1779,7 @@ async function playerExportChecks(browser, url, browserName) {
       const bytes = await page.evaluate(async () => [...new Uint8Array(await (await fetch(window.playerAudio.files.wav)).arrayBuffer())]);
       await writeFile(wav, Buffer.from(bytes));
       const said = [];
+      const off = [];
       for (const [rate, channels] of [[44100, 1], [48000, 1], [44100, 2], [48000, 2]]) {
         const file = join(dir, `song-${rate}-${channels}.mp3`);
         execFileSync("ffmpeg", ["-v", "error", "-y", "-i", wav, "-ar", `${rate}`, "-ac", `${channels}`, "-b:a", "192k", file]);
@@ -1797,8 +1798,9 @@ async function playerExportChecks(browser, url, browserName) {
           if (sum > best) [best, lag] = [sum, k];
         }
         said.push(`${rate / 1000} kHz ${channels === 1 ? "mono" : "stereo"} ${lag}`);
-        ok(Math.abs(lag) <= 48, `samples late: ${said.join(", ")}`);
+        if (Math.abs(lag) > 48) off.push(lag);
       }
+      ok(!off.length, `samples late, at 48 kHz: ${said.join(", ")}`);
       return `samples late, at 48 kHz: ${said.join(", ")}`;
     });
     // WebKit says the refusal of the other origin as an error of the page's too.

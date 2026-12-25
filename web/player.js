@@ -835,9 +835,11 @@ export class PsAnimPlayer extends HTMLElement {
     this.soundOut?.playCues(cues, { position: this.round * this.meta.duration + this.time, rate });
   }
 
-  /** A round starts: the cues kept for it play. */
+  /** A round starts: the cues kept for it play, but not those it is long
+   * past (a hidden page's frames stop), as in CueSchedule. */
   #playHeldCues() {
-    const cues = this.heldCues;
+    const now = this.round * this.meta.duration + this.time;
+    const cues = this.heldCues.filter((c) => now - c.at <= 0.25);
     this.heldCues = [];
     if (cues.length) this.#playCues(cues);
   }

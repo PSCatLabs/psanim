@@ -339,7 +339,7 @@ makes it:
 - An MP3's sound starts where `render` has it, by the encoder's tag in the
   file (LAME's and ffmpeg's write one). An MP3 **without** that tag does not say how much
   silence its encoder put before the sound: Chromium leaves it all in, as
-  `render` does (25 ms at 44.1 kHz), and WebKit 12 ms less of it. For sound
+  `render` does (25 ms at 44.1 kHz), and WebKit on a Mac 12 ms less of it. For sound
   on the frame, use a WAV, M4A or Ogg, or an MP3 with the tag.
 - Where the browser cannot encode the format's sound the file has no
   soundtrack: `audio` is `null`, as above, and the console says so. The
@@ -431,13 +431,15 @@ and a little quieter.
 
 WebKit's own `decodeAudioData` heeds an MP3's tag in some files only: of 13
 made by ffmpeg and LAME (mono and stereo, 22.05, 44.1 and 48 kHz, constant
-and variable rate) six came 576 of the file's samples late (12 to 26 ms) and one, stereo at 48
-kHz, 24 ms early. Without the tag's frame every one started 576 samples in,
-so in a browser that a small built-in MP3 shows to decode that way, the
-player takes the frame off and reads the tag itself (#729): then all 13, and
-six more with other delays written in the tag, started at the sample where
-ffmpeg's decoding does, in WebKit as in Chromium, which is left to its own. The smoke test
-checks four of these kinds in each browser.
+and variable rate), on a Mac, six came 576 of the file's samples late (12 to
+26 ms) and one, stereo at 48 kHz, 24 ms early. Without the tag's frame every
+one started 576 samples in. WebKit on Linux (CI's) heeds no tag: 25 ms late
+at 44.1 kHz. So in a browser that a small built-in MP3, without a tag and with
+one, shows to do either, the player takes the frame off and reads the tag
+itself (#729). Then all 13, and six more with other delays written in the tag,
+started at the sample where ffmpeg's decoding does, in WebKit on a Mac as in
+Chromium, which is left to its own. The smoke test checks four of these kinds
+in each browser, on Linux too.
 
 CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
 #691's runs: **Linux Chromium 159** offered `mp4` without sound (it has no

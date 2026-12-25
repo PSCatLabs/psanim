@@ -481,20 +481,21 @@ function mp3(count, delay, padding, { name = "Info", encoder = "LAME3.100" } = {
 test("an MP3's sound starts where its tag says, in a browser that keeps the encoder's samples (#729)", async () => {
   const before = [globalThis.fetch, globalThis.OfflineAudioContext];
   /** The samples `file` gives in a browser that takes `early` of the
-   * decoder's 529 off: a click at 3105 - early in the measuring MP3, and
-   * otherwise its bytes' count, then a ramp. */
-  const load = async (file, early) => {
+   * decoder's 529 off, and with `heeds` all that a tag says: a click where
+   * that puts it in the two measuring MP3s, otherwise a ramp. */
+  const load = async (file, early, heeds = true) => {
     const decoded = [];
     globalThis.OfflineAudioContext = class {
       async decodeAudioData(bytes) {
         decoded.push(bytes.byteLength);
         const s = new Float32Array(20000).map((_, i) => i);
         if (bytes.byteLength === 480) s.fill(0)[3105 - early] = -0.24;
+        if (bytes.byteLength === 576) s.fill(0)[heeds ? 2000 : 3105] = -0.24;
         return { length: s.length, numberOfChannels: 1, getChannelData: () => s };
       }
     };
     globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => file.buffer.slice(0) });
-    const fresh = await import(`../export.js?early=${early}-${Math.random()}`);   // it measures once a page
+    const fresh = await import(`../export.js?early=${early}-${heeds}-${Math.random()}`);   // it measures once a page
     const [s] = await fresh.loadSoundtrack("song.mp3");
     return { first: s[0], length: s.length, decoded };
   };
@@ -509,7 +510,11 @@ test("an MP3's sound starts where its tag says, in a browser that keeps the enco
     id3.set(file, 210);
     assert.equal((await load(id3, 529)).first, 627);
     // Chromium reads the tag itself: the whole file, as it gives it.
-    assert.deepEqual(await load(file, 0), { first: 0, length: 20000, decoded: [480, file.length] });
+    assert.deepEqual(await load(file, 0), { first: 0, length: 20000, decoded: [480, 576, file.length] });
+    // WebKit on Linux heeds no tag and leaves all in: the decoder's 529 go too.
+    assert.deepEqual(await load(file, 0, false), { first: 1203, length: Math.round((11520 - 1656) * 48 / 44.1), decoded: [480, 576, 40] });
+    // A decoder that is like none of them is left alone.
+    assert.deepEqual(await load(file, 300, false), { first: 0, length: 20000, decoded: [480, file.length] });
     // No tag, or one that does not say; a file cut short; no MP3: the browser's own.
     for (const other of [mp3(10, 576, 1080, { name: "none" }), mp3(10, 576, 1080, { encoder: "" }), mp3(10, 0, 0), mp3(1, 1000, 1000),
       file.slice(0, 100), new Uint8Array([0xff, 0xf1, 0x50, 0x80, 0, 0, 0]), new Uint8Array(3), new TextEncoder().encode("RIFF....WAVEfmt ")]) {
