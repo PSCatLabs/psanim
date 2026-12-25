@@ -1252,6 +1252,288 @@ fn a_fixed_sweep_looks_around_every_beat_start() {
     );
 }
 
+/// Two beats with a transition between them; the second draws nothing for
+/// the frame the transition ends on, 90. `lead` is the transition's length.
+fn after_a_transition(lead: &str, fps: u32) -> String {
+    let gap = 3.0 + 1.0 / f64::from(fps);
+    format!(
+        "[ /a 3 [{lead} /dissolve] /b 4.37 /c 1 ] storyboard
+        << /Size [640 360] /Duration storylength /FPS {fps} >> animation
+        /paper {{ 0.05 0.05 0.1 setrgbcolor 0 0 640 360 rectfill 1 setgray }} def
+        /scene {{
+          /a {{ paper 40 40 now 40 mul 60 add 100 rectfill }} inbeat
+          /b {{ paper 0 {lead} 0.001 sub {{ 40 200 100 100 rectfill }} during
+               {gap} 3 sub {lead} add 0.001 sub {{ 100 100 now 60 mul 60 add 100 rectfill }} after }} inbeat
+          /c {{ paper 200 100 now 60 mul 60 add 100 rectfill }} inbeat
+        }} def"
+    )
+}
+
+/// A transition into a beat ends where the beat before it does, away from
+/// any beat's start: a blank frame there is found without `--all` (#756).
+#[test]
+fn a_blank_frame_where_a_transition_ends_is_found_without_all() {
+    let src = after_a_transition("0.5", 30);
+    let json = run("transition_end", &src, &[]);
+    let blank: Vec<String> = warned(&json)
+        .into_iter()
+        .filter(|w| w.contains("blank"))
+        .collect();
+    assert_eq!(blank.len(), 1, "{json}");
+    assert!(
+        blank[0].starts_with(
+            "blank frame [90] (t=3.00s) where the transition into storyboard beat /b ends, at 3s:"
+        ),
+        "{blank:?}"
+    );
+    assert_eq!(json["beat_scan"]["beats"], 2, "{json}");
+    assert_eq!(json["beat_scan"]["transition_ends"], 1, "{json}");
+    assert_eq!(json["beat_scan"]["ends_skipped"], 0, "{json}");
+    // Declared, it is a dip.
+    let dip = src.replace("/FPS 30", "/FPS 30 /Cuts [3]");
+    let json = run("transition_end_dip", &dip, &[]);
+    assert_eq!(warned(&json), Vec::<String>::new(), "{json}");
+    // A movie with history goes through its frames in order.
+    let steps = format!("{src} /step {{ }} def");
+    let json = run("transition_end_step", &steps, &[]);
+    assert!(
+        warned(&json)
+            .iter()
+            .any(|w| w.contains("into storyboard beat /b ends")),
+        "{json}"
+    );
+}
+
+/// A transition of a frame or two: the looks around its start and its end
+/// both see the blank frame, which is said once.
+#[test]
+fn a_blank_frame_after_a_short_transition_is_reported_once() {
+    for lead in ["0.034", "0.067", "0.1"] {
+        let src = after_a_transition(lead, 30);
+        // One sample, on the first frame: the looks alone find it.
+        let json = run("short_transition", &src, &["--count", "1", "--sweep", "0"]);
+        let blank: Vec<String> = warned(&json)
+            .into_iter()
+            .filter(|w| w.contains("blank"))
+            .collect();
+        assert_eq!(blank.len(), 1, "{lead}: {json}");
+        assert!(blank[0].contains("[90]"), "{lead}: {blank:?}");
+    }
+}
+
+/// A transition as long as the beat before it: the two beats start together,
+/// and their names do not say which comes first.
+#[test]
+fn a_transition_over_a_whole_beat_ends_where_that_beat_does() {
+    for (first, second) in [("a", "b"), ("z", "a")] {
+        let src = format!(
+            "[ /{first} 3 [3 /dissolve] /{second} 4.37 /c 1 ] storyboard
+            << /Size [640 360] /Duration storylength /FPS 30 >> animation
+            /paper {{ 0.05 0.05 0.1 setrgbcolor 0 0 640 360 rectfill 1 setgray }} def
+            /scene {{
+              /{first} {{ paper 40 40 now 40 mul 60 add 100 rectfill }} inbeat
+              /{second} {{ paper 0 2.999 {{ 40 200 100 100 rectfill }} during
+                   3.03 {{ 100 100 now 60 mul 60 add 100 rectfill }} after }} inbeat
+              /c {{ paper 200 100 now 60 mul 60 add 100 rectfill }} inbeat
+            }} def"
+        );
+        let json = run(
+            &format!("whole_{first}"),
+            &src,
+            &["--count", "1", "--sweep", "0"],
+        );
+        let want = format!(
+            "blank frame [90] (t=3.00s) where the transition into storyboard beat /{second} ends"
+        );
+        assert!(warned(&json).iter().any(|w| w.starts_with(&want)), "{json}");
+    }
+}
+
+/// A range that starts inside a transition has that transition's end before
+/// any beat start: it still leaves the starts their time.
+#[test]
+fn a_transition_end_first_in_the_range_costs_no_beat_start() {
+    // About 200 ms a frame on an M4: one look is 1 s of the 2 s.
+    let src = "[ /a 2 [0.5 /dissolve] /b 2 /c 2 /d 2 ] storyboard
+        << /Size [64 48] /Duration storylength /FPS 10 /Background [1 1 1] >> animation
+        /scene { 0 1 8000000 { pop } for
+                 0 setgray now 8 mul 40 fmod 10 8 8 rectfill } def";
+    let json = run("end_first", src, &["--from", "1.6", "--count", "1"]);
+    assert_eq!(json["beat_scan"]["transition_ends"], 1, "{json}");
+    assert_eq!(json["beat_scan"]["ends_skipped"], 1, "{json}");
+}
+
+/// The looks around the transitions' ends share the beat starts' 2 s, and
+/// take only what the starts leave.
+#[test]
+fn slow_frames_leave_out_transition_ends_before_beat_starts() {
+    // Six starts at about 200 ms a frame, five frames each, on an M4: they
+    // alone are three times the 2 s.
+    let film = |lead: &str| {
+        format!(
+            "[ /a 2 {lead} /b 2 {lead} /c 2 {lead} /d 2 {lead} /e 2 {lead} /f 2 {lead} /g 2 ] storyboard
+            << /Size [64 48] /Duration storylength /FPS 10 /Background [1 1 1] >> animation
+            /scene {{ 0 1 8000000 {{ pop }} for
+                     0 setgray now 8 mul 40 fmod 10 8 8 rectfill }} def"
+        )
+    };
+    let with = film("[0.5 /dissolve]");
+    let timed = run("ends_timed", &with, &["--count", "2"]);
+    assert_eq!(timed["beat_scan"]["transition_ends"], 6, "{timed}");
+    assert!(
+        timed["beat_scan"]["ends_skipped"].as_u64().unwrap() >= 5,
+        "the starts to come take the time: {timed}"
+    );
+    assert!(
+        strings(&timed, "notes")
+            .iter()
+            .any(|n| n.contains("of 6 storyboard transition ends unchecked")),
+        "{timed}"
+    );
+    let fixed = run("ends_fixed", &with, &["--count", "2", "--sweep", "0"]);
+    assert_eq!(fixed["beat_scan"]["skipped"], 0, "{fixed}");
+    assert_eq!(fixed["beat_scan"]["ends_skipped"], 0, "{fixed}");
+}
+
+/// A large accented line that rises out of its mask, `/mask-up`: one tile
+/// between the accent and the letter changes in one pair of frames, which is
+/// the letters on their way and no pop (#756). `extra` draws beside it.
+fn masked_line(face: &str, text: &str, how: &str, fps: u32, extra: &str) -> String {
+    format!(
+        "<< /Size [1920 1080] /Duration 2 /FPS {fps} >> animation /pktype use
+        /l [ [ ({text}) << /Role /{face} >> ] ] canvasbox 7 vmin inset
+          << /VAlign /middle >> textflow def
+        /bx l 0 get /Box get def
+        /line {{ /fg ink l 0 get showline }} def
+        /scene {{ ground {how} {extra} }} def"
+    )
+}
+
+#[test]
+fn a_large_accented_line_that_rises_into_place_is_no_pop() {
+    // AvantGarde's accents stand above the box its ascent gives, and its
+    // letters stand close enough to share a tile with the next.
+    let (sans, geometric) = ("display", "AvantGarde-Demi");
+    let films = [
+        (sans, "ÉTÉ", "/glyphs 0.05", 30),
+        // Four pairs in a row change the whole frame by about 0.1: no cut.
+        (sans, "ÉTÉ", "/whole 0", 60),
+        (sans, "À Ö", "/glyphs 0.05", 30),
+        (sans, "À Ö", "/whole 0", 30),
+        (sans, "ÇÀ ÊTRE", "/glyphs 0.05", 30),
+        (sans, "NAÏVE É", "/whole 0", 30),
+        (geometric, "ÇÀ ÊTRE", "/glyphs 0.05", 60),
+        (geometric, "NAÏVE É", "/glyphs 0.05", 30),
+        (geometric, "ŽÅR", "/whole 0", 30),
+    ];
+    for (k, (face, text, unit, fps)) in films.into_iter().enumerate() {
+        let how = format!("/fg ink 0.3 {{ l 0 get {unit} [/mask-up 0.45] kinetic }} after");
+        let src = masked_line(face, text, &how, fps, "");
+        let json = run(&format!("mask_up_{k}"), &src, &["--all"]);
+        assert_eq!(
+            abrupt(&json, "warnings"),
+            Vec::<String>::new(),
+            "{face} {text} {unit} at {fps}"
+        );
+    }
+}
+
+/// What does pop at that size is still reported: the line itself, at once,
+/// also when it moves on from there; a line that jumps; and a mark beside a
+/// line at rest or on its way.
+#[test]
+fn a_pop_as_large_as_a_rising_line_is_reported() {
+    let rise = "/fg ink 0.3 { l 0 get /whole 0 [/mask-up 0.45] kinetic } after";
+    let mark = "0.41 { /accent ink bx 0 get bx 1 get 200 sub 160 160 rectfill } after";
+    let half = "bx 3 get 0.5 mul";
+    let films = [
+        ("appears", "0.5 { line } after".to_string(), ""),
+        (
+            "drifts",
+            "0.5 { gsave 0 now 0.5 sub 40 mul translate line grestore } after".into(),
+            "",
+        ),
+        (
+            "rushes",
+            "0.5 { gsave 0 now 0.5 sub bx 3 get 2 mul mul translate line grestore } after".into(),
+            "",
+        ),
+        (
+            "jumps",
+            format!("gsave now 0.5 ge {{ 0 {half} translate }} if line grestore"),
+            "",
+        ),
+        ("beside_rest", "line".into(), mark),
+        ("beside_rise", rise.into(), mark),
+    ];
+    for (name, how, extra) in films {
+        let src = masked_line("display", "ÇÀ ÊTRE", &how, 30, extra);
+        let json = run(&format!("large_pop_{name}"), &src, &["--all"]);
+        assert!(!abrupt(&json, "warnings").is_empty(), "{name}: {json}");
+    }
+}
+
+/// Text that is there at once and then moves is a pop, whatever part of its
+/// box its ink takes, and though something moves behind it.
+#[test]
+fn text_that_appears_and_then_moves_is_reported() {
+    let moving = "0.1 0.1 0.2 setrgbcolor now 200 mul 200 900 700 rectfill";
+    let (faint, bright) = ("0.3 0.3 0.36", "0.95 0.95 0.9");
+    let side = "now 0.5 sub 400 mul 0";
+    let eased = "0 1 now 0.5 sub 3 mul sub dup mul 1 exch sub 60 mul";
+    let films = [
+        ("faint", "BIG", faint, side, ""),
+        ("faint_moving", "BIG", faint, side, moving),
+        ("dot", "i", faint, "0 now 0.5 sub 300 mul", ""),
+        ("eased", "BIG", bright, eased, moving),
+    ];
+    for (name, text, ink, by, behind) in films {
+        let src = format!(
+            "<< /Size [1920 1080] /Duration 0.8 /FPS 30 >> animation
+            /scene {{ 0.05 0.05 0.1 setrgbcolor 0 0 1920 1080 rectfill {behind}
+              0.5 {{ {ink} setrgbcolor {by} translate
+                /Helvetica-Bold 300 selectfont 300 300 moveto ({text}) show }} after }} def"
+        );
+        let json = run(&format!("text_pop_{name}"), &src, &["--all"]);
+        assert!(!abrupt(&json, "warnings").is_empty(), "{name}: {json}");
+    }
+}
+
+/// A jump of the whole frame in a picture that moves more than half as
+/// much anyway is a cut all the same.
+#[test]
+fn a_whole_frame_jump_amid_motion_is_reported() {
+    // A mark drifts; the ground brightens by 0.08 a frame from 2 s to 2.3 s,
+    // and by 0.06 more after frame 63.
+    let src = "<< /Size [640 360] /Duration 3 /FPS 30 >> animation
+        /scene { now 2 sub 0 0.3 clamp 2.4 mul 0.1 add now 2.12 gt { 0.06 add } if
+          setgray 0 0 640 360 rectfill
+          1 setgray now 60 mul 100 40 40 rectfill } def";
+    let json = run("jump_amid", src, &["--all"]);
+    assert!(
+        abrupt(&json, "warnings")
+            .iter()
+            .any(|w| w.contains("after frame 63 ")),
+        "{json}"
+    );
+}
+
+/// A flash is two whole-frame changes, each with a still pair beside it.
+#[test]
+fn a_flash_is_still_reported_under_all() {
+    for frames in [1, 2] {
+        let src = format!(
+            "<< /Size [640 360] /Duration 2 /FPS 30 >> animation
+            /scene {{ 0.05 setgray 0 0 640 360 rectfill 0.9 setgray
+              40 40 now 20 mul 40 add 20 rectfill
+              0.5 {} {{ 0 0 640 360 rectfill }} during }} def",
+            0.5 + f64::from(frames) / 30.0
+        );
+        let json = run(&format!("flash_{frames}"), &src, &["--all"]);
+        assert!(!abrupt(&json, "warnings").is_empty(), "{frames}: {json}");
+    }
+}
+
 /// The explainer templates and their test contents (skills/psanim/templates)
 /// pass the real `check` with no warnings: no blank frames, no pops in the
 /// stretches scanned, no redefined words. (`check --all` on each was run by
