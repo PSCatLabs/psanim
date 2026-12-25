@@ -335,14 +335,16 @@
 } bind def
 % (text) font .textwide -> w
 /.textwide { gsave setfont stringwidth pop grestore } bind def
-% [ (name) ... ] [ y ... ] x size alpha colours .keymarks -> mark ...     names down
-%   a column at x, each at its height with a square of its colour before it
+% [ (name) ... ] [ y ... ] x size alpha colours disc? .keymarks -> mark ...     names
+%   down a column at x, each at its height with a square (or disc) of its colour
 /.keymarks {
   12 dict begin
-    /ky-c exch def /ky-a exch def /ky-s exch def /ky-x exch def /ky-y exch def /ky-n exch def
+    /ky-d exch def /ky-c exch def /ky-a exch def /ky-s exch def /ky-x exch def /ky-y exch def /ky-n exch def
     /ky-f /body ky-s .fontof def /ky-fg [ /fg rgbof ] def
     0 1 ky-n length 1 sub { /ky-i exch def
-      [ ky-c ky-i get aload pop ky-a ky-x ky-y ky-i get ky-s 0.36 mul sub ky-s 0.72 mul dup ]
+      [ ky-c ky-i get aload pop ky-a
+        ky-d { ky-x ky-s 0.36 mul add ky-y ky-i get ky-s 0.38 mul null }
+             { ky-x ky-y ky-i get ky-s 0.36 mul sub ky-s 0.72 mul dup } ifelse ]
       [ ky-fg aload pop ky-a ky-f ky-x ky-s 1.1 mul add ky-y ky-i get ky-s 0.36 mul sub ky-n ky-i get ]
     } for
   end
@@ -478,9 +480,10 @@
             } ifelse
           } for
           pb-total {
-            /pb-s 0 pb-row { add } forall pb-num def
-            % at the end of the side above zero, unless there is none
-            /pb-top 0 pb-row { max } forall 0 gt 0 pb-row { min } forall 0 ge or def
+            % past the end on the side of its sign; with parts on both sides of
+            % zero it is not where that end is, so it is written as a sum: = 7
+            0 pb-row { add } forall dup /pb-top exch 0 ge def /pb-s exch pb-num def
+            0 pb-row { max } forall 0 gt 0 pb-row { min } forall 0 lt and { /pb-s (= ) pb-s strcat def } if
             /pb-q pb-base pb-e { pb-top { max } { min } ifelse } forall pb-at def
             [ pb-fg aload pop pb-al pb-font pb-s pb-q pb-top pb-c0 pb-bt 2 div add pb-past pb-s ]
           } if
@@ -503,7 +506,7 @@
           /pb-ks pb-size def pb-kw pb-w gt { /pb-ks pb-ks pb-w mul pb-kw div def } if
           /pb-kx pb-x def
           0 1 pb-np 1 sub { /pb-j exch def
-            [ pb-parts pb-j get ] [ pb-y pb-h add pb-ks add ] pb-kx pb-ks pb-u 3 mul 1 min [ pb-cs pb-j get ] .keymarks
+            [ pb-parts pb-j get ] [ pb-y pb-h add pb-ks add ] pb-kx pb-ks pb-u 3 mul 1 min [ pb-cs pb-j get ] false .keymarks
             /pb-kx pb-kx pb-parts pb-j get /body pb-ks .fontof .textwide add pb-ks 2.6 mul add def
           } for
         } {
@@ -513,7 +516,7 @@
                 { dup pb-key exch get pb-at exch 1 add pb-key exch get pb-at add 2 div } { pop pb-base pb-at } ifelse } for ]
             pb-size 1.3 mul pb-y pb-size 0.4 mul add pb-y pb-h add pb-size 0.4 mul sub .spread
           } { [ 0 1 pb-np 1 sub { 1.5 mul 0.4 add pb-size mul pb-y pb-h add exch sub } for ] } ifelse
-          pb-x pb-w add pb-size 0.8 mul add pb-size pb-stack { pb-keyal } { pb-u 3 mul 1 min } ifelse pb-cs .keymarks
+          pb-x pb-w add pb-size 0.8 mul add pb-size pb-stack { pb-keyal } { pb-u 3 mul 1 min } ifelse pb-cs false .keymarks
         } ifelse
       } if
     ] def
@@ -551,7 +554,7 @@
 %      /Parts [ (name) ... ]   named at the right, each level with its cells; one
 %                      name more than the values names the empty cells
 %      /Grow u /Stagger 4 /Ease /cubic-out   the cells are filled one after another
-%      /Shape /square (or /disc)  /Gap 0.15 (of a cell)  /Size 2.6 vmin (the names) >>
+%      /Shape /square (or /disc)  /Gap 0.15 (of the step from cell to cell)  /Size 2.6 vmin (the names) >>
 /waffle { 3 array astore { aload pop .waffle } /waffle .guarded } bind def
 /.waffle {
   60 dict begin
@@ -581,7 +584,7 @@
     } ifelse
     /wf-np wf-sum length def
     /wf-roles wf-o /Roles known { wf-o /Roles get } { wf-o /Role .partroles .opt } ifelse def
-    /wf-empty [ wf-o /Empty known { wf-o /Empty get } { /bg /line 0.45 mixink } ifelse rgbof ] def
+    /wf-empty [ wf-o /Empty known { wf-o /Empty get } { /bg /line 0.6 mixink } ifelse rgbof ] def
     /wf-rgb [ 0 1 wf-np 1 sub { wf-roles exch .rolergb } for wf-empty ] def
     /wf-parts wf-o /Parts [] .opt def wf-parts /waffle .strings
     wf-parts length wf-np 1 add gt { wf-bad } if
@@ -620,11 +623,16 @@
         } for
         wf-parts length 0 gt {
           wf-parts
-          [ 0 1 wf-parts length 1 sub { /wf-j exch def
+          % flags are mixed, so their names are a key half-way down, not beside rows
+          wf-flags {
+            [ 0 1 wf-parts length 1 sub { wf-parts length 1 sub 2 div sub 1.5 mul wf-size mul wf-top wf-gh 2 div sub exch sub } for ]
+          } {
+            [ 0 1 wf-parts length 1 sub { /wf-j exch def
               wf-j 0 eq { 0 } { wf-sum wf-j 1 sub get } ifelse  wf-j wf-np lt { wf-sum wf-j get } { wf-n } ifelse
               add 2 div wf-cols div wf-rows min wf-p mul wf-top exch sub } for ]
-          wf-size 1.3 mul wf-top wf-gh sub wf-size 0.4 mul add wf-top wf-size 0.4 mul sub .spread
-          wf-x wf-gw add wf-size add wf-size wf-in wf-rgb .keymarks
+            wf-size 1.3 mul wf-top wf-gh sub wf-size 0.4 mul add wf-top wf-size 0.4 mul sub .spread
+          } ifelse
+          wf-x wf-gw add wf-size add wf-size wf-in wf-rgb wf-disc .keymarks
         } if
       } if
     ] def

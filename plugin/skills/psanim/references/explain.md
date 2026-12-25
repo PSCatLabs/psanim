@@ -190,7 +190,8 @@ to compare them with each other, since only the lowest part of a stack
 has a level start. Put the part the story is about first (it is the one
 on the zero line), and keep to four parts or fewer: gather the small ones
 into "other". To single out one part, colour it alone, `/Roles [ /accent
-/line /muted ]`. A number is written on a part only where it fits, and
+/line /muted ]`. A number is written on a part only where it fits (put
+one that matters beside its part with a `note` on a `plotregion`), and
 `/Total false` leaves out the sum (for shares of 100). Names go right of
 the frame (above it for `hbars`): leave room there.
 
@@ -320,7 +321,7 @@ seen as a count: 37 people in 100, 7 machines in 12. `[37] box << >>
 waffle` is 37 filled cells of 100, in rows of ten; `/Cells` and `/Cols`
 change the grid, `/Each 50` makes a cell stand for 50, `/Share true` takes
 any values as shares of their sum, and an array of booleans is a cell for
-each, filled where true. Animate the values: the cells always come to the
+each, filled where true (name both kinds: `/Parts [ (open) (shut) ]`). Animate the values: the cells always come to the
 right total. `/Parts` names go inside the box, so give it some width.
 
 ```postscript
@@ -335,7 +336,8 @@ ground
 **A number line** outside any plot frame is `ruler`: a scale under a
 diagram, a timeline of years, a measure beside a drawing. The line is the
 box's top edge (its right edge with `/Vertical true`), with ticks and
-numbers inside the box; `v v0 v1 x x w add remap` is where v is on it.
+numbers inside the box; `v v0 v1 x x w add remap` is where v is on it,
+for a mark at one value or a band between two.
 
 ```postscript
 ground
