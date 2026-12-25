@@ -101,6 +101,16 @@
     2 copy 0 le exch 1 ge or { pop pop null } { exch 2 array astore } ifelse
   } ifelse
 } bind def
+% (c) .picture? -> bool     is the character a colour emoji: U+1F000 on, the
+%   signs and dingbats of U+2600 to 27BF, U+2B50, or asked for as one (FE0F)?
+/.picture? {
+  dup length 3 lt { pop false } {
+    dup (\357\270\217) search { pop pop pop pop true } {
+      pop dup 0 get 256 mul exch 1 get add
+      dup 61599 eq 1 index 58008 ge 2 index 58014 le and or exch 58029 eq or
+    } ifelse
+  } ifelse
+} bind def
 % (str) track look .lookshow -     show, plain or outlined. The outline lies
 %   inside the letter's edge (a stroke twice as wide, clipped to the letter),
 %   so the type is as large as when it is filled. It is drawn letter by
@@ -108,7 +118,9 @@
 % The inside is the string itself, shown at the fill's opacity (at 0 too:
 %   `check` reads what is shown). Over it, the outline is as strong as brings
 %   the two to the caller's opacity A, A(1-u)/(1-Au): as u nears 1 it is gone,
-%   and nothing jumps when plain type takes over. 0.98 keeps that from 0/0.
+%   and nothing jumps when plain type takes over. 0.98 keeps that from 0/0. An
+%   emoji's inside is of other colours, which its outline would sit on till
+%   the end: there it fades as the inside comes, A(1-u).
 /.lookshow {
   dup null eq { pop .trackshow } {
     2 index .inkext not { pop .trackshow } {      % a pixel face has no outline
@@ -124,6 +136,7 @@
           newpath lk-x lk-y moveto
           lk-s lk-t fontsize mul {
             pop gsave
+              dup .picture? { lk-a 1 lk-u sub mul setalpha } if
               currentpoint newpath moveto false charpath
               clip stroke
             grestore

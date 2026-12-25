@@ -324,7 +324,7 @@ its box, and at `/Fill 1` it is the plain line. 0.015 to 0.03 em is a
 fine line, 0.05 a heavy one; keep it above a pixel (0.02 of a 30-unit
 size is a grey haze). It needs large, bold type: in a light face the two
 sides of a stroke meet. A pixel face has no outlines and is shown as it
-is.
+is; an emoji becomes a line drawing, and takes its colours as it fills.
 
 **Filling letter by letter**, or by any motion, is the filled line
 entering over the hollow one. A second colour works the same way, with

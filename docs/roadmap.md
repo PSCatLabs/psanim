@@ -141,7 +141,11 @@ What psanim does not do today, stated plainly, and what would come next.
   `showin`, `placetext` and `textlayout` take a capital as 0.72 of the
   size in every face (`capheight` and `textflow` measure it). A tracked
   line (`/Track`) goes to `showline` and `kinetic`; `typewrite` and
-  `charpath`, after `placeline`, set it untracked.
+  `charpath`, after `placeline`, set it untracked. So does an outlined one
+  (`/Outline`, also for `kineticparagraph`); a pixel face has no outlines
+  and stays filled, and the outline's outer edge is a clip's, which PSCat
+  draws with 16 levels, so it is a little coarser than a filled letter's.
+  `/Turn` is 90 or -90.
 - pkchart's ticks jump between round steps while a range animates unless
   `plotaxes` is given `/Fade true`. A log axis takes values above zero only,
   and there is no scale that passes through zero (symlog); `dial`

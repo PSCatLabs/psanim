@@ -6843,6 +6843,21 @@ fn a_face_with_no_outlines_is_shown_as_it_is_and_the_state_is_kept() {
     let was = line("");
     assert_eq!(line("/Outline 0.05"), was);
     assert_eq!(line("/Outline 0.05 /Fill 0.5"), was);
+    // An emoji is hollow too, and its outline is gone by the time it is full.
+    let at = |fill: &str| {
+        let mut m = sized(
+            420,
+            160,
+            &format!(
+                "/l [ (A\u{1F389}\u{26A1}\u{2764}\u{FE0F}) ] [ 20 20 380 120 ] << /Outline 0.04 /Fill {fill} >> textflow 0 get def /scene {{ l showline }} def"
+            ),
+        );
+        pixels(&mut m, 0.0)
+    };
+    let (hollow, end, full) = (at("0"), at("0.99"), at("1"));
+    let far = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(far(&hollow, &full) > Some(100));
+    assert!(far(&end, &full) <= Some(24), "{:?}", far(&end, &full));
     // At the caller's opacity all through: outline and inside do not add up.
     for fill in ["0", "0.5", "0.9"] {
         let mut m = sized(
