@@ -10,7 +10,7 @@
 //! the interpreter's trace do not agree, or a use cannot have been meant as
 //! the operator (`(text) sub`, where `sub` is the box), it says nothing.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// How far a name in the failing code is followed through the movie's own
@@ -22,6 +22,12 @@ const WINDOW: usize = 200;
 
 /// How deep procedures are read for what they take and leave.
 const NESTING: usize = 8;
+
+/// A longer text is not read, and a search gives up after this many looks
+/// at an element: an error is reported outside the movie's budget, so what
+/// it costs must not grow with what the movie holds.
+const MAX_ELEMENTS: usize = 200_000;
+const MAX_LOOKS: usize = 200_000;
 
 /// The movie's text, read the first time an error asks.
 pub(crate) struct Program {
@@ -134,8 +140,25 @@ impl Program {
         names: &mut dyn Names,
     ) -> Option<String> {
         let p = self.parsed.get_or_init(|| Parsed::read(&self.text));
+        let mut reader = Reader {
+            p,
+            names,
+            effects: HashMap::new(),
+            seen: HashSet::new(),
+            looks: Cell::new(MAX_LOOKS),
+            meant: None,
+            // Where setup was: what is defined further on is not yet.
+            top: match failure {
+                Failure::Operand {
+                    outer,
+                    command,
+                    line: Some(line),
+                } => p.top_level(*line, outer.or(*command)).unwrap_or(0),
+                _ => usize::MAX,
+            },
+        };
         if let Failure::Operand { .. } | Failure::Endless = failure
-            && let Some(name) = p.calls_itself(running, matches!(failure, Failure::Endless), names)
+            && let Some(name) = reader.calls_itself(running)
         {
             return Some(format!(
                 "`{name}` is redefined by this movie ({}), and its own body calls `{name}`, which is now that same procedure, without end, and {}. Give the movie's own another name, such as /{name}-x.",
@@ -143,17 +166,11 @@ impl Program {
                 what_it_was(&name).1,
             ));
         }
-        let mut reader = Reader {
-            p,
-            names,
-            effects: HashMap::new(),
-            seen: HashSet::new(),
-        };
         let name = match failure {
             Failure::Endless => None,
             // `/x 10 4 sub def` with `sub` a box never defines x: it is x's
             // own definition that says so.
-            Failure::Undefined(name) => reader.definition(name, 1),
+            Failure::Undefined(name) => reader.never_defined(name),
             Failure::Left(name) => reader.left_by(name),
             Failure::Operand {
                 command,
@@ -302,10 +319,8 @@ impl Parsed {
         let bodies = read_bodies(text);
         let mut defs: HashMap<String, Vec<Def>> = HashMap::new();
         for (body, b) in bodies.iter().enumerate() {
-            for (from, t) in b.tokens.iter().enumerate() {
-                if let Item::Literal(name) = &t.item
-                    && let Some(to) = def_of(&b.tokens, from)
-                {
+            for (from, to) in defs_in(&b.tokens) {
+                if let Item::Literal(name) = &b.tokens[from].item {
                     let def = Def { body, from, to };
                     defs.entry(name.clone()).or_default().push(def);
                 }
@@ -383,28 +398,6 @@ impl Parsed {
         true
     }
 
-    /// The redefined procedure that was running and calls its own name:
-    /// that call was running or, with `anywhere`, is somewhere in it (when
-    /// it is the last thing there, the trace shows what came before).
-    fn calls_itself(
-        &self,
-        running: &[Running],
-        anywhere: bool,
-        names: &mut dyn Names,
-    ) -> Option<String> {
-        running.iter().find_map(|r| {
-            let name = r.procedure?;
-            let (body, at) = self.place(r)?;
-            let runs = |t: &Token| matches!(&t.item, Item::Name(n) if n == name);
-            let tokens = &self.bodies[body].tokens;
-            ((runs(&tokens[at]) || anywhere && tokens.iter().any(runs))
-                && self.is_body_of(body, name)
-                && self.looked_up(body, name)
-                && names.redefined(name))
-            .then(|| name.to_string())
-        })
-    }
-
     fn is_body_of(&self, body: usize, name: &str) -> bool {
         let parent = self.bodies[body].parent;
         let defs = self.defs.get(name).map_or(&[][..], Vec::as_slice);
@@ -439,12 +432,141 @@ struct Reader<'a> {
     effects: HashMap<usize, Option<(usize, usize)>>,
     /// The searches made: the body, and where in it the operands went.
     seen: HashSet<(usize, usize)>,
+    /// The name to read as the operator it was.
+    meant: Option<String>,
+    /// Looks at an element that are left.
+    looks: Cell<usize>,
+    /// The element of the top level that was running, in setup.
+    top: usize,
 }
 
 impl<'a> Reader<'a> {
     fn item(&self, body: usize, at: usize) -> Option<&'a Item> {
         let p: &'a Parsed = self.p;
+        self.spend(1).then_some(())?;
         p.bodies[body].tokens.get(at).map(|t| &t.item)
+    }
+
+    /// Takes `n` from the looks that are left: whether there were as many.
+    fn spend(&self, n: usize) -> bool {
+        let left = self.looks.get().checked_sub(n);
+        self.looks.set(left.unwrap_or(0));
+        left.is_some()
+    }
+
+    /// The definition a name has at `at` in `body`, if the text shows which
+    /// one it is: the only one, or the last before it in this procedure (or
+    /// in the one this block stands in) with nothing in between that can
+    /// define it again, or the top level's last.
+    fn active(&self, name: &str, body: usize, at: usize) -> Option<Def> {
+        let defs = self.p.defs.get(name)?;
+        if !self.spend(defs.len()) {
+            return None;
+        }
+        if let [one] = defs[..] {
+            return Some(one);
+        }
+        let (mut b, mut a) = (body, at);
+        while b != 0 {
+            let last = defs
+                .iter()
+                .filter(|d| d.body == b && d.to < a)
+                .max_by_key(|d| d.to);
+            if let Some(d) = last {
+                return (!self.may_define(b, d.to + 1, a, name, 0)).then_some(*d);
+            }
+            if self.may_define(b, 0, a, name, 0) {
+                return None;
+            }
+            let Some((outer, place)) = self.p.bodies[b].parent else {
+                break;
+            };
+            // The body of a definition runs elsewhere, some other time.
+            let next = self.item(outer, place + 1)?;
+            if is_def(next) || matches!(next, Item::Name(n) if n == "bind") {
+                break;
+            }
+            (b, a) = (outer, place);
+        }
+        let end = if b == 0 { a.min(self.top) } else { self.top };
+        let all_top = defs.iter().all(|d| d.body == 0);
+        defs.iter()
+            .filter(|d| all_top && d.to < end)
+            .max_by_key(|d| d.to)
+            .copied()
+    }
+
+    /// Whether running the elements `from..to` of `body` can define `name`.
+    fn may_define(&self, body: usize, from: usize, to: usize, name: &str, deep: usize) -> bool {
+        self.may_run(
+            body,
+            from,
+            to,
+            deep,
+            &|item| matches!(item, Item::Literal(n) if n == name),
+        )
+    }
+
+    /// Whether an element `wanted` stands in `from..to` of `body`, or in what
+    /// they run; true, too, when that is too much to read.
+    fn may_run(
+        &self,
+        body: usize,
+        from: usize,
+        to: usize,
+        deep: usize,
+        wanted: &dyn Fn(&Item) -> bool,
+    ) -> bool {
+        if deep > NESTING {
+            return true;
+        }
+        (from..to).any(|k| {
+            let Some(item) = self.item(body, k) else {
+                return true;
+            };
+            let into = |b: usize| {
+                let end = self.p.bodies[b].tokens.len();
+                self.may_run(b, 0, end, deep + 1, wanted)
+            };
+            wanted(item)
+                || match item {
+                    Item::Proc(b) => into(*b),
+                    Item::Name(n) => self.p.defs.get(n).is_some_and(|defs| {
+                        defs.iter().any(|d| match self.item(d.body, d.from + 1) {
+                            Some(Item::Proc(b)) => into(*b),
+                            Some(_) => false,
+                            None => true,
+                        })
+                    }),
+                    _ => false,
+                }
+        })
+    }
+
+    /// The redefined procedure that was running and always calls its own
+    /// name: that call is not in a branch, and nothing it runs can leave.
+    fn calls_itself(&mut self, running: &[Running]) -> Option<String> {
+        running.iter().find_map(|r| {
+            let name = r.procedure?;
+            let (body, _) = self.p.place(r)?;
+            let tokens = &self.p.bodies[body].tokens;
+            let leaves = |item: &Item| matches!(item, Item::Name(n) if matches!(n.as_str(), "exit" | "stop" | "quit"));
+            // Its own body is not read again through the call.
+            let quiet = |me: &Self| {
+                tokens.iter().enumerate().all(|(k, t)| {
+                    matches!(&t.item, Item::Name(n) if n == name)
+                        || !me.may_run(body, k, k + 1, 0, &leaves)
+                })
+            };
+            (tokens
+                .iter()
+                .any(|t| matches!(&t.item, Item::Name(n) if n == name))
+                && self.p.is_body_of(body, name)
+                && self.p.looked_up(body, name)
+                && self.names.redefined(name)
+                && quiet(self))
+            .then(|| name.to_string())
+        })
     }
 
     /// The redefined name that gave what failed one of its operands. From
@@ -489,7 +611,7 @@ impl<'a> Reader<'a> {
             return None;
         }
         let from = self.statement(body, to);
-        let mut next: Vec<&str> = Vec::new();
+        let mut next: Vec<(&str, usize)> = Vec::new();
         let mut blocks = Vec::new();
         // What failed is itself such a name: not for a word that takes
         // nothing, which cannot have been handed the wrong thing.
@@ -518,7 +640,7 @@ impl<'a> Reader<'a> {
             } else if self.effect(body, at, 0).is_some_and(|e| e.1 == 0) {
                 // It left nothing to take.
             } else if ours {
-                next.push(name);
+                next.push((name, at));
             } else {
                 let given = (at.saturating_sub(2)..at).filter_map(|k| match self.item(body, k) {
                     Some(Item::Proc(b)) => Some(*b),
@@ -534,17 +656,27 @@ impl<'a> Reader<'a> {
             }
         }
         next.into_iter()
-            .find_map(|name| self.definition(name, depth + 1))
+            .find_map(|(name, at)| self.definition(name, body, at, depth + 1))
     }
 
-    /// The redefined name in what a name of the movie's is defined as.
-    fn definition(&mut self, name: &str, depth: usize) -> Option<String> {
+    /// The redefined name in what `name`, used at `at`, is defined as.
+    fn definition(&mut self, name: &str, body: usize, at: usize, depth: usize) -> Option<String> {
+        let d = self.active(name, body, at)?;
+        match self.item(d.body, d.from + 1) {
+            Some(Item::Proc(b)) => self.source(*b, self.p.bodies[*b].tokens.len(), 0, depth),
+            _ => self.source(d.body, d.to, 0, depth),
+        }
+    }
+
+    /// The redefined name in a definition that should have defined `name`.
+    fn never_defined(&mut self, name: &str) -> Option<String> {
         let p = self.p;
         let defs = p.defs.get(name)?;
         defs.iter()
+            .take(WINDOW)
             .find_map(|d| match self.item(d.body, d.from + 1) {
-                Some(Item::Proc(b)) => self.source(*b, p.bodies[*b].tokens.len(), 0, depth),
-                _ => self.source(d.body, d.to, 0, depth),
+                Some(Item::Proc(_)) => None,
+                _ => self.source(d.body, d.to, 0, 1),
             })
     }
 
@@ -557,8 +689,7 @@ impl<'a> Reader<'a> {
                 let Some(Item::Name(name)) = self.item(body, at) else {
                     return false;
                 };
-                let defs = self.p.defs.get(name).map_or(&[][..], Vec::as_slice);
-                defs.iter().any(|d| {
+                self.active(name, body, at).is_some_and(|d| {
                 d.to == d.from + 2
                     && matches!(self.item(d.body, d.from + 1), Some(Item::Name(n)) if n == "exch")
             }) && self.reaches(body, Some(at), to, under)
@@ -569,6 +700,24 @@ impl<'a> Reader<'a> {
     /// (or as the body starts) is one `to` takes. At the body's end: the
     /// value the body leaves on top. Unknown words in between: no.
     fn reaches(&mut self, body: usize, from: Option<usize>, to: usize, under: usize) -> bool {
+        let Some(above) = self.above(body, from, to) else {
+            return false;
+        };
+        if to >= self.p.bodies[body].tokens.len() {
+            return above == 0;
+        }
+        let takes = match self.item(body, to) {
+            Some(Item::Name(n)) if n == "for" => 4,
+            Some(Item::Name(n)) if n == "ifelse" => 3,
+            Some(Item::Name(n)) if matches!(n.as_str(), "if" | "forall" | "repeat") => 2,
+            _ => self.effect(body, to, 0).map_or(1, |e| e.0),
+        };
+        takes + under > above
+    }
+
+    /// How many values are on top of that one just before `to`; `None` when
+    /// it has been taken, or a word in between is not known.
+    fn above(&mut self, body: usize, from: Option<usize>, to: usize) -> Option<usize> {
         // How many values are on top of it, and how many were when each
         // open bracket was pushed.
         let mut above = 0usize;
@@ -597,19 +746,17 @@ impl<'a> Reader<'a> {
                     let deep = k.checked_sub(if n == "roll" { 2 } else { 1 });
                     let (gone, left) = if n == "roll" { (2, 0) } else { (1, 1) };
                     if above < gone || deep.is_none() {
-                        return false;
+                        return None;
                     }
                     above = above - gone + left;
                     continue;
                 }
                 _ => {}
             }
-            let Some((takes, leaves)) = self.effect(body, k, 0) else {
-                return false;
-            };
+            let (takes, leaves) = self.effect(body, k, 0)?;
             if takes > above {
                 if leaves == 0 {
-                    return false;
+                    return None;
                 }
                 // It is in what this word made of it.
                 above = 0;
@@ -617,16 +764,7 @@ impl<'a> Reader<'a> {
                 above = above - takes + leaves;
             }
         }
-        if to >= self.p.bodies[body].tokens.len() {
-            return above == 0;
-        }
-        let takes = match self.item(body, to) {
-            Some(Item::Name(n)) if n == "for" => 4,
-            Some(Item::Name(n)) if n == "ifelse" => 3,
-            Some(Item::Name(n)) if matches!(n.as_str(), "if" | "forall" | "repeat") => 2,
-            _ => self.effect(body, to, 0).map_or(1, |e| e.0),
-        };
-        takes + under > above
+        Some(above)
     }
 
     /// What an element takes and leaves; `None`: not known.
@@ -678,6 +816,9 @@ impl<'a> Reader<'a> {
             }
             _ => {}
         }
+        if self.meant.as_ref() == Some(name) {
+            return takes_and_leaves(name);
+        }
         let ours = self.p.defs.contains_key(name);
         match self.names.kind(name) {
             Some(Kind::Number | Kind::Text | Kind::Data) => Some((0, 1)),
@@ -688,7 +829,7 @@ impl<'a> Reader<'a> {
                 {
                     return Some(known);
                 }
-                let d = *self.p.defs.get(name)?.last()?;
+                let d = self.active(name, body, at)?;
                 match self.item(d.body, d.from + 1) {
                     Some(Item::Proc(b)) => self.body_effect(*b, nesting + 1),
                     _ => Some((0, 1)),
@@ -764,11 +905,11 @@ impl<'a> Reader<'a> {
     /// Where the statement `to` is in starts: a `def` before it took what
     /// was there.
     fn statement(&self, body: usize, to: usize) -> usize {
-        self.p.bodies[body].tokens[..to]
+        let from = to.saturating_sub(WINDOW);
+        self.p.bodies[body].tokens[from..to]
             .iter()
             .rposition(|t| is_def(&t.item))
-            .map_or(0, |k| k + 1)
-            .max(to.saturating_sub(WINDOW))
+            .map_or(from, |k| from + k + 1)
     }
 
     /// Whether `name` at `at` can have been written for the operator, by
@@ -813,41 +954,55 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// For operands `name` left on the stack: the operator that wants a
-    /// number, has one before it, and is now a value that takes nothing.
+    /// For operands the procedure `name` left on the stack: the operator that
+    /// wants a number, has one before it, and is now a value that takes
+    /// nothing, if that is why its statement leaves more. What stands in a
+    /// branch may not have run, and is not read.
     fn left_by(&mut self, name: &str) -> Option<String> {
-        let p = self.p;
-        let of = |name: &str| {
-            let defs = p.defs.get(name).map_or(&[][..], Vec::as_slice);
-            defs.iter()
-                .filter_map(|d| match p.bodies[d.body].tokens[d.from + 1].item {
-                    Item::Proc(b) => Some(b),
-                    _ => None,
-                })
-                .collect::<Vec<usize>>()
-        };
-        let mut queue: VecDeque<usize> = of(name).into();
+        let mut queue = VecDeque::from([self.body_of(name, 0, usize::MAX)?]);
         let mut seen = HashSet::new();
         while let Some(body) = queue.pop_front() {
             if !seen.insert(body) {
                 continue;
             }
-            for (at, t) in p.bodies[body].tokens.iter().enumerate() {
-                match &t.item {
-                    Item::Proc(b) => queue.push_back(*b),
-                    Item::Name(n) if p.defs.contains_key(n) => {
+            let end = self.p.bodies[body].tokens.len();
+            for at in 0..end {
+                match self.item(body, at)? {
+                    Item::Proc(b) => {
+                        let runs = (at + 1..end).find(|k| {
+                            !matches!(
+                                self.item(body, *k),
+                                Some(Item::Proc(_) | Item::Other | Item::Number | Item::Literal(_))
+                            )
+                        });
+                        let branch = runs.is_none_or(|k| {
+                            self.item(body, k).is_none_or(|i| {
+                                is_def(i)
+                                    || matches!(i, Item::Name(n) if matches!(n.as_str(), "if" | "ifelse" | "bind" | "]" | ">>"))
+                            })
+                        });
+                        if !branch && self.above(body, runs, end).is_some() {
+                            queue.push_back(*b);
+                        }
+                    }
+                    Item::Name(n) if self.p.defs.contains_key(n) => {
                         let number = at
                             .checked_sub(1)
-                            .is_some_and(|k| p.bodies[body].tokens[k].item == Item::Number);
+                            .is_some_and(|k| self.item(body, k) == Some(&Item::Number));
                         if number
                             && takes(n) == Takes::Number
                             && self.names.kind(n) != Some(Kind::Code)
                             && self.names.redefined(n)
-                            && p.looked_up(body, n)
+                            && self.p.looked_up(body, n)
+                            && self.leaves_more(body, at, n)
                         {
                             return Some(n.clone());
                         }
-                        queue.extend(of(n));
+                        if let Some(b) = self.body_of(n, body, at)
+                            && self.above(body, Some(at), end).is_some()
+                        {
+                            queue.push_back(b);
+                        }
                     }
                     _ => {}
                 }
@@ -855,36 +1010,87 @@ impl<'a> Reader<'a> {
         }
         None
     }
+
+    /// Whether the statement `at` is in leaves more on the stack with `name`
+    /// as it is than it would with the operator.
+    fn leaves_more(&mut self, body: usize, at: usize, name: &str) -> bool {
+        let tokens = &self.p.bodies[body].tokens;
+        let from = self.statement(body, at);
+        let to = tokens[at..]
+            .iter()
+            .take(WINDOW)
+            .position(|t| is_def(&t.item))
+            .map_or(tokens.len(), |k| at + k + 1);
+        let height = |me: &mut Self, meant: Option<String>| {
+            me.meant = meant;
+            me.effects.clear();
+            let effect = me.read_effect(body, from, to, 0);
+            effect.map(|(takes, leaves)| leaves as i64 - takes as i64)
+        };
+        let meant = height(self, Some(name.to_string()));
+        let now = height(self, None);
+        meant.zip(now).is_some_and(|(meant, now)| now > meant)
+    }
+
+    /// The procedure `name` is, where it is used.
+    fn body_of(&self, name: &str, body: usize, at: usize) -> Option<usize> {
+        let d = self.active(name, body, at)?;
+        match self.item(d.body, d.from + 1)? {
+            Item::Proc(b) => Some(*b),
+            _ => None,
+        }
+    }
 }
 
 fn is_def(item: &Item) -> bool {
     matches!(item, Item::Name(n) if n == "def" || n == "store")
 }
 
-/// The place of the `def` that ends the definition the literal name at
-/// `from` starts, if it starts one: in the same brackets, with no other
-/// line starting on a literal name in between.
-fn def_of(tokens: &[Token], from: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for (k, t) in tokens.iter().enumerate().skip(from + 1) {
+/// The definitions in one body, `(from, to)` each: a literal name and the
+/// `def` that ends what it starts, in the same brackets, with no other line
+/// starting on a literal name in between. In one pass: a movie may hold a
+/// hundred thousand names in an array.
+fn defs_in(tokens: &[Token]) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    // The names without their `def` yet, for each open bracket.
+    let mut open: Vec<Vec<usize>> = vec![Vec::new()];
+    for (k, t) in tokens.iter().enumerate() {
         match &t.item {
-            Item::Name(n) if n == "[" || n == "<<" => depth += 1,
-            Item::Name(n) if n == "]" || n == ">>" => depth = depth.checked_sub(1)?,
-            Item::Name(n) if depth == 0 => {
-                if is_def(&t.item) {
-                    return Some(k);
-                }
-                // `/name load`, `/name use`: the name is an operand.
-                let asks = matches!(n.as_str(), "load" | "known" | "where" | "use" | "get");
-                if asks && k == from + 1 {
-                    return None;
+            Item::Name(n) if n == "[" || n == "<<" => open.push(Vec::new()),
+            Item::Name(n) if n == "]" || n == ">>" => {
+                open.pop();
+                if open.is_empty() {
+                    open.push(Vec::new());
                 }
             }
-            Item::Literal(_) if depth == 0 && t.line > tokens[k - 1].line => return None,
-            _ => {}
+            item => {
+                let Some(names) = open.last_mut() else {
+                    continue;
+                };
+                match item {
+                    Item::Name(_) if is_def(item) => {
+                        found.extend(names.drain(..).map(|from| (from, k)));
+                    }
+                    // `/name load`, `/name use`: the name is an operand.
+                    Item::Name(n)
+                        if matches!(n.as_str(), "load" | "known" | "where" | "use" | "get")
+                            && names.last().is_some_and(|from| from + 1 == k) =>
+                    {
+                        names.pop();
+                    }
+                    Item::Literal(_) => {
+                        if k > 0 && t.line > tokens[k - 1].line {
+                            names.clear();
+                        }
+                        names.push(k);
+                    }
+                    _ => {}
+                }
+            }
         }
     }
-    None
+    found.sort_unstable();
+    found
 }
 
 /// The program's procedures, each a list of what it holds, as the
@@ -894,6 +1100,7 @@ fn read_bodies(text: &str) -> Vec<Body> {
     let mut bodies = vec![Body::default()];
     let mut open = 0;
     let mut line = 1;
+    let mut elements = 0usize;
     let b = text.as_bytes();
     let mut k = 0;
     let blank = |c: u8| matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 0x0c | 0);
@@ -904,6 +1111,9 @@ fn read_bodies(text: &str) -> Vec<Body> {
         )
     };
     while let Some(&c) = b.get(k) {
+        if elements > MAX_ELEMENTS {
+            return vec![Body::default()];
+        }
         let start = k;
         let at = line;
         k += 1;
@@ -959,6 +1169,7 @@ fn read_bodies(text: &str) -> Vec<Body> {
                     item: Item::Proc(inner),
                     line: at,
                 });
+                elements += 1;
                 bodies.push(Body {
                     tokens: Vec::new(),
                     parent: Some((open, place)),
@@ -996,6 +1207,7 @@ fn read_bodies(text: &str) -> Vec<Body> {
             }
         };
         bodies[open].tokens.push(Token { item, line: at });
+        elements += 1;
     }
     bodies
 }

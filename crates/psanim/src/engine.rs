@@ -3050,12 +3050,13 @@ impl crate::redefined::Names for Lookup<'_> {
         if let Some(kind) = self.kinds.get(name) {
             return *kind;
         }
-        let kind = self.interp.lookup(name).map(|v| match v {
-            Value::Int(_) | Value::Real(_) => Kind::Number,
-            Value::String(_) => Kind::Text,
-            Value::Other(o) if o.is_procedure() || o.type_name() == "operatortype" => Kind::Code,
-            _ => Kind::Data,
-        });
+        let kind = match asked(self.interp, name, ".whatis") {
+            Some(Value::Int(1)) => Some(Kind::Number),
+            Some(Value::Int(2)) => Some(Kind::Text),
+            Some(Value::Int(3)) => Some(Kind::Data),
+            Some(Value::Int(4)) => Some(Kind::Code),
+            _ => None,
+        };
         self.kinds.insert(name.to_string(), kind);
         kind
     }
@@ -3066,19 +3067,20 @@ impl crate::redefined::Names for Lookup<'_> {
 /// library's too, once it is loaded; `.base` in the prelude holds what the
 /// prelude and the libraries defined). False for a name that was neither.
 fn is_redefined(interp: &mut Interp, name: &str) -> bool {
-    let Some(now) = interp.lookup(name) else {
-        return false;
-    };
-    if matches!(&now, Value::Other(o) if o.type_name() == "operatortype") {
-        return false;
-    }
+    matches!(asked(interp, name, ".redefined"), Some(Value::Bool(true)))
+}
+
+/// What the prelude's `question` answers about `name`, with the stack as it
+/// was.
+fn asked(interp: &mut Interp, name: &str, question: &str) -> Option<Value> {
     let below = interp.operand_count();
     interp.push_name(name);
-    let yes = interp.push_value(&now).is_ok()
-        && interp.run_str(".redefined").is_ok()
-        && matches!(interp.pop_value(), Ok(Value::Bool(true)));
+    let answer = interp
+        .run_str(question)
+        .ok()
+        .and_then(|_| interp.pop_value().ok());
     while interp.operand_count() > below && interp.pop_value().is_ok() {}
-    yes
+    answer
 }
 
 /// What the probe pass found out.

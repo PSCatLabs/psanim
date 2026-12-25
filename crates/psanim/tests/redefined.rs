@@ -235,6 +235,23 @@ fn nothing_is_said_when_the_redefinition_is_not_why() {
              /scene { true { ground pop } if 3 pop } def",
         ),
         (
+            "only a definition that was replaced used it",
+            "/sub [] def /x { 2 1 sub } def /x { (a) } def /scene { x 1 add pop } def",
+        ),
+        (
+            "what is left over has nothing to do with it",
+            "/sub [0 0 9 9] def /scene { [10 3 sub] pop 7 } def",
+        ),
+        (
+            "a branch that did not run",
+            "/sub [0 0 9 9] def /scene { false { 10 3 sub } if 7 } def",
+        ),
+        (
+            "a procedure that calls itself and ends",
+            "/scale { dup 0 eq { pop (a) 2 add pop exit } if 1 sub scale 1 pop } def
+             /scene { { 3 scale } loop } def",
+        ),
+        (
             "either procedure can have called it",
             "/sub 3 def /dot { (a) add pop } def
              /one { 5 1 sub dot } def /two { 5 dot } def /scene { two } def",
@@ -391,5 +408,35 @@ fn a_frame_after_a_failed_one_is_the_frame_it_would_have_been() {
                 "{extra}: frame {k} differs"
             );
         }
+    }
+}
+
+#[test]
+fn a_large_movie_does_not_make_its_errors_slow() {
+    // An error is reported outside the budget that stopped the movie.
+    let names = "/a ".repeat(150_000);
+    let sums = "/x 1 2 add def ".repeat(30_000);
+    let uses = "x 1 mul pop ".repeat(30_000);
+    for body in [
+        format!("/sub [] def /data [ {names}] def /scene {{ 5 3 sub 1 add pop }} def"),
+        format!("/sub [] def {sums} /scene {{ {uses} 5 3 sub 1 add pop }} def"),
+        format!("/sub [] def /scene {{ {sums} {uses} x (a) mul pop }} def"),
+        format!(
+            "/sub [] def /scene {{ {} 7 }} def",
+            "5 3 sub pop pop pop ".repeat(30_000)
+        ),
+    ] {
+        let source = format!("{HEAD}{body}");
+        let mut m = Movie::load(&source, &Options::default()).unwrap();
+        let start = std::time::Instant::now();
+        let plain = {
+            m.render_frame(0).unwrap_err();
+            start.elapsed()
+        };
+        assert!(
+            plain < std::time::Duration::from_secs(2),
+            "{plain:?}: {}",
+            &source[..90]
+        );
     }
 }
