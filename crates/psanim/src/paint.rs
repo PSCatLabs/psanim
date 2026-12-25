@@ -113,6 +113,40 @@ fn written(v: &Value) -> Result<Vec<Written>, String> {
         .collect()
 }
 
+/// How long the pen is up between two strokes: `s` seconds, and with `v`
+/// the time the way between them takes at that speed.
+#[derive(Clone, Copy)]
+struct Lift {
+    s: f64,
+    v: Option<f64>,
+}
+
+impl Lift {
+    fn read(v: Option<&Value>) -> Result<Lift, String> {
+        let Some(x) = v else {
+            return Ok(Lift { s: LIFT, v: None });
+        };
+        let ok = |s: f64| s.is_finite() && s >= 0.0;
+        match (x.as_f64(), x.as_numbers().as_deref()) {
+            (Some(s), _) if ok(s) => Ok(Lift { s, v: None }),
+            (_, Some(&[s, v])) if ok(s) && v.is_finite() && v > 0.0 => Ok(Lift { s, v: Some(v) }),
+            _ => Err(format!(
+                "is {}: the seconds the pen is up between two strokes, 0 or more, or [seconds speed], which adds the time the way takes at that many units a second",
+                show(x)
+            )),
+        }
+    }
+
+    /// From where one stroke ends to where the next starts, if both are known.
+    fn between(self, from: &Value, to: &Value) -> f64 {
+        let way = match (from.as_numbers().as_deref(), to.as_numbers().as_deref()) {
+            (Some(&[x0, y0]), Some(&[x1, y1])) => (x1 - x0).hypot(y1 - y0),
+            _ => 0.0,
+        };
+        self.s + self.v.map_or(0.0, |v| way / v)
+    }
+}
+
 /// The time each stroke of a /Write takes at a speed.
 fn at_speed(lengths: &[f64], speed: f64) -> Vec<f64> {
     lengths.iter().map(|l| (l / speed).max(DOT)).collect()
@@ -160,9 +194,10 @@ fn fitted(lengths: &[f64], room: f64) -> Option<Vec<f64>> {
 
 /// Where an entry that gives no /At starts: the end of the one before it,
 /// or the end of the pause between them.
-#[derive(Clone, Copy)]
 struct Clock {
     t: f64,
+    /// Where the pen ended the entry before, if `capture` found it.
+    pen: Value,
     /// An entry, not a pause (or the start of the plan), came last: a /Write
     /// lifts the pen first.
     lift: bool,
@@ -171,7 +206,7 @@ struct Clock {
 /// The strokes an entry of the list stands for: one, or one for each stroke
 /// of its /Write. `item` is its place in the list, `k` the index of its
 /// first stroke.
-fn check_entry(item: usize, k: usize, v: &Value, clock: Clock) -> Result<Vec<Checked>, String> {
+fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Checked>, String> {
     let at = |field: &str, what: &str| format!("paintplan: stroke {item}: /{field} {what}");
     let Some(write) = v.get("Write") else {
         for key in ["Speed", "Lift"] {
@@ -206,34 +241,26 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: Clock) -> Result<Vec<Che
             &format!("has {n} strokes, more than {MAX_STROKES}"),
         ));
     }
-    let lift = match v.get("Lift") {
-        None => LIFT,
-        Some(x) => x
-            .as_f64()
-            .filter(|l| l.is_finite() && *l >= 0.0)
-            .ok_or_else(|| {
-                at(
-                    "Lift",
-                    &format!(
-                        "is {}: the seconds the pen is up between two strokes, 0 or more",
-                        show(x)
-                    ),
-                )
-            })?,
-    };
+    let lift = Lift::read(v.get("Lift")).map_err(|e| at("Lift", &e))?;
     let t0 = match v.get("At") {
         // check_stroke says what is wrong with one that is no number.
         Some(x) => x.as_f64().unwrap_or(0.0),
-        None => clock.t + if clock.lift { lift } else { 0.0 },
+        None if clock.lift => clock.t + lift.between(&clock.pen, &strokes[0].from),
+        None => clock.t,
     };
     let lengths: Vec<f64> = strokes.iter().map(|s| s.length).collect();
-    let lifts = lift * (n - 1) as f64;
+    // The lift after each stroke; the last has none.
+    let gaps: Vec<f64> = strokes
+        .windows(2)
+        .map(|w| lift.between(&w[0].to, &w[1].from))
+        .collect();
+    let lifts: f64 = gaps.iter().sum();
     let span = |key: &str, d: f64| {
         fitted(&lengths, d - lifts).ok_or_else(|| {
             at(
                 key,
                 &format!(
-                    "is {}: its {} lift{} of {lift} s leave no time to draw {n} stroke{}",
+                    "is {}: its {} lift{} ({lifts} s) leave no time to draw {n} stroke{}, at {DOT} s each or more",
                     show(v.get(key).unwrap_or(&Value::Null)),
                     n - 1,
                     if n == 2 { "" } else { "s" },
@@ -309,7 +336,7 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: Clock) -> Result<Vec<Che
         .map(|(j, (s, d))| {
             let mut c = model.clone();
             (c.t0, c.t1) = (t, t + d);
-            t = c.t1 + lift;
+            t = c.t1 + gaps.get(j).copied().unwrap_or(0.0);
             let mut set = |key: &str, v: Value| {
                 c.dict.retain(|(k, _)| k != key);
                 c.dict.push((key.to_string(), v));
@@ -675,6 +702,7 @@ fn show(v: &Value) -> String {
         Value::Real(r) => r.to_string(),
         Value::Name(n) => format!("/{n}"),
         Value::Bool(b) => b.to_string(),
+        Value::Array(_) => "an array".into(),
         other => format!("a {}", type_word(other)),
     }
 }
@@ -693,6 +721,7 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
     let mut checked: Vec<Checked> = Vec::new();
     let mut clock = Clock {
         t: 0.0,
+        pen: Value::Null,
         lift: false,
     };
     let mut end = 0.0f64;
@@ -706,12 +735,17 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
             }
             clock = Clock {
                 t: clock.t + p,
+                pen: Value::Null,
                 lift: false,
             };
         } else {
-            let strokes = check_entry(item, checked.len(), v, clock)?;
+            let strokes = check_entry(item, checked.len(), v, &clock)?;
             clock = Clock {
                 t: strokes.last().map_or(clock.t, |c| c.t1),
+                pen: strokes
+                    .last()
+                    .and_then(|c| c.dict.iter().find(|(k, _)| k == "To"))
+                    .map_or(Value::Null, |(_, v)| v.clone()),
                 lift: true,
             };
             checked.extend(strokes);

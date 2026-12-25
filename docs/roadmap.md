@@ -169,7 +169,9 @@ agent with the report it came from (summarised in
    it (byte-identical to its hand-written scheduler); Evening Harbour was
    painted with it. Heron and Chalk Proof keep their own: Heron regrows its
    pen strokes on the kept canvas and Chalk Proof lays its chalk in
-   clipped pieces, so either would change its look if moved.
+   clipped pieces, so either would change its look if moved. Since #12
+   `capture` splits and measures a path, and a plan takes its strokes at a
+   writing speed, with lifts and pauses; Directions is written with it.
 2. **Equations as objects.** Run lists set a line and bring it in term
    by term, and `morphruns` (#104) makes one line become the next: terms
    are paired by content in order or by tag (`[/as /key run]`), slide,

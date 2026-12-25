@@ -297,6 +297,10 @@ fn errors_name_the_stroke_and_the_field() {
             "stroke 1: /For is 1: its 2 lifts",
         ),
         (
+            "<< /Write 0 0 moveto 9 9 lineto capture /Speed 9 /Lift [0.1 0] /Paint { pop } >>",
+            "stroke 1: /Lift is an array",
+        ),
+        (
             "<< /At 0 /For 1 /Until 2 /Path { } /Paint { pop } >>",
             "stroke 1: /Until and /For are both given",
         ),
@@ -880,6 +884,14 @@ fn writing_is_timed_by_its_speed_lifts_and_pauses() {
             "<< /At 1 /Write two /Until 2.6 /Lift 0.1 {paint} >>"
         )),
         "10000 15000 ; 16000 26000 ; 26000\n"
+    );
+    // A lift that grows with the way: 0.1 s and 200 units a second, from
+    // (50, 0) back to (0, 20), and from (100, 20) to (0, 40).
+    assert_eq!(
+        plan(&format!(
+            "<< /Write two /Speed 100 /Lift [0.1 200] {paint} >> << /Write one /Speed 100 /Lift [0.1 200] {paint} >>"
+        )),
+        "0 5000 ; 8693 18693 ; 24792 26792 ; 26792\n"
     );
     // Any stroke without /At follows on, a sweep too.
     assert_eq!(

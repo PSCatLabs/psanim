@@ -295,20 +295,32 @@ one after another, given `/Write` and a `/Speed`.
 - **In setup, once.** `capture` measures and `paintplan` times; a frame
   only looks up the strokes in progress. Lengths do not depend on the
   output's scale, so the film is the same at every size. Both work before
-  `animation`, which is how `/Duration` can come from `/End`.
+  `animation`, which is how `/Duration` can come from `/End`: the one case
+  where the `use`, the lettering and the plan belong above it.
 - **Pace.** `/Speed` is in the path's units a second, and longer strokes
-  take longer, as by hand. Lettering 40 units high reads as writing at 300
-  to 450, lines of a diagram at 500 to 700. `/For 3` or `/Until 8` in its
-  place fits the writing into a time, for a voice or a beat. `/Lift`
-  (0.05) is the time between two strokes, and between two entries; a
-  number in the list is the whole gap instead: leave one after each idea.
+  take longer, as by hand. Lettering reads as writing at 7 to 11 times its
+  `/Size` a second, the lines of a diagram at 500 to 700. `/For 3` or `/Until 8` in its
+  place fits the writing into a time, for a voice or a beat. Each stroke
+  goes at an even speed; `/Ease { dup /smooth ease 0.4 mul exch 0.6 mul add }`
+  slows every stroke a little at its own two ends, which long lines want.
+- **Lifts and pauses.** `/Lift` (0.05) is the seconds between two strokes,
+  and between two entries. In a drawing whose strokes are far apart the
+  pen would cross the page in a frame or two: `/Lift [0.05 2500]` adds the
+  time the way takes at 2500 units a second. A number in the list is the
+  whole gap instead: leave one after each idea.
 - **The pen.** `plan paintpen` gives `x y k down true` from the start of
   the first stroke to the end of the last, on its way to the next stroke
   while it is up (`painttip` is `false` there, so a pen drawn with it
   blinks at every lift). `k` finds the stroke: `plan /Strokes get k get
-  /colour get`.
-- **A pen's lines, not outlines.** `sgpath` (letters) and `mkpath` (TeX)
-  are single lines. `(text) false charpath capture` works, but a font's
+  /colour get`. Before the first stroke and after the last it is `false`:
+  bring the pen in to the first stroke's `/From` and take it away from the
+  last one's `/To`, by their `/At` and `/Until`
+  (`gallery/directions/` does, and changes pens the same way).
+- **A pen's lines, not outlines.** PSCat's `(text) x y << /Size 40 /Seed 2
+  >> sgpath` (letters, from the left end of the baseline; also `/Slant`
+  degrees, and `/Jitter`, 0.016 of the size) and `mkpath` (TeX) are single
+  lines; `psanim api` does not list PSCat's words. To centre a word, build
+  it at 0 0, take its `pathbbox`, and build it again in its place. `(text) false charpath capture` works, but a font's
   letters are outlines: each edge is a closed ring, and the pen traces
   round them. Written that way, keep `/Paint` a thin line.
 - **Strokes are data.** They come in the order the path was built; reverse

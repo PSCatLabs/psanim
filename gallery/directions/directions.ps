@@ -1,0 +1,173 @@
+%!PS
+% Poster: 27
+% Directions
+%
+% Somebody draws a friend the way to their house: the station, the road,
+% the church to turn at, the bridge, the hill, and then the route itself
+% in red.
+%
+% Techniques
+%   - Every line is a path taken by pkink's `capture`: the pen's strokes,
+%     each with its length. A `paintplan` writes them at the speed of a
+%     hand, lettering slower than long lines, with a pause (a number in
+%     the plan) after each thing is said.
+%   - The film is as long as its writing: `/Duration plan /End get`.
+%     Change a word and everything after it moves.
+%   - The pen is at `paintpen`, on the paper while a stroke is drawn and
+%     on its way to the next while it is up. Coming, going and changing
+%     pens use the ends and the times of the strokes, which the plan has.
+%   - Persistent canvas: a stroke is kept once, when it is finished, and
+%     shown in the overlay until then.
+
+/pkink use
+(lib/handscript.ps) run (lib/strokeglyphs.ps) run
+
+% ------------------------------------------------------------- the drawing
+% ------------------------------------------------------------- the drawing
+% Each of these builds a path, in the order and direction a hand takes.
+/hand {                                         % (text) x y size seed ->
+  /hd-seed exch def /hd-size exch def << /Size hd-size /Seed hd-seed >> sgpath
+} def
+
+/station {
+  92 176 moveto 90 122 lineto 214 120 lineto 214 176 lineto       % the walls
+  78 174 moveto 152 218 lineto 230 176 lineto closepath           % the roof
+  140 121 moveto 140 152 lineto 166 152 lineto 166 121 lineto     % the door
+  56 102 moveto 252 98 lineto 56 90 moveto 252 86 lineto          % the rails
+  0 1 7 { 24 mul 72 add dup 108 moveto 5 sub 80 lineto } for
+} def
+/road {
+  240 164 moveto 380 168 430 210 446 300 curveto
+  460 384 540 398 660 380 curveto 800 356 880 376 968 470 curveto
+  240 134 moveto 400 134 466 190 478 292 curveto
+  488 358 560 366 652 350 curveto 810 322 906 344 994 450 curveto
+} def
+/church {
+  330 330 moveto 330 390 lineto 292 414 lineto 254 390 lineto 254 332 lineto 330 330 lineto
+  330 330 moveto 372 330 lineto 372 440 lineto 351 492 lineto 330 440 lineto 330 390 lineto
+  351 492 moveto 351 524 lineto 341 512 moveto 361 512 lineto     % the cross
+  358 410 moveto 351 410 7 0 360 arc                              % the clock
+} def
+/river {
+  632 566 moveto 606 506 660 474 632 402 curveto
+  680 562 moveto 654 506 706 464 682 398 curveto
+  624 330 moveto 600 270 660 230 628 150 curveto
+  672 324 moveto 650 270 708 226 676 146 curveto
+} def
+/bridge {
+  606 394 moveto 634 412 680 408 706 384 curveto
+  600 344 moveto 628 330 672 326 700 330 curveto
+} def
+/hill { 830 512 moveto 920 520 950 542 1040 542 curveto 1130 542 1180 520 1236 478 curveto } def
+/house {
+  1010 543 moveto 1010 600 lineto 1096 600 lineto 1096 541 lineto
+  996 596 moveto 1052 648 lineto 1112 596 lineto closepath
+  1040 543 moveto 1040 572 lineto 1062 572 lineto 1062 543 lineto
+  1078 626 moveto 1078 656 lineto 1092 656 lineto 1092 614 lineto
+  1086 668 moveto 1070 682 1106 688 1090 706 curveto              % smoke
+} def
+/trees {
+  /p { ty add exch tx add exch } def
+  [ [806 206] [868 236] [842 158] ] { aload pop /ty exch def /tx exch def
+    0 0 p moveto 1 24 p lineto
+    0 24 p moveto -26 22 p -24 50 p -10 50 p curveto -8 72 p 18 70 p 16 52 p curveto
+      32 48 p 26 22 p 0 24 p curveto
+  } forall
+} def
+/route {                                        % dashes along the middle of the road
+  newpath 252 149 moveto 390 151 448 200 462 296 curveto 474 371 550 382 656 365 curveto
+    805 339 893 360 1000 484 curveto 1022 508 1036 516 1046 532 curveto
+  [ 0 1 23 { 23.5 div dup pathpoint pop 3 -1 roll 0.026 add pathpoint pop } for ]
+  newpath 0 4 2 index length 4 sub { /i exch def
+    dup i get 1 index i 1 add get moveto dup i 2 add get 1 index i 3 add get lineto
+  } for pop
+} def
+
+% -------------------------------------------------------------- the writing
+/pencolours << /blue [0.13 0.18 0.36] /red [0.80 0.18 0.12] >> def
+/line {                                         % u /colour width ->
+  setlinewidth pencolours exch get aload pop setrgbcolor
+  0 exch trimpath 1 setlinecap 1 setlinejoin stroke
+} def
+% The current path, written: lettering slowly, a drawing's long lines faster.
+/entry {                                        % /colour speed lift width ->
+  /en-w exch def /en-l exch def /en-s exch def /en-c exch def
+  << /Write capture /Speed en-s /Lift en-l /Ease { dup /smooth ease 0.4 mul exch 0.6 mul add }
+     /Paint [ en-c en-w /line cvx ] cvx /pen en-c >>
+} def
+/letters { /blue 480 0.06 2.6 entry } def
+/drawing { /blue 640 [0.07 2200] 2.6 entry } def     % a longer way takes a longer lift
+/redpen  { /red  480 0.06 4 entry } def
+
+/plan [
+  0.8
+  newpath (how to find us) 74 622 58 3 hand letters
+  0.2 newpath 76 602 moveto 190 607 300 597 426 605 curveto drawing
+  0.6 newpath station drawing
+  0.3 newpath (the station) 70 40 34 4 hand letters
+  0.6 newpath road drawing
+  0.5 newpath church drawing
+  0.3 newpath (right at the church) 150 268 30 8 hand letters
+  0.5 newpath river drawing
+  0.2 newpath bridge drawing
+  0.3 newpath (over the bridge) 700 436 30 6 hand letters
+  0.5 newpath trees drawing
+  0.4 newpath hill drawing
+  0.4 newpath house drawing
+  0.3 newpath (us!) 1138 586 34 9 hand letters
+  1.6 newpath route redpen
+  0.8 newpath (the kettle is on) 900 84 40 14 hand redpen
+  3.2                                           % and a moment to read it
+] paintplan def
+
+<< /Size [1280 720] /FPS 30 /Persist true /Background [0.965 0.945 0.895]
+   /Duration plan /End get
+   /Title (Directions)
+   /Description (A hand draws a friend the way from the station: the road, the church, the bridge, the hill, and then the route in red.)
+>> animation
+
+% ---------------------------------------------------------------- the pen
+/pen {                                          % x y /colour up ->     its point up above x y
+  /up exch def /pc exch def
+  gsave translate
+    % its shadow falls further from it as it lifts
+    0.10 setalpha 0 setgray
+    newpath up 1.6 mul 2 add up neg 2 sub moveto 150 58 rlineto 12 -14 rlineto closepath fill
+    1 setalpha
+    0 up translate 50 rotate
+    0.80 0.70 0.42 setrgbcolor newpath 0 0 moveto 26 6 lineto 26 -6 lineto closepath fill     % the nib
+    pencolours pc get aload pop setrgbcolor [ 24 -8 150 16 ] 7 roundpath fill                 % the barrel
+    1 setgray 0.35 setalpha 6 setlinewidth 1 setlinecap 40 3 moveto 160 3 lineto stroke
+    0.8 0.7 0.42 setrgbcolor 1 setalpha 64 -8 5 16 rectfill
+  grestore
+} def
+% The hand comes in from the corner of the page and goes out by it: away is
+% 0 on the page, 1 out of sight.
+/carried {                                      % [x y] /colour away ->
+  /aw exch /smooth ease def /pc exch def
+  aw exch dup aload pop 700 sub exch 820 add exch 2 array astore between aload pop pc 7 pen
+} def
+/stroke# { plan /Strokes get exch get } def
+/lastone plan /Strokes get length 1 sub def
+
+/scene { plan paintkept } def
+/overlay {
+  plan paintlive
+  plan paintpen {
+    { stroke# /pen get 0 pen } {                % down, on its stroke
+      dup stroke# /next exch def 1 sub stroke# /prev exch def
+      next /pen get prev /pen get eq { next /pen get 7 pen } {
+        pop pop                                 % up, for the other pen: one leaves, one comes
+        now prev /Until get sub 0.7 div dup 1 lt
+          { prev /To get exch prev /pen get exch carried } { pop } ifelse
+        next /At get now sub 0.7 div dup 1 lt
+          { next /From get exch next /pen get exch carried } { pop } ifelse
+      } ifelse
+    } ifelse
+  } {                                           % before the first stroke, and after the last
+    now 0 stroke# /At get lt
+      { 0 stroke# /first exch def  first /From get first /pen get first /At get now sub 0.5 div 0 1 clamp carried }
+      { lastone stroke# /last exch def  last /To get last /pen get
+        now last /Until get sub 0.35 sub 0.9 div 0 1 clamp carried } ifelse
+  } ifelse
+} def
