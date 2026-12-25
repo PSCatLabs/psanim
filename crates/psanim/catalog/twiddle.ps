@@ -23,6 +23,7 @@
 /Until 0 param /tw-until exch def          % seconds into his clock when the tempo's music stops (0: it never does)
 /Accents [1 0.5 0.8 0.5] param /tw-acc exch def   % loudness of beat after beat, cycled (a bar, or a whole song), times /Level
 /Level 0.9 param /tw-level exch def        % loudness 0..1, or a signal name to read it from (/level)
+/Range [0 1] param /tw-range exch def      % with /Beat: the /Level readings he takes as silent and as loudest. A song keeps to a part of the scale ([0.55 0.72]); given it, his hops follow its quiet and its loud
 /Beat /none param /tw-track exch def       % an event track to dance to instead of the tempo (/beat, via --signals); /audio: the audio feed's beats (pkaudio)
 /Period 0.5 param /tw-period exch def      % with /Beat: about how long a beat is, in seconds
 tw-track /audio eq { /pkaudio use } if
@@ -56,6 +57,15 @@ tw-track /audio eq { /pkaudio use } if
 % beat index, seconds since it, beat length, this beat's loudness, the
 % last beat's (he sings it), and whether there is music at all.
 /tw-level-now { tw-level type /nametype eq { tw-level signal } { tw-level } ifelse 0 max 1 min } def
+% k tw-loudof 0..1: how loud beat k of the track is, within /Range: /Level
+% as it read 0.05 s after the beat (the attack is in it by then; up to that
+% moment, as it reads now), so a step keeps its height however the level moves under it
+/tw-loudof {
+  tw-level type /nametype eq {
+    tw-track exch eventtime 0.05 add signaltime min tw-level exch signalat
+  } { pop tw-level } ifelse
+  tw-range 0 get sub tw-range 1 get tw-range 0 get sub 1e-6 max div 0 max 1 min
+} def
 % With /Beat /audio he listens to the audio contract (docs/audio.md)
 % through pkaudio, as twiddle's buddy mode does: awake while there is
 % sound, a step on each beat, each as long as the tempo's beat while pkaudio
@@ -117,8 +127,8 @@ tw-track /audio eq { /pkaudio use } if
     /bl tw-period def
     /nb tw-track eventcount 1 sub def
     /since tw-track sinceevent def
-    /loud tw-level-now def
-    /sing nb 0 gt { loud } { 0 } ifelse def
+    /loud nb 0 ge { nb tw-loudof } { 0 } ifelse def
+    /sing nb 0 gt { nb 1 sub tw-loudof } { 0 } ifelse def
   } {
     tw-bpm 0 gt {
       /bl 60 tw-bpm div def
