@@ -8,9 +8,11 @@
 % saying why. The line has an arrowhead between each step and the next.
 % An optional path back (a rollback, a retry) is drawn beside the column
 % with its label, travelled after the main run, and said in one line or two
-% under the step it leaves from. It ends on the whole picture with a
-% one-line summary under the steps. Its length follows from the text:
-% more steps and longer lines make a longer film.
+% under the step it leaves from. The steps below move down to make room for
+% the reason, and for the path back's line, just before each comes in. The
+% film ends on the whole picture with a one-line summary under the steps.
+% Its length follows from the text: more steps and longer lines make a
+% longer film.
 %
 % To use it: copy this file, change only the CONTENT block below, then
 % `psanim check film.ps`, `psanim check film.ps --all` and
@@ -120,8 +122,11 @@ pr-hasloop {
 % ---- time, from the text ------------------------------------------------------
 % Reading takes about 0.24 s a word. At each step the token arrives, the
 % step's line rises in and is read, and the walk moves on after half a
-% second's rest; at the key step its reason follows the line. The finished
-% picture holds, still, for 2.5 s once the summary has been read.
+% second's rest; at the key step its reason follows the line. Room kept
+% from the start for a sentence under a step (the reason, the path back's)
+% would be a hole in the column, so the steps below move down when it is
+% due, and it comes in once they have. The finished picture holds, still,
+% for 2.5 s once the summary has been read.
 % Every step and beat starts on a frame (of 30 a second, the template's
 % rate, with the film placed at 0), so each entrance's first frame shows
 % it a whole frame in, never a sliver of it, too faint to read.
@@ -133,13 +138,19 @@ pr-hasloop {
 /pr-rest 0.5 def                                                 % after a line has been read
 /pr-hold 2.5 def                                                 % the finished picture, still
 /pr-onframe { 30 mul 0.001 sub ceiling 30 div } def              % seconds -> the next whole frame
-/pr-whyat pr-move pr-in add steps key get 1 get pr-read add pr-onframe def   % into the key step: its reason arrives
+/pr-opendur 0.6 def                                              % the steps below a sentence moving down for it
+/pr-whyopens key pr-n 1 sub lt def                               % the reason has steps below it
+/pr-backopens pr-hasloop { pathback 0 get pr-n 1 sub lt } { false } ifelse def   % and so has the path back's sentence
+/pr-whyat pr-move pr-in add steps key get 1 get pr-read add
+  pr-whyopens { pr-opendur add } if pr-onframe def               % into the key step: its reason arrives
 /pr-stepdurs [ 0 1 pr-n 1 sub { /pr-j exch def                   % seconds at each step
   pr-move pr-in add steps pr-j get 1 get pr-read add pr-rest add
-  pr-j key eq { pr-in add why pr-read add } if pr-onframe } for ] def
+  pr-j key eq { pr-in add why pr-read add pr-whyopens { pr-opendur add } if } if pr-onframe } for ] def
 /pr-builddur pr-n pr-gap mul pr-in add 0.6 add pr-onframe def
 /pr-walkdur 0 pr-stepdurs { add } forall def
-/pr-loopdur pr-hasloop { 0.8 pr-in add pathback 3 get pr-read add pr-rest add pr-onframe } { 0 } ifelse def
+/pr-keyat 0 0 1 key 1 sub { pr-stepdurs exch get add } for def   % into the walk: the key step begins
+/pr-backat 0.8 pr-backopens { pr-opendur add } if def             % into the path back: its sentence arrives
+/pr-loopdur pr-hasloop { pr-backat pr-in add pathback 3 get pr-read add pr-rest add pr-onframe } { 0 } ifelse def
 /pr-closedur pr-in summary pr-read add pr-hold add def
 /pr-total 0.8 pr-builddur add pr-walkdur add pr-loopdur add pr-closedur add def
 pr-total 90 gt { [ (the film would run ) pr-total cvi ( s; this template stops at 90 s: shorten the lines) ] pr-cats pr-fail } if
@@ -278,9 +289,11 @@ pr-fit pr-textsize gt pr-textsize 4.4 vmin lt and
 pr-fit pr-textsize lt { /pr-textsize pr-fit def } if              % past 3 vmin: refused below
 /pr-whylines why pr-textsize pr-wrap def                          % in the column as it is now
 /pr-backlines pr-textsize pr-backwrap def
+/pr-whyopen 1 def  /pr-backopen 1 def                             % how much of the room for each is open: the scene
+                                                                  % sets them; 1 is the finished picture
 /pr-rowtop { % i -> top of row i (i = n: the bottom of the steps)
   dup pr-pitch mul pr-top exch sub
-  1 index key gt { pr-whyh sub } if exch pr-from gt { pr-backh sub } if } def
+  1 index key gt { pr-whyh pr-whyopen mul sub } if exch pr-from gt { pr-backh pr-backopen mul sub } if } def
 /pr-rowy { pr-rowtop pr-pitch sub } def                           % i -> bottom of row i's line
 /pr-midy { pr-rowy pr-pitch 2 div add } def                       % i -> its middle
 /pr-node { % i -> the box of step i's node
@@ -354,6 +367,16 @@ pr-textsize 3 vmin lt {
 % ---- the film ----------------------------------------------------------------
 /scene {
   ground
+  % the room for the reason and for the path back's sentence, first of
+  % all, since the steps are placed by it: none until each is due
+  pr-whyopens {
+    /pr-whyopen 0 def
+    /walk { /pr-whyopen pr-keyat pr-whyat add dup pr-opendur sub exch /cubic-inout tween def } frombeat
+  } if
+  pr-backopens {
+    /pr-backopen 0 def
+    /back { /pr-backopen 0.8 dup pr-opendur add /cubic-inout tween def } frombeat
+  } if
   % the heading arrives and stays: modest, top left
   /open { [/rise pr-in] { heading pr-head /title heading-size face /fg ink /w showin } entering } frombeat
   % the steps arrive down the column as the line draws on
@@ -390,16 +413,16 @@ pr-textsize 3 vmin lt {
   % after the walk the token rests on the last step
   /walk { pr-walkdur { pr-n 1 sub pr-station pr-token } after } frombeat
   % the path back: drawn, labelled, travelled, and its sentence under the
-  % step it leaves from; it all stays
+  % step it leaves from (the steps below have made room for it); it all stays
   pr-hasloop {
     /back {
       /accent2 ink 0.6 vmin setlinewidth pr-loopcurve 0 0.8 /cubic-inout tween arrow
       [/fade pr-in] { pr-looplabel } entering
-      0.8 1.8 {                                                    % something travels it
+      pr-backat dup 1 add {                                        % something travels it
         pr-loopcurve 0 1 /cubic-inout tween {
           /accent2 ink 0 0 1.4 vmin 0 0.15 ramp 0.85 1 ramp sub mul disc } onpath newpath
       } during
-      0.8 [/rise pr-in] { pr-backline } enters
+      pr-backat [/rise pr-in] { pr-backline } enters
     } frombeat
   } if
   % the summary, on the whole picture
