@@ -9,8 +9,11 @@
 %   box [x0 x1] [y0 y1] plotframe      where the plot is and what it spans
 %   << ... >> plotaxes                   axes, ticks, grid
 %   [v ...] << /Grow u >> bars         columns        ... hbars: rows, rankable
+%   [[a b] ...] << /Stack true >> bars   parts of each bar, stacked; or side by side
 %   [[x y] ...] plotline               a path through data: stroke it, trim it
 %   [v ...] box << /Grow u >> donut
+%   [v ...] box << >> waffle           counted cells
+%   box [v0 v1] << >> ruler            a number line, with no plot frame
 /pkstage use /pkmotion use /pktype use /pkdiagram use
 
 /.plot << /x 0 /y 0 /w 100 /h 100 /x0 0 /x1 1 /y0 0 /y1 1 >> def
@@ -31,6 +34,19 @@
     x0 sub x1 x0 sub div w mul x add exch
   end
 } bind def
+% [x0 x1] [y0 y1] plotregion -> box     the part of the canvas that range of
+%   the data takes up, for a word that takes a box: `spotlight`, `lookat`
+/plotregion { 2 array astore { aload pop .plotregion } /plotregion .guarded } bind def
+/.plotregion {
+  2 /plotregion .sized exch 2 /plotregion .sized exch
+  aload pop 3 -1 roll aload pop        % y0 y1 x0 x1
+  exch 4 -1 roll plotpoint             % y1 x1 X0 Y0
+  4 2 roll exch plotpoint              % X0 Y0 X1 Y1
+  6 dict begin
+    /rg-y1 exch def /rg-x1 exch def /rg-y0 exch def /rg-x0 exch def
+    [ rg-x0 rg-x1 min rg-y0 rg-y1 min rg-x1 rg-x0 sub abs rg-y1 rg-y0 sub abs ]
+  end
+} bind def
 % The box given to plotframe is the data rectangle: tick labels and axis
 % titles are drawn outside it (about 3 x /Size to the left and below), so
 % inset the box from the page.
@@ -38,7 +54,8 @@
 %    /Fade true   while the range moves, ticks cross-fade between round steps instead of jumping
 %    /XValues [ ... ] /YValues [ ... ]   ticks exactly here instead of round numbers
 %    /XNames [ (a) (b) ... ]   names under evenly spaced slots instead of numbers
-%    /XLabel (text) /YLabel (text) /Size s >> plotaxes -
+%    /XLabel (text) /YLabel (text) /Size s
+%    /YLabelAt /top   the y title level, above the axis, instead of on its side >> plotaxes -
 /plotaxes {
   24 dict begin
     /ax-o exch def
@@ -101,8 +118,12 @@
           ax-x ax-w 2 div add ax-y ax-size 3.4 mul sub moveto ax-o /XLabel get showcenter
         } if
         ax-o /YLabel known {
-          gsave ax-x ax-size 4.6 mul sub ax-y ax-h 2 div add translate 90 rotate
-            0 0 moveto ax-o /YLabel get showcenter grestore
+          ax-o /YLabelAt /side .opt /top eq {
+            ax-x ax-y ax-h add ax-size 1.1 mul add moveto ax-o /YLabel get show
+          } {
+            gsave ax-x ax-size 4.6 mul sub ax-y ax-h 2 div add translate 90 rotate
+              0 0 moveto ax-o /YLabel get showcenter grestore
+          } ifelse
         } if
         1 setalpha
       grestore
@@ -132,7 +153,9 @@
 %      /Accent [i ...]  the opposite: every bar muted but these
 %      /Count true   value labels count up as the bars grow (by default they
 %                    show the true value, fading in) >>
-/bars {
+%   [ [part ...] ... ] opts bars -   a bar of parts for each: see .partbars
+/bars { 1 index .parted { /bars .partbars } { /bars .flatonly .plainbars } ifelse } bind def
+/.plainbars {
   32 dict begin
     /bs-o exch def /bs-v exch def
     /bs-n bs-v length def
@@ -217,7 +240,9 @@
 %      /Prefix () /Suffix () /Names [ (a) ... ]   written left of the bars
 %      /Ranks [r ...]   the row each bar sits in (fractions slide between
 %                       rows): `values ranks` orders them largest first >>
-/hbars {
+%   [ [part ...] ... ] opts hbars -   a row of parts for each: see .partbars
+/hbars { 1 index .parted { /hbars .partbars } { /hbars .flatonly .plainhbars } ifelse } bind def
+/.plainhbars {
   32 dict begin
     /bs-o exch def /bs-v exch def
     /bs-n bs-v length def
@@ -254,6 +279,486 @@
     grestore
   end
 } bind def
+% --- bars made of parts, cells, a ruler ------------------------------------------
+% These work everything out first, as a list of marks, and then draw it: a word
+% that fails has drawn nothing (see .guarded).
+%
+% v .parted -> bool     an array with an array in it: bars of parts
+/.parted {
+  dup type /arraytype eq
+    { false exch { type /arraytype eq { pop true exit } if } forall } { pop false } ifelse
+} bind def
+% [v ...] opts /word .flatonly -> [v ...] opts     a typecheck when options for
+%   parts come with values that have none: one stack is [ [a b c] ], not [a b c]
+/.flatonly {
+  1 index /Stack false .opt 2 index /Parts [] .opt length 0 gt or 3 index length 0 gt and
+    { errordict /typecheck get exec } if pop
+} bind def
+% [v ...] u .stacked -> [ a0 b0 a1 b1 ... ]     where each part of a stack starts
+%   and ends when the whole is at u: parts above zero pile up from it, parts
+%   below zero pile down, so on each side the last end is the side's sum
+/.stacked {
+  6 dict begin
+    /st-u exch def /st-up 0 def /st-dn 0 def
+    [ exch { st-u mul dup 0 ge
+        { st-up exch 1 index add dup /st-up exch def }
+        { st-dn exch 1 index add dup /st-dn exch def } ifelse } forall ]
+  end
+} bind def
+% The colours of parts when none are given: the status roles come last, so
+% that three or four parts do not read as good and bad.
+/.partroles [ /accent /accent2 /accent3 /muted /good /bad ] def
+% role-or-array i .rolergb -> [r g b]     one colour for all, or one per part
+/.rolergb {
+  exch dup type /arraytype eq {
+    dup 0 get type dup /nametype eq exch /arraytype eq or
+      { exch 1 index length mod get } { exch pop } ifelse
+  } { exch pop } ifelse
+  [ exch rgbof ]
+} bind def
+% [r g b] .luma -> y            relative luminance, as WCAG has it
+/.luma {
+  3 dict begin
+    /lu-y 0 def /lu-k [ 0.2126 0.7152 0.0722 ] def /lu-i 0 def
+    { dup 0.03928 le { 12.92 div } { 0.055 add 1.055 div 2.4 exp } ifelse
+      lu-k lu-i get mul lu-y add /lu-y exch def /lu-i lu-i 1 add def } forall
+    lu-y
+  end
+} bind def
+% [r g b] .onfill -> [r g b]    the theme's /fg or /bg, whichever reads better on it
+/.onfill {
+  5 dict begin
+    .luma 0.05 add /of-y exch def
+    /of-c { .luma 0.05 add of-y div dup 1 lt { 1 exch div } if } def
+    /of-f [ /fg rgbof ] def /of-b [ /bg rgbof ] def
+    of-f of-c of-b of-c ge { of-f } { of-b } ifelse
+  end
+} bind def
+% [ mark ... ] .drawmarks -     [ r g b alpha x y w h ] is a rectangle,
+%   [ r g b alpha x y radius null ] a disc, [ r g b alpha font x y (text) ] type
+/.drawmarks {
+  1 dict begin
+    /dm-a currentalpha def             % the marks fade with what they are drawn in
+    { aload pop 8 4 roll dm-a mul setalpha setrgbcolor
+      dup type /stringtype eq { 4 1 roll moveto setfont show }
+        { dup null eq { pop disc } { rectfill } ifelse } ifelse } forall
+  end
+} bind def
+% (text) font .textwide -> w
+/.textwide { gsave setfont stringwidth pop grestore } bind def
+% [ (name) ... ] [ y ... ] x size alpha colours disc? .keymarks -> mark ...     names
+%   down a column at x, each at its height with a square (or disc) of its colour
+/.keymarks {
+  12 dict begin
+    /ky-d exch def /ky-c exch def /ky-a exch def /ky-s exch def /ky-x exch def /ky-y exch def /ky-n exch def
+    /ky-f /body ky-s .fontof def /ky-fg [ /fg rgbof ] def
+    0 1 ky-n length 1 sub { /ky-i exch def
+      [ ky-c ky-i get aload pop ky-a
+        ky-d { ky-x ky-s 0.36 mul add ky-y ky-i get ky-s 0.38 mul null }
+             { ky-x ky-y ky-i get ky-s 0.36 mul sub ky-s 0.72 mul dup } ifelse ]
+      [ ky-fg aload pop ky-a ky-f ky-x ky-s 1.1 mul add ky-y ky-i get ky-s 0.36 mul sub ky-n ky-i get ]
+    } for
+  end
+} bind def
+% [v ...] /word .numbers -     a typecheck from the word unless they all are
+/.numbers {
+  exch { type dup /integertype eq exch /realtype eq or not { errordict /typecheck get exec } if } forall pop
+} bind def
+/.strings {
+  exch { type /stringtype ne { errordict /typecheck get exec } if } forall pop
+} bind def
+% [v ...] n /word .sized -> [v ...]     an error from the word unless they are n
+%   numbers: `aload pop` on a box of three would take what lies under it
+/.sized {
+  2 index type /arraytype ne { errordict /typecheck get exec } if
+  2 index length 2 index ne { errordict /rangecheck get exec } if
+  2 index 1 index .numbers pop pop
+} bind def
+% [y ...] gap lo hi .spreaddown -> [y' ...]     `.spread` for a list that runs
+%   down the canvas: values that tie are put in order downwards
+/.spreaddown {
+  neg exch neg 4 -1 roll [ exch { neg } forall ] 4 1 roll .spread [ exch { neg } forall ]
+} bind def
+% i [i ...] .among -> bool
+/.among { false exch { 2 index eq or } forall exch pop } bind def
+
+% [ [part ...] ... ] opts /bars-or-/hbars .partbars -     a bar for each inner
+%   array: its parts side by side, or with /Stack true end to end.
+%   << /Stack true     parts above zero pile up from it, parts below pile down.
+%                      A bar grows as one, so its parts add up in every frame
+%      /Roles [ ... ]  one per part (.partroles)   /Dim /Accent [i ...]   bars,
+%                      paled so that their parts still show
+%      /Values true   each part's number: on it in a stack, where it fits; at
+%                      its end side by side    /Total true   the sum at a stack's end
+%      /Parts [ (name) ... ]   the parts named: right of the frame (level with the
+%                      last stack's parts), above it for hbars
+%      and the options of flat values >>
+/.partbars { dup 4 1 roll 3 array astore exch { aload pop .partbars0 } exch .guarded } bind def
+/.partbars0 {
+  100 dict begin
+    /pb-word exch def /pb-o exch def /pb-v exch def
+    /pb-hz pb-word /hbars eq def
+    /pb-stack pb-o /Stack false .opt def
+    /pb-n pb-v length def
+    pb-v { dup type /arraytype ne { pb-word errordict /typecheck get exec } if pb-word .numbers } forall
+    /pb-m 0 pb-v { length max } forall def
+    /pb-u pb-o /Grow 1 .opt 0 1 clamp def
+    plotbox aload pop /pb-h exch def /pb-w exch def /pb-y exch def /pb-x exch def
+    /pb-slot pb-hz { pb-h pb-o /Rows pb-n .opt } { pb-w pb-n } ifelse 1 max div def
+    /pb-bt pb-slot 1 pb-o /Gap 0.3 .opt sub mul def             % a bar's thickness
+    /pb-hair 0.3 vmin def                                       % between two parts
+    % bars start at zero, or at the end of the value axis nearest it
+    pb-hz { /.plot .mine /x0 get /.plot .mine /x1 get } { /.plot .mine /y0 get /.plot .mine /y1 get } ifelse
+    2 copy gt /pb-rev exch def                                  % larger values left, or down
+    2 copy min /pb-lo exch def max /pb-hi exch def
+    /pb-base 0 pb-lo pb-hi clamp def
+    % v sign .. v'      v no nearer zero than the base, on its side of zero; an axis
+    % that stops short of zero has no other side
+    /pb-side {
+      0 ge { pb-base 0 lt { pop pb-base } { pb-base max } ifelse }
+           { pb-base 0 gt { pop pb-base } { pb-base min } ifelse } ifelse
+    } def
+    /pb-at pb-hz { { 0 plotpoint pop } } { { 0 exch plotpoint exch pop } } ifelse def
+    /pb-text { pb-o /Prefix () .opt exch pb-o /Decimals 0 .opt fmtnum strcat pb-o /Suffix () .opt strcat } def
+    /pb-size pb-o /Size pb-hz { pb-bt 0.5 mul 3 vmin min } { 2.2 vmin } ifelse .opt def
+    % side by side: each part's place in the bar, and numbers no wider than it
+    /pb-pitch pb-bt pb-m 1 max div def
+    /pb-pt pb-pitch pb-hair pb-pitch 0.2 mul min sub def
+    /pb-nsize pb-stack pb-o /Size known or { pb-size } {
+      pb-hz { pb-pt 0.85 mul } {
+        % by the digits of the axis's largest number, between one count of
+        % digits and the next as it grows, so a moving range changes no size at once
+        /pb-tf /title 100 .fontof def
+        /pb-dg pb-lo abs pb-hi abs max 1 max log def /pb-dk pb-dg floor def
+        % (and room for a minus sign, the more of it the more of the axis is below zero)
+        /pb-dm 0 pb-lo sub pb-hi pb-lo sub div 10 mul 0 1 clamp def
+        /pb-dw { 10 exch exp dup pb-text pb-tf .textwide exch neg pb-text pb-tf .textwide pb-dm 3 1 roll between } def
+        pb-dg pb-dk sub pb-dk pb-dw pb-dk 1 add pb-dw between
+        100 div pb-pitch 0.94 mul exch div
+      } ifelse pb-size min
+    } ifelse def
+    /pb-values pb-o /Values true .opt pb-stack pb-o /Size known or pb-o /Values known or /pb-asked 1 index def pb-nsize 1.2 vmin gt or and def
+    % too small to read, they are left out, and fade on the way there
+    /pb-nal pb-asked { 1 } { pb-nsize 1.2 vmin sub 0.2 vmin div 0 1 clamp } ifelse def
+    /pb-total pb-stack pb-o /Total pb-o /Values true .opt .opt and def
+    /pb-font /title pb-nsize .fontof def
+    /pb-fg [ /fg rgbof ] def
+    /pb-roles pb-o /Roles known { pb-o /Roles get } { pb-o /Role .partroles .opt } ifelse def
+    /pb-ranks pb-o /Ranks [ 0 1 pb-n 1 sub { } for ] .opt def
+    /pb-parts pb-o /Parts [] .opt def pb-parts pb-word .strings
+    % the names of a stack's parts go level with the last one's, where it will
+    % stand, and come in as it rises
+    /pb-key null def
+    0 1 pb-n 1 sub { /pb-i exch def
+      pb-v pb-i get length 0 gt {
+        % a stack with nothing above zero runs down from it, its zeros too, and
+        % one of zeros alone runs the way the axis does
+        pb-v pb-i get dup 0 exch { max } forall 0 gt
+          1 index 0 exch { min } forall 0 ge pb-hi 0 gt and or
+          { 1 .stacked false } { -1 .stacked [ exch { neg } forall ] true } ifelse
+        pb-rev xor /pb-keydn exch def /pb-key exch def
+        /pb-keyal pb-i pb-n pb-u pb-o /Stagger 0.6 .opt pb-o /Ease /cubic-out .opt .growth 0 1 clamp def
+      } if
+    } for
+    % a b c t .. x y w h     from a to b along the values, t thick from c across them
+    /pb-rect {
+      /pb-t exch def /pb-c exch def /pb-b exch def /pb-a exch def
+      pb-hz { pb-a pb-b min pb-c pb-b pb-a sub abs pb-t } { pb-c pb-a pb-b min pb-t pb-b pb-a sub abs } ifelse
+    } def
+    % (text) at positive middle .. x y     a number just past a bar's end
+    /pb-past {
+      /pb-mid exch def pb-rev xor /pb-up exch def /pb-end exch def /pb-tw exch pb-font .textwide def
+      pb-hz {
+        pb-end pb-up { pb-nsize 0.4 mul add } { pb-nsize 0.4 mul sub pb-tw sub } ifelse pb-mid pb-nsize 0.36 mul sub
+      } {
+        pb-mid pb-tw 2 div sub pb-end pb-up { pb-nsize 0.5 mul add } { pb-nsize 1.2 mul sub } ifelse
+      } ifelse
+    } def
+    /pb-marks [
+      0 1 pb-n 1 sub { /pb-i exch def
+        /pb-row pb-v pb-i get def
+        /pb-ui pb-i pb-n pb-u pb-o /Stagger 0.6 .opt pb-o /Ease /cubic-out .opt .growth def
+        /pb-al pb-ui 0 1 clamp def
+        /pb-c0 pb-hz { pb-y pb-h add pb-ranks pb-i get 1 add pb-slot mul sub } { pb-x pb-i pb-slot mul add } ifelse
+          pb-slot pb-bt sub 2 div add def
+        pb-ui 0 gt pb-hz and pb-o /Names known and {
+          /pb-s pb-o /Names get pb-i get def [ pb-s ] pb-word .strings
+          /pb-nf /body pb-size .fontof def
+          [ pb-fg aload pop pb-al pb-nf
+            pb-x pb-size 0.5 mul sub pb-s pb-nf .textwide sub pb-c0 pb-bt 2 div add pb-size 0.36 mul sub pb-s ]
+        } if
+        pb-ui 0 gt pb-row length 0 gt and {
+          /pb-pale pb-i pb-o /Dim [] .opt .among pb-o /Accent known { pb-i pb-o /Accent get .among not or } if def
+          /pb-num { pb-o /Count false .opt { pb-ui mul } if pb-text } def
+          /pb-e pb-row pb-ui .stacked def
+          0 1 pb-row length 1 sub { /pb-j exch def
+            /pb-val pb-row pb-j get def
+            /pb-rgb pb-roles pb-j .rolergb def
+            pb-pale { /pb-rgb pb-rgb /bg 0.72 mixink def } if
+            pb-stack {
+              /pb-from pb-e pb-j 2 mul get def /pb-to pb-e pb-j 2 mul 1 add get def
+              /pb-from pb-from pb-val pb-side def /pb-to pb-to pb-val pb-side def
+              pb-from pb-to ne {
+                /pb-p pb-from pb-at def /pb-q pb-to pb-at def
+                % the gap comes off the inner end, so the outer one is where the sum is
+                pb-from pb-base ne {
+                  /pb-p pb-hair pb-q pb-p sub abs 2 div min pb-q pb-p lt { neg } if pb-p add def
+                } if
+                [ pb-rgb aload pop 1 pb-p pb-q pb-c0 pb-bt pb-rect ]
+                pb-values {
+                  /pb-s pb-val pb-num def /pb-tw pb-s pb-font .textwide pb-nsize 0.5 mul add def
+                  /pb-room pb-q pb-p sub abs def
+                  % on the part if there is room for it: never part of the way, since
+                  % data at rest would then hold a number too faint to read
+                  pb-hz { pb-nsize pb-bt le pb-tw } { pb-tw pb-bt le pb-nsize 1.1 mul } ifelse pb-room le and {
+                    [ pb-rgb .onfill aload pop pb-al pb-font
+                      pb-p pb-q add 2 div pb-c0 pb-bt 2 div add pb-hz not { exch } if
+                      pb-nsize 0.36 mul sub exch pb-tw pb-nsize 0.5 mul sub 2 div sub exch pb-s ]
+                  } if
+                } if
+              } if
+            } {
+              /pb-cj pb-c0 pb-hz { pb-m 1 sub pb-j sub } { pb-j } ifelse pb-pitch mul add pb-pitch pb-pt sub 2 div add def
+              /pb-q pb-val pb-ui mul pb-val pb-side pb-at def
+              pb-q pb-base pb-at ne { [ pb-rgb aload pop 1 pb-base pb-at pb-q pb-cj pb-pt pb-rect ] } if
+              pb-values {
+                /pb-s pb-val pb-num def
+                [ pb-fg aload pop pb-al pb-nal mul pb-font pb-s pb-q pb-val 0 ge pb-cj pb-pt 2 div add pb-past pb-s ]
+              } if
+            } ifelse
+          } for
+          pb-total {
+            % past the end on the side of its sign; with parts on both sides of
+            % zero it is not where that end is, so it is written as a sum: = 7
+            0 pb-row { add } forall dup /pb-top exch 0 ge def /pb-s exch pb-num def
+            0 pb-row { max } forall 0 gt 0 pb-row { min } forall 0 lt and { /pb-s (= ) pb-s strcat def } if
+            /pb-q 0 pb-e { pb-top { max } { min } ifelse } forall pb-top { 1 } { -1 } ifelse pb-side pb-at def
+            [ pb-fg aload pop pb-al pb-font pb-s pb-q pb-top pb-c0 pb-bt 2 div add pb-past pb-s ]
+          } if
+        } if
+      } for
+    ] def
+    /pb-np pb-parts length def
+    /pb-cs [ 0 1 pb-np 1 sub { pb-roles exch .rolergb } for ] def
+    /pb-keys [
+      pb-np 0 gt pb-key null ne and {
+        pb-hz {
+          % a row above the frame, no wider than it
+          /pb-kw { 0 pb-parts { /body pb-ks .fontof .textwide pb-ks 2.6 mul add add } forall pb-ks 1.5 mul sub } def
+          /pb-ks pb-size def pb-kw pb-w gt { /pb-ks pb-ks pb-w mul pb-kw div def } if
+          /pb-kx pb-x def
+          0 1 pb-np 1 sub { /pb-j exch def
+            [ pb-parts pb-j get ] [ pb-y pb-h add pb-ks add ] pb-kx pb-ks pb-u 3 mul 1 min [ pb-cs pb-j get ] false .keymarks
+            /pb-kx pb-kx pb-parts pb-j get /body pb-ks .fontof .textwide add pb-ks 2.6 mul add def
+          } for
+        } {
+          pb-parts
+          pb-stack {
+            [ 0 1 pb-np 1 sub { 2 mul dup 1 add pb-key length lt
+                { dup pb-key exch get pb-at exch 1 add pb-key exch get pb-at add 2 div } { pop pb-base pb-at } ifelse } for ]
+            pb-size 1.3 mul pb-y pb-size 0.4 mul add pb-y pb-h add pb-size 0.4 mul sub
+            pb-keydn { .spreaddown } { .spread } ifelse
+          } { [ 0 1 pb-np 1 sub { 1.5 mul 0.4 add pb-size mul pb-y pb-h add exch sub } for ] } ifelse
+          pb-x pb-w add pb-size 0.8 mul add pb-size pb-stack { pb-keyal } { pb-u 3 mul 1 min } ifelse pb-cs false .keymarks
+        } ifelse
+      } if
+    ] def
+    gsave
+      pb-hz { newpath pb-x pb-size 40 mul sub pb-y pb-w pb-size 80 mul add pb-h rectclip } if   % as flat rows are
+      pb-marks .drawmarks
+    grestore
+    gsave pb-keys .drawmarks grestore
+  end
+} bind def
+
+% [v ...] cells each .cellcounts -> [ c ... ]     how many cells are taken up to
+%   the end of each value, one cell to `each`: the running sum, rounded. So the
+%   cells always come to the rounded total, each value has its number of cells
+%   to within one, and a boundary moves only when, and the way, the sums move.
+/.cellcounts {
+  6 dict begin
+    /cc-e exch def /cc-n exch def /cc-s 0 def
+    [ exch {
+        dup 0 lt { /waffle errordict /rangecheck get exec } if
+        cc-s add /cc-s exch def
+        cc-e 0 eq { 0 } { cc-s cc-e div 0.5 add 1e-9 add floor } ifelse
+        dup cc-n gt { /waffle errordict /rangecheck get exec } if cvi
+    } forall ]
+  end
+} bind def
+% [v ...] box opts waffle -     counted cells, row by row from the top left: so
+%   many of each value, the rest empty. [bool ...]: a cell each, filled for true.
+%   << /Cells 100      how many there are in all (flags: as many as the flags)
+%      /Cols 10        in a row
+%      /Each 1         what one cell stands for. More than /Cells of them, or a
+%                      value below zero, is a rangecheck
+%      /Share false    true: the values are shares of their sum, which fills the cells
+%      /Roles [ ... ]  one per value (.partroles)   /Empty role   the cells left
+%      /Parts [ (name) ... ]   named at the right, each level with its cells; one
+%                      name more than the values names the empty cells
+%      /Grow u /Stagger 4 /Ease /cubic-out   the cells are filled one after another
+%      /Shape /square (or /disc)
+%      /Gap 0.15 (of the step from cell to cell)  /Size 2.6 vmin (the names) >>
+/waffle { 3 array astore { aload pop .waffle } /waffle .guarded } bind def
+/.waffle {
+  60 dict begin
+    /wf-o exch def 4 /waffle .sized aload pop /wf-h exch def /wf-w exch def /wf-y exch def /wf-x exch def /wf-v exch def
+    /wf-bad { /waffle errordict /rangecheck get exec } def
+    /wf-flags wf-v length 0 gt { wf-v 0 get type /booleantype eq } { false } ifelse def
+    wf-flags { wf-v { type /booleantype ne { /waffle errordict /typecheck get exec } if } forall } { wf-v /waffle .numbers } ifelse
+    /wf-n wf-o /Cells wf-flags { wf-v length } { 100 } ifelse .opt cvi def wf-n 1 lt { wf-bad } if
+    /wf-cols wf-o /Cols 10 .opt cvi wf-n min def wf-cols 1 lt { wf-bad } if
+    /wf-rows wf-n wf-cols add 1 sub wf-cols idiv def
+    /wf-u wf-o /Grow 1 .opt 0 1 clamp def
+    % each cell's value, or null: and how much is taken up to the end of each value
+    /wf-c wf-n array def
+    wf-flags {
+      wf-v length wf-n gt { wf-bad } if
+      /wf-k 0 def
+      0 1 wf-v length 1 sub { dup wf-v exch get { wf-c exch 0 put /wf-k wf-k 1 add def } { pop } ifelse } for
+      /wf-sum [ wf-k ] def
+    } {
+      /wf-e wf-o /Share false .opt { 0 wf-v { add } forall wf-n div } { wf-o /Each 1 .opt dup 0 le { wf-bad } if } ifelse def
+      /wf-at wf-v wf-n wf-e .cellcounts def
+      /wf-k 0 def
+      0 1 wf-v length 1 sub { /wf-j exch def
+        wf-k 1 wf-at wf-j get 1 sub { wf-c exch wf-j put } for /wf-k wf-at wf-j get def } for
+      /wf-s 0 def
+      /wf-sum [ wf-v { wf-s add dup /wf-s exch def wf-e 0 eq { pop 0 } { wf-e div } ifelse } forall ] def
+    } ifelse
+    /wf-np wf-sum length def
+    /wf-roles wf-o /Roles known { wf-o /Roles get } { wf-o /Role .partroles .opt } ifelse def
+    /wf-empty [ wf-o /Empty known { wf-o /Empty get } { /bg /line 0.6 mixink } ifelse rgbof ] def
+    /wf-rgb [ 0 1 wf-np 1 sub { wf-roles exch .rolergb } for wf-empty ] def
+    /wf-parts wf-o /Parts [] .opt def wf-parts /waffle .strings
+    wf-parts length wf-np 1 add gt { wf-bad } if
+    /wf-size wf-o /Size 2.6 vmin .opt def
+    % the names' width with their squares: at most half the box, smaller if need be
+    /wf-names { wf-parts length 0 eq { 0 } {
+      0 wf-parts { /body wf-size .fontof .textwide max } forall wf-size 2.1 mul add } ifelse } def
+    wf-names wf-w 2 div gt { /wf-size wf-size wf-w 2 div mul wf-names div def } if
+    /wf-pw wf-names def
+    % the cells and their names, together in the middle of the box
+    /wf-g wf-o /Gap 0.15 .opt def
+    /wf-p wf-w wf-pw sub 0 max wf-cols wf-g sub div wf-h wf-rows wf-g sub div min def
+    /wf-s wf-p 1 wf-g sub mul def
+    /wf-gw wf-p wf-cols wf-g sub mul def /wf-gh wf-p wf-rows wf-g sub mul def
+    /wf-x wf-x wf-w wf-gw sub wf-pw sub 2 div add def
+    /wf-top wf-y wf-h wf-gh add 2 div add def
+    /wf-disc wf-o /Shape /square .opt dup /disc eq exch /square eq 1 index or not { wf-bad } if def
+    % rgb alpha i k .. mark     cell i, k of its size
+    /wf-cell {
+      /wf-kk exch wf-s mul 2 div def /wf-i exch def /wf-a exch def /wf-q exch def
+      /wf-cx wf-x wf-i wf-cols mod wf-p mul add wf-s 2 div add def
+      /wf-cy wf-top wf-i wf-cols idiv wf-p mul sub wf-s 2 div sub def
+      [ wf-q aload pop wf-a
+        wf-disc { wf-cx wf-cy wf-kk null } { wf-cx wf-kk sub wf-cy wf-kk sub wf-kk 2 mul dup } ifelse ]
+    } def
+    /wf-marks [
+      wf-u 0 gt {
+        /wf-in wf-u 5 mul 1 min def
+        /wf-f 0 wf-c { null ne { 1 add } if } forall def /wf-r 0 def
+        0 1 wf-n 1 sub { /wf-ii exch def
+          /wf-j wf-c wf-ii get def
+          /wf-ui 0 def
+          wf-j null ne {
+            /wf-ui wf-r wf-f wf-u wf-o /Stagger 4 .opt wf-o /Ease /cubic-out .opt .growth 0 max def
+            /wf-r wf-r 1 add def
+          } if
+          wf-ui 1 lt { wf-empty wf-in wf-ii 1 wf-cell } if
+          wf-ui 0 gt { wf-rgb wf-j get 1 wf-ii wf-ui wf-cell } if
+        } for
+        wf-parts length 0 gt {
+          wf-parts
+          % flags are mixed, so their names are a key half-way down, not beside rows
+          wf-flags {
+            [ 0 1 wf-parts length 1 sub { wf-parts length 1 sub 2 div sub 1.5 mul wf-size mul wf-top wf-gh 2 div sub exch sub } for ]
+          } {
+            [ 0 1 wf-parts length 1 sub { /wf-j exch def
+              wf-j 0 eq { 0 } { wf-sum wf-j 1 sub get } ifelse  wf-j wf-np lt { wf-sum wf-j get } { wf-n } ifelse
+              add 2 div wf-cols div wf-rows min wf-p mul wf-top exch sub } for ]
+            wf-size 1.3 mul wf-top wf-gh sub wf-size 0.4 mul add wf-top wf-size 0.4 mul sub .spreaddown
+          } ifelse
+          wf-x wf-gw add wf-size add wf-size wf-in wf-rgb wf-disc .keymarks
+        } if
+      } if
+    ] def
+    gsave wf-marks .drawmarks grestore
+  end
+} bind def
+
+% box [v0 v1] opts ruler -     a number line in a box of its own: the line along
+%   the box's top edge from v0 to v1, its ticks and numbers under it. It
+%   leaves the plot frame alone; v is at `v v0 v1 x x w add remap`.
+%   << /Vertical false (true: up the box's right edge, numbers left of it)
+%      /Ticks 5 (about how many) or /Values [ ... ] (exactly there)
+%      /Minor 0 (parts to cut each step into, by shorter ticks; not with /Fade)
+%      /Fade false (true: while the range moves, ticks cross-fade)
+%      /Draw u /Decimals (as many as the ticks have; with /Fade each its own) /Prefix () /Suffix () /Size s >>
+/ruler { 3 array astore { aload pop .ruler } /ruler .guarded } bind def
+/.ruler {
+  40 dict begin
+    /ru-o exch def 2 /ruler .sized aload pop /ru-v1 exch def /ru-v0 exch def
+    4 /ruler .sized aload pop /ru-h exch def /ru-w exch def /ru-y exch def /ru-x exch def
+    ru-v0 ru-v1 eq { /ruler errordict /rangecheck get exec } if
+    /ru-vt ru-o /Vertical false .opt def
+    /ru-size ru-o /Size ru-vt { ru-w 0.3 mul } { ru-h 0.5 mul } ifelse 2.4 vmin min .opt def
+    /ru-u ru-o /Draw 1 .opt 0 1 clamp def
+    /ru-lw theme /stroke get 0.6 mul def
+    /ru-len ru-vt { ru-h } { ru-w } ifelse def
+    /ru-lo ru-v0 ru-v1 min def /ru-hi ru-v0 ru-v1 max def
+    /ru-font /body ru-size .fontof def
+    /ru-line [ /line rgbof ] def /ru-ink [ /muted rgbof ] def
+    /ru-tk ru-o /Values known { [ ru-o /Values get { 1 } forall ] } {
+      ru-lo ru-hi ru-o /Ticks 5 .opt ru-o /Fade false .opt { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse
+    } ifelse def
+    % [v al ...] .. n     as many decimals as the ticks have, up to 6. Ticks that
+    % cross-fade have their own each, or all would change when some have gone.
+    /ru-decs { 0 { dup 6 ge { exit } if
+      true 0 2 4 index length 1 sub { 3 index exch get 2 index 10 exch exp mul dup round sub abs 1e-6 lt and } for
+      { exit } if 1 add } loop exch pop } def
+    /ru-dec ru-o /Decimals known { ru-o /Decimals get } { ru-o /Fade false .opt { null } { ru-tk ru-decs } ifelse } ifelse def
+    % v len alpha .. mark     a tick, there once the line has been drawn past it
+    /ru-frac { ru-v0 sub ru-v1 ru-v0 sub div } def
+    /ru-in { ru-frac ru-u 1.08 mul exch sub 0.08 div 0 1 clamp } def
+    /ru-tick {
+      /ru-a exch def /ru-l exch def /ru-v exch def
+      /ru-p ru-v ru-frac ru-len mul ru-lw 2 div sub def
+      [ ru-line aload pop ru-a ru-v ru-in mul
+        ru-vt { ru-x ru-w add ru-l sub ru-y ru-p add ru-l ru-lw } { ru-x ru-p add ru-y ru-h add ru-l sub ru-lw ru-l } ifelse ]
+    } def
+    /ru-holds { ru-frac dup -1e-6 ge exch 1.000001 le and } def
+    /ru-marks [
+      ru-u 0 gt {
+        [ ru-line aload pop 1 ru-vt { ru-x ru-w add ru-lw sub ru-y ru-lw ru-len ru-u mul } { ru-x ru-y ru-h add ru-lw sub ru-len ru-u mul ru-lw } ifelse ]
+        /ru-m ru-o /Minor 0 .opt cvi def
+        /ru-n ru-tk length 2 idiv def
+        ru-m 1 gt ru-n 2 ge and ru-o /Fade false .opt not and {
+          % between each two ticks, and on past the first and the last
+          -1 1 ru-n 1 sub { /ru-i exch def
+            /ru-k ru-i 0 max ru-n 2 sub min def
+            /ru-st ru-tk ru-k 1 add 2 mul get ru-tk ru-k 2 mul get sub def
+            /ru-t ru-tk ru-k 2 mul get ru-i ru-k sub ru-st mul add def
+            1 1 ru-m 1 sub { ru-m div ru-st mul ru-t add dup ru-holds { ru-size 0.35 mul 1 ru-tick } { pop } ifelse } for
+          } for
+        } if
+        0 2 ru-tk length 1 sub { /ru-i exch def
+          /ru-t ru-tk ru-i get def /ru-al ru-tk ru-i 1 add get def
+          ru-t ru-holds {
+            ru-t ru-size 0.65 mul ru-al ru-tick
+            /ru-s ru-o /Prefix () .opt ru-t ru-dec null eq { [ ru-t 1 ] ru-decs } { ru-dec } ifelse fmtfixed strcat ru-o /Suffix () .opt strcat def
+            /ru-tw ru-s ru-font .textwide def
+            [ ru-ink aload pop ru-al ru-t ru-in mul ru-font
+              ru-vt { ru-x ru-w add ru-size sub ru-tw sub ru-y ru-t ru-frac ru-len mul add ru-size 0.36 mul sub }
+                    { ru-x ru-t ru-frac ru-len mul add ru-tw 2 div sub ru-y ru-h add ru-size 1.7 mul sub } ifelse ru-s ]
+          } if
+        } for
+      } if
+    ] def
+    gsave ru-marks .drawmarks grestore
+  end
+} bind def
+
 % [ [x y] ... ] plotline -     the current path becomes the line through the
 %                              data points. `0 u trimpath stroke` draws it on.
 /plotline {
