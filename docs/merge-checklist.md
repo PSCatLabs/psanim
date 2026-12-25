@@ -66,14 +66,16 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
 4. **What CI gates the merge (#226, #252, #2, #397).** The `ci-ok` job is the
    one required check: it needs `changes`, `test`, `test-macos`,
-   `test-windows`, `ffi-macos`, `wasm-smoke` and `msrv` (and every CI job added
-   later), so all of them must pass;
+   `test-windows`, `ffi-macos`, `wasm-smoke`, `watch-smoke` and `msrv` (and
+   every CI job added later), so all of them must pass;
    `test-macos` and `test-windows` show as skipped on a pull request that
    changes only files no test reads (the Pages and release workflows,
    `SDLC.md` unless it moves the toolchain pin, `hosts/macos/menubar/`, `.claude/`), `ffi-macos` on
    a pull request that cannot change the FFI, the macOS host or the
    engine, `wasm-smoke` on one that cannot change the wasm crate, the
-   engine, `web/` or its scripts, `msrv` (`cargo check` on the `rust-version`
+   engine, `web/` or its scripts, `watch-smoke` (`psanim watch` in a
+   headless browser, #748) on one that cannot change the command line, the
+   engine or its script, `msrv` (`cargo check` on the `rust-version`
    in `Cargo.toml`, #244) on one that changes no Rust source, manifest,
    lock file or widget, and skipped passes. **The Pages checks (`plan`, `shard N`, `tools`, `assemble`) are not a merge gate**, except for a
    pull request that changes a film, the catalog or a widget (`gallery/`,
@@ -118,7 +120,8 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    starved too, or when the workflow's log says it did not rerun (a
    conclusion still missing after its wait, for one). On the first attempt
    it also reruns a run whose only other failure is an install step
-   (`wasm-smoke`'s browsers, `test`'s `ffmpeg`) whose last attempt ran out
+   (the browsers of `wasm-smoke` and `watch-smoke`, the `ffmpeg` of those
+   and of `test`) whose last attempt ran out
    of time (#547) or that found no Ubuntu apt sources on its runner (the
    error starts "no Ubuntu apt sources:", #551); any other install that
    failed fast is not rerun.

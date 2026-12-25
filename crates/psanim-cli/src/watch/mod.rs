@@ -15,12 +15,14 @@
 //!   its frames, and a few more when frames wait ([`film`]).
 //! - Each connection has a thread ([`http`]). The page hears of a change
 //!   on an event stream and asks for the frames it wants, by version.
-//! - The sound is made after the picture is up ([`sound`]).
+//! - The sound is made after the picture is up ([`sound`]); what the step
+//!   of a simulation sounds comes with its frames ([`steps`]).
 
 mod files;
 mod film;
 mod http;
 mod sound;
+mod steps;
 
 use std::io::{BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -30,7 +32,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use psanim::{Options, Scale};
+use psanim::{Mode, Options, Scale};
 use serde_json::{Value, json};
 
 use crate::args::{self, Common};
@@ -147,6 +149,8 @@ struct Hub {
     guess: Mutex<Option<Scale>>,
     /// Held while a sound is made: one at a time.
     sounding: Arc<Mutex<()>>,
+    /// What the films' steps have sounded.
+    voices: Arc<Mutex<steps::Voices>>,
     /// Threads that may have an ffmpeg running.
     helpers: AtomicUsize,
     connections: AtomicUsize,
@@ -251,6 +255,7 @@ pub fn run(rest: &[String]) -> Result<(), Fail> {
         options: Mutex::default(),
         guess: Mutex::default(),
         sounding: Arc::default(),
+        voices: Arc::default(),
         helpers: AtomicUsize::new(0),
         connections: AtomicUsize::new(0),
         lines: write_lines(),
@@ -355,6 +360,7 @@ impl Hub {
                 .zip(sigs[options..].iter().cloned())
                 .collect(),
             sounding: self.sounding.clone(),
+            steps: None,
         };
         let stop = Arc::new(Stop::default());
         let gen_ = {
@@ -383,7 +389,7 @@ impl Hub {
         self: &Arc<Hub>,
         gen_: u64,
         source: Vec<u8>,
-        made: Made,
+        mut made: Made,
         stop: &Arc<Stop>,
     ) -> Result<(), Fail> {
         let started = Instant::now();
@@ -401,6 +407,14 @@ impl Hub {
         };
         let ms = started.elapsed().as_secs_f64() * 1e3;
         let threads = self.c.threads;
+        // Only a simulation's step says `sound`.
+        let mut no_sounds = None;
+        if movie.meta().mode != Mode::Pure {
+            match steps::Making::new(&self.c, &self.voices) {
+                Ok(steps) => made.steps = steps,
+                Err(m) => no_sounds = Some(m),
+            }
+        }
         let mut film = Film::new(
             gen_,
             &mut movie,
@@ -411,6 +425,7 @@ impl Hub {
             threads,
         );
         film.load_ms = ms;
+        film.warnings.extend(no_sounds);
         let film = Arc::new(film);
         if self.show(&film) {
             let (hub, of) = (self.clone(), film.clone());
@@ -722,6 +737,22 @@ impl Hub {
                         Err(r) => r,
                     },
                     None => Refusal(410, "that sound is not the film's any more"),
+                }
+            }
+            "/voice" => {
+                let voice = q.number("id").and_then(|id| lock(&self.voices).get(id));
+                match voice {
+                    Some(voice) => {
+                        let _helper = Counted::take(&self.helpers, usize::MAX);
+                        return match voice.wav(&interrupt::caught) {
+                            Ok(wav) => answer(to, q, 200, "audio/wav", "", &[&wav]),
+                            Err(m) => {
+                                let m = json!({"error": m}).to_string();
+                                answer(to, q, 200, "application/json", "", &[m.as_bytes()])
+                            }
+                        };
+                    }
+                    None => Refusal(410, "no film has that voice any more"),
                 }
             }
             _ => Refusal(404, "no such page"),

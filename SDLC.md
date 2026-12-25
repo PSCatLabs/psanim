@@ -282,11 +282,13 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
   when `changes` succeeded and each of them succeeded or was skipped).
   It stands for `test` (runs on every pull request), `test-macos`,
   `test-windows`, `ffi-macos` (runs on a pull request only when it can
-  change the FFI, the macOS host or the engine; skipped passes) and
+  change the FFI, the macOS host or the engine; skipped passes),
   `wasm-smoke`
   (the browser engine in Node, #252: runs on a pull request only when it
   can change the wasm crate, the engine, `web/` or its scripts; skipped
-  passes) and `msrv` (`cargo check` of the workspace on the `rust-version`
+  passes), `watch-smoke` (the page of `psanim watch` in a headless
+  browser, #748: runs on a pull request only when it can change the
+  command line, the engine or its script; skipped passes) and `msrv` (`cargo check` of the workspace on the `rust-version`
   in `Cargo.toml`, #244: runs on a pull request only when it can change
   Rust sources, widgets, the manifests or the lock file; skipped
   passes). The Pages

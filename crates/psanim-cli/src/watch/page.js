@@ -8,6 +8,9 @@
 // film whose frames stand alone (a pure one) skips some; a simulation,
 // which must run every tick whatever is shown, has its clock (and its
 // sound) wait for it instead.
+//
+// What a simulation's step sounds comes with its frames, and is played as
+// the clock comes to them.
 
 const $ = (id) => document.getElementById(id);
 const picture = $("picture");
@@ -21,6 +24,16 @@ const AHEAD = 0.5;
  * in ms: less when there is a sound to be late for. */
 const PATIENCE = 250;
 const PATIENCE_WITH_SOUND = 100;
+/** How far ahead of the clock a step's sound is handed to the browser, in
+ * seconds: longer than from one look at the clock to the next. */
+const SOON = 0.05;
+/** A step's sound this late is not played, in seconds. The clock is never
+ * so far ahead of the pictures: the page was out of sight, or held up. */
+const LATE = 0.5;
+/** The most of a step's sounds that ring at once, as in a widget. */
+const RINGING = 32;
+/** Voices kept, in samples: 64 MB. */
+const VOICES = 16 << 20;
 
 let server = null; // the run of psanim this page talks to
 let film = null; // the version shown: { gen, movie, workers, ... }
@@ -68,9 +81,24 @@ function seek(t) {
   if (audio) audio.currentTime = t;
 }
 
+/** Move the clock to `t`, where frame `frameAt(t)` is new. */
+function jump(t) {
+  seek(t);
+  afresh(t);
+}
+
+/** Of the step's sounds, those of the frame at `t` are next. */
+function afresh(t) {
+  heard = frameAt(t) - 1;
+  again = [];
+  played = skip = -Infinity;
+}
+
 /** Start or stop the clock and the sound, as `playing` and `waiting` say. */
 function run() {
   from = performance.now();
+  // While the clock waits for a frame, what rings may ring on.
+  if (playing && atRest()) player.resume().catch(() => {});
   if (!audio) return;
   if (!running()) {
     audio.pause();
@@ -92,7 +120,8 @@ function setPlaying(on) {
   playing = on;
   waiting = false;
   shownAt = performance.now();
-  if (on && film && base >= last() / film.movie.fps) seek(0);
+  if (!on) stopHere();
+  if (on && film && base >= last() / film.movie.fps) jump(0);
   run();
   label();
 }
@@ -144,6 +173,7 @@ async function ask(k, seeking) {
       const facts = JSON.parse(new TextDecoder().decode(new Uint8Array(body, 4, n)));
       const image = new ImageData(new Uint8ClampedArray(body, 4 + n), facts.w, facts.h);
       image.facts = facts;
+      learn(k, facts.sounds);
       cost += (facts.ms - cost) * 0.2;
       keep(k, image);
       came = true;
@@ -172,6 +202,27 @@ async function ask(k, seeking) {
   }
 }
 
+/** The frames to have while the film plays, the clock being at frame `at`:
+ * those of the next AHEAD seconds that there is room for, the one needed
+ * first first. What is asked for and what a clock that waits waits for are
+ * both this list: it never waits for a frame nobody has asked for. */
+function wanted(at) {
+  const s = stride();
+  const { fps, frames: all, pixel_width, pixel_height } = film.movie;
+  const room = Math.max(3, Math.floor(KEEP / 2 / (pixel_width * pixel_height * 4)));
+  const span = Math.min(all, s * Math.min(room, Math.max(3, Math.ceil((AHEAD * fps) / s))));
+  // A clock that waits needs the very frame it is at. One that runs, in a
+  // film that skips and is late already, is better served by the frame at
+  // the time it will be here.
+  const list = waiting ? [at] : [];
+  const late = !waiting && s > 1 && !frames.has(at) ? Math.ceil((cost * fps) / 1000) : 0;
+  for (let j = late; j < late + span; j++) {
+    const k = (at + j) % all;
+    if (k % s === 0 && !list.includes(k)) list.push(k);
+  }
+  return list;
+}
+
 /** Ask for what is wanted next. */
 function request() {
   if (!film || !connected) return;
@@ -184,19 +235,12 @@ function request() {
     if (asked.size === 0 || (back && asked.size < 3)) ask(at, true);
     return;
   }
-  const s = stride();
   // Of a simulation one at a time: two requests may arrive in either
   // order, and the earlier frame would then be run to again.
   const most = film.movie.mode === "pure" ? Math.max(2, film.workers) : 1;
-  const size = film.movie.pixel_width * film.movie.pixel_height * 4;
-  const room = Math.max(3, Math.floor(KEEP / 2 / size));
-  const span = Math.min(film.movie.frames, s * Math.min(room, Math.max(3, Math.ceil((AHEAD * film.movie.fps) / s))));
-  // Late already, a frame that skips is asked for at the time it will be
-  // here.
-  const late = s > 1 && !frames.has(at) ? Math.ceil((cost * film.movie.fps) / 1000) : 0;
-  for (let j = late; j < late + span && asked.size < most; j++) {
-    const k = (at + j) % film.movie.frames;
-    if ((k % s === 0 || (waiting && j === 0)) && !frames.has(k) && !asked.has(k)) ask(k, false);
+  for (const k of wanted(at)) {
+    if (asked.size >= most) break;
+    if (!frames.has(k) && !asked.has(k)) ask(k, false);
   }
 }
 
@@ -235,10 +279,27 @@ function tick() {
   }
   let t = now();
   const end = film.movie.frames / film.movie.fps;
-  if (running() && t >= end) {
-    seek(t % end);
-    run();
-    t = base;
+  if (t >= end && (running() || (playing && ready(last())))) {
+    // What the last pictures sound comes with them: wait for those.
+    if (sounds && !said.has(last()) && !frames.has(last())) {
+      waiting = true;
+      run();
+    } else {
+      waiting = false;
+      sound(t);
+      // What it still has to play is from before the start of this round.
+      const left = again;
+      for (const s of [...left, ...queue, ...ringing.map((r) => r.s)]) {
+        s.at -= end;
+        s.frame -= film.movie.frames;
+      }
+      latest = { at: latest.at - end, when: latest.when };
+      jump(t % end);
+      heard = -1;
+      again = left;
+      run();
+      t = base;
+    }
   }
   const at = frameAt(t);
   const k = due(at);
@@ -257,6 +318,7 @@ function tick() {
       run();
     }
   }
+  if (running()) sound(t);
   request();
   clockFace(at);
   status();
@@ -264,16 +326,226 @@ function tick() {
 
 /** Whether a clock that waits at frame `at` may go on. A silent film goes
  * on with each frame, in slow motion; sound in snatches is no use, so a
- * film with sound first gathers half a second. */
+ * film with sound first gathers most of what it has asked for, up to its
+ * end. */
 function ready(at) {
   if (!frames.has(at)) return false;
   if (!audio) return true;
-  const s = stride();
-  const n = Math.min(last() - at, Math.ceil(AHEAD * film.movie.fps * 0.8));
-  for (let j = 1; j <= n; j++) {
-    if ((at + j) % s === 0 && !frames.has(at + j)) return false;
+  const list = wanted(at).filter((k) => k >= at);
+  return list.slice(0, Math.ceil(list.length * 0.8)).every((k) => frames.has(k));
+}
+
+// --- What the step sounds ---
+
+let player = null; // the AudioContext, once a film's step has sounded
+let out = null; // its volume: 0 when muted
+/** Frame index to its sounds, each [frame, voice, seconds after it, gain,
+ * pan]: of every frame the server has told of. */
+let said = new Map();
+let sounds = false; // whether the newest frame came with any word of them
+let heard = -1; // the last frame whose sounds were handed over
+let again = []; // of those, the ones a pause cut before they began
+let played = -Infinity; // the last tick of this round whose sound was
+let skip = -Infinity; // the tick up to which another version has played
+/** A voice's number to its samples: { buffer, ready }. */
+const voices = new Map();
+let queue = []; // the sounds whose turn it is, in the film's order
+let ringing = []; // the sounds handed to the browser, the oldest first
+/** The last sound handed over: its time in the film, and when it starts. */
+const NONE = { at: 0, when: -Infinity };
+let latest = NONE;
+let voiceFailed = null;
+
+/** Take in what the server says sounds in frame `k` and just before it. */
+function learn(k, news) {
+  sounds = Boolean(news);
+  if (!news) return;
+  const fresh = new Map();
+  for (let i = news.from; i <= k; i++) fresh.set(i, []);
+  for (const s of news.list) fresh.get(s[0]).push(s);
+  for (const [i, list] of fresh) if (list.length || !said.has(i)) said.set(i, list);
+  // The most a film of a day gathers; frames come again with their sounds.
+  for (const i of said.keys()) {
+    if (said.size <= 50_000) break;
+    said.delete(i);
   }
-  return true;
+  if (!news.list.length) return;
+  if (!player) {
+    try {
+      player = new AudioContext();
+    } catch (e) {
+      voiceFailed = e.message;
+      return;
+    }
+    // Put to rest as the film was started again, or by the system: nobody
+    // else would wake it.
+    player.onstatechange = () => {
+      if (playing && atRest()) player.resume().catch(() => {});
+    };
+    out = player.createGain();
+    out.gain.value = muted ? 0 : 1;
+    out.connect(player.destination);
+    if (playing) run();
+    label();
+  }
+  for (const s of news.list) voice(s[1]);
+}
+
+/** The voice's samples, asked for once. */
+function voice(id) {
+  const kept = voices.get(id);
+  if (kept) {
+    voiceFailed ??= kept.error;
+    return kept;
+  }
+  const v = { buffer: null, error: null, failed: false };
+  v.ready = fetch(`voice?id=${id}`).then(async (r) => {
+    if (!r.ok) throw new Error(`${r.status}`);
+    if (r.headers.get("content-type") === "audio/wav") {
+      v.buffer = await player.decodeAudioData(await r.arrayBuffer());
+      let held = 0;
+      for (const w of voices.values()) held += w.buffer?.length ?? 0;
+      for (const [i, w] of voices) {
+        if (held <= VOICES) break;
+        if (w === v || !w.buffer) continue;
+        held -= w.buffer.length;
+        voices.delete(i);
+      }
+    } else {
+      v.error = (await r.json()).error;
+      v.failed = true;
+      voiceFailed ??= v.error;
+      showNotes();
+    }
+  }).catch(() => {
+    // The server is gone or busy, or the answer was cut off: not at once
+    // again.
+    v.failed = true;
+    setTimeout(() => {
+      if (voices.get(id) === v) voices.delete(id);
+    }, 1000);
+  });
+  voices.set(id, v);
+  return v;
+}
+
+/** Not running: "suspended", or in Safari "interrupted" too. */
+const atRest = () => player !== null && player.state !== "running";
+/** The browser holds the step's sounds back until a click or a key. */
+const held = () => atRest() && !(navigator.userActivation?.hasBeenActive ?? true);
+
+/** Play the sounds of the frames the clock, at `t`, has come to: each at
+ * its own time, which is its picture's or later (`place` in mix.rs), to
+ * within a refresh of the screen. When the picture is late its sounds are:
+ * those of the frames passed over come with it, as far apart as they are
+ * in the film. The next follow in turn, and catch up at twice its pace. */
+function sound(t) {
+  const { fps } = film.movie;
+  // One that waits for samples that never come is given up.
+  if (queue.length) ring();
+  // A sound handed over now is heard this much later.
+  const lag = Math.min(player?.outputLatency || 0, 0.25);
+  heard = Math.max(heard, frameAt(t) - Math.ceil(LATE * fps) - 1);
+  let to = frameAt(t + SOON + lag);
+  while (to > heard && !said.has(to)) to--;
+  if (to <= heard && !again.length) return;
+  const due = again;
+  again = [];
+  for (let k = heard + 1; k <= to; k++) {
+    for (const s of said.get(k) ?? []) {
+      const at = k / fps + s[2];
+      // The time of its tick, to within what is the same at any frame rate.
+      const tick = at - 1 / fps;
+      if (tick < skip) continue;
+      due.push({ frame: k, at, tick, id: s[1], gain: s[3], pan: s[4] });
+      played = Math.max(played, tick);
+    }
+  }
+  heard = Math.max(heard, to);
+  // The player is on its way to start: they keep their turn.
+  if (atRest() && !held()) {
+    again = due.filter((s) => s.at > t - LATE);
+    return;
+  }
+  if (!due.length || !player || atRest()) return;
+  const late = Math.max(0, t + lag - Math.min(...due.map((s) => s.at)));
+  const start = player.currentTime - t - lag + late;
+  for (const s of due) queue.push(Object.assign(s, { wish: start + s.at }));
+  ring();
+}
+
+/** Hand over what is in the queue, each at the time it wishes or as soon
+ * after it as those before it leave room. One whose samples are on the way
+ * holds up the ones after it, until it is too late itself. */
+function ring() {
+  while (queue.length) {
+    const v = voice(queue[0].id);
+    const late = player.currentTime > queue[0].wish + LATE;
+    if (!v.buffer && !v.failed && !late) {
+      v.ready.then(ring);
+      return;
+    }
+    const s = queue.shift();
+    if (v.buffer && !late) ringOne(v.buffer, s);
+  }
+}
+
+function ringOne(buffer, s) {
+  const { at, gain, pan, wish } = s;
+  // Half as far from the one before as in the film, at least: but no wait
+  // for the length of a stretch in which the player was at rest.
+  const gap = Math.min(at - latest.at, LATE) / 2;
+  const when = Math.max(wish, player.currentTime, gap < 0 ? 0 : latest.when + gap);
+  latest = { at, when };
+  const source = new AudioBufferSourceNode(player, { buffer });
+  const level = new GainNode(player, { gain });
+  source.connect(level).connect(new StereoPannerNode(player, { pan })).connect(out);
+  const one = { source, level, when, s };
+  source.onended = () => (ringing = ringing.filter((r) => r !== one));
+  source.start(when);
+  ringing.push(one);
+  while (ringing.length > RINGING) fade(ringing.shift());
+}
+
+function fade({ source, level }) {
+  level.gain.setTargetAtTime(0, player.currentTime, 0.005);
+  source.stop(player.currentTime + 0.03);
+}
+
+/** Cut what rings, the film going on from here later, or in another
+ * version: what was handed over and has not begun comes again. What has
+ * begun does not, though the film's clock may not be there yet: it began
+ * early by what the output takes, and is on its way out. */
+function stopHere() {
+  const t = player?.currentTime ?? 0;
+  const cut = ringing.filter((r) => r.when > t).map((r) => r.s);
+  again = [...cut, ...queue, ...again];
+  hush();
+}
+
+/** Go on in a new version, the one before at `fps`. Its sounds are others:
+ * those played already are known by their ticks. */
+function carry(fps) {
+  const first = again.find((s) => s.frame >= 0);
+  again = [];
+  if (first) {
+    played = first.tick - 2e-6;
+    heard = Math.min(heard, first.frame - 2);
+  }
+  skip = played + 1e-6;
+  heard = Math.max(-1, Math.floor((heard * film.movie.fps) / fps + 1e-6));
+}
+
+/** Cut what rings, and what was to. */
+function hush() {
+  queue = [];
+  for (const r of ringing) fade(r);
+  ringing = [];
+  latest = NONE;
+  // A player at rest keeps some computers awake.
+  setTimeout(() => {
+    if (!playing && player?.state === "running") player.suspend();
+  }, 1000);
 }
 
 // --- What the server says ---
@@ -303,6 +575,8 @@ function hear(m) {
   if (s.server !== server) {
     // Another run of psanim on this address: nothing here is its.
     server = s.server;
+    hush();
+    voices.clear();
     film = null;
     newSound(null);
   }
@@ -320,7 +594,12 @@ function hear(m) {
 function newFilm(f) {
   const first = film === null && shown === -1 && picture.width === 1;
   now();
+  // Paused, it has stopped already.
+  if (playing) stopHere();
+  const before = film && sounds ? film.movie.fps : 0;
   film = f;
+  said = new Map();
+  voiceFailed = null;
   frames = new Map();
   asked = new Map();
   shown = -1;
@@ -330,6 +609,8 @@ function newFilm(f) {
   // A shorter film: the playhead goes to its last frame.
   const end = last() / f.movie.fps;
   if (base > end) seek(end);
+  if (before) carry(before);
+  else afresh(base);
   $("scrub").max = last();
   const m = f.movie;
   $("facts").textContent = `${m.pixel_width} x ${m.pixel_height} px, ${m.fps} fps, ${m.mode}`;
@@ -407,6 +688,7 @@ function showNotes() {
   const list = [...(film?.warnings ?? []), ...(frameNotes.warnings ?? [])];
   if (state?.sound_note) list.push(`No sound: ${state.sound_note}`);
   if (soundFailed) list.push(`No sound: ${soundFailed}`);
+  if (voiceFailed) list.push(`No sound: ${voiceFailed}`);
   const printed = [film?.printed, frameNotes.printed].filter((p) => p).join("");
   const key = JSON.stringify([list, printed]);
   if (key === showNotes.key) return;
@@ -433,7 +715,7 @@ function status() {
     const to = frameAt(base);
     text = film.movie.mode === "pure" ? `drawing frame ${to}, ${slow(oldest)}` : `running the simulation to frame ${to}, ${slow(oldest)}`;
     kind = "busy";
-  } else if (blocked) {
+  } else if (blocked || (playing && held())) {
     [text, kind] = ["click for sound", "busy"];
   } else if (!film) {
     [text, kind] = ["loading", "busy"];
@@ -453,7 +735,7 @@ function clockFace(at) {
 
 function label() {
   put("play", playing ? "Pause" : "Play");
-  $("mute").hidden = !audio;
+  $("mute").hidden = !audio && !player;
   put("mute", muted ? "Unmute" : "Mute");
 }
 
@@ -476,7 +758,8 @@ function go(k) {
   playing = false;
   waiting = false;
   run();
-  seek(Math.max(0, Math.min(last(), k)) / film.movie.fps);
+  hush();
+  jump(Math.max(0, Math.min(last(), k)) / film.movie.fps);
   label();
 }
 
@@ -485,6 +768,7 @@ $("scrub").oninput = () => go(Number($("scrub").value));
 $("mute").onclick = () => {
   muted = !muted;
   if (audio) audio.muted = muted;
+  if (out) out.gain.value = muted ? 0 : 1;
   label();
 };
 $("zoom").onchange = zoom;
@@ -520,7 +804,7 @@ listen();
 // The click or key a browser wants before it plays sound.
 for (const kind of ["pointerup", "keyup"]) {
   addEventListener(kind, () => {
-    if (blocked && running()) run();
+    if ((blocked || held()) && playing) run();
   });
 }
 

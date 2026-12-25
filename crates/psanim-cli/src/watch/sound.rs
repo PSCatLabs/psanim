@@ -4,8 +4,8 @@
 //! thing to play, whatever the soundtrack's format, and a picture that
 //! follows it is in step with the render's.
 //!
-//! What a simulation's step sounds is not in it: that is known only once
-//! every frame has been drawn.
+//! What a simulation's step sounds is not in it: the page plays that as
+//! the frames go by ([`super::steps`]).
 
 use std::path::PathBuf;
 
@@ -32,7 +32,7 @@ pub struct Key {
 }
 
 /// The files the sound is made from: the soundtrack, the `--sounds` map
-/// and the files it names.
+/// and the files it names, whether they are there or not.
 pub fn inputs(c: &Common) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = c
         .extra
@@ -42,7 +42,7 @@ pub fn inputs(c: &Common) -> Vec<PathBuf> {
         .collect();
     if let Some(map) = c.extra.get("sounds") {
         files.push(map.into());
-        if let Ok(m) = crate::sound_map(c) {
+        if let Ok(m) = mix::SoundMap::read_names(map.as_ref()) {
             files.extend(m.entries.into_values().map(|e| e.file));
         }
     }
@@ -68,6 +68,13 @@ impl Key {
     }
 }
 
+pub fn words(f: Fail) -> String {
+    match f {
+        Fail::Usage(m) | Fail::Output(m) => m,
+        Fail::Program(e) => e.message,
+    }
+}
+
 /// The film's sound as a WAV file.
 pub fn make(
     c: &Common,
@@ -81,10 +88,6 @@ pub fn make(
             key.seconds
         ));
     }
-    let words = |f: Fail| match f {
-        Fail::Usage(m) | Fail::Output(m) => m,
-        Fail::Program(e) => e.message,
-    };
     let mut sounds = mix::Mix::default();
     sounds.map = crate::sound_map(c).map_err(words)?;
     sounds.add_cues(&key.cues, 0.0, key.seconds.min(meta.duration))?;
@@ -112,7 +115,7 @@ pub fn make(
 }
 
 /// A WAV file of 16-bit samples, which every browser plays.
-fn wav16(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
+pub fn wav16(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
     let data = (samples.len() * 2) as u32;
     let mut b = Vec::with_capacity(44 + samples.len() * 2);
     b.extend_from_slice(b"RIFF");
