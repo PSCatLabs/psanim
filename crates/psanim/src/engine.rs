@@ -2957,7 +2957,7 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         hint.or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
             .or_else(|| explain(d.name, d.command.as_deref()))
     };
-    if let Some(taken) = redefined_hint(interp, ctx, phase, &d) {
+    if !is_raised && let Some(taken) = redefined_hint(interp, ctx, phase, &d) {
         e.hint = Some(match e.hint.take() {
             Some(h) => format!("{taken} {h}"),
             None => taken,
@@ -2978,6 +2978,9 @@ fn redefined_hint(
     use crate::redefined::{Failure, Running};
     let program = ctx.borrow().program.clone()?;
     let command = d.command.as_deref().filter(|c| !is_sentence(c));
+    let line = d
+        .line
+        .filter(|_| phase == Phase::Setup && d.file.as_deref().is_none_or(|f| f == MOVIE_FILE));
     let failure = match d.name {
         // Not about an operand: the text does not scan, the host stopped
         // it, or a file is not there.
@@ -2987,9 +2990,10 @@ fn redefined_hint(
         "limitexceeded" | "limitcheck" | "execstackoverflow" | "dictstackoverflow" => {
             Failure::Endless
         }
-        "undefined" if command.is_some_and(|c| interp.lookup(c).is_none()) => {
-            Failure::Undefined(command?)
-        }
+        "undefined" if command.is_some_and(|c| interp.lookup(c).is_none()) => Failure::Undefined {
+            name: command?,
+            line,
+        },
         _ => Failure::Operand {
             command,
             outer: d
@@ -2997,9 +3001,7 @@ fn redefined_hint(
                 .iter()
                 .rev()
                 .find_map(|f| f.procedure.as_deref()),
-            line: d.line.filter(|_| {
-                phase == Phase::Setup && d.file.as_deref().is_none_or(|f| f == MOVIE_FILE)
-            }),
+            line,
         },
     };
     let running: Vec<Running> = d

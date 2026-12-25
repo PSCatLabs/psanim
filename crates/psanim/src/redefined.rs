@@ -87,8 +87,8 @@ pub(crate) struct Running<'a> {
 
 /// What failed.
 pub(crate) enum Failure<'a> {
-    /// A name with no definition.
-    Undefined(&'a str),
+    /// A name with no definition; `line` as below.
+    Undefined { name: &'a str, line: Option<usize> },
     /// `command`, an operator or a word, could not use what it was handed.
     /// `outer` is the outermost procedure that was running, a library's or
     /// the movie's; `line`, for an error in setup, the top level's.
@@ -154,6 +154,13 @@ impl Program {
                     command,
                     line: Some(line),
                 } => p.top_level(*line, outer.or(*command)).unwrap_or(0),
+                Failure::Undefined {
+                    name,
+                    line: Some(line),
+                } => {
+                    let outer = running.iter().rev().find_map(|r| r.procedure);
+                    p.top_level(*line, outer.or(Some(*name))).unwrap_or(0)
+                }
                 _ => usize::MAX,
             },
         };
@@ -170,7 +177,7 @@ impl Program {
             Failure::Endless => None,
             // `/x 10 4 sub def` with `sub` a box never defines x: it is x's
             // own definition that says so.
-            Failure::Undefined(name) => reader.never_defined(name),
+            Failure::Undefined { name, .. } => reader.never_defined(name, running),
             Failure::Left(name) => reader.left_by(name),
             Failure::Operand {
                 command,
@@ -628,7 +635,7 @@ impl<'a> Reader<'a> {
             let Some(Item::Name(name)) = self.item(body, at) else {
                 continue;
             };
-            let runs = matches!(name.as_str(), "if" | "ifelse" | "exec");
+            let runs = matches!(name.as_str(), "ifelse" | "exec");
             let ours = self.p.defs.contains_key(name);
             if !(runs || ours) || !self.reaches(body, Some(at), to, under) {
                 continue;
@@ -642,16 +649,25 @@ impl<'a> Reader<'a> {
             } else if ours {
                 next.push((name, at));
             } else {
-                let given = (at.saturating_sub(2)..at).filter_map(|k| match self.item(body, k) {
+                // What a branch gave, only if the text says it ran.
+                let given = |k: usize| match self.item(body, at.checked_sub(k)?) {
                     Some(Item::Proc(b)) => Some(*b),
                     _ => None,
-                });
-                blocks.extend(given);
+                };
+                match (name.as_str(), given(1), given(2)) {
+                    ("exec", Some(b), _) => blocks.push((b, None)),
+                    ("ifelse", Some(no), Some(yes)) => blocks.push((yes, Some(no))),
+                    _ => {}
+                }
             }
         }
-        for b in blocks {
-            let end = self.p.bodies[b].tokens.len();
-            if let Some(name) = self.source(b, end, 0, depth + 1) {
+        for (b, other) in blocks {
+            let mut gave = |b: usize| {
+                let end = self.p.bodies[b].tokens.len();
+                self.source(b, end, 0, depth + 1)
+            };
+            let Some(name) = gave(b) else { continue };
+            if other.is_none_or(|b| gave(b).as_ref() == Some(&name)) {
                 return Some(name);
             }
         }
@@ -668,12 +684,32 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The redefined name in a definition that should have defined `name`.
-    fn never_defined(&mut self, name: &str) -> Option<String> {
+    /// The redefined name in a definition that ran and should have defined
+    /// `name`: one before what failed, in the setup or in what was running.
+    fn never_defined(&mut self, name: &str, running: &[Running]) -> Option<String> {
         let p = self.p;
         let defs = p.defs.get(name)?;
+        let mut ran = vec![(0, self.top)];
+        for r in running {
+            let Some((mut b, mut a)) = p.place(r) else {
+                break;
+            };
+            // Out of the blocks it stands in, to the procedure's own body.
+            while b != 0 {
+                ran.push((b, a));
+                let Some((outer, place)) = p.bodies[b].parent else {
+                    break;
+                };
+                let next = self.item(outer, place + 1)?;
+                if is_def(next) || matches!(next, Item::Name(n) if n == "bind") {
+                    break;
+                }
+                (b, a) = (outer, place);
+            }
+        }
         defs.iter()
             .take(WINDOW)
+            .filter(|d| ran.iter().any(|(b, a)| d.body == *b && d.to < *a))
             .find_map(|d| match self.item(d.body, d.from + 1) {
                 Some(Item::Proc(_)) => None,
                 _ => self.source(d.body, d.to, 0, 1),

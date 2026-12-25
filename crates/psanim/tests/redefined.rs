@@ -252,6 +252,22 @@ fn nothing_is_said_when_the_redefinition_is_not_why() {
              /scene { { 3 scale } loop } def",
         ),
         (
+            "the other branch ran",
+            "/sub [] def /scene { true { (bad) } { 5 1 sub } ifelse 2 mul pop } def",
+        ),
+        (
+            "what would have defined it never ran",
+            "/sub [] def /init { /x 5 3 sub def } def /scene { x 3 moveto } def",
+        ),
+        (
+            "what would have defined it comes later",
+            "/sub [] def /scene { x 3 moveto /x 5 3 sub def } def",
+        ),
+        (
+            "the movie's own message",
+            "/sub (Bad input) def /scene { sub raise } def",
+        ),
+        (
             "either procedure can have called it",
             "/sub 3 def /dot { (a) add pop } def
              /one { 5 1 sub dot } def /two { 5 dot } def /scene { two } def",
