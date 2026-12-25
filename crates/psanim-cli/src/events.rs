@@ -85,8 +85,14 @@ pub fn silent(
             own_tempo,
             asked,
             waited,
+            hosted,
         } = &track;
         let timed = *asked && late;
+        // The host sends the events, but none before setup is over: only a
+        // timeline built on one is wrong there too.
+        if *hosted && !timed {
+            continue;
+        }
         let pass = what_to_pass(name, signals);
         if !timed && !waited && (*own_tempo || *asked) {
             let still = if *beats {

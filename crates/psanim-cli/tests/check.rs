@@ -1591,6 +1591,13 @@ fn a_track_a_live_host_feeds_is_left_alone() {
         );
         assert_eq!(silent(name, &src, &[]), (vec![], vec![]), "{name}");
     }
+    // But a storyboard cut on an event the host cannot have sent yet is a
+    // million seconds long there too.
+    let src = format!(
+        "[ /intro /click 2 eventtime /drop 4 ] storyboard
+         << /Size [64 48] /Duration storylength /FPS 10 >> animation /scene {{ {DOT} 1 steadyfor }} def"
+    );
+    only_warning("live_cut", &src, &[], "click");
     // A component's promise is its own: the movie placing it still follows
     // a track that is not there.
     let src = format!(

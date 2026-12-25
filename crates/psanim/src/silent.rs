@@ -38,6 +38,10 @@ pub struct SilentTrack {
     /// a component's `/At`: the movie did not look for it. A time word not
     /// in this list is not seen.
     pub waited: bool,
+    /// The movie itself speaks to a live host (`steadyfor`, `stepsettled`,
+    /// `hitregion`; a component's do not count): the track's events are the
+    /// host's to send, though it has sent none when setup runs.
+    pub hosted: bool,
 }
 
 /// What the movie asked of tracks with no events. Kept apart from the reads
@@ -62,19 +66,11 @@ impl Silent {
             return;
         }
         let mut tracks = self.tracks.borrow_mut();
-        if !tracks.contains_key(name) {
-            if tracks.len() >= MAX_TRACKS {
-                return;
-            }
-            let track = SilentTrack {
-                name: name.clone(),
-                ..SilentTrack::default()
-            };
-            tracks.insert(name.clone(), track);
-        }
-        let Some(track) = tracks.get_mut(name) else {
+        if tracks.len() >= MAX_TRACKS && !tracks.contains_key(name) {
             return;
-        };
+        }
+        let track = tracks.entry(name.clone()).or_default();
+        track.name.clone_from(name);
         match probe {
             Probe::Tempo(_, _, read) => {
                 track.own_tempo |= own_tempo;
@@ -104,11 +100,16 @@ impl Silent {
         self.hosted.set(true);
     }
 
-    /// The tracks, by name; none for a movie that a live host feeds.
+    /// The tracks, by name.
     pub fn tracks(&self) -> Vec<SilentTrack> {
-        if self.hosted.get() {
-            return Vec::new();
-        }
-        self.tracks.borrow().values().cloned().collect()
+        let hosted = self.hosted.get();
+        let tracks = self.tracks.borrow();
+        tracks
+            .values()
+            .map(|t| SilentTrack {
+                hosted,
+                ..t.clone()
+            })
+            .collect()
     }
 }

@@ -833,7 +833,8 @@ the movie provides for a missing track: a tempo of its own (`90 tempo
 given to `keyframes` or to arithmetic passes for a replaced one. Nothing is said of a track read only
 with `sinceevent` or `eventcount`, of `pkaudio`'s own beats, or in a movie
 whose own code says `steadyfor`, `stepsettled` or `hitregion`, which only
-a live host reads: there the events are the host's to send. A widget that
+a live host reads: there the events are the host's to send (none has come
+when setup runs, so a timeline built on one is still warned about). A widget that
 says none of these and follows a live track with `tempo` is warned about.
 
 **Code before `animation` runs twice.** The declaration is found by a

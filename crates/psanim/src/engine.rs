@@ -2032,9 +2032,7 @@ impl Movie {
     /// eventtime`), in setup or in the frames rendered so far, that had no
     /// events when it asked: a soundtrack's beats without the soundtrack.
     /// `sinceevent` and `eventcount` do not count, since no event yet is
-    /// their ordinary answer. Empty for a movie that itself speaks to a live
-    /// host (`steadyfor`, `stepsettled`, `hitregion`): its events are the
-    /// host's to send.
+    /// their ordinary answer.
     pub fn silent_tracks(&self) -> Vec<SilentTrack> {
         self.ctx.borrow().silent.tracks()
     }
