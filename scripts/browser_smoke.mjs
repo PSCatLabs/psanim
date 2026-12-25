@@ -1801,46 +1801,27 @@ async function playerExportChecks(browser, url, browserName) {
         if (Math.abs(lag) > 48) off.push(lag);
       }
       if (off.length) {
-        // What this browser's decoder made of each file, the measuring MP3s
-        // of export.js first (and those with silent frames after them).
+        // What this browser's decoder made of what it was given: the
+        // measuring MP3 of export.js, then the song without its tag's frame.
         said.push(await page.evaluate(async (b64) => {
           const seen = [];
-          const probes = [];
           const { decodeAudioData } = OfflineAudioContext.prototype;
           OfflineAudioContext.prototype.decodeAudioData = async function (bytes) {
             const n = bytes.byteLength;
-            if (n < 600) probes.push(new Uint8Array(bytes.slice(0)));
-            try {
-              const buffer = await decodeAudioData.call(this, bytes);
-              const c = buffer.getChannelData(0);
-              let k = 0;
-              for (let i = 1; i < c.length; i++) if (Math.abs(c[i]) > Math.abs(c[k])) k = i;
-              seen.push(`${n} bytes: ${c.length} samples, loudest at ${k}`);
-              return buffer;
-            } catch (e) {
-              seen.push(`${n} bytes: ${e?.message ?? e}`);
-              throw e;
-            }
+            const buffer = await decodeAudioData.call(this, bytes);
+            const c = buffer.getChannelData(0);
+            let k = 0;
+            for (let i = 1; i < c.length; i++) if (Math.abs(c[i]) > Math.abs(c[k])) k = i;
+            seen.push(`${n} bytes: ${c.length} samples, loudest at ${k}`);
+            return buffer;
           };
           try {
             const { loadSoundtrack } = await import("/web/export.js?again");
-            const song = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-            await loadSoundtrack(URL.createObjectURL(new Blob([song])));
-            // (ffmpeg's ID3 tag is 45 bytes, the tag's frame 576 at 192 kb/s.)
-            await new OfflineAudioContext(2, 1, 48000).decodeAudioData(song.slice(45 + 576).buffer).catch(() => {});
-            for (const probe of probes.slice()) {
-              const silent = probe.slice(-96);
-              for (const more of [5, 20, 80]) {
-                const b = new Uint8Array(probe.length + more * 96);
-                b.set(probe);
-                for (let i = 0; i < more; i++) b.set(silent, probe.length + i * 96);
-                await new OfflineAudioContext(2, 1, 48000).decodeAudioData(b.buffer).catch(() => {});
-              }
-            }
+            await loadSoundtrack(URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))])));
           } finally {
             OfflineAudioContext.prototype.decodeAudioData = decodeAudioData;
           }
-          return `; decoded: ${seen.join("; ")}`;
+          return `decoded: ${seen.join("; ")}`;
         }, (await readFile(join(dir, "song-48000-1.mp3"))).toString("base64")));
       }
       ok(!off.length, `samples late, at 48 kHz: ${said.join(", ")}`);

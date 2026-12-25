@@ -433,12 +433,12 @@ WebKit's own `decodeAudioData` heeds an MP3's tag in some files only: of 13
 made by ffmpeg and LAME (mono and stereo, 22.05, 44.1 and 48 kHz, constant
 and variable rate), on a Mac, six came 576 of the file's samples late (12 to
 26 ms) and one, stereo at 48 kHz, 24 ms early. Without the tag's frame every
-one started 576 samples in. WebKit on Linux (CI's) heeds no tag: 25 ms late
-at 44.1 kHz. So in a browser that a small built-in MP3, without a tag and with
-one, shows to do either, the player takes the frame off and reads the tag
-itself (#729). Then all 13, and six more with other delays written in the tag,
-started at the sample where ffmpeg's decoding does, in WebKit on a Mac as in
-Chromium, which is left to its own. The smoke test checks four of these kinds
+one started 576 samples in. WebKit on Linux (CI's) did not heed ffmpeg's tags:
+25 ms late at 44.1 kHz. So the player takes the tag's frame off, in every
+browser, and reads the tag itself (#729); what the decoder adds of its own it
+measures once, with a small built-in MP3. Then all 13, and six more with other
+delays written in the tag, started at the sample where ffmpeg's decoding does,
+in Chromium and in WebKit on a Mac. The smoke test checks four of these kinds
 in each browser, on Linux too.
 
 CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
