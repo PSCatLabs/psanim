@@ -711,7 +711,7 @@ fn bounce(voice: &str) -> String {
     )
 }
 
-/// What sounds with frame `k` alone: `[frame, voice, after, gain, pan]`.
+/// What sounds with frame `k` alone: `[frame, voice, after, gain, pan, tick time, place in it]`.
 fn sounds_of(w: &Watch, k: u64) -> Vec<Value> {
     let facts = w.frame(k).picture().0;
     let list = facts["sounds"]["list"]
