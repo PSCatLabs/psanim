@@ -265,9 +265,7 @@ libraries are about 2,000 lines of PostScript.
   `keyframes` track); a heading word (one line already, and it would fix a
   look); and a word for a beat less half of each transition (how-it-works
   works that out by hand for its headings; the overlapping spans make it
-  unnecessary). A fresh agent given a film of fades and the skill joined its
-  beats, kept their times and gave each a heading in two attempts, with
-  these words.
+  unnecessary).
 - **Auto-layout of graphs.** Explainers want deliberate layouts, and
   grids of boxes give them. A layered-graph layout is on the roadmap for
   data-driven diagrams.

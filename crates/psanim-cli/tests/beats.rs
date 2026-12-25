@@ -29,12 +29,15 @@ fn facts(name: &str, src: &str, command: &str, args: &[&str]) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// `check`'s warnings, but the one for code before `animation` that is slow:
+/// a wall-clock limit a loaded runner crosses on any `storyboard` (#617).
 fn warnings(name: &str, src: &str, args: &[&str]) -> Vec<String> {
     facts(name, src, "check", args)["warnings"]
         .as_array()
         .unwrap()
         .iter()
         .map(|w| w.as_str().unwrap().to_string())
+        .filter(|w| !w.starts_with("the code before `animation` takes "))
         .collect()
 }
 
