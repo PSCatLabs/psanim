@@ -6907,7 +6907,7 @@ fn an_axis_has_the_decimals_its_ticks_need_unless_told() {
         eval_at(
             "",
             &format!(
-                "[ 0 1 0.0000005 1 ] 0 1e-6 false << /Decimals {n} >> /Decimals .axisdecs
+                "[ 0 1 0.0000005 1 ] 0 1e-6 null << /Decimals {n} >> /Decimals .axisdecs
                  {{ 0.0000005 exch /fmtfixed load .ticklabel = }} forall"
             ),
             0.0,
@@ -6950,7 +6950,7 @@ fn axis_labels(lo: f64, hi: f64, ticks: &str, opts: &str) -> Vec<(f64, String)> 
         "",
         &format!(
             "/t {lo} {hi} 5 {ticks} def
-             /d t {lo} {hi} false << {opts} >> /Decimals .axisdecs def
+             /d t {lo} {hi} null << {opts} >> /Decimals .axisdecs def
              0 1 d length 1 sub {{ /i exch def
                t i 2 mul get dup == d i get /fmtfixed load .ticklabel = }} for"
         ),
@@ -7006,6 +7006,26 @@ fn a_tick_keeps_its_label_while_a_fading_range_moves() {
             steps += 1;
             let was = seen.entry((v * 1e4).round() as i64).or_insert(text.clone());
             assert_eq!(*was, text, "{v} at 0..{hi}");
+        }
+    }
+    // Computed values that the caller gives, too, however wide the range.
+    for (values, want) in [
+        ("0 100 3 div 200 3 div 100", "0 33.3 66.7 100"),
+        ("100 3 div", "33.33"),
+        ("1000.04 1000.08", "1000.04 1000.08"),
+    ] {
+        for hi in [50, 100, 2000, 1_000_000] {
+            let out = eval_at(
+                "",
+                &format!(
+                    "/v [ {values} ] def /t [ v {{ 1 }} forall ] def
+                     /d t 0 {hi} v << /Fade true >> /Decimals .axisdecs def
+                     0 1 d length 1 sub {{ dup v exch get d 3 -1 roll get /fmtfixed load .ticklabel = }} for"
+                ),
+                0.0,
+            );
+            let got: Vec<&str> = out.split_whitespace().collect();
+            assert_eq!(got.join(" "), want, "0..{hi}");
         }
     }
     assert_eq!(seen[&10_000], "1");

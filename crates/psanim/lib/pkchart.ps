@@ -113,20 +113,22 @@
     } ifelse
   end
 } bind def
-% [v alpha ...] x0 x1 given? opts /Decimals .axisdecs -> [n ...]     the decimals of
+% [v alpha ...] x0 x1 values opts /Decimals .axisdecs -> [n ...]     the decimals of
 %   each tick of a linear axis over x0..x1: what opts says, or what the ticks
 %   need. That is one number for the whole axis (0.0 0.5 1.0), except with /Fade:
 %   there each tick has its own (0 0.5 1), or those that stay would change as
-%   others leave. A tick the caller gave may be a computed one (33.3333): it is
-%   told to a two-thousandth of the axis. null: below a millionth, on an axis
+%   others leave. A tick from the caller's own values (or null) may be a computed
+%   one (33.3333): it is told to a two-thousandth of what the values span, which
+%   stays as it is while the range moves. null: below a millionth, on an axis
 %   that needs more than six decimals; .ticklabel writes it 5e-7.
 /.axisdecs {
   10 dict begin
     /ad-k exch def /ad-o exch def /ad-g exch def sub abs /ad-r exch def /ad-tk exch def
     /ad-n ad-tk length 2 idiv def
+    ad-n 0 gt ad-g null ne and { /ad-r ad-g .minmax 2 copy eq { pop abs } { exch sub } ifelse def } if
     ad-o ad-k known { [ ad-n { ad-o ad-k get } repeat ] } {
       [ 0 1 ad-n 1 sub { 2 mul ad-tk exch get
-        dup ad-g { abs 1e-2 mul ad-r 5e-4 mul min } { pop ad-r 1e-6 mul } ifelse .owndecs } for ]
+        dup ad-g null eq { pop ad-r 1e-6 mul } { abs 1e-2 mul ad-r 5e-4 mul min } ifelse .owndecs } for ]
       ad-o /Fade false .opt not { 0 exch { max } forall /ad-m exch def [ ad-n { ad-m } repeat ] } if
       /ad-d exch def
       0 1 ad-n 1 sub { /ad-i exch def
@@ -258,7 +260,7 @@
           } ifelse
         } ifelse
         /ax-tk exch def
-        /ax-dec ax-tk .plot /y0 get .plot /y1 get ax-o /YValues known ax-o /Decimals .axisdecs def
+        /ax-dec ax-tk .plot /y0 get .plot /y1 get ax-o /YValues null .opt ax-o /Decimals .axisdecs def
         0 2 ax-tk length 1 sub { /ax-i exch def
           /ax-v ax-tk ax-i get def /ax-a ax-tk ax-i 1 add get ax-ua mul def
           /ax-ty ax-v .ploty def
@@ -291,7 +293,7 @@
               } ifelse
             } ifelse
             /ax-tk exch def
-            /ax-dec ax-tk .plot /x0 get .plot /x1 get ax-o /XValues known ax-o /XDecimals .axisdecs def
+            /ax-dec ax-tk .plot /x0 get .plot /x1 get ax-o /XValues null .opt ax-o /XDecimals .axisdecs def
             0 2 ax-tk length 1 sub { /ax-i exch def
               /ax-v ax-tk ax-i get def
               /ax-tx ax-v .plotx def
