@@ -1,0 +1,275 @@
+%!PS
+% Poster: 32.95
+% TYPEWRITER SONG: a typewriter types five lines about not being able to
+% sing. Dry clicks at first; then it gives every vowel a string, lets the
+% consonants keep time, and goes back to the top: the first two lines had
+% a tune in them all along. Every note of the tune is a letter. A vowel
+% plucks its own string (a is A, e is E; u, i and o are G, C and D), a
+% consonant knocks or ticks; the rest is the bell, the carriage, a thud on
+% the beat and a bass note under the last chord. One table of keystrokes,
+% made from the words below, draws the page and is the film's /Cues, so
+% retyping one of the first five lines rewrites the tune (the last is
+% timed by hand). Its sounds are psanim's own voices, synthesized as it
+% renders; no recording is used. Licence, words, tune and sounds: CC0 1.0.
+
+% ---- the words -----------------------------------------------------------
+/words [
+  (a typewriter cannot sing.)
+  (it has no voice, only keys.)
+  (give every vowel a string,)
+  (let the others keep time,)
+  (and any line is a tune.)
+  (la la la.)
+] def
+
+% ---- the time: a line is two bars, a key is a sixteenth ------------------
+108 tempo
+/sixteenth 0.25 counts def
+[ /open 3 counts
+  /line0 8 counts  /line1 8 counts  /line2 8 counts  /line3 8 counts  /line4 8 counts
+  /turn 4 counts
+  /encore0 8 counts  /encore1 8 counts  /chorus 8 counts  /lala 8 counts  /rest 4 counts ] storyboard
+/encores [ /encore0 /encore1 ] def
+/lines [ /line0 /line1 /line2 /line3 /line4 /lala ] def
+/at { sixteenth mul exch beat add } def               % /beat k at t: k sixteenths into that beat
+/bellkey 28 def                                       % of a line's 32: the bell, and the carriage flies
+/lakeys [ 6 8 0 14 16 0 22 24 30 ] def                % the last line is typed slowly, each a on a beat
+/typedat? { % line column -> t it is typed
+  1 index 5 eq { lakeys exch get } if exch lines exch get exch at
+} def
+
+% ---- the strings, low to high: u a i o e ---------------------------------
+/vowels (uaioe) def
+/pitch [ 196 220 261.63 293.66 329.63 ] def           % G A C D E
+/indexin { % string code -> where the code is in the string, or -1
+  /code exch def /in exch def
+  -1 0 1 in length 1 sub { dup in exch get code eq { exch pop exit } { pop } ifelse } for
+} def
+/which { vowels exch indexin } def                    % code -> its string 0..4, or -1
+/accent { 4 mod [ 1 0.66 0.82 0.66 ] exch get } def   % the beat leans on every fourth key
+/pan { 13.5 div 1 sub 0.45 mul } def                  % a column is heard where it is seen
+
+/plucked { % t column string gain length -> a cue: a vowel's string
+  /len exch def /g exch def /s exch def /c exch def
+  [ exch /pluck << /Gain g /Pitch pitch s get /Length len /Pan c pan >> ]
+} def
+/struck { % t column code keeping -> a cue: a key alone (a click), or one that keeps time (a knock, a tick)
+  /keeping exch def /ch exch def /c exch def
+  /g c accent def  /p (tkpbdg) ch indexin def
+  [ exch
+    keeping not { /click << /Gain g /Seed c ch 7 mul add /Pan c pan >> } {
+      p 0 ge { /knock << /Gain g 0.5 mul /Pitch [ 392 523 294 196 262 220 ] p get /Seed c /Pan c pan >> }
+             { /tick << /Gain g 0.2 mul /Pitch ch 97 sub 0 max 90 mul 2200 add /Seed c /Pan c pan >> } ifelse
+    } ifelse
+  ]
+} def
+/landed { % t column -> a cue, or none: with the time kept, the key on each beat lands harder
+  4 mod 0 eq { [ exch /thud << /Gain 0.42 /Pitch 55 >> ] } { pop } ifelse
+} def
+
+% ---- the score: every letter of a line but its spaces, as [column code string]
+/score [ words { /line exch def
+  [ 0 1 line length 1 sub { /col exch def /cc line col get def cc 32 ne { [ col cc cc which ] } if } for ]
+} forall ] def
+/vowelsof { [ exch score exch get { dup 2 get 0 lt { pop } if } forall ] } def
+/sung { % line beat -> its vowels as [t column string], a sixteenth a column from that beat
+  /from exch def [ exch vowelsof { aload pop exch pop /s exch def /col exch def [ from col at col s ] } forall ]
+} def
+
+% each line's plucks, in order: the first two lines first sing in their encores
+/plucks [
+  [ 0 /encore0 sung aload pop  0 /chorus sung aload pop ]
+  [ 1 /encore1 sung aload pop  1 /chorus sung aload pop ]
+  [ 2 /line2 sung aload pop  2 /chorus sung aload pop ]
+  [ 3 /line3 sung aload pop  3 /chorus sung aload pop ]
+  [ 4 /line4 sung aload pop  4 /chorus sung aload pop ]
+  [ [ /lala 8 at 1 1 ]                                % la: its own string. la: with e. la: all five, strummed
+    [ /lala 16 at 4 1 ] [ /lala 16 at 4 4 ]
+    0 1 4 { /s exch def [ /lala 24 at s 0.045 mul add 7 s ] } for ]
+] def
+
+/cues [
+  0 1 4 { /k exch def                                 % typing
+    score k get { aload pop /s exch def /cc exch def /col exch def
+      /t k col typedat? def
+      t col cc k 3 ge s 0 lt and struck
+      k 3 lt { [ t /tick << /Gain col accent k 2 lt { 0.34 } { 0.2 } ifelse mul /Pitch 1250 cc 7 mod 60 mul add /Seed col /Pan col pan >> ] } if   % the type bar on the paper
+      s 0 ge k 2 ge and { dup 2 get /Gain 0.3 put  t col s col accent 0.62 mul 1.6 plucked } if
+      k 3 ge { t col landed } if
+    } forall
+    [ lines k get bellkey at /chime << /Gain 0.2 /Pitch 1760 /Length 0.9 >> ]
+    1 1 3 { /r exch def [ lines k get bellkey r add at /tick << /Gain 0.2 /Pitch 800 r 150 mul add /Seed r >> ] } for
+  } for
+  % back to the top, and the first two lines again, sung
+  [ /turn -1.5 at /whoosh << /Gain 0.5 /Pitch 900 /Length 1.6 >> ]   % loudest as the page flies by
+  0 1 1 { /k exch def /b encores k get def
+    k b sung { aload pop /s exch def /col exch def col s col accent 0.66 mul 1.8 plucked } forall
+    score k get { aload pop 0 lt { /cc exch def /col exch def b col at col cc true struck } { pop pop } ifelse } forall
+    score k get { 0 get /col exch def b col at col landed } forall
+  } for
+  [ /encore1 27 at /whoosh << /Gain 0.4 /Pitch 700 /Length 0.8 >> ]
+  % every line at once, the fourth keeping time
+  0 1 4 { /chorus sung { aload pop /s exch def /col exch def col s col accent 0.34 mul 2.2 plucked } forall } for
+  score 3 get { aload pop 0 lt { /cc exch def /col exch def /chorus col at col cc true struck } { pop pop } ifelse } forall
+  score 3 get { 0 get /col exch def /chorus col at col landed } forall
+  [ /chorus 27 at /whoosh << /Gain 0.4 /Pitch 900 /Length 0.8 >> ]
+  % la la la.
+  [ 0 3 6 ] { /col exch def [ 5 col typedat? /knock << /Gain 0.4 /Pitch 392 /Seed col >> ] } forall
+  plucks 5 get { aload pop /s exch def /col exch def 13.5 s s 1 eq { 0.6 } { 0.42 } ifelse 3.5 plucked } forall
+  [ /lala 24 at /pluck << /Gain 0.5 /Pitch 110 /Length 4 >> ]
+  [ 5 8 typedat? /click << /Gain 0.4 /Seed 5 >> ]
+] def
+
+<< /Size [1280 720] /Duration storylength /FPS 30
+   /Background [0.13 0.12 0.14]
+   /Title (Typewriter Song)
+   /Description (A typewriter types that it cannot sing, then gives every vowel a string and lets the consonants keep time. Every note of its tune is a letter on the page.)
+   /Cues cues
+>> animation
+
+% ---- the page: each line has a stave of five strings over it -------------
+/paper [0.957 0.94 0.90] def  /ink [0.15 0.14 0.17] def  /thread [0.62 0.58 0.52] def
+/hue [ [0.47 0.29 0.66] [0.12 0.42 0.74] [0.10 0.55 0.42] [0.90 0.52 0.08] [0.86 0.24 0.22] ] def
+/em 64 def  /adv em 0.6 mul def
+/lead 300 def                                         % from one line's baseline to the next
+/liney { dup lead mul neg exch 5 eq { 70 sub } if } def   % a line's baseline; the last stands clear
+/xa 90 def  /xb 1190 def                              % the ends of the strings
+/colx { adv mul 640 26 adv mul 2 div sub add } def    % the middle of a column, on the page
+/linex { exch 5 eq { 9 add } if colx } def            % line column -> x; the last line is centred
+/stringy { 34 mul 92 add } def                        % a string's height over the baseline
+
+/strung [ 0 1 5 { /k exch def [ 0 1 4 { /s exch def [ % [line string] -> [t x], when and from where it is strung
+  k 2 eq {
+    % the third line: each string from the first letter that asks for it; u, which it lacks, at its end
+    /t0 /line2 25 at def /c0 25 def
+    plucks 2 get { aload pop s eq { /c0 exch def /t0 exch def exit } { pop pop } ifelse } forall
+    t0 c0 colx
+  } { [ /encore0 /encore1 0 /line3 /line4 /lala ] k get s 0.6 mul 4 sub at xa } ifelse
+] } for ] } for ] def
+
+% ---- a string: strung, then ringing from its last pluck ------------------
+/swing { % x -> 0..1, its bend: a corner where it was plucked, rounding off as it rings
+  /x exch def
+  /corner x px lt { x xa sub px xa sub div } { xb x sub xb px sub div } ifelse def
+  /round x xa sub xb xa sub div 180 mul sin def
+  corner round since 4 mul 1 min dup 3 1 roll mul 3 1 roll 1 exch sub mul add
+} def
+/onestring { % line string
+  /s exch def /k exch def
+  strung k get s get aload pop /x1 exch def /t1 exch def
+  now t1 ge {
+    /y s stringy def
+    /since 1e6 def /px 640 def
+    plucks k get { aload pop s eq { /c exch def dup now le { now exch sub /since exch def /px k c linex def } { pop } ifelse } { pop pop } ifelse } forall
+    /amp since 5 lt { 17 since -1.9 mul 2.718 exch exp mul } { 0 } ifelse def
+    amp 0.3 gt {
+      amp 0.3 sub 1.5 div 1 min thread hue s get between aload pop setrgbcolor   % its colour goes with its ringing
+      0.22 setalpha newpath xa y moveto                % the blur of its swing
+        xa 20 xb { dup swing amp mul y add lineto } for  xb -20 xa { dup swing amp mul y exch sub lineto } for closepath fill
+      1 setalpha 2.6 setlinewidth newpath xa y moveto  % and the string in it
+        /phase amp since 3300 mul cos mul def
+        xa 20 xb { dup swing phase mul y add lineto } for stroke
+    } {
+      /u t1 t1 0.3 add /cubic-out tween def
+      thread aload pop setrgbcolor 1.8 setlinewidth
+      newpath u x1 xa between y moveto u x1 xb between y lineto stroke
+    } ifelse
+  } if
+} def
+
+% ---- a letter, and its note ----------------------------------------------
+/since-replay { % line column -> seconds since its encore or the chorus last came to it
+  /c exch def /k exch def  /ago 1e6 def
+  k 5 lt { /ago now /chorus c at sub def  ago 0 lt { /ago k 2 lt { now encores k get c at sub } { 1e6 } ifelse def } if } if
+  ago 0 lt { 1e6 } { ago } ifelse
+} def
+/glyph { % code size: the letter, centred on x = 0
+  gsave dup scale
+    /Courier-Bold findfont em scalefont setfont
+    adv -2 div 0 moveto 1 string dup 0 4 -1 roll put show
+  grestore
+} def
+/aline { % line
+  /k exch def
+  0 1 4 { k exch onestring } for
+  score k get {
+    aload pop /s exch def /cc exch def /col exch def
+    /age now k col typedat? sub def
+    age 0 ge {
+      /again k col since-replay def
+      % when it first sings: as it is typed, but for the first two lines
+      /sang s 0 lt { -1 } { k 2 ge { age } { now encores k get col at sub } ifelse } ifelse def
+      gsave
+        k col linex 0 translate
+        sang 0 ge {
+          hue s get aload pop setrgbcolor
+          0.5 setalpha 1.4 setlinewidth newpath 0 48 moveto 0 s stringy lineto stroke 1 setalpha
+          newpath 0 s stringy 9 1 sang 0.18 div 1 min sub 11 mul add  1 again 0.25 div 1 min sub 7 mul add 0 360 arc fill
+        } { ink aload pop setrgbcolor } ifelse
+        [ col k 7 mul ] hash01 0.5 sub 3 mul  [ k col 9 ] hash01 0.5 sub 3 mul translate   % an old machine's alignment
+        cc  1 1 age 0.12 div 1 min sub 0.24 mul add  1 again 0.2 div 1 min sub 0.2 mul add glyph
+      grestore
+    } if
+  } forall
+} def
+
+% ---- where the reading has got to: the carriage, an encore's bar, the chorus's
+/bar { % beat top bottom: a soft bar moving over the page a column a sixteenth
+  /bot exch def /top exch def /b exch def
+  /p now b beat sub sixteenth div def
+  p -0.5 gt p 28 lt and {
+    ink aload pop setrgbcolor 0.09 setalpha
+    p floor colx adv 2 div sub bot adv top bot sub rectfill 1 setalpha
+  } if
+} def
+/caret { % the next key's place, under the line being typed, and the bell in the margin
+  0 1 4 { /k exch def
+    /p now lines k get beat sub sixteenth div def
+    p 0 ge p bellkey lt and  k 0 eq p 0 lt and p 4 div dup floor sub 0.5 ge and  or {   % (it blinks till the first key)
+      ink aload pop setrgbcolor 0.75 setalpha
+      p floor 1 add 0 max words k get length min colx adv 2 div sub 2 add  k liney 16 sub  adv 4 sub 5 rectfill 1 setalpha
+    } if
+    /b p bellkey sub sixteenth mul def                 % seconds since this line's bell
+    b 0 ge b 0.6 lt and {
+      gsave 1226 k liney 16 add translate 0.80 0.60 0.16 setrgbcolor
+        1 b 0.6 div sub setalpha  newpath 0 0 11 0 360 arc fill
+        3 setlinewidth newpath 0 0 14 b 60 mul add 0 360 arc stroke
+      grestore
+    } if
+  } for
+} def
+
+% ---- the camera: line by line, back to the top, the whole page, the last line
+/poses [ [ 640 -60 0.8 ]  [ 640 30 1 ]
+  1 1 4 { /k exch def [ 640 k liney 190 add 1 ] } for
+  [ 640 7 1 ]  [ 640 -477 0.435 ]  [ 640 5 liney 105 add 1.75 ]
+] def
+/arrive [ % beat, from and to which key of it the camera moves to the pose
+  0  [ /line0 -9 0 ]  [ /line1 -3.6 -0.2 ]  [ /line2 -3.6 -0.2 ]  [ /line3 -3.6 -0.2 ]  [ /line4 -3.6 -0.2 ]
+  [ /turn 0 10 ]  [ /chorus -7 -1.5 ]  [ /lala -6 3 ]
+] def
+/camera {
+  /cam poses 0 get def
+  1 1 8 { /j exch def
+    /cam arrive j get aload pop 2 index exch at 3 1 roll at exch /cubic-inout tween cam poses j get between def
+  } for
+  640 360 translate cam 2 get dup scale cam 0 get neg cam 1 get neg translate
+} def
+
+/scene {
+  camera
+  % the sheet of paper, on a dark desk
+  0 0 0 setrgbcolor 0.35 setalpha 10 -1880 1280 2310 rectfill 1 setalpha
+  paper aload pop setrgbcolor 0 -1880 1280 2320 rectfill
+  % its title, printed at the top
+  thread aload pop setrgbcolor /Courier-Bold findfont 25 scalefont setfont
+  (TYPEWRITER SONG) dup stringwidth pop 14 8 mul add 2 div 640 exch sub 283 moveto 8 0 3 -1 roll ashow
+  0 1 1 { /k exch def encores k get  k liney 260 add  k liney 40 sub bar } for
+  /chorus 260 4 liney 40 sub bar
+  /view cam 2 get 360 exch div def
+  0 1 5 { /row exch def                                % only the lines in view
+    /yy row liney def
+    yy 260 add cam 1 get view sub gt  yy 40 sub cam 1 get view add lt and { gsave 0 yy translate row aline grestore } if
+  } for
+  caret
+} def
