@@ -1057,6 +1057,7 @@ end
   dup type /dicttype ne { (a component's animation takes a dictionary) .comperror } if
   .compcur /decl known { (a component calls animation once) .comperror } if
   .compcur /decl 2 index put
+  dup .compcur /who get .compcur /src get type /dicttype eq .declcheck
   dup /Persist false .dget { (a component cannot /Persist: only the movie's own canvas persists) .comperror } if
   dup /Step known { (a component cannot have a /Step: simulations run only as the movie itself) .comperror } if
   .compcur /size 2 index /Size [1280 720] .dget put
@@ -1170,17 +1171,20 @@ end
 %                                       another instance of a component (or
 %                                       of a catalog entry), set up again
 %                                       with its own seed and params.
-/instance {
-  dup /Seed null .dget exch /Params null .dget
-  3 -1 roll .compsrc 3 1 roll .mkinst .comps 3 1 roll put
+/instance { dup /instance .optcheck exch .compsrc exch .instof } bind def
+% /new src opts .instof     the instance itself, from what .compsrc gives. A
+%                           playlist's scene comes here with its own options
+%                           beside /Seed and /Params, so they are not checked.
+/.instof {
+  dup /Seed null .dget exch /Params null .dget .mkinst .comps 3 1 roll put
 } bind def
 % /name .compsrc -> src     what an instance of name is set up from: a
 %                          component's source, or a catalog entry's name.
 /.compsrc {
   dup .compfind { exch pop /src get } { dup .catknown not { .compget } if } ifelse
 } bind def
-/componentduration { .compget /dur get } bind def      % /name -> seconds
-/componentsize { .compget /size get aload pop } bind def % /name -> w h
+/componentduration { dup /componentduration .nameonly .compget /dur get } bind def  % /name -> seconds
+/componentsize { dup /componentsize .nameonly .compget /size get aload pop } bind def % /name -> w h
 % /name /Key componentvalue -> value         what the instance publishes under
 % /name /Key opts componentvalue -> value    Key, a new copy each time; with
 %                                     `place`'s opts, its times moved to the
@@ -1215,6 +1219,7 @@ end
 %                       /Before /hide or /hold, /After /hide /hold /loop or
 %                       /run (/loop if the component declares /Loop, else /hide).
 /place {
+  dup /place .optcheck
   12 dict begin
     /pl-o exch def /pl-r exch .compget def
     /pl-d pl-r /dur get def
@@ -1387,9 +1392,7 @@ end
 } def
 % cname what opts .plmake    set a scene's component up (runs the scene's own setup)
 /.plmake {
-  1 index type /nametype eq { instance } {
-    dup /Seed null .dget exch /Params null .dget .mkinst .comps 3 1 roll put
-  } ifelse
+  1 index type /nametype eq { exch .compsrc exch } if .instof
 } def
 % d .plclip    the procedure that draws one scene over its own ground, full bleed
 /.plclip {

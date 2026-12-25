@@ -384,6 +384,17 @@ What makes a component more than a procedure is isolation:
   rejected because every new one would be vocabulary. Also rejected:
   reading any name of the namespace (a debugger, not a contract).
 
+- **Unknown keys are errors** (#788) in the options of `place`,
+  `instance` and `componentvalue` and in a component's declaration, with
+  the keys there are. No piece, template or doc fence passed one, so an
+  error costs nothing that a `check` note would have spared, and a note is
+  not seen by someone who only renders. The names inside /Params are left
+  alone: the showcase hands every visualizer the same /Text and /Aspect
+  and each reads what it knows, and a `param` may be read as late as the
+  scene. `componentduration` given `place`'s options is an error too, not
+  the part's end: a word called duration that answers with a time on the
+  film's clock would be read wrongly.
+
 Rejected: running each instance in its own interpreter (cost, and the
 drawing must land in the host's page); a `/Params` key in the declaration
 (the movie's own `param` defaults already say it, and keep a component
