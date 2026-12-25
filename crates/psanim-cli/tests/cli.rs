@@ -2458,3 +2458,42 @@ fn frame_warns_about_what_setup_left() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A length that arithmetic made prints rounded for people, and is the
+/// number itself in the JSON (#756).
+#[test]
+fn a_computed_duration_prints_rounded() {
+    let dir = std::env::temp_dir().join(format!("psanim-seconds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let film = dir.join("film.ps");
+    let say = |duration: &str, args: &[&str]| {
+        std::fs::write(
+            &film,
+            format!("<< /Size [64 48] /Duration {duration} /FPS 10 >> animation /scene {{ now 4 mul 10 10 10 rectfill }} def"),
+        )
+        .unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg(args[0])
+            .arg(&film)
+            .args(&args[1..])
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+    let long = "4.8 3 mul";
+    assert!(say(long, &["check"]).contains(" units, 14.4s at 10 fps = 144 frames"));
+    assert!(say(long, &["info"]).contains("duration    14.4 s at 10 fps"));
+    assert!(
+        say(long, &["check", "--from", "40"])
+            .contains("--from 40 --to 14.4 selects no frames of a 14.4s movie")
+    );
+    assert!(say(long, &["check", "--json"]).contains("\"duration\":14.399999999999999"));
+    // What needs no rounding prints as it did.
+    assert!(say("6.87", &["check"]).contains(" units, 6.87s at"));
+    assert!(say("3", &["check"]).contains(" units, 3s at"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -110,7 +110,7 @@ pub fn silent(
                 if track.timeline {
                     format!(
                         "and the movie's length, storyboard, /Cuts or /Cues rest on it (it is {} s long)",
-                        movie.meta().duration
+                        crate::seconds(movie.meta().duration)
                     )
                 } else {
                     "so what is timed by it never comes".to_string()

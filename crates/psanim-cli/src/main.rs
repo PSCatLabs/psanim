@@ -17,6 +17,7 @@ mod length;
 mod loudness;
 mod mcp;
 mod mix;
+mod moving;
 mod scan;
 mod strip;
 mod sync;
@@ -405,8 +406,10 @@ fn range(c: &Common, meta: &Meta) -> Result<(u64, u64), Fail> {
     let end = ((to * meta.fps - 1e-9).ceil().max(0.0) as u64).clamp(first, meta.frames);
     if first >= end {
         return Err(usage(format!(
-            "--from {from} --to {to} selects no frames of a {}s movie",
-            meta.duration
+            "--from {} --to {} selects no frames of a {}s movie",
+            seconds(from),
+            seconds(to),
+            seconds(meta.duration)
         )));
     }
     Ok((first, end))
@@ -488,7 +491,7 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
     );
     outln!(
         "  duration    {} s at {} fps = {} frames",
-        m.duration,
+        seconds(m.duration),
         m.fps,
         m.frames
     );
@@ -1534,6 +1537,13 @@ fn cmd_analyze(rest: &[String]) -> Result<(), Fail> {
     Ok(())
 }
 
+/// A length of time as people read it: to a thousandth, so that `4.8 3 mul`
+/// is 14.4 and not 14.399999999999999. The JSON has the number itself.
+fn seconds(t: f64) -> f64 {
+    let r = (t * 1e3).round() / 1e3;
+    if r == 0.0 || !r.is_finite() { t } else { r }
+}
+
 /// To a hundredth, as the plain text has a time.
 fn hundredths(t: f64) -> f64 {
     (t * 100.0).round() / 100.0
@@ -1755,19 +1765,33 @@ struct Sample {
 /// A frame with less than this fraction of its pixels away from its most
 /// common colour shows nothing.
 const BLANK_COVERAGE: f64 = 0.002;
-/// The most storyboard beat starts `check` looks around.
+/// The most storyboard beat starts `check` looks around, and the most ends
+/// of the transitions between them.
 const MAX_BEATS: usize = 64;
-/// How long looking around the beat starts may take, in milliseconds.
+/// How long looking around the beat starts and the transitions' ends may
+/// take together, in milliseconds.
 const BEAT_BUDGET_MS: f64 = 2000.0;
 
 /// What `check` renders, in the order of the frames: a sampled frame, the
-/// frames around a storyboard beat start, or around a reel's clip start
-/// (by index into their lists).
+/// frames around a storyboard beat start, around the end of a transition
+/// between two beats, or around a reel's clip start (by index into their
+/// lists).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Job {
     Sample,
     Beat(usize),
+    End(usize),
     Join(usize),
+}
+
+/// The end of a transition into a storyboard beat, where the beat before it
+/// ends: its frame, its time, the beat it goes into, and the frames around
+/// it (index, time, blank).
+struct End<'a> {
+    frame: u64,
+    time: f64,
+    beat: &'a psanim::Beat,
+    frames: Vec<(u64, f64, bool)>,
 }
 
 /// A reel's clip start `check` looks around: its first frame, the time it
@@ -1888,6 +1912,30 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             .take(MAX_BEATS)
             .collect()
     };
+    // Where a transition into a beat ends, the beat draws alone for the
+    // first time: a body timed from there can miss that frame, and no beat
+    // starts near it (#756). One on a beat start's frame is looked at there.
+    let mut ends: Vec<End> = if c.has("all") {
+        Vec::new()
+    } else {
+        // A transition as long as the beat before it starts where that beat
+        // does (to a rounding): the one that ends first is the earlier.
+        let start = |b: &psanim::Beat| (b.start * 1e6).round();
+        let mut beats: Vec<&psanim::Beat> = meta.beats.iter().collect();
+        beats.sort_by(|a, b| start(a).total_cmp(&start(b)).then(a.end.total_cmp(&b.end)));
+        beats
+            .windows(2)
+            .filter(|pair| pair[1].transition_in)
+            .map(|pair| End {
+                frame: (pair[0].end * meta.fps - 1e-6).ceil().max(0.0) as u64,
+                time: pair[0].end,
+                beat: pair[1],
+                frames: Vec::new(),
+            })
+            .filter(|e| looked_around(e.frame) && !beat_starts.iter().any(|(f, _)| *f == e.frame))
+            .take(MAX_BEATS)
+            .collect()
+    };
     // Samples, beat windows and reel windows in the order of their frames:
     // a movie whose frames depend on the ones before cannot go back.
     // Each job is keyed by the first frame its window renders, so a
@@ -1909,6 +1957,10 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             .enumerate()
             .map(|(i, (f, _))| Reverse((window_from(*f), Job::Beat(i), window_from(*f)))),
     );
+    jobs.extend(ends.iter().enumerate().map(|(i, e)| {
+        let from = window_from(e.frame);
+        Reverse((from, Job::End(i), from))
+    }));
     // `--sweep N`: exactly N stretches, with no time limit, so a scan the
     // report names can be repeated on any machine. The looks around the beat
     // starts and the reels' clip starts then have no time limit either.
@@ -1916,6 +1968,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let mut beat_frames: Vec<Vec<(u64, f64, bool)>> = vec![Vec::new(); beat_starts.len()];
     let mut beat_ms = 0.0;
     let mut beats_skipped = 0;
+    let mut beats_looked = 0;
+    let mut ends_looked = 0;
     // Where a reel starts a clip, found as the frames that draw it are
     // rendered (`Movie::reel_joins`): the frame, the time it starts, and the
     // frames around it. A clip start on a beat start's frame is looked at
@@ -1961,6 +2015,38 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                     }
                 }
                 beat_ms += started.elapsed().as_secs_f64() * 1e3;
+                beats_looked += 1;
+            }
+            Job::End(i) => {
+                // The beat starts still to come go first: a transition's end
+                // takes only what they leave, at what a look costs so far, or
+                // five of the frames sampled before the first look.
+                let looks = beats_looked + ends_looked;
+                let look = if looks > 0 {
+                    beat_ms / f64::from(looks)
+                } else {
+                    let slowest = samples.iter().map(|s| s.millis).max_by(f64::total_cmp);
+                    5.0 * slowest.unwrap_or(BEAT_BUDGET_MS)
+                };
+                let to_come = beat_starts.len() - beats_looked as usize - beats_skipped;
+                let need = look * (to_come + 1) as f64;
+                // With no start to come, it is bounded as a start is.
+                let by_then = if to_come > 0 { beat_ms + need } else { beat_ms };
+                if fixed.is_none() && by_then > BEAT_BUDGET_MS {
+                    continue;
+                }
+                at = at.max(key);
+                let started = Instant::now();
+                let f = ends[i].frame;
+                scan.window(&mut movie, key, f + 2, None)?;
+                for k in key..=f + 2 {
+                    if let Some(cached) = scan.get(k) {
+                        let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
+                        ends[i].frames.push((k, cached.time, blank));
+                    }
+                }
+                beat_ms += started.elapsed().as_secs_f64() * 1e3;
+                ends_looked += 1;
             }
             Job::Join(i) => {
                 if fixed.is_none() && join_ms > BEAT_BUDGET_MS {
@@ -2202,8 +2288,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             list.last().map_or(k0, |b| b.0) + 1
         )
     };
-    // Blank frames a beat start's look found, which a clip start's look
-    // near it does not report again.
+    // Blank frames a beat start's look found, which the look around a
+    // transition's end or a clip start near it does not report again.
     let mut beat_blanks: Vec<u64> = Vec::new();
     for (i, frames) in beat_frames.iter().enumerate() {
         let blank = gap(frames);
@@ -2223,6 +2309,27 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             beat.name,
             beat.start,
             beat.name,
+            sheet_hint(&blank)
+        ));
+    }
+    for e in &ends {
+        let mut blank = gap(&e.frames);
+        blank.retain(|(k, _)| !beat_blanks.contains(k));
+        beat_blanks.extend(blank.iter().map(|b| b.0));
+        let Some(&(_, t0)) = blank.first() else {
+            continue;
+        };
+        if blank.iter().any(|(k, _)| dip(*k)) {
+            intended_blanks += 1;
+            continue;
+        }
+        let list: Vec<u64> = blank.iter().map(|b| b.0).collect();
+        let name = &e.beat.name;
+        warnings.push(format!(
+            "blank frame{} {list:?} (t={t0:.2}s) where the transition into storyboard beat /{name} ends, at {}s: the frames either side draw, this draws nothing. From there /{name} draws alone: check that its `inbeat` body has no gap at {} s of the beat's own clock, which starts where the transition does (a `during` that stops there, or an `after` that starts a frame late), or declare an intended dip with `/Cuts [{t0:.2}]` ({})",
+            if list.len() == 1 { "" } else { "s" },
+            seconds(e.time),
+            seconds(e.time - e.beat.start),
             sheet_hint(&blank)
         ));
     }
@@ -2251,6 +2358,9 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         if s.motion > 0.08 && s.motion > 8.0 * median.max(1e-4) {
             if s.index + 1 >= meta.frames || found.pops.iter().any(|p| p.frame == s.index) {
                 continue; // the loop's join is judged below; a pop is reported once
+            }
+            if scan.amid_motion(s.index, s.motion) {
+                continue;
             }
             if marked(s.index) {
                 intended += 1;
@@ -2378,13 +2488,21 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let beats_over = meta.beats.len().saturating_sub(1).saturating_sub(MAX_BEATS);
     if beats_over > 0 && !c.has("all") {
         notes.push(format!(
-            "the storyboard has more than {MAX_BEATS} beats: the frames around the last {beats_over} beat starts were not looked at; `--all` checks every frame"
+            "the storyboard has more than {MAX_BEATS} beats: the frames around the last {beats_over} beat starts, and the ends of the transitions into them, were not looked at; `--all` checks every frame"
         ));
     }
     if beats_skipped > 0 {
         notes.push(format!(
             "frames this slow left the frames around {beats_skipped} of {} storyboard beat starts unchecked (the look takes about {:.0} s); `--all` checks every frame",
             beat_starts.len(),
+            BEAT_BUDGET_MS / 1e3
+        ));
+    }
+    let ends_skipped = ends.len() - ends_looked as usize;
+    if ends_skipped > 0 {
+        notes.push(format!(
+            "frames this slow left the frames around {ends_skipped} of {} storyboard transition ends unchecked (they take what the beat starts leave of about {:.0} s); `--all` checks every frame",
+            ends.len(),
             BEAT_BUDGET_MS / 1e3
         ));
     }
@@ -2437,7 +2555,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         .cues
         .iter()
         .filter(|c| c.t >= meta.duration)
-        .map(|c| format!("/{} at {} s", c.name, c.t))
+        .map(|c| format!("/{} at {} s", c.name, seconds(c.t)))
         .collect();
     if !late.is_empty() {
         warnings.push(format!(
@@ -2447,7 +2565,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             } else {
                 "cues are"
             },
-            meta.duration,
+            seconds(meta.duration),
             late.join(", ")
         ));
     }
@@ -2595,7 +2713,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 "slowest_frame": slowest.map(|s| json!({"frame": s.index, "ms": s.millis})),
                 "loop_seam": seam.map(|(join, typical)| json!({"step": join, "typical_step": typical})),
                 "pop_scan": {"pairs_judged": covered, "pairs_possible": possible, "stretches": if c.has("all") || meta.mode != psanim::Mode::Pure { serde_json::Value::Null } else { chunks.into() }, "sized_by": if c.has("all") { "all" } else if fixed.is_some() { "flag" } else { "time" }, "ms": (sweep_ms * 10.0).round() / 10.0},
-                "beat_scan": {"beats": beat_starts.len(), "skipped": beats_skipped, "ms": (beat_ms * 10.0).round() / 10.0},
+                "beat_scan": {"beats": beat_starts.len(), "skipped": beats_skipped, "transition_ends": ends.len(), "ends_skipped": ends_skipped, "ms": (beat_ms * 10.0).round() / 10.0},
                 "reel_scan": {"clip_starts": joins.len() + joins_passed + joins_over, "looked_at": joins.iter().filter(|j| !j.frames.is_empty()).count(), "ms": (join_ms * 10.0).round() / 10.0},
                 "warnings": warnings, "notes": notes, "printed": printed.text,
                 "sounds": sounds,
@@ -2615,7 +2733,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         meta.title.as_deref().unwrap_or(&name_of(&path)),
         meta.width,
         meta.height,
-        meta.duration,
+        seconds(meta.duration),
         meta.fps,
         meta.frames,
         meta.mode.name()
@@ -2659,14 +2777,14 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             format!(" ({sweep_ms:.0} ms)")
         }
     );
-    if !beat_starts.is_empty() {
+    if !beat_starts.is_empty() || !ends.is_empty() {
         outln!(
-            "  looked at the frames around {} storyboard beat start{} ({beat_ms:.0} ms)",
-            beat_starts.len() - beats_skipped,
-            if beat_starts.len() - beats_skipped == 1 {
-                ""
-            } else {
-                "s"
+            "  looked at the frames around {beats_looked} storyboard beat start{}{} ({beat_ms:.0} ms)",
+            if beats_looked == 1 { "" } else { "s" },
+            match ends_looked {
+                0 => String::new(),
+                1 => " and 1 transition end".into(),
+                n => format!(" and {n} transition ends"),
             }
         );
     }
@@ -2976,7 +3094,7 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
             "  /{name:<12} {}x{} {}s{}  {}",
             m.width,
             m.height,
-            m.duration,
+            seconds(m.duration),
             if m.looping { " loop" } else { "" },
             m.description.as_deref().unwrap_or("")
         );
