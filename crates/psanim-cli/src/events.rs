@@ -74,8 +74,9 @@ pub fn silent(
 ) {
     let meta = movie.meta();
     let late = meta.duration >= NEVER
+        || meta.beats.iter().any(|b| b.end >= NEVER)
         || meta.cuts.iter().any(|t| *t >= NEVER)
-        || meta.beats.iter().any(|b| b.end >= NEVER);
+        || meta.cues.iter().any(|c| c.t >= NEVER);
     for track in movie.silent_tracks() {
         let SilentTrack {
             name,
@@ -89,12 +90,12 @@ pub fn silent(
         let pass = what_to_pass(name, signals);
         if !timed && !waited && (*own_tempo || *asked) {
             let still = if *beats {
-                ", with `countnow` and `kick` at 0 throughout"
+                ", but `countnow` and `kick` are 0 throughout"
             } else {
                 ""
             };
             notes.push(format!(
-                "the event track `/{name}` has no events here, so the movie ran on what it falls back on{still}. {pass}"
+                "the event track `/{name}` has no events here: the movie looks ready for that{still}. {pass}"
             ));
             continue;
         }
@@ -109,7 +110,7 @@ pub fn silent(
         }
         if timed {
             then.push(format!(
-                "`eventtime` is a million where there is no such event, and the timeline is built on it (the movie is {} s long)",
+                "`eventtime` is a million where there is no such event, and the movie's length, storyboard, /Cuts or /Cues rest on it (it is {} s long)",
                 meta.duration
             ));
         } else if *waited {

@@ -1463,7 +1463,7 @@ fn a_track_with_no_events_is_warned_about() {
          << /Size [64 48] /Duration storylength /FPS 10 >> animation /scene {{ {DOT} }} def"
     );
     let w = only_warning("silent_cut", &cut, &[], "audio.beat");
-    assert!(w.contains("the movie is 1000004 s long"), "{w}");
+    assert!(w.contains("it is 1000004 s long"), "{w}");
     assert!(w.contains("dup 1e5 gt { pop 16 counts } if"), "{w}");
     // Under a length given by hand the storyboard is as wrong.
     only_warning("silent_cut_short", &cut, &["--duration", "2"], "audio.beat");
@@ -1474,6 +1474,29 @@ fn a_track_with_no_events_is_warned_about() {
     );
     let w = only_warning("silent_waits", &waits, &[], "audio.beat");
     assert!(w.contains("never comes"), "{w}");
+
+    for (name, waits) in [
+        (
+            "silent_tween",
+            "/T dup 0.4 add /linear tween 9 mul 9 9 9 rectfill",
+        ),
+        ("silent_delayed", "/T { 9 9 now 9 rectfill } delayed"),
+        ("silent_place", "/dot << /At /T >> place"),
+    ] {
+        let src = format!(
+            "{SHORT}/dot << /Size [9 9] /Scene {{ 9 9 9 9 rectfill }} >> component
+             /scene {{ {DOT} {} }} def",
+            waits.replace("/T", "/audio.beat 1 eventtime")
+        );
+        let w = only_warning(name, &src, &[], "audio.beat");
+        assert!(w.contains("never comes"), "{w}");
+    }
+    // A sound of the film's own on a beat that is not there.
+    let cue = format!(
+        "<< /Size [64 48] /Duration 2 /FPS 10 /Cues [ [ /audio.beat 1 eventtime /tick ] ] >> animation /scene {{ {DOT} }} def"
+    );
+    let w = only_warning("silent_cue", &cue, &[], "audio.beat");
+    assert!(w.contains("/Cues rest on it"), "{w}");
 
     // Any other track is a CSV's, whose own tracks are named if it has some.
     let custom = format!("{SHORT}/hit tempo /scene {{ {DOT} }} def");
@@ -1536,7 +1559,7 @@ fn a_guard_for_a_missing_track_is_a_note() {
             "{}",
             n[0]
         );
-        assert_eq!(n[0].contains("`kick` at 0"), still, "{}", n[0]);
+        assert_eq!(n[0].contains("`kick` are 0"), still, "{}", n[0]);
     }
 }
 

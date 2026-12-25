@@ -33,8 +33,10 @@ pub struct SilentTrack {
     pub own_tempo: bool,
     /// `eventtime` was asked for one of its events, and said a million.
     pub asked: bool,
-    /// Such a million was then used as a time, by `during`, `after`,
-    /// `before` or `enters`: the movie did not look for it.
+    /// Such a million was then used as a time in the movie's scene, by
+    /// `after`, `during`, `before`, `enters`, `delayed`, `tween`, `ramp` or
+    /// a component's `/At`: the movie did not look for it. A time word not
+    /// in this list is not seen.
     pub waited: bool,
 }
 
@@ -85,7 +87,7 @@ impl Silent {
         }
     }
 
-    /// `a` and `b` bound a window of time the movie opens: near a million,
+    /// `a` and `b` bound a stretch of time the movie uses: near a million,
     /// one is the time of an event that is not there, give or take what was
     /// added to it.
     pub fn note_window(&self, a: f64, b: f64) {
