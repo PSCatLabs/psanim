@@ -53,8 +53,8 @@ demo from something worth watching.
 - Two faces at most; one weight for emphasis.
 - Sizes on a 1280x720 canvas: captions 24 to 30, body 36 to 48, titles 72
   and up. Smaller than 22 will not survive video compression.
-- Letterspace capitals a little: `(TITLE) 8 { pop show } eachspaced`,
-  centred with `spacedwidth`.
+- Letterspace capitals a little: `/Track 0.08` on a `textflow` line or in
+  `kinetic`'s motion dictionary ([type.md](type.md#tracking)).
 - Never animate every property of text at once. Position *or* opacity
   *or* a draw-on.
 

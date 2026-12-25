@@ -9,6 +9,15 @@
 /.opt { 3 1 roll 2 copy known { get exch pop } { pop pop } ifelse } bind def
 % - fontsize -> size     the size of the current font
 /fontsize { currentfont /FontMatrix get 0 get 1000 mul } bind def
+% - .emsize -> size      the same for a face drawn on a grid of its own too (a
+%   pixel face has 16 units to the em, not 1000): what `/Track` is counted in
+/.emsize {
+  currentfont dup /FontType known { dup /FontType get 3 eq } { false } ifelse
+  1 index /FontName known and {
+    mark exch { dup /FontName get findfont /FontMatrix get 0 get exch /FontMatrix get 0 get exch div } stopped
+      { cleartomark fontsize } { exch pop } ifelse
+  } { pop fontsize } ifelse
+} bind def
 % (str) showright -      show ending at the current point
 /showright { dup stringwidth pop neg 0 rmoveto show } bind def
 % Signs from the Symbol font, by name. A font chosen with `face` reads UTF-8,
@@ -37,6 +46,48 @@
   symbols exch get
   currentfont exch fontsize /Symbol findfont exch scalefont setfont
   stringwidth pop exch setfont
+} bind def
+% - .capems -> h         the height of the current font's capitals, measured
+%   from its H, in ems; 0.72 for a face with no outlined H (a pixel face)
+/.capems {
+  gsave
+    matrix setmatrix currentfont 100 .emsize 0.0001 max div scalefont setfont
+    (H) .inkext { exch pop exch pop exch pop 100 div } { 0.72 } ifelse
+  grestore
+  dup 0.05 lt { pop 0.72 } if
+} bind def
+% (str) .inkext -> l b r t true | false     how far the string's outlines
+%   reach if it starts at the origin; false if it draws none
+/.inkext {
+  mark exch
+  { gsave
+      newpath 0 0 moveto false charpath flattenpath
+      % a pixel face, or a space, leaves movetos alone: nothing is outlined
+      false { pop pop } { pop pop pop true exit } { } { } pathforall
+      % the path ends with a moveto to where the pen went, which is not ink:
+      % a moveto to a point of the first outline replaces it
+      { mark { exit } { exit } { exit } { exit } pathforall moveto pop pathbbox true } { false } ifelse
+    grestore
+  } stopped { cleartomark grestore false } {
+    { 5 -1 roll pop true } { pop false } ifelse
+  } ifelse
+} bind def
+% - capheight -> h       how tall the capitals of the current font are, as
+%                        drawn (measured, so right for any face). The words
+%                        that set a line in a box take 0.72 of the size.
+/capheight { .capems .emsize mul } bind def
+% (str) .marked? -> bool        has it characters of several code points (a
+%   letter and a combining accent)? `ashow` spaces those apart
+/.marked? {
+  .fontutf8 {
+    dup .fontcharcount exch 0 exch { 192 and 128 ne { 1 add } if } forall lt
+  } { pop false } ifelse
+} bind def
+% (str) track .trackshow -     show with `track` ems more after each character
+/.trackshow {
+  dup 0 eq { pop show } {
+    .emsize mul 1 index .marked? { { pop show } eachspaced } { 0 3 -1 roll ashow } ifelse
+  } ifelse
 } bind def
 % (str) textbox -> box   the box the string covers if shown at the current point
 /textbox {
@@ -350,11 +401,13 @@ end
 % (text) box opts textlayout -> [ [ (line) x y ] ... ]
 %   opts is an alignment (/left /center /right) or a dictionary:
 %   << /Align /left /Leading 1.3 /VAlign /top >>   (/VAlign /top /middle /bottom)
-/textlayout {
-  12 dict begin
+/textlayout { 0 .textlayout } bind def
+/.textlayout {           % (text) box opts track(ems) -> lines
+  14 dict begin
+    .emsize mul /tl-tk exch def
     dup type /nametype eq { /tl-al exch def /tl-o 0 dict def } { /tl-o exch def /tl-al tl-o /Align /left .opt def } ifelse
     aload pop /tl-h exch def /tl-w exch def /tl-y exch def /tl-x exch def
-    /tl-lines exch tl-w wraplines def
+    /tl-lines exch tl-w { tl-tk spacedwidth } .wrap def
     /tl-s fontsize def
     /tl-L tl-s tl-o /Leading 1.3 .opt mul def
     /tl-bh tl-lines length 1 sub tl-L mul tl-s 0.72 mul add def
@@ -365,7 +418,7 @@ end
     [ 0 1 tl-lines length 1 sub {
       /tl-i exch def /tl-str tl-lines tl-i get def
       [ tl-str
-        tl-x tl-w tl-str stringwidth pop sub
+        tl-x tl-w tl-str tl-tk spacedwidth sub
           tl-al /center eq { 0.5 } { tl-al /right eq { 1 } { 0 } ifelse } ifelse mul add
         tl-top tl-s 0.72 mul sub tl-i tl-L mul sub ]
     } for ]
@@ -374,6 +427,265 @@ end
 % (text) box opts paragraph -     set the text in the box, wrapped
 /paragraph {
   textlayout { aload pop moveto show } forall
+} bind def
+
+% --- a stack of lines, each at its own size ------------------------------------------
+% [ item ... ] box /role|opts textflow -> [ line ... ]
+%   Stacks lines from the top down, each placed by the one above it, and
+%   returns one line for each item, in order. An item is (text), set in the
+%   role's face at the largest size that fits the box's width; [ (text)
+%   << ... >> ], the same with options of its own; or a number, a slot in the
+%   stack that high (for a rule, a picture) and as wide as the lines stand
+%   together, whose line only has a /Box; [ number << /Gap g >> ] is one too.
+%   opts, all optional: /Role /display; /Size, the size to set a line at
+%   instead of fitting it (still made smaller if it is wider than the box);
+%   /Track 0, ems between letters; /Gap 3 vmin, above a line; /Align /left
+%   /center /right; and for the whole stack /VAlign /top /middle /bottom and
+%   /OneSize true, one size for all the fitted lines.
+%   A fitted line is at most 8 times the size of the smallest one, so that a
+%   single letter over a long word leaves the word some room.
+%   A stack too tall for the box is made smaller: the fitted lines
+%   together, down to the size of the largest line that has a /Size, then
+%   everything.
+%   Edges are the ink's, so lines of different sizes stand flush, and
+%   heights are the capitals'; an accent or a descender hangs in the gap,
+%   which opens when less than half of it would be left clear, and stays
+%   inside the box at its top and bottom. An empty line takes no room.
+% A line is a dictionary: /Text; /Box, the box its capitals cover; /Font;
+% /Size; /Track; and /.ink, [ reach align ]: how far each character reaches,
+% from which `.tfreach` has the sides at any tracking, and the side (0 to 1).
+% Nothing is drawn, and the graphics state is left alone.
+/.tfget {                % key default -> value     the line's own option, the stack's, or default
+  tf-own 2 index known { pop tf-own exch get } { tf-o 3 1 roll .opt } ifelse
+} bind def
+/.num? { type dup /integertype eq exch /realtype eq or } bind def
+/.alignfrac {            % /align -> 0 | 0.5 | 1 | null
+  dup /left eq { pop 0 } { dup /center eq { pop 0.5 } { /right eq { 1 } { null } ifelse } ifelse } ifelse
+} bind def
+% opts .tfopts? -> bool      are the options of the right types?
+/.tfopts? {
+  dup type /dicttype ne { pop false } {
+    true exch {
+      exch dup /Role eq { pop type /nametype eq } {
+      dup /Align eq { pop .alignfrac null ne } {
+      dup /VAlign eq { pop dup /top eq 1 index /middle eq or exch /bottom eq or } {
+      dup /OneSize eq { pop type /booleantype eq } {
+      dup /Size eq { pop dup .num? { 0 gt } { pop false } ifelse } {
+      dup /Track eq exch /Gap eq or { .num? } { pop false } ifelse
+      } ifelse } ifelse } ifelse } ifelse } ifelse
+      and
+    } forall
+  } ifelse
+} bind def
+% item .tfitem? -> bool
+/.tfitem? {
+  dup .num? { 0 ge } {
+  dup type /stringtype eq { pop true } {
+  dup type /arraytype ne { pop false } {
+  dup length 2 ne { pop false } {
+    aload pop dup .tfopts? { dup /VAlign known exch /OneSize known or not } { pop false } ifelse
+    exch dup .num? { 0 ge } { type /stringtype eq } ifelse and
+  } ifelse } ifelse } ifelse } ifelse
+} bind def
+% f m .tfheight -> h     the height of the stack with the fitted lines f times
+%                        their size and everything m times
+/.tfheight {
+  /tf-m exch def /tf-f exch def
+  /tf-y 0 def /tf-hang null def
+  tf-rows {
+    /tf-r exch def
+    tf-r /None get not {
+      /tf-z tf-r /Size get tf-r /Fitted get { tf-f mul } if tf-m mul def
+      tf-hang null ne {
+        /tf-g tf-r /Gap get tf-m mul def
+        /tf-y tf-y  tf-g  tf-hang tf-r /Rise get tf-z mul add tf-g dup 0 gt { 2 div } if add  max add def
+      } { /tf-y tf-r /Rise get tf-z mul def } ifelse
+      tf-r /Top tf-y put  tf-r /Now tf-z put
+      /tf-y tf-y tf-r /Cap get tf-z mul add def
+      /tf-hang tf-r /Drop get tf-z mul def
+    } { tf-r /Top tf-y put } ifelse
+  } forall
+  tf-y tf-hang null ne { tf-hang add } if
+} bind def
+% ems .tfpast -> ems      how far a line reaches past its capitals' box: a round
+%   letter's overshoot is not counted
+/.tfpast { dup 0.03 lt { pop 0 } if } bind def
+% (str) bool .tfchars -> [ i l r ... ]     each character with ink: its number,
+%   and how far it reaches left and right from the start of the line,
+%   untracked, in ems. For a face at 100 units, in an unscaled space. The
+%   bool says whether the string has outlines: a character without one is then
+%   a space of some kind; in a pixel face it takes its whole advance.
+/.tfchars {
+  /tf-ol exch def
+  /tf-of 1 index .fontoffsets def
+  /tf-cs exch def
+  [ 0 1 tf-of length 2 sub {
+    /tf-k exch def
+    /tf-c tf-cs tf-of tf-k .charat def
+    tf-c .inkext { pop exch pop true } {
+      tf-ol tf-c ( ) eq or { false } { 0 tf-c stringwidth pop true } ifelse
+    } ifelse {
+      /tf-cr exch def /tf-cl exch def
+      /tf-cx tf-cs tf-of tf-k .charpre stringwidth pop def
+      tf-k  tf-cx tf-cl add 100 div  tf-cx tf-cr add 100 div
+    } if
+  } for ]
+} bind def
+% reach track .tfreach -> l r     the sides of a line set `track` loose, in ems.
+%   Which character reaches furthest changes with it: under a long overhang,
+%   set tight, not the first or the last
+/.tfreach {
+  8 dict begin
+    /re-t exch def /re-a exch def
+    /re-l null def /re-r null def
+    0 3 re-a length 1 sub {
+      re-a exch 3 getinterval aload pop               % i l r
+      3 -1 roll re-t mul dup 3 -1 roll add /re-b exch def add
+      re-l null eq { } { re-l min } ifelse /re-l exch def
+      re-b re-r null eq { } { re-r max } ifelse /re-r exch def
+    } for
+    re-l null eq { 0 0 } { re-l re-r } ifelse
+  end
+} bind def
+/.tfsolve {              % lo hi { x -> height } -> x     the largest x that fits the box
+  /tf-p exch def /tf-hi exch def /tf-lo exch def
+  40 {
+    /tf-mid tf-lo tf-hi add 2 div def
+    tf-mid tf-p tf-h gt { /tf-hi tf-mid def } { /tf-lo tf-mid def } ifelse
+  } repeat
+  tf-lo
+} bind def
+/textflow {
+  dup type /nametype eq { << /Role 3 -1 roll >> } if
+  dup .tfopts?
+  2 index type /arraytype eq { 2 index length 4 eq { 2 index { .num? and } forall } { pop false } ifelse } { pop false } ifelse
+  3 index type /arraytype eq { 3 index { .tfitem? and } forall } { pop false } ifelse
+  not { /textflow errordict /typecheck get exec } if
+  gsave
+  40 dict begin
+    /tf-o exch def
+    aload pop /tf-h exch def /tf-w exch def /tf-by exch def /tf-bx exch def
+    /tf-gap0 3 vmin def
+    % each item measured, in ems: a row with its size before any shrinking
+    /tf-rows [ 3 -1 roll {
+      /tf-i exch def
+      /tf-own tf-i type /arraytype eq { tf-i 1 get } { 0 dict } ifelse def
+      /tf-s tf-i type /arraytype eq { tf-i 0 get } { tf-i } ifelse def
+      << /Gap /Gap tf-gap0 .tfget  /F /Align /left .tfget .alignfrac
+      tf-s .num? {
+        /Slot true /None false /Fitted false /Size 1 /Cap tf-s /Rise 0 /Drop 0
+      } {
+        /tf-role /Role /display .tfget def
+        theme tf-role known { /tf-role theme tf-role get def } if
+        tf-role 100 face
+        /tf-t /Track 0 .tfget def
+        /tf-cap .capems def
+        /tf-none tf-s splitwords length 0 eq def
+        /tf-ib 0 def /tf-it 0 def /tf-re [ ] def
+        tf-none not {
+          matrix currentmatrix matrix setmatrix
+          tf-s .inkext dup /tf-ol exch def not { 0 0 0 tf-cap 100 mul } if
+          100 div /tf-it exch def pop 100 div /tf-ib exch def pop
+          /tf-re tf-s tf-ol .tfchars def
+          setmatrix
+        } if
+        /tf-iw tf-re tf-t .tfreach exch sub 0.001 max def
+        /tf-fit tf-w tf-iw div def
+        /tf-fixed tf-own /Size known tf-o /Size known or def
+        /Slot false /None tf-none /Fitted tf-fixed not
+        /Size tf-fixed { /Size 0 .tfget tf-fit min } { tf-fit } ifelse 0.0001 max
+        /Cap tf-cap /Rise tf-it tf-cap sub .tfpast /Drop tf-ib neg .tfpast
+        /Text tf-s /Font tf-role /Track tf-t /W tf-iw
+        /Reach tf-re
+      } ifelse
+      /Top 0 /Now 0 >>
+    } forall ] def
+    % the smallest fitted line, and the largest that has a size
+    /tf-small null def /tf-large 0 def
+    tf-rows {
+      /tf-r exch def
+      tf-r /None get tf-r /Slot get or not {
+        tf-r /Size get
+        tf-r /Fitted get { tf-small null eq { } { tf-small min } ifelse /tf-small exch def }
+          { tf-large max /tf-large exch def } ifelse
+      } if
+    } forall
+    tf-o /OneSize false .opt tf-small null ne and {
+      tf-rows { dup /Fitted get { /Size tf-small put } { pop } ifelse } forall
+    } if
+    tf-small null ne {
+      tf-rows { dup /Fitted get { dup /Size get tf-small 8 mul min /Size exch put } { pop } ifelse } forall
+    } if
+    /tf-least tf-small null eq { 1 } { tf-large tf-small div 0.02 max 1 min } ifelse def
+    1 1 .tfheight tf-h 1.000001 mul gt {
+      tf-least 1 .tfheight tf-h le
+        { tf-least 1 { 1 .tfheight } .tfsolve 1 }
+        { tf-least 0 1 { tf-least exch .tfheight } .tfsolve } ifelse
+    } { 1 1 } ifelse
+    .tfheight /tf-tall exch def
+    /tf-top tf-by tf-h add
+      tf-o /VAlign /top .opt dup /top eq { pop 0 } { /middle eq { 0.5 } { 1 } ifelse } ifelse
+      tf-h tf-tall sub mul sub def
+    /tf-any 3 vmin tf-rows { dup /None get 1 index /Slot get or { pop } { exch pop /Now get exit } ifelse } forall def
+    % how wide the lines stand together: a slot is as wide
+    /tf-x0 null def /tf-x1 null def
+    tf-rows {
+      /tf-r exch def
+      tf-r /None get tf-r /Slot get or not {
+        /tf-bw tf-r /W get tf-r /Now get mul def
+        tf-bx tf-w tf-bw sub tf-r /F get mul add
+        dup tf-x0 null eq { } { tf-x0 min } ifelse /tf-x0 exch def
+        tf-bw add tf-x1 null eq { } { tf-x1 max } ifelse /tf-x1 exch def
+      } if
+    } forall
+    tf-x0 null eq { /tf-x0 tf-bx def /tf-x1 tf-bx tf-w add def } if
+    [ tf-rows {
+      /tf-r exch def
+      tf-r /Slot get {
+        /tf-z tf-r /Cap get tf-r /Now get mul def
+        << /Text () /Box [ tf-x0  tf-top tf-r /Top get sub tf-z sub  tf-x1 tf-x0 sub  tf-z ]
+           /Font /Helvetica /Size tf-any /Track 0 /.ink [ [ ] 0 ] >>
+      } {
+        /tf-z tf-r /None get { tf-any } { tf-r /Now get } ifelse def
+        /tf-bw tf-r /None get { 0 } { tf-r /W get tf-z mul } ifelse def
+        /tf-bh tf-r /None get { 0 } { tf-r /Cap get tf-z mul } ifelse def
+        << /Text tf-r /Text get
+           /Box [ tf-bx tf-w tf-bw sub tf-r /F get mul add  tf-top tf-r /Top get sub tf-bh sub  tf-bw  tf-bh ]
+           /Font tf-r /Font get /Size tf-z /Track tf-r /Track get
+           /.ink [ tf-r /Reach get tf-r /F get ] >>
+      } ifelse
+    } forall ]
+  end
+  grestore
+} bind def
+% any .aline? -> bool       is it a line of a textflow?
+/.aline? { dup type /dicttype eq { /.ink known } { pop false } ifelse } bind def
+% line track .tfset -> (text)     its face, and the point it starts from when
+%   set `track` ems loose: the side it is aligned by (or its middle) stays put
+/.tfset {
+  10 dict begin
+    /ln-t exch def /ln-d exch def
+    ln-d /Font get ln-d /Size get 0.001 max face
+    ln-d /.ink get aload pop
+    /ln-f exch def
+    ln-t .tfreach /ln-r exch def /ln-l exch def
+    ln-d /Box get aload pop pop /ln-w exch def /ln-y exch def /ln-x exch def
+    ln-x ln-w ln-f mul add  ln-l ln-r ln-l sub ln-f mul add ln-d /Size get mul sub  ln-y moveto
+    ln-d /Text get
+  end
+} bind def
+% line placeline -> (text)     select a line's face, move to where it starts and
+%   leave its text: for `typewrite`, `charpath`, `partbox` ... These set it
+%   with no tracking, so it starts where that sits right for its /Align;
+%   `showline` and `kinetic` space it by its /Track.
+/placeline {
+  dup .aline? not { /placeline errordict /typecheck get exec } if
+  0 .tfset
+} bind def
+% line showline -     show a line of a `textflow` in its place
+/showline {
+  dup .aline? not { /showline errordict /typecheck get exec } if
+  dup /Track get dup 3 1 roll .tfset exch .trackshow
 } bind def
 
 % (str) proc eachword -     like eachglyph, by words: proc runs per word
@@ -386,11 +698,12 @@ end
     ws-w ws-i get ws-i /ws-p load
   end exec
 } bind def
-/eachword {
-  8 dict begin
-    /ew-p exch def /ew-w exch splitwords def
-    /ew-x 0 def /ew-sp ( ) stringwidth pop def
-    /ew-xs [ ew-w { ew-x exch stringwidth pop ew-x add ew-sp add /ew-x exch def } forall ] def
+/eachword { 0 exch .eachword } bind def
+/.eachword {             % (str) track(units) proc
+  10 dict begin
+    /ew-p exch def /ew-tk exch def /ew-w exch splitwords def
+    /ew-x 0 def /ew-sp ( ) stringwidth pop ew-tk 2 mul add def
+    /ew-xs [ ew-w { ew-x exch ew-tk spacedwidth ew-x add ew-sp add /ew-x exch def } forall ] def
     currentpoint /ew-y0 exch def /ew-x0 exch def
     0 1 ew-w length 1 sub
     [ ew-w ew-xs ew-x0 ew-y0 /ew-p load /.wordstep cvx ] cvx
@@ -406,9 +719,13 @@ end
 % A spec dictionary with /Vector true and no /Box gives each unit its own
 % box, the ink of its outline where it is shown (#37): each moves as a
 % change of coordinates, sharp, about its own centre.
-/.kn-boxed {             % (unit) spec -> spec, with /Box the unit's ink box here
-  exch gsave
-    currentpoint newpath moveto false charpath flattenpath
+% /Track t in a spec dictionary sets the text t ems looser (tighter below
+% 0), and is taken out of the spec before a motion sees it. In place of the
+% string, a line of a `textflow`: its face, its place and its tracking.
+/.kn-boxed {             % (unit) track spec -> spec, with /Box the unit's ink box here
+  3 1 roll gsave
+    currentpoint newpath moveto
+    dup 0 eq { pop false charpath } { .emsize mul { pop false charpath } eachspaced } ifelse flattenpath
     mark { pathbbox } stopped
   grestore
   { cleartomark } {
@@ -423,49 +740,70 @@ end
     dup /Vector known { dup /Vector get true eq exch /Box known not and } { pop false } ifelse
   } { pop false } ifelse
 } bind def
-/.kn-unit {              % (unit) i i0 gap [spec] -> stagger the unit's entrance
-  0 get
-  4 dict begin
-    /kn-s exch def /kn-g exch def add /kn-i exch def /kn-c exch def
+/.kn-unit {              % (unit) i i0 gap [spec] track -> stagger the unit's entrance
+  5 dict begin
+    /kn-t exch def 0 get /kn-s exch def /kn-g exch def add /kn-i exch def /kn-c exch def
     kn-c ( ) ne {
       kn-i kn-g [
-        /kn-s load .kn-vector? { kn-c } if
+        /kn-s load .kn-vector? { kn-c kn-t } if
         [ /kn-s load ] 0 /get cvx
         /kn-s load .kn-vector? { /.kn-boxed cvx } if
-        [ kn-c /show cvx ] cvx /entering cvx
+        [ kn-c kn-t 0 eq { /show cvx } { kn-t /.trackshow cvx } ifelse ] cvx /entering cvx
       ] cvx true
     } { false } ifelse
   end
   { staggered } if
 } bind def
-/.kinetic {              % (str) /unit gap spec i0 -    the first unit is number i0
-  6 dict begin
-    /kn-i0 exch def /kn-s exch def /kn-g exch def /kn-u exch def /kn-str exch def
-    kn-str [ kn-i0 kn-g [ /kn-s load ] /.kn-unit cvx ] cvx kn-u
-  end
-  dup /glyphs eq { pop eachglyph } {
-  /words eq { eachword } { 0 exch exec } ifelse } ifelse
+% spec /word .kn-tracked? -> spec bool     has the spec a /Track? (refused, as
+%   /word, if that is not a number)
+/.kn-tracked? {
+  1 index type /dicttype eq { 1 index /Track known } { false } ifelse {
+    1 index /Track get .num? { pop true } { errordict /typecheck get exec } ifelse
+  } { pop false } ifelse
 } bind def
-/kinetic { 0 .kinetic } bind def
+% spec bool .kn-track -> spec' track    /Track taken out of a spec, 0 if it has none
+/.kn-track {
+  { dup /Track get exch dup length dict copy dup /Track undef exch } { 0 } ifelse
+} bind def
+/.kinetic {              % (str) /unit gap spec i0 track -    the first unit is number i0
+  8 dict begin
+    /kn-t exch def /kn-i0 exch def /kn-s exch def /kn-g exch def /kn-u exch def /kn-str exch def
+    kn-t .emsize mul
+    kn-str [ kn-i0 kn-g [ /kn-s load ] kn-t /.kn-unit cvx ] cvx kn-u
+  end
+  dup /glyphs eq { pop 3 -1 roll dup 0 eq { pop eachglyph } { exch eachspaced } ifelse } {
+  /words eq { 3 -1 roll exch .eachword } { 3 -1 roll pop 0 exch exec } ifelse } ifelse
+} bind def
+/kinetic {
+  3 index type /dicttype eq {
+    3 index .aline? not { /kinetic errordict /typecheck get exec } if
+    /kinetic .kn-tracked? { true .kn-track } { 3 index /Track get } ifelse
+    4 index 1 index .tfset                        % line unit gap spec track (text)
+    6 -1 roll pop 5 1 roll
+  } { /kinetic .kn-tracked? .kn-track } ifelse
+  0 exch .kinetic
+} bind def
 % - .kn-count: how many units the string had, so a paragraph's stagger runs on
 /.kn-units {             % str unit -> n
   dup /glyphs eq { pop .fontcharcount } { /words eq { splitwords length } { pop 1 } ifelse } ifelse
 } bind def
 % (text) box opts /unit gap spec kineticparagraph -    a wrapped paragraph
-%     whose glyphs, words or lines (/lines) enter one after another
+%     whose glyphs, words or lines (/lines) enter one after another; a
+%     /Track in the spec is counted when the text is wrapped and aligned
 /kineticparagraph {
+  /kineticparagraph .kn-tracked? .kn-track
   12 dict begin
-    /kp-s exch def /kp-g exch def /kp-u exch def
-    /kp-lay 4 1 roll textlayout def
+    /kp-t exch def /kp-s exch def /kp-g exch def /kp-u exch def
+    /kp-lay 4 1 roll kp-t .textlayout def
     /kp-i 0 def
     % each line: [ x y (line) unit gap spec i0 ], played with no dictionary open
     [ kp-lay {
       aload pop /kp-y exch def /kp-x exch def /kp-str exch def
-      [ kp-x kp-y kp-str kp-u /lines eq { /whole } { kp-u } ifelse kp-g /kp-s load kp-i ]
+      [ kp-x kp-y kp-str kp-u /lines eq { /whole } { kp-u } ifelse kp-g /kp-s load kp-i kp-t ]
       /kp-i kp-i kp-u /lines eq { 1 } { kp-str kp-u .kn-units } ifelse add def
     } forall ]
   end
-  { aload pop 7 -2 roll moveto .kinetic } forall
+  { aload pop 8 -2 roll moveto .kinetic } forall
 } bind def
 
 % box u marker -       a highlighter bar over the first u of the box, in the

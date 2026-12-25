@@ -136,7 +136,12 @@ What psanim does not do today, stated plainly, and what would come next.
   draws straight; write `’` for the curly one.
 - `showin` does not wrap or shrink a long string by itself; a `node`
   label shrinks to fit its box when the node has no `/Size`, but does not
-  wrap. `kinetic` has no tracking option.
+  wrap.
+- `textflow` sets each item on one line: it does not wrap. `fitface`,
+  `showin`, `placetext` and `textlayout` take a capital as 0.72 of the
+  size in every face (`capheight` and `textflow` measure it). A tracked
+  line (`/Track`) goes to `showline` and `kinetic`; `typewrite` and
+  `charpath`, after `placeline`, set it untracked.
 - pkchart has no log scales. Ticks jump between round steps while a range
   animates unless `plotaxes` is given `/Fade true`.
 - pkdiagram has no automatic layout: boxes are placed by the author.
@@ -182,11 +187,10 @@ agent with the report it came from (summarised in
    `/softwipe-*` transitions. Still missing: a front whose progress
    varies along its length (a stroke, not a band), and a pooled, darker
    wet edge.
-4. **Typography**: tracking as an option of `kinetic` and as a motion
-   ("tracks out"); text fitted by cap height with the box it ends up in
-   returned; a flow layout (stack lines top-down with gaps) so fitted
-   lines place their neighbours; vertical and rotated text in a box;
-   outline type as a state.
+4. **Typography**: vertical and rotated text in a box; outline type as a
+   state. Done (#34): tracking in `kinetic`, a number that can change
+   (`/Track`); `capheight`; and `textflow`, a stack of fitted lines that
+   place their neighbours, each with the box its capitals cover.
 5. **Charts**: log scales. Done: names at line ends kept clear of each
    other (`serieslabels`) and a tracer with its readout (`tracer`,
    `lineat`), #105; cross-fading ticks (`plotaxes /Fade`); stacked and

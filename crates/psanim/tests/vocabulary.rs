@@ -538,3 +538,24 @@ fn a_library_that_fails_to_load_is_reported_and_leaves_no_dictionary_open() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(movie.take_output().trim(), "true\ntrue\ntrue");
 }
+
+/// Libraries share one dictionary, so a word one defines for itself (its
+/// name starts with a dot) replaces another's of the same name.
+#[test]
+fn no_two_libraries_define_the_same_name() {
+    let mut by: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+    for lib in psanim::LIBRARIES {
+        let here: BTreeSet<&str> = lib
+            .1
+            .lines()
+            .filter(|l| l.starts_with('/') && !l.trim_end().ends_with(" use"))
+            .filter_map(|l| l[1..].split([' ', '{', '[', '<', '(']).next())
+            .collect();
+        for name in here {
+            if let Some(other) = by.insert(name, lib.0) {
+                panic!("/{name} is defined by both {other} and {}", lib.0);
+            }
+        }
+    }
+    assert!(by.contains_key(".textlayout") && by.len() > 300);
+}
