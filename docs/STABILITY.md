@@ -77,8 +77,15 @@ release may add a word whose name a movie already uses for its own.
 ### Experimental
 
 - **The `psanim` crate's Rust API** ([rust.md](rust.md)): `Movie`,
-  `Options` and the rest. No public Rust item is stable until the release
-  pipeline checks the API with `cargo semver-checks`, as PSCat's does.
+  `Options` and the rest. The release pipeline checks it with `cargo
+  semver-checks`: a patch in which it finds a break is refused, and the
+  breaks it finds in a minor are listed ([RELEASING.md](RELEASING.md#the-rust-api-check)).
+  Before any of it can be Stable: a decision on which items are the API
+  (every public module counts today, the engine's helpers included), a
+  check for changed types in signatures, which the tool does not see, a
+  rule for the PSCat types the API uses, and something that holds a minor
+  to the [deprecation](#deprecation) rule (the check passes a minor that
+  breaks without one).
 - **The C ABI** of `psanim-ffi` (`crates/psanim-ffi/include/psanim.h`):
   the functions, constants, `psanim_options` and the error kinds may
   change in any release until it has users outside this repository. It

@@ -345,6 +345,13 @@ To move it, in a pull request of its own:
    change (`docs/merge-checklist.md`): the Compare renders workflow
    (`gh workflow run compare.yml --ref <branch>`) builds each side on its
    own commit's pin, so it compares exactly the two toolchains.
+5. Check that the release's Rust API check still runs: it reads rustdoc's
+   JSON, whose format changes with Rust. No pull request that moves only
+   the pin runs it, so it would first fail at a release. Install the
+   version `release.yml` pins (`cargo install --locked cargo-semver-checks
+   --version 0.52.0`) and run `RUSTUP_TOOLCHAIN=<new> python3
+   scripts/semver_check.py`; if it cannot read the new format, move the
+   pin in `release.yml` to a version that can.
 
 ### Moving the PSCat version
 

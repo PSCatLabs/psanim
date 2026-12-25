@@ -8,8 +8,9 @@
 #
 #   verify    the tag equals v + Cargo.toml's version and is on release-X.Y;
 #             the quality gate's cargo steps (SDLC.md, quality_gate) with
-#             the pinned toolchain; its FFI smoke test runs in ci.yml; and
-#             `cargo publish --dry-run` of the crates psanim and psanim-cli,
+#             the pinned toolchain; its FFI smoke test runs in ci.yml; the
+#             Rust API against the last version on crates.io
+#             (scripts/semver_check.py); and `cargo publish --dry-run` of the crates psanim and psanim-cli,
 #             each built from its packaged form, recording their checksums
 #   binaries  the CLI: aarch64-apple-darwin, x86_64-unknown-linux-gnu (glibc
 #             2.28 or newer, run in Debian 10 and 12)
@@ -63,6 +64,7 @@ on:
       - "scripts/build_wasm.sh"
       - "scripts/build_npm.sh"
       - "scripts/npm_smoke.mjs"
+      - "scripts/semver_check.py"
       - "npm/**"
       - "cliff.toml"
       # The crates' manifests: what crates.io would get (#4).
@@ -204,6 +206,25 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked --release
+      # The Rust API against the last version on crates.io (#406;
+      # docs/RELEASING.md, "The Rust API check"). A pinned prebuilt with its
+      # checksum checked, as ci.yml installs cargo-nextest; `fallback: none`
+      # fails the step when it is missing. Its version has to read the
+      # pinned Rust's rustdoc output (docs/DEVELOPMENT.md, "Moving the
+      # toolchain").
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-semver-checks@0.52.0
+          fallback: none
+      - name: The Rust API fits the version
+        env:
+          REAL: ${{ steps.what.outputs.real }}
+        run: |
+          if [ "$REAL" = true ]; then
+            python3 scripts/semver_check.py --release
+          else
+            python3 scripts/semver_check.py
+          fi
       # The crates.io packages (docs/RELEASING.md, "crates.io"): both packed
       # and each built from its packaged form, psanim-cli against the packed
       # psanim (cargo's multi-package publish), and nothing uploaded. The
