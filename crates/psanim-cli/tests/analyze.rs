@@ -1138,22 +1138,31 @@ fn check_notes_a_film_and_a_song_of_two_lengths() {
 #[test]
 fn the_note_on_two_lengths_holds_for_few_beats_and_few_frames() {
     let d = dir("lengths_few");
-    // A tone of `seconds`, and `n` beats at 120 a minute.
-    let song = |seconds: u32, n: u32| {
+    // A tone of `seconds`, and beats at these times.
+    let song = |name: &str, seconds: u32, times: &[f64]| {
         let tone: Vec<f32> = (0..seconds * fx::RATE)
             .map(|i| (f64::from(i) * 0.05).sin() as f32 * 0.5)
             .collect();
         let wav = d.join(format!("tone{seconds}.wav"));
         std::fs::write(&wav, fx::wav(&tone, fx::RATE)).unwrap();
         let mut csv = "t,audio.beat!\n".to_string();
-        for k in 0..n {
-            csv += &format!("{},1\n", f64::from(k) * 0.5);
+        for t in times {
+            csv += &format!("{t},1\n");
         }
-        let beats = d.join(format!("beats{n}.csv"));
+        let beats = d.join(format!("{name}.csv"));
         std::fs::write(&beats, csv).unwrap();
         (wav, beats)
     };
-    let (four, sixteen) = (song(2, 4), song(8, 16));
+    let four = song("four", 2, &[0.0, 0.5, 1.0, 1.5]);
+    // As beats are: the last a little late, and one here and there.
+    let late = song("late", 2, &[0.0, 0.5, 1.0, 1.6]);
+    let sixteen = |name: &str, by: f64, sway: f64| {
+        let at = |k: i32| by * f64::from(k) + sway * f64::from(k * k % 7);
+        song(name, 8, &(0..16).map(at).collect::<Vec<f64>>())
+    };
+    let swaying = sixteen("swaying", 0.5, 0.012);
+    let fast = sixteen("fast", 0.2, 0.0);
+    let sixteen = sixteen("sixteen", 0.5, 0.0);
     // `n` is how many beats there are, found by asking for each.
     let head = "/audio.beat tempo /beatat { /audio.beat 1 index eventtime dup 1e5 gt { pop counts } { exch pop } ifelse } def /n 0 def { /audio.beat n eventtime 1e5 gt { exit } if /n n 1 add def } loop";
     let noted = |(wav, beats): &(PathBuf, PathBuf), duration: &str, fps: &str| {
@@ -1171,23 +1180,33 @@ fn the_note_on_two_lengths_holds_for_few_beats_and_few_frames() {
         let j: serde_json::Value = serde_json::from_str(&out).unwrap();
         j["notes"].to_string().contains("and the song at")
     };
-    // A beat a song of four does not have: 28 counts, 14 s of film.
     let mut wrong = Vec::new();
-    for (duration, says) in [("28 beatat", true), ("n 1 sub beatat 4 add", false)] {
-        if noted(&four, duration, "30") != says {
-            wrong.push(format!("{duration} of four beats"));
+    for (song, duration, says) in [
+        // A beat the song does not have: 28 counts, 14 s of film.
+        (&four, "28 beatat", true),
+        (&late, "28 beatat", true),
+        (&swaying, "60 beatat", true),
+        (&swaying, "16 beatat 4 add", true),
+        (&four, "n 1 sub beatat 4 add", false),
+        (&late, "n counts 4 add", false),
+        (&swaying, "n counts 6 add", false),
+        (&fast, "n counts 6 add", false),
+        // Its own, with a last part of a tenth of a second.
+        (
+            &sixteen,
+            "7.1 [ /a 14 beatat /b 7.1 14 beatat sub ] storyboard",
+            true,
+        ),
+    ] {
+        if noted(song, duration, "30") != says {
+            wrong.push(format!("{duration} with {:?}", song.1.file_name()));
         }
-    }
-    // Its own, with a last part of a tenth of a second.
-    let tight = "7.1 [ /a 14 beatat /b 7.1 14 beatat sub ] storyboard";
-    if !noted(&sixteen, tight, "30") {
-        wrong.push(tight.into());
     }
     for fps in ["0.5", "1", "3", "30"] {
         for (duration, says) in [
             // From the song's end, and rounded, by its last bar, by how
             // many beats it has.
-            ("n 1 sub beatat 6 add", false),
+            ("n 1 sub beatat 4 add", false),
             ("n 1 sub beatat 6 add ceiling", false),
             ("n 4 sub beatat 8 add", false),
             ("n counts 6 add", false),

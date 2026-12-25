@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use psanim::signals::Track;
+use psanim::signals::{Track, beat_length};
 use psanim::{Meta, Movie, Options, audio};
 
 /// The least difference worth saying, in seconds (and in frames, below):
@@ -92,7 +92,8 @@ fn silent_from(opts: &Options) -> f64 {
 enum Other {
     /// Played at this many times its times, and so many seconds later.
     Moved(f64, f64),
-    /// Over this many seconds sooner, without the last event of each track.
+    /// Over this many seconds sooner, without the last event of each track,
+    /// and at the tempo it had: beats are never quite even.
     Cut(f64),
 }
 
@@ -117,7 +118,11 @@ impl Other {
                     l.samples.push((end, 0.0));
                 }
                 for (_, times) in events {
+                    let tempo = beat_length(times);
                     times.pop();
+                    if let (Some(was), Some(is)) = (tempo, beat_length(times)) {
+                        times.iter_mut().for_each(|t| *t *= was / is);
+                    }
                 }
             }
         }
@@ -166,13 +171,8 @@ fn from_the_song(source: &str, opts: &Options, meta: &Meta, outruns: bool, over:
         setup.max_steps = Some(setup.max_steps.map_or(STEPS, |n| n.min(STEPS)));
         setup.max_time = Some(setup.max_time.map_or(left, |t| t.min(left)));
         let m = Movie::load(source, &opts).ok()?;
-        // The length is as declared, not a whole number of frames.
-        let same = match song {
-            Moved(..) => 1e-6,
-            // A beat less changes their length by a hair: less than a beat.
-            Cut(_) => 0.25,
-        };
-        Some((m.meta().duration - meta.duration).abs() > same)
+        // As declared, not a whole number of frames: the same is the same.
+        Some((m.meta().duration - meta.duration).abs() > 1e-6)
     };
     songs
         .iter()
