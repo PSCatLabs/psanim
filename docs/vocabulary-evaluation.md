@@ -21,7 +21,7 @@ their own contact sheets and stills, and never saw each other's work.
 Token counts, tool calls and wall time are the harness's totals for each
 agent, which include reading the skill.
 
-Three experiments:
+The first three experiments (4 to 6 are described where they are):
 
 1. **Productions.** Five ambitious films, one agent each, to find where
    the vocabulary fails on real work.
@@ -752,6 +752,48 @@ main `e5fa03e`:
   template's own content), the room under that step is still empty
   until the path back plays. Opening it as the path back plays would move
   the rows below; that is left for its own review.
+
+## 6. A film to a song
+
+Run on 2026-12-24 for #200, to try the skill's
+[audio chapter](../skills/psanim/references/audio.md). Two fresh agents,
+one after the other, each with a copy of the skill, a frozen binary, a song
+and a brief for a 20-second opening film that "must be on the beat". The
+brief named no command and no chapter. The second had the skill as revised
+after the first. The rule was written before either film was seen: `check
+--sync audio.beat` within one frame; every listed hit within one frame on
+sheets of consecutive frames near the start, middle and end; cuts where the
+song changes; no broken frame, and the name at the end.
+
+| | Film 1 | Film 2 |
+|---|---|---|
+| Song | `gallery/fresh/fresh.ogg`, 120 a minute, from 0 s | synthesized, 84 a minute, drifting 3 %, a break without drums |
+| Beats, with the film's pulse switched off | 34 of 39 on it, 5 with no change | 15 on it, 11 a frame early, 2 with no change (of 28) |
+| Hits on the sheets | cut, stopped panel, cut: 0 frames off | cut, switch, cut: within 1 frame |
+| Cuts | the four crashes, and more on beats | the crash, the break, and more on beats |
+| Rule | pass | pass |
+| Tokens, tool calls, time | 169k, 28, 7 min | 193k, 23, 8 min |
+
+Both found the chapter from `SKILL.md`, and the second drew the song's map
+before writing. What they reported, and what was done:
+
+- A pulse on every beat makes `--sync` read "on it" everywhere, whatever the
+  entrances do. The chapter now has a switch for it.
+- `stage.md` still taught an entrance that lands early. Corrected.
+- The first map had three bands, and the agent wrote a script to see all
+  16. It is now a file, `examples/song-map.ps`, with all of them.
+- The second agent moved its hits to the nearest frame by hand, which is
+  where its "a frame early" comes from. Measured since on the same song, a
+  plain cut at `k beatat` reads 0 on all 26 of its beats; the chapter says
+  not to round.
+- The chapter and `countnow`'s own text said `countnow 4 mod`, which is a
+  `typecheck`. Both now say `fmod`.
+
+**What it does not show.** Nobody has heard either film: the sync is
+measured, and whether a person feels it is not. Both songs have plain drums,
+which is the easy case. The changes after film 2 were tried by hand and by
+the tests, not by a third agent. The second agent also asked a reviewing model for
+advice twice, so it was not quite alone.
 
 ## What the evaluation supports
 

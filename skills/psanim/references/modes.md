@@ -241,7 +241,7 @@ song.ogg` writes `song.csv` in the audio contract's names
 `audio.beat`), and
 `--audio song.ogg` on `frame`, `sheet`, `check` and `render` reads it
 (analysing the file if there is none), so a sheet shows the music's
-frames (`docs/cli.md`, "`psanim analyze`").
+frames. How to make a film to a song: [audio.md](audio.md).
 
 ```
 t,level,beat!,title$

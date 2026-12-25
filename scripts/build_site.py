@@ -165,6 +165,7 @@ DOCS = [
     ("guide/patterns.html", "Patterns", "skills/psanim/references/patterns.md", "Guide"),
     ("guide/craft.html", "Craft", "skills/psanim/references/craft.md", "Guide"),
     ("guide/pitfalls.html", "Pitfalls", "skills/psanim/references/pitfalls.md", "Guide"),
+    ("guide/music.html", "A film to music", "skills/psanim/references/audio.md", "Guide"),
     ("guide/modes.html", "State, inputs, blur", "skills/psanim/references/modes.md", "Guide"),
     ("widgets/mac.html", "Widgets on your Mac", "docs/widgets-guide/mac.md", "Widgets"),
     ("widgets/config.html", "Configuring widgets", "docs/widgets-guide/config.md", "Widgets"),

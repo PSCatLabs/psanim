@@ -6,7 +6,8 @@
 //! A fence that starts with `%!PS` is a whole program. Any other fence is
 //! the body of a scene on a 640x360 canvas, 4 seconds long, with every
 //! psanim library loaded. A fence marked
-//! `postscript partial` is not run.
+//! `postscript partial` is not run. A fence may name a recording beside its
+//! Markdown file, as `% Signals: example-song.csv`.
 
 use std::path::{Path, PathBuf};
 
@@ -55,10 +56,8 @@ fn fences(text: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// Load `source` and render a few frames; the error names `what`.
-fn exercise(what: &str, source: &str, dir: Option<&Path>) -> Result<(), String> {
-    // A piece that reads host data names its recording beside it, as
-    // `% Signals: day.csv`; the gallery scripts pass it, and so does this.
+/// The recordings a program names with `% Signals: FILE` lines, from `dir`.
+fn recordings(what: &str, source: &str, dir: &Path) -> Result<psanim::Signals, String> {
     let mut signals = psanim::Signals::default();
     for line in source.lines() {
         if let Some(file) = line
@@ -66,12 +65,23 @@ fn exercise(what: &str, source: &str, dir: Option<&Path>) -> Result<(), String> 
             .map(str::trim_start)
             .and_then(|l| l.strip_prefix("Signals:"))
         {
-            let path = dir.unwrap_or(Path::new(".")).join(file.trim());
+            let path = dir.join(file.trim());
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| format!("{what}: cannot read {}: {e}", path.display()))?;
             signals.extend(psanim::Signals::from_csv(&text).map_err(|e| format!("{what}: {e}"))?);
         }
     }
+    Ok(signals)
+}
+
+/// Load `source` and render a few frames; the error names `what`. `dir` is
+/// a program's own folder, `None` for a fence, which may read no file.
+fn exercise(
+    what: &str,
+    source: &str,
+    dir: Option<&Path>,
+    signals: psanim::Signals,
+) -> Result<(), String> {
     // A piece that places other pieces names the directory above them,
     // relative to itself, as `% ReadRoot: ..`; the gallery scripts pass it too.
     let mut roots: Vec<std::path::PathBuf> = dir.map(|d| vec![d.to_path_buf()]).unwrap_or_default();
@@ -150,7 +160,11 @@ fn every_postscript_fence_in_the_docs_runs() {
                 )
             };
             let what = format!("{}:{line}", path.strip_prefix(&root).unwrap().display());
-            if let Err(e) = exercise(&what, &source, None) {
+            // A fence may name a recording beside its file; it still reads
+            // no other file.
+            let run = recordings(&what, &source, path.parent().unwrap())
+                .and_then(|signals| exercise(&what, &source, None, signals));
+            if let Err(e) = run {
                 failures.push(e);
             }
         }
@@ -179,7 +193,12 @@ fn every_example_and_gallery_piece_loads_and_renders() {
     for path in &ps {
         let source = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
         let what = path.strip_prefix(&root).unwrap().display().to_string();
-        if let Err(e) = exercise(&what, &source, path.parent()) {
+        // A piece that reads host data names its recording beside it, as
+        // `% Signals: day.csv`; the gallery scripts pass it, and so does this.
+        let dir = path.parent().unwrap();
+        let run = recordings(&what, &source, dir)
+            .and_then(|signals| exercise(&what, &source, Some(dir), signals));
+        if let Err(e) = run {
             failures.push(e);
         }
     }
@@ -190,4 +209,44 @@ fn every_example_and_gallery_piece_loads_and_renders() {
         ps.len(),
         failures.join("\n\n")
     );
+}
+
+/// The audio chapter's films are to music: each names the chapter's song,
+/// and draws other pictures with it than in silence. (Every one of them
+/// runs without it, so `exercise` alone would not miss a lost beat.)
+#[test]
+fn the_audio_chapters_films_hear_its_song() {
+    let dir = root().join("skills/psanim/references");
+    let text = std::fs::read_to_string(dir.join("audio.md")).unwrap();
+    let films = fences(&text);
+    assert!(films.len() >= 4, "only {} films", films.len());
+    // The chapter's map of a song is a file of the skill's.
+    let map = std::fs::read_to_string(dir.join("../examples/song-map.ps")).unwrap();
+    let heard = recordings("map", "% Signals: example-song.csv", &dir).unwrap();
+    let map_with = |signals| exercise("song-map.ps", &map, None, signals);
+    map_with(heard).unwrap();
+    map_with(psanim::Signals::default()).unwrap();
+    for (line, source) in films {
+        let what = format!("audio.md:{line}");
+        let song = recordings(&what, &source, &dir).unwrap();
+        assert!(
+            song.events.get("audio.beat").is_some_and(|b| b.len() == 20),
+            "{what}: no `% Signals: example-song.csv` line"
+        );
+        let frames = |signals: psanim::Signals| -> Vec<Vec<u8>> {
+            let options = Options {
+                scale: Scale::Width(160),
+                signals,
+                ..Options::default()
+            };
+            let mut movie = Movie::load(&source, &options).unwrap();
+            let picks = psanim::sheet::spread(movie.meta().frames, 7);
+            let mut draw = |k| movie.render_frame(k).unwrap().premultiplied.to_vec();
+            picks.into_iter().map(&mut draw).collect()
+        };
+        assert!(
+            frames(song) != frames(psanim::Signals::default()),
+            "{what}: the same film with the song and without it"
+        );
+    }
 }

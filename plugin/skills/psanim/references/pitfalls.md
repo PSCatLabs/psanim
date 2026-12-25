@@ -426,6 +426,66 @@ and a length in seconds.
   caption on top of `a` but under `b`, so it dissolves away with `a`.
   This cannot be detected: draw shared things after all the beats.
 
+## `typecheck in mod`
+
+`mod` takes integers, and `now`, `countnow` and nearly everything worked out
+from them are reals. `countnow 4 fmod` is the remainder of a real, never
+below 0; `countnow floor cvi 4 mod` is an integer, for `get`
+(below 0 before the first beat).
+
+## My smoothing does nothing
+
+`/v v 0.9 mul /audio.level signal 0.1 mul add def` in `scene` keeps nothing:
+every frame starts from what setup left, so `v` is a tenth of the level, on
+every frame. A frame has no memory, but the recording does. Read its past:
+
+- `/audio.level 5 0.04 heldsignal` and `1 5 0.04 bandheld` (`/pkaudio use`)
+  rise at once and fall over 0.2 s: right for a hit;
+- a mean of the last 0.3 s: `/audio.level now 0.3 sub now 9 signalbetween
+  0 exch { add } forall 9 div`;
+- a position that moves faster when it is loud is `/audio.level 0.2 1.5
+  audiophase`, never `now /audio.level signal mul`.
+
+The same goes for any signal, and for a counter (`/n n 1 add def` on each
+beat): ask `/audio.beat eventcount`.
+
+## A beat is at a million seconds, or `rangecheck` before the first one
+
+`sinceevent` and `eventcount` look back. Before the first beat `sinceevent`
+is 1000000 and `eventcount` 0, so `words /audio.beat eventcount 1 sub get`
+fails on the opening frames, and `countnow` is below 0 there: test
+`countnow 0 ge` first. In setup nothing has happened yet, so `eventcount` is
+0 (with `--audio-offset -30`, the beats skipped).
+
+For a beat still to come ask `/audio.beat 16 eventtime`. It is 1000000 when
+there is no beat 16: past the end of the song, or in a command without
+`--audio`. An entrance on it never starts, a storyboard built on it is a
+million seconds long, and `check` says a cue there is never heard. Give the
+whole film one fallback ([audio.md](audio.md#cut-to-the-track), `beatat`),
+and give every command the song. A live host has sent no beats when setup
+runs, and never knows the next one.
+
+## A cue cannot follow a `script`
+
+`/Cues` belongs to the declaration, and `then` and `wait` move a cursor that
+exists only while a frame is drawn. So a cue cannot ask when a
+step starts, and `sound` in a pure movie's scene is an error. Put the times
+where both can read them, above `animation`: a `storyboard`'s names
+(`/c1 beat 0.5 add`), `counts`, `eventtime`, or numbers with names
+(`/t-land 2.4 def`), then start the picture from the same name.
+`psanim check film.ps --sync cues` shows whether the two still agree.
+
+## The film and the song are not the same length
+
+Nothing warns. A film longer than the song ends in silence, with no beats
+(`kick` stays 0); a shorter one cuts the song off, with a fade of a
+twentieth of a second. `psanim analyze song.ogg` prints the song's length:
+set `/Duration` to it, or end the film on a beat you chose and let the
+picture finish there. To fade the song out, do it in the file (`ffmpeg -i
+song.ogg -t 20 -af afade=t=out:st=18:d=2 part.wav`) and give the film
+`part.wav`. `render --json` says what happened: `audio.source_seconds`, and
+`audio.cut` when the song was longer.
+
 ## Hairlines between shapes that should touch
 
 N pieces tiling a shape (wedges of a disc, slices of a bar) show faint

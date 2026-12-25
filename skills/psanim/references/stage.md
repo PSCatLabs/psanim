@@ -23,10 +23,10 @@ pkmotion` list every word.
 - [The camera, by box](#the-camera-by-box)
 - [Viewports: a scene inside a box](#viewports-a-scene-inside-a-box)
 - [Trails](#trails)
+- [What goes wrong](#what-goes-wrong)
 - [Time in beats](#time-in-beats)
 - [Any aspect ratio](#any-aspect-ratio)
 - [Which words restart the clock](#which-words-restart-the-clock)
-- [What goes wrong](#what-goes-wrong)
 
 ## The four separations
 
@@ -527,7 +527,7 @@ no track nothing kicks and `countnow` stays 0.
   ground
   /accent ink 320 90 30 kick 12 mul add 0 360 arc fill
   /display 60 face /fg ink
-  /audio.beat 4 eventtime 0.3 sub [/pop 0.3]                   % settled on beat 4
+  /audio.beat 4 eventtime 0.3 sub [/pop 0.3 /quad-in]          % lands on beat 4
     { (ONE) canvasbox /c placetext (ONE) show } enters
 } def
 ```
@@ -549,6 +549,8 @@ no track nothing kicks and `countnow` stays 0.
   starts. Look at a sheet with `--audio` before trusting a film's end.
 - The analyzer prints the tempo and the first beat's time. Slow music may
   come out at twice its tempo: use every other beat (`countnow 2 div`).
+- From a song to a film, step by step, with how to check it:
+  [audio.md](audio.md).
 
 ## Any aspect ratio
 

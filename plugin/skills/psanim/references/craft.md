@@ -20,7 +20,8 @@ demo from something worth watching.
 ## Easing
 
 - Things entering: `-out` curves (fast, then settle): `/cubic-out`,
-  `/back-out` for a little life, `/spring` for more.
+  `/back-out` for a little life, `/spring` for more. To land on a beat of
+  music, `-in`: [audio.md](audio.md#which-entrances-land-on-the-beat).
 - Things leaving: `-in` curves (`/cubic-in`).
 - Things travelling on screen: `-inout`.
 - `/linear` is for rotation, scrolling and clocks: things that are
