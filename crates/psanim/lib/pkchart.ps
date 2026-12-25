@@ -97,10 +97,21 @@
 % v decimals short? given? .ticktext -> (text)     a tick's number with its own
 %   decimals, or more if asked: on a log axis 0.01 and 100 stand together, and
 %   0.01 is not 0. A value the caller gave may be a computed one: to a thousandth.
+%   One below a millionth is written 5e-12: its zeros could not be counted.
 /.ticktext {
-  { 1e-3 } { 1e-6 } ifelse exch                                 % v decimals tol short?
-  { 2 index abs { dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div exit } loop
-    exch .owndecs max fmtshort } { 2 index exch .owndecs max fmtnum } ifelse
+  8 dict begin
+    { 1e-3 } { 1e-6 } ifelse /tt-tol exch def /tt-s exch def /tt-d exch def /tt-v exch def
+    /tt-n tt-v tt-tol .owndecs def
+    tt-v abs dup 0 gt exch 0.999999e-6 lt and {                 % fmtfixed stops at nine decimals
+      /tt-k tt-v abs log 1e-9 add floor cvi def
+      tt-v 10 tt-k exp div dup tt-tol .owndecs fmtfixed (e) strcat tt-k 8 string cvs strcat
+    } {
+      tt-s {
+        tt-v dup abs { dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div dup 1e3 lt { exit } if 1e3 div exit } loop
+        tt-tol .owndecs tt-d max fmtshort
+      } { tt-v tt-n tt-d max fmtnum } ifelse
+    } ifelse
+  end
 } bind def
 % x a b .ease01 -> 0..1     0 up to a, 1 from b, smooth between
 /.ease01 { 1 index sub 3 1 roll sub exch div 0 1 clamp dup dup mul exch 2 mul 3 exch sub mul } bind def

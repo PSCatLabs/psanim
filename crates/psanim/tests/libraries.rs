@@ -6669,6 +6669,12 @@ fn log_ticks_are_the_decades_with_2_and_5_where_there_is_room() {
     for (v, short, want) in [
         ("0.01", "false", "0.01"),
         ("0.00005", "true", "0.00005"),
+        ("0.000001", "false", "0.000001"),
+        ("0.0000001", "false", "1e-7"),
+        ("1e-12", "false", "1e-12"),
+        ("5e-10", "true", "5e-10"),
+        ("5.2e-9", "false", "5.2e-9"),
+        ("0", "true", "0"),
         ("1", "false", "1"),
         ("1000", "false", "1,000"),
         ("1500", "true", "1.5k"),
