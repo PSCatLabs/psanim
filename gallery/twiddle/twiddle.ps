@@ -31,8 +31,9 @@
    /Description (The twiddle project's mascot, a staticling, dances to a rag on an old Bakelite set, hopping higher as the band gets louder, and falls asleep where he stands when it stops.)
    /Cues [
      [ on /click 0.5 ]                                   % the switch
-     [ on 0.25 add << /Gain 0.35 /Pitch 1500 /Length 1.0 /Seed 1 >> /whoosh exch ]     % the hiss, and the dial through it
-     [ on 0.7 add << /Gain 0.5 /Pitch 3200 /Length tuned on sub 0.6 sub /Seed 2 >> /whoosh exch ]
+     0 1 15 { /k exch def                                % the hiss: noise climbing the dial until the station comes in
+       [ on 0.1 add  tuned on sub 0.55 sub k 15 div mul add /whoosh
+         << /Gain 1 /Pitch 1100 k 170 mul add /Length 0.5 /Seed k >> ] } for
      [ off /click 0.5 ]
    ]
 >> animation
@@ -153,7 +154,7 @@
     gsave
       1 age life div sub ld 0.6 mul 0.4 add mul  1 now off sub 0.4 div 0 max sub 0 max mul setalpha
       k 2 mod 0 eq { 1 0.56 0.66 } { 1 0.92 0.84 } ifelse setrgbcolor
-      /nx 700 k hash01 130 mul 65 sub add  [k 5] hash01 0.42 sub 190 mul age mul add  age 14 mul age 220 mul k 90 mul add sin mul add def
+      /nx 700 k hash01 90 mul 45 sub add  k 5 mod 2 sub 62 mul [k 5] hash01 40 mul add age mul add  age 14 mul age 220 mul k 90 mul add sin mul add def
       /ny 440 age ld 60 mul 80 add mul add def
       /ns 9 ld 13 mul add def
       nx ny ns note
@@ -161,6 +162,23 @@
       k 3 mod 0 eq { ns 1.1 mul ns -0.8 mul rlineto } if stroke
     grestore
   } for
+} def
+
+% ---- a cup on top of the set: once the band is loud, each note rattles it --
+/cup {
+  /k /audio.onset eventcount 1 sub def
+  /hop 0 def
+  k 0 ge {
+    /born /audio.onset k eventtime def
+    /ld /audio.level born 0.05 add now min signalat soft sub loud soft sub div 0.45 sub 0.55 div 0 max 1 min def
+    /u now born sub 0.2 div def
+    u 1 lt { /hop u 1 u sub mul 4 mul ld mul def } if
+  } if
+  gsave 945 509 hop 17 mul add translate  k 2 mod 0 eq { 9 } { -9 } ifelse hop mul rotate
+    0.80 0.74 0.64 setrgbcolor 5 setlinewidth newpath 27 21 9 -80 80 arc stroke      % the handle
+    0.93 0.88 0.78 setrgbcolor newpath -27 36 moveto 27 36 lineto 26 8 16 2 9 0 curveto -9 0 lineto -16 2 -26 8 -27 36 curveto closepath fill
+    0.75 0.25 0.2 setrgbcolor -26 24 52 5 rectfill
+  grestore
 } def
 
 % ---- the slogan ----------------------------------------------------------
@@ -180,7 +198,7 @@
     tuned off /sine-inout tween  off 0.6 add off 3 add /cubic-inout tween 1 exch sub mul 0.13 mul 1 add
     640 300 translate dup scale -640 -300 translate
     kitchen
-    gsave -360 0 translate radio notes grestore
+    gsave -360 0 translate radio cup notes grestore
     /tw << /Box [650 140 520 520] /After /hold >> place
   grestore
   slogan

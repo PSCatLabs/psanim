@@ -22,8 +22,8 @@ placed once, as a component, and told what to listen to:
 
 Nothing in the film is a list of beats. `sunflower.csv` is what
 `psanim analyze sunflower.ogg` heard (51 beats at 96 a minute), and his
-steps, the speaker's breathing, the lamp and the notes in the air are all
-read from it, so everything he does answers something you can hear. That
+steps, the speaker's breathing, the lamp, the cup and the notes in the air
+are all read from it, so everything he does answers something you can hear. That
 is his rule: nothing may look like a reaction to music unless it is one.
 
 ## Techniques
@@ -40,11 +40,14 @@ is his rule: nothing may look like a reaction to music unless it is one.
   the note under it dies away.
 - **Notes from the onsets.** Each `audio.onset` sends up one note from the
   speaker, as large as the band was loud at that moment.
-- **The switch and the hiss** are `/Cues`, made by psanim's own voices.
+- **The cup on the set** rattles at each onset once the band is loud, so
+  the runs in the tune are seen as well as the beats.
+- **The switch and the hiss** are `/Cues`, made by psanim's own voices: the
+  hiss is sixteen short whooshes, each higher than the last.
 - **Pure frames.** Each pose is a closed form in the time since the last
   beat, so any frame renders on its own.
 
-A median of about 13 ms a frame at full size over the 48 frames
+A median of about 10 ms a frame at full size over the 48 frames
 `psanim bench` times (an Apple M-series laptop with other work running).
 
 ## The song

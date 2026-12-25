@@ -1,6 +1,6 @@
 # Typewriter Song
 
-A 40 second short with sound (1280x720, 30 fps). A typewriter types five
+A 46 second short with sound (1280x720, 30 fps). A typewriter types five
 lines:
 
 > a typewriter cannot sing.
@@ -11,9 +11,9 @@ lines:
 
 The first two are dry clicks. On the third, each vowel draws its own string
 across the page and plucks it; on the fourth the consonants start to knock
-and tick. Then the reading goes back to the top, and the first line, which
-could not sing, is sung. The camera pulls back, all five lines play at once,
-and the machine signs off: la la la.
+and tick. Then the reading goes back to the top, and the two lines about
+having no voice are sung. The camera pulls back, all five lines play at
+once, and the machine signs off: la la la.
 
 ## What it is for
 
@@ -32,7 +32,7 @@ tune changes with it:
 | u, a, i, o, e | a string each: G, A, C, D, E (`/pluck`), low to high as on the page |
 | t, k, p, b, d, g | a knock, once the consonants keep time |
 | the other letters, the comma and the full stop | a tick |
-| any key in the first three lines | a click |
+| any key in the first three lines | a click, with a tick under it |
 | the end of a line | the bell (`/chime`) and the carriage's ratchet |
 
 The five notes are a pentatonic scale, which has no half steps, so the five
