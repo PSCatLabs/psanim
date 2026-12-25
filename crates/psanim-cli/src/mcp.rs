@@ -117,7 +117,8 @@ Codex, ...), not by hand. Register it with:  claude mcp add psanim -- psanim mcp
   --max-image-bytes N    largest PNG returned inline (default 3750000)
   --max-steps N          interpreter steps for setup and for each frame
                          (default: the --untrusted budget)
-  --max-memory MIB       heap growth allowed per program (default 1024)
+  --max-memory MIB       heap growth allowed per program, and for the
+                         analysis of its audio (default 1024)
   --threads N            render threads per call or job (default: up to 4)
   -h, --help             this text
   -V, --version          print the version

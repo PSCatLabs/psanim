@@ -144,8 +144,10 @@ mod tests {
     #[test]
     fn a_16_bit_wav_reads_back() {
         let w = wav16(&[0.5, -0.5, 2.0, -2.0], 2, 48_000);
-        let s = crate::analyze::read_wav(&w).unwrap().unwrap();
-        assert_eq!((s.rate, s.channels, s.samples.len()), (48_000, 2, 2));
+        let s = crate::analyze::read_wav(&mut std::io::Cursor::new(&w), w.len() as u64)
+            .unwrap()
+            .unwrap();
+        assert_eq!((s.rate, s.channels, s.samples()), (48_000, 2, 2));
         assert_eq!(w.len(), 44 + 8);
         assert_eq!(
             &w[48..52],
