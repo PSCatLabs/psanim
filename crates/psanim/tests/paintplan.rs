@@ -1046,6 +1046,34 @@ fn a_hand_made_path_has_a_pen_too() {
     assert_eq!(pen(&mut m, 2.9), Some((150, 50, 2, true)));
 }
 
+/// However a dot is written, a pen (and a tip) touches it.
+#[test]
+fn a_dot_has_a_pen() {
+    let dots = [
+        "/Write newpath 40 30 moveto closepath capture",
+        "/Write newpath 40 30 moveto 40 30 lineto capture",
+        "/Write newpath 40 30 moveto 40 30 lineto closepath capture",
+        "/Path { 40 30 moveto closepath }",
+        "/Path { 40 30 moveto }",
+    ];
+    for dot in dots {
+        let src = format!(
+            "/pkink use << /Size [200 100] /FPS 30 /Duration 4 /Persist true >> animation \
+             /plan [ << {dot} /At 1 /For 1 /Paint {{ pop }} >> \
+             << /Write newpath 90 30 moveto 90 80 lineto capture /At 3 /For 1 /Paint {{ pop }} >> ] paintplan def \
+             /scene {{ }} def /overlay {{ \
+               plan painttip {{ == pop round cvi == round cvi == }} {{ (no tip) == }} ifelse \
+               plan paintpen {{ == == round cvi == round cvi == }} {{ (none) == }} ifelse }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).unwrap();
+        for t in [1.0, 1.5, 1.9] {
+            assert_eq!(pen(&mut m, t), Some((40, 30, 0, true)), "{dot} at {t}");
+        }
+        // Up, it leaves from the dot.
+        assert_eq!(pen(&mut m, 2.1), Some((40, 30, 1, false)), "{dot}");
+    }
+}
+
 #[test]
 fn writing_seeks_as_it_plays_and_ends_on_the_whole_board() {
     let src = WRITING.replace(

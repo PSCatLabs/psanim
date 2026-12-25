@@ -249,6 +249,9 @@
     -1 .paintdraw
   } for pop pop
 } bind def
+% u .pathtip x y a      where a pen is, that far along the current path: a dot
+%   (`moveto closepath` too) has no length for pathpoint to go along
+/.pathtip { pathlength 0 gt { pathpoint } { pop currentpoint 0 } ifelse } bind def
 % plan painttip x y angle k true | false     where the tip of the stroke
 %   being drawn is: on an /along's path, at a sweep's front (half way up
 %   or across the canvas); k is the stroke's index
@@ -260,7 +263,7 @@
     1 index /Kind get /along eq {
       gsave
         { 1 index -1 .paintseed pop newpath 1 index 3 index .paintpath pop pop
-          pathpoint }
+          .pathtip }
       .motiondepth? { grestore } .mguard grestore  % plan s d x y a
     } {
       1 index /Across get aload pop 1 index sub 3 -1 roll mul add
@@ -273,7 +276,7 @@
 /.paintpoint {
   2 index exch .paintease exch pop              % d k u'
   gsave
-    { 2 index -1 .paintseed pop newpath 2 index 2 index .paintpath pop pop pathpoint }
+    { 2 index -1 .paintseed pop newpath 2 index 2 index .paintpath pop pop .pathtip }
   .motiondepth? { grestore } .mguard grestore   % d k x y a
   pop 4 2 roll pop pop
 } bind def
