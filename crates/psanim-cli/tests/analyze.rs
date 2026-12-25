@@ -1132,3 +1132,75 @@ fn check_notes_a_film_and_a_song_of_two_lengths() {
     // No song, no note.
     assert!(notes(&long, &[]).is_empty());
 }
+
+/// #750: a length worked out from the song's end is told from one worked out
+/// from its tempo, however few its beats, and at any frame rate.
+#[test]
+fn the_note_on_two_lengths_holds_for_few_beats_and_few_frames() {
+    let d = dir("lengths_few");
+    // A tone of `seconds`, and `n` beats at 120 a minute.
+    let song = |seconds: u32, n: u32| {
+        let tone: Vec<f32> = (0..seconds * fx::RATE)
+            .map(|i| (f64::from(i) * 0.05).sin() as f32 * 0.5)
+            .collect();
+        let wav = d.join(format!("tone{seconds}.wav"));
+        std::fs::write(&wav, fx::wav(&tone, fx::RATE)).unwrap();
+        let mut csv = "t,audio.beat!\n".to_string();
+        for k in 0..n {
+            csv += &format!("{},1\n", f64::from(k) * 0.5);
+        }
+        let beats = d.join(format!("beats{n}.csv"));
+        std::fs::write(&beats, csv).unwrap();
+        (wav, beats)
+    };
+    let (four, sixteen) = (song(2, 4), song(8, 16));
+    // `n` is how many beats there are, found by asking for each.
+    let head = "/audio.beat tempo /beatat { /audio.beat 1 index eventtime dup 1e5 gt { pop counts } { exch pop } ifelse } def /n 0 def { /audio.beat n eventtime 1e5 gt { exit } if /n n 1 add def } loop";
+    let noted = |(wav, beats): &(PathBuf, PathBuf), duration: &str, fps: &str| {
+        let film = d.join("film.ps");
+        let src = format!(
+            "{head} << /Size [64 48] /Duration {duration} /FPS {fps} >> animation /scene {{ now 5 mul 9 9 9 rectfill }} def"
+        );
+        std::fs::write(&film, src).unwrap();
+        let mut args = vec![os("check"), film.as_os_str(), os("--json")];
+        args.extend([os("--count"), os("2"), os("--sweep"), os("1")]);
+        args.extend([os("--audio"), wav.as_os_str()]);
+        args.extend([os("--signals"), beats.as_os_str()]);
+        let (code, out, err) = run(&d.join("cache"), &args);
+        assert_eq!(code, 0, "{out}{err}");
+        let j: serde_json::Value = serde_json::from_str(&out).unwrap();
+        j["notes"].to_string().contains("and the song at")
+    };
+    // A beat a song of four does not have: 28 counts, 14 s of film.
+    let mut wrong = Vec::new();
+    for (duration, says) in [("28 beatat", true), ("n 1 sub beatat 4 add", false)] {
+        if noted(&four, duration, "30") != says {
+            wrong.push(format!("{duration} of four beats"));
+        }
+    }
+    for fps in ["0.5", "1", "3", "30"] {
+        for (duration, says) in [
+            // From the song's end, and rounded, by its last bar, by how
+            // many beats it has.
+            ("n 1 sub beatat 6 add", false),
+            ("n 1 sub beatat 6 add ceiling", false),
+            ("n 4 sub beatat 8 add", false),
+            ("n counts 6 add", false),
+            // On a beat, before the end.
+            ("8 beatat", false),
+            ("8 beatat ceiling", false),
+            ("7 beatat ceiling", false),
+            ("8 counts", false),
+            // Its own.
+            ("40 beatat", true),
+            ("40 counts", true),
+            ("14", true),
+            ("4", true),
+        ] {
+            if noted(&sixteen, duration, fps) != says {
+                wrong.push(format!("{duration} at {fps} FPS"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

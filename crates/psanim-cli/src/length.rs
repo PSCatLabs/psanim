@@ -87,63 +87,96 @@ fn silent_from(opts: &Options) -> f64 {
         .unwrap_or(f64::INFINITY)
 }
 
-/// Whether the movie works its length out from the song: with a song of other
-/// times it has another length. One that ends before the song may be cut on
-/// any beat, so the song is played slower, and faster (a length may be
-/// rounded). One that outruns it must follow the song's end, as four seconds
-/// after the last beat does and `28 beatat` in a song of 20 beats does not:
-/// only the last event of each track is moved. Its levels end later, and
-/// earlier, since a movie may look for the last sound no further than the
-/// song goes. (Moved, not taken away: a movie's fallback for a missing beat,
-/// 120 a minute, may well be the song's own tempo.)
-///
-/// A movie may not load with the other song: the last part of a storyboard,
-/// `film 16 beatat sub`, may come out below 0. That says nothing about the
-/// length. Where neither song loads, one nearer the film's own is tried, and
-/// where that fails too the answer is yes: no note rather than a wrong one.
-fn from_the_song(source: &str, opts: &Options, meta: &Meta, outruns: bool, over: f64) -> bool {
-    let began = Instant::now();
-    // The levels' times by a factor, the events' too or the last one later.
-    let end = |by: f64| 1.0 + by / over.max(4.0);
-    let (songs, near, same) = if outruns {
-        // The tempo is the beats' median, which one beat may move a little.
-        let songs = [(end(1.0), 1.0), (end(-1.0), 0.0)];
-        (songs, (end(0.4), 0.4), least(meta))
-    } else {
-        ([(1.1, 1.1), (0.9, 0.9)], (1.01, 1.01), 1e-6)
-    };
-    let another_length = |(levels, events): (f64, f64)| {
-        let mut opts = opts.clone();
+/// The song as another one.
+#[derive(Clone, Copy)]
+enum Other {
+    /// Played at this many times its times, and so many seconds later.
+    Moved(f64, f64),
+    /// Over this many seconds sooner, without the last event of each track.
+    Cut(f64),
+}
+
+impl Other {
+    fn change(self, opts: &mut Options, over: f64) {
+        let over = over.min(silent_from(opts)).max(0.0);
         let of_song = |name: &str| name.starts_with("audio.");
         let signals = &mut opts.signals;
-        for (_, track) in signals.tracks.iter_mut().filter(|(n, _)| of_song(n)) {
-            track.samples.iter_mut().for_each(|(t, _)| *t *= levels);
-        }
-        for (_, times) in signals.events.iter_mut().filter(|(n, _)| of_song(n)) {
-            if outruns {
-                times.last_mut().into_iter().for_each(|t| *t += events);
-            } else {
-                times.iter_mut().for_each(|t| *t *= events);
+        let tracks = signals.tracks.iter_mut().filter(|(n, _)| of_song(n));
+        let events = signals.events.iter_mut().filter(|(n, _)| of_song(n));
+        match self {
+            Other::Moved(by, later) => {
+                let moved = |t: &mut f64| *t = *t * by + later;
+                tracks.for_each(|(_, l)| l.samples.iter_mut().for_each(|(t, _)| moved(t)));
+                events.for_each(|(_, times)| times.iter_mut().for_each(moved));
+            }
+            Other::Cut(sooner) => {
+                let end = over - sooner.min(over / 2.0);
+                // One sample is a constant: how many bands there are.
+                for (_, l) in tracks.filter(|(_, l)| l.samples.len() > 1) {
+                    l.samples.retain(|(t, _)| *t < end);
+                    l.samples.push((end, 0.0));
+                }
+                for (_, times) in events {
+                    times.pop();
+                }
             }
         }
+    }
+}
+
+/// Whether the movie works its length out from the song, or may: it is
+/// loaded with other songs, and the length is its own only if none of them
+/// changes it.
+///
+/// (What the movie *read* of the song would not tell: a film of a length of
+/// its own is cut on the song's beats as well.)
+///
+/// One that ends before the song may rest on any beat, or on the tempo: the
+/// song is played slower, and faster. One that outruns it, by `28 beatat` in
+/// a song of 20 beats, is as long as the tempo makes it, and that is no
+/// reason to say nothing. So all of the song comes later, which leaves every
+/// gap as it was; and then it is over sooner, for a movie that counts the
+/// beats or looks for the last sound no further than the song goes. (All of
+/// it is never taken away: the tempo of a movie with no beats, 120 a minute,
+/// may well be the song's.) The moves are uneven or long, so that a length
+/// rounded to a second, or a bar, changes too.
+///
+/// A movie may not load with another song: the last part of a storyboard,
+/// `film 16 beatat sub`, may come out below 0. One nearer its own song is
+/// tried then, and where that fails too there is no telling: yes, since a
+/// wrong note is worse than none.
+fn from_the_song(source: &str, opts: &Options, meta: &Meta, outruns: bool, over: f64) -> bool {
+    use Other::{Cut, Moved};
+    // Each with a nearer one.
+    let songs = if outruns {
+        [[Moved(1.0, 2.5), Moved(1.0, 0.4)], [Cut(2.5), Cut(0.4)]]
+    } else {
+        [
+            [Moved(1.1, 1.0), Moved(1.01, 0.0)],
+            [Moved(0.9, 0.0), Moved(0.99, 0.0)],
+        ]
+    };
+    let began = Instant::now();
+    let changes_the_length = |song: &Other| {
+        let mut opts = opts.clone();
+        song.change(&mut opts, over);
         // A movie may wait in setup for a sound that does not come now.
         let left = TIME.checked_sub(began.elapsed())?;
         let setup = &mut opts.budget.setup;
         setup.max_steps = Some(setup.max_steps.map_or(STEPS, |n| n.min(STEPS)));
         setup.max_time = Some(setup.max_time.map_or(left, |t| t.min(left)));
         let m = Movie::load(source, &opts).ok()?;
+        // The length is as declared, not a whole number of frames.
+        let same = match song {
+            Moved(..) => 1e-6,
+            // A beat less changes their length by a hair: less than a beat.
+            Cut(_) => 0.25,
+        };
         Some((m.meta().duration - meta.duration).abs() > same)
     };
-    // Any song that changes the length settles it.
-    let mut own = false;
-    for song in songs {
-        match another_length(song) {
-            Some(true) => return true,
-            Some(false) => own = true,
-            None => {}
-        }
-    }
-    !own && another_length(near).unwrap_or(true)
+    songs
+        .iter()
+        .any(|s| s.iter().find_map(changes_the_length).unwrap_or(true))
 }
 
 fn least(meta: &Meta) -> f64 {
