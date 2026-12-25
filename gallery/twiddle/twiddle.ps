@@ -32,8 +32,8 @@
    /Cues [
      [ on /click 0.5 ]                                   % the switch
      0 1 15 { /k exch def                                % the hiss: noise climbing the dial until the station comes in
-       [ on 0.1 add  tuned on sub 0.55 sub k 15 div mul add /whoosh
-         << /Gain 1 /Pitch 1100 k 170 mul add /Length 0.5 /Seed k >> ] } for
+       [ on 0.1 add  tuned on sub 0.75 sub k 15 div mul add /whoosh
+         << /Gain 1 /Pitch 1100 k 170 mul add /Length 0.7 /Seed k >> ] } for
      [ off /click 0.5 ]
    ]
 >> animation

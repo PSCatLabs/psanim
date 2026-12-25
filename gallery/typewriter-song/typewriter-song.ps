@@ -100,7 +100,7 @@
     1 1 3 { /r exch def [ lines k get bellkey r add at /tick << /Gain 0.2 /Pitch 800 r 150 mul add /Seed r >> ] } for
   } for
   % back to the top, and the first two lines again, sung
-  [ /turn 0 at /whoosh << /Gain 0.5 /Pitch 900 /Length 1.3 >> ]
+  [ /turn -1.5 at /whoosh << /Gain 0.5 /Pitch 900 /Length 1.6 >> ]   % loudest as the page flies by
   0 1 1 { /k exch def /b encores k get def
     k b sung { aload pop /s exch def /col exch def col s col accent 0.66 mul 1.8 plucked } forall
     score k get { aload pop 0 lt { /cc exch def /col exch def b col at col cc true struck } { pop pop } ifelse } forall
@@ -240,7 +240,7 @@
 
 % ---- the camera: line by line, back to the top, the whole page, the last line
 /poses [ [ 640 -60 0.8 ]  [ 640 30 1 ]
-  1 1 4 { /k exch def [ 640 k liney 176 add 1 ] } for
+  1 1 4 { /k exch def [ 640 k liney 190 add 1 ] } for
   [ 640 7 1 ]  [ 640 -477 0.435 ]  [ 640 5 liney 105 add 1.75 ]
 ] def
 /arrive [ % beat, from and to which key of it the camera moves to the pose
