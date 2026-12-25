@@ -465,7 +465,7 @@ function ringOne(buffer, { at, gain, pan, wish }) {
   const source = new AudioBufferSourceNode(player, { buffer });
   const level = new GainNode(player, { gain });
   source.connect(level).connect(new StereoPannerNode(player, { pan })).connect(out);
-  const one = { source, level };
+  const one = { source, level, at, when };
   source.onended = () => (ringing = ringing.filter((r) => r !== one));
   source.start(when);
   ringing.push(one);
@@ -478,11 +478,15 @@ function fade({ source, level }) {
 }
 
 /** Cut what rings, the film going on from here later, or in another
- * version: what was handed over and has not been heard comes again. */
+ * version: what was handed over and has not begun comes again. What has
+ * begun does not, though the film's clock may not be there yet: it began
+ * early by what the output takes, and is on its way out. */
 function stopHere() {
+  const t = player?.currentTime ?? 0;
+  const waiting = [...ringing.filter((r) => r.when > t), ...queue].map((s) => s.at);
+  done = waiting.length ? Math.min(...waiting) - 1e-6 : Math.max(done, latest.at, base);
   hush();
-  done = base;
-  if (film) heard = frameAt(base) - 1;
+  if (film) heard = frameAt(Math.min(base, done)) - 1;
 }
 
 /** Cut what rings, and what was to. */

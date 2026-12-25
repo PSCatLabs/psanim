@@ -123,6 +123,9 @@ function spy(fps) {
   // and when it starts, and at what frame the film will be then.
   window.__steps = [];
   window.__cut = 0;
+  // An output as slow on every machine: what is started is heard so much
+  // later.
+  Object.defineProperty(AudioContext.prototype, "outputLatency", { get: () => 0.06 });
   const { connect } = AudioNode.prototype;
   const { start } = AudioBufferSourceNode.prototype;
   const { stop } = AudioScheduledSourceNode.prototype;
@@ -245,6 +248,11 @@ class Watched {
   /** The sounds of the step so far, or from the `n`th on. */
   steps(n = 0) {
     return this.page.evaluate((from) => window.__steps.slice(from), n);
+  }
+
+  /** Wait until sound `s` has begun: paused before, it would come again. */
+  begun(s) {
+    return this.until("the sound begins", () => this.page.evaluate((when) => window.__player.currentTime > when, s.when));
   }
 
   /** Wait until `look()` gives something true, and return it. */
@@ -501,6 +509,7 @@ Object.assign(CHECKS, {
         });
         must(s.which === which, `sound ${s.which} was next, not ${which}`);
         must(isAtItsFrame(s), `sound ${s.which} starts at frame ${s.frame}`);
+        await w.begun(s);
         n += 1;
       };
       const silent = async (what) => {
@@ -516,9 +525,6 @@ Object.assign(CHECKS, {
       await play.click();
       await next(4);
       await next(1);
-      // It was handed over a little ahead: paused before its frame, it
-      // would not have been heard yet, and would come again.
-      await w.until("its frame has passed", async () => (await w.picture()).frame > BEATS[0] + 1);
       // The first is long: it is cut.
       const cut = await w.page.evaluate(() => window.__cut);
       await play.click();
@@ -711,8 +717,8 @@ const BREAKS = [
   { name: "a save keeps the sounds of the version before", from: "  said = new Map();", to: "", fails: [AGAIN] },
   { name: "late sounds start all at once", from: "  const when = Math.max(wish, player.currentTime, gap < 0 ? 0 : latest.when + gap);", to: "  const when = player.currentTime;", fails: [SLOW, LATE] },
   { name: "samples that come late start all at once", from: "gap < 0 ? 0 : latest.when + gap", to: "0", fails: [LATE] },
-  { name: "a pause loses the sounds still to come", from: "  if (film) heard = frameAt(base) - 1;", to: "", fails: [MIDDLE] },
-  { name: "a pause plays the frame it is in again", from: "  done = base;", to: "", fails: [MIDDLE] },
+  { name: "a pause loses the sounds still to come", from: "  if (film) heard = frameAt(Math.min(base, done)) - 1;", to: "", fails: [MIDDLE] },
+  { name: "a pause plays the frame it is in again", from: "Math.max(done, latest.at, base);", to: "-1;", fails: [MIDDLE] },
   { name: "the sound plays on when paused", from: "  if (!running()) {\n    audio.pause();", to: "  if (!running()) {", fails: ["the soundtrack runs with the picture"] },
 ];
 
