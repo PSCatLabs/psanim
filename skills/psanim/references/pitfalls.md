@@ -213,6 +213,12 @@ shadow psanim's own words for the rest of the program; `/index`, `/add`,
 `/cardframe`). psanim's own procedures are bound and keep working, but
 your code that expected the original will not.
 
+An error in code that used the name says so: ``hint: `sub` is redefined by
+this movie (line 19), so it no longer subtracts.`` It is left out when the
+text does not show that the name is the cause, for instance when the
+redefinition is in a file the movie `run`s, so check your own names even
+when the hint is silent.
+
 ## The motion pops
 
 - An object appears at full size: animate its entry (`0 0.4 /back-out
@@ -548,5 +554,5 @@ change colour for one thing, say `/fg ink` before the next text.
 `mark`, `count`, `index`, `copy`, `length`, `load`, `step`, `frame` and
 `width` are operators or engine words. A procedure of yours with one of
 those names changes what the libraries get when they call it, and the
-error appears inside some other procedure. Prefix your names
-(`markcell`, `nlooks`).
+error appears inside some other procedure, where its hint cannot always
+name yours. Prefix your names (`markcell`, `nlooks`).

@@ -302,6 +302,13 @@ pub(crate) struct Ctx {
     /// error only if it is the one that escapes (a `stopped` may have
     /// caught theirs).
     pub hint_op: Option<std::rc::Rc<str>>,
+    /// The movie's own text, for the hint of an error in code that uses a
+    /// name the movie has redefined. Not looked at unless something fails.
+    pub program: Option<std::rc::Rc<crate::redefined::Program>>,
+    /// What the interpreter noted of the run that failed, its text findings
+    /// and its steps, kept before the hint asks it more: each question is a
+    /// run of its own, and a run starts both again.
+    pub after_run: Option<(pscat::host::Utf8TextReport, u64)>,
     /// Every operator psanim registers, by name, in the order registered:
     /// the names `.libshield` hides from `bind` while a file loads.
     pub natives: Vec<std::rc::Rc<str>>,
@@ -450,6 +457,8 @@ impl Ctx {
             comp_stack: None,
             procs: ProcTrace::default(),
             hint_op: None,
+            program: None,
+            after_run: None,
             natives: Vec::new(),
             lib_runs: 0,
         }

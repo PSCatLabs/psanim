@@ -78,6 +78,7 @@ pub mod playlist;
 mod publish;
 pub mod raster;
 mod reads;
+mod redefined;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod render;
 pub mod sheet;

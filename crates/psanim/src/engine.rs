@@ -9,13 +9,13 @@
 //! nested checkpoints instead; see [`Mode`].
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use pscat::host::Value;
+use pscat::host::{Utf8TextReport, Value};
 use pscat::{Interp, Limits, Page, PsError};
 
 use crate::ctx::{Canvas, Ctx, Running, last_step_at, mix64};
@@ -578,8 +578,7 @@ impl ByteFontReport {
 /// Add what the interpreter's last run found of UTF-8 text in byte fonts.
 /// `lines`: the run was the program's own text, so a line number means
 /// something (a frame runs the engine's one-line driver).
-fn collect_byte_font_text(interp: &Interp, into: &mut ByteFontReport, lines: bool) {
-    let report = interp.utf8_text_findings();
+fn collect_byte_font_text(report: Utf8TextReport, into: &mut ByteFontReport, lines: bool) {
     into.unnamed = into.unnamed.max(report.more_fonts);
     for f in report.fonts {
         if into.fonts.iter().any(|k| k.font == f.font) {
@@ -1007,7 +1006,7 @@ impl Movie {
             )?;
         }
         let mut byte_font_text = ByteFontReport::default();
-        collect_byte_font_text(&interp, &mut byte_font_text, true);
+        collect_byte_font_text(interp.utf8_text_findings(), &mut byte_font_text, true);
         let beats = storyboard_beats(&interp);
         // `reelduration` guessed which names were transitions; everything is
         // defined now, so a wrong guess is an error, not a longer film.
@@ -1841,14 +1840,19 @@ impl Movie {
                 .clone();
             return Err((first, None));
         }
-        collect_byte_font_text(&self.interp, &mut self.byte_font_text, false);
+        let noted = self.ctx.borrow_mut().after_run.take();
+        let (text, steps) = noted.unwrap_or_else(|| {
+            let i = &self.interp;
+            (i.utf8_text_findings(), i.steps_used())
+        });
+        collect_byte_font_text(text, &mut self.byte_font_text, false);
         let printed = self.interp.captured_stdout();
         if !printed.is_empty() {
             push_output(&mut self.output, &mut self.output_truncated, printed);
             self.interp.capture_stdout();
         }
         if self.frame_limits.max_steps.is_some() {
-            self.last_steps += self.interp.steps_used();
+            self.last_steps += steps;
         }
         r
     }
@@ -1897,9 +1901,19 @@ impl Movie {
                 message.push_str(&format!(" (called from `{}`)", f.outer));
             }
         }
+        let program = self.ctx.borrow().program.clone();
+        let taken = program
+            .and_then(|p| {
+                p.hint(
+                    &crate::redefined::Failure::Left(who),
+                    &[],
+                    &mut Lookup::new(&mut self.interp),
+                )
+            })
+            .map_or(String::new(), |t| format!("{t} "));
         let mut e = Error::new(phase, "stackleft", message)
         .hint(format!(
-            "`{who}` is called on an empty stack and must leave it empty. Something pushed a value nothing used: look for the values shown above. (The time is not passed as an operand; read it with `now`.)"
+            "{taken}`{who}` is called on an empty stack and must leave it empty. Something pushed a value nothing used: look for the values shown above. (The time is not passed as an operand; read it with `now`.)"
         ));
         e.stack = stack;
         Err(e)
@@ -2785,6 +2799,7 @@ fn run_keeping(
     keep: bool,
 ) -> Result<(), (Error, Option<Value>)> {
     RUNNING.with(|r| r.set(phase));
+    ctx.borrow_mut().after_run = None;
     let Err(err) = interp.run_str(program) else {
         return Ok(());
     };
@@ -2844,6 +2859,7 @@ const PRELUDE_FILE: &str = "<psanim prelude>";
 /// Run the movie's source (its setup), named so that its procedures know
 /// their lines.
 fn load_movie(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, source: &str) -> Result<(), Error> {
+    ctx.borrow_mut().program = Some(Rc::new(crate::redefined::Program::new(source)));
     interp.set_main_file_name(Some(MOVIE_FILE));
     let r = run(interp, ctx, Phase::Setup, source);
     interp.set_main_file_name(None);
@@ -2859,7 +2875,7 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     // line of the engine's own one-line driver.
     if phase == Phase::Setup {
         e.line = d.line;
-        e.file = d.file;
+        e.file = d.file.clone();
     }
     e.message = match (&d.command, d.limit, &d.detail) {
         (_, Some(limit), _) => format!("the {} budget ran out ({limit})", phase.name()),
@@ -2946,7 +2962,140 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         hint.or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
             .or_else(|| explain(d.name, d.command.as_deref()))
     };
+    ctx.borrow_mut().after_run = Some((interp.utf8_text_findings(), interp.steps_used()));
+    if !is_raised && let Some(taken) = redefined_hint(interp, ctx, phase, &d) {
+        e.hint = Some(match e.hint.take() {
+            Some(h) => format!("{taken} {h}"),
+            None => taken,
+        });
+    }
     e
+}
+
+/// The sentence for an error in code that uses a name the movie has given
+/// its own definition (#784), if this is one. Called once the operands are
+/// off the stack.
+fn redefined_hint(
+    interp: &mut Interp,
+    ctx: &Rc<RefCell<Ctx>>,
+    phase: Phase,
+    d: &pscat::host::ErrorDetails,
+) -> Option<String> {
+    use crate::redefined::{Failure, Running};
+    let program = ctx.borrow().program.clone()?;
+    let command = d.command.as_deref().filter(|c| !is_sentence(c));
+    let line = d
+        .line
+        .filter(|_| phase == Phase::Setup && d.file.as_deref().is_none_or(|f| f == MOVIE_FILE));
+    let failure = match d.name {
+        // Not about an operand: the text does not scan, the host stopped
+        // it, or a file is not there.
+        "syntaxerror" | "interrupt" | "ioerror" | "undefinedfilename" | "invalidfileaccess" => {
+            return None;
+        }
+        "limitexceeded" | "limitcheck" | "execstackoverflow" | "dictstackoverflow" => {
+            Failure::Endless
+        }
+        "undefined" if command.is_some_and(|c| interp.lookup(c).is_none()) => Failure::Undefined {
+            name: command?,
+            line,
+        },
+        _ => Failure::Operand {
+            command,
+            outer: d
+                .backtrace
+                .iter()
+                .rev()
+                .find_map(|f| f.procedure.as_deref()),
+            line,
+        },
+    };
+    let running: Vec<Running> = d
+        .backtrace
+        .iter()
+        .filter(|f| f.file.as_deref() == Some(MOVIE_FILE))
+        .filter_map(|f| {
+            Some(Running {
+                procedure: f.procedure.as_deref(),
+                element: f.element,
+                line: f.line?,
+                excerpt: &f.excerpt,
+            })
+        })
+        .collect();
+    program.hint(&failure, &running, &mut Lookup::new(interp))
+}
+
+/// What names mean to the code that failed, each looked up once.
+struct Lookup<'a> {
+    interp: &'a mut Interp,
+    redefined: HashMap<String, bool>,
+    kinds: HashMap<String, Option<crate::redefined::Kind>>,
+}
+
+impl<'a> Lookup<'a> {
+    fn new(interp: &'a mut Interp) -> Lookup<'a> {
+        Lookup {
+            interp,
+            redefined: HashMap::new(),
+            kinds: HashMap::new(),
+        }
+    }
+}
+
+impl crate::redefined::Names for Lookup<'_> {
+    fn redefined(&mut self, name: &str) -> bool {
+        if let Some(yes) = self.redefined.get(name) {
+            return *yes;
+        }
+        let yes = is_redefined(self.interp, name);
+        self.redefined.insert(name.to_string(), yes);
+        yes
+    }
+
+    fn bindable(&mut self, name: &str) -> bool {
+        matches!(
+            asked(self.interp, name, ".bindable"),
+            Some(Value::Bool(true))
+        )
+    }
+
+    fn kind(&mut self, name: &str) -> Option<crate::redefined::Kind> {
+        use crate::redefined::Kind;
+        if let Some(kind) = self.kinds.get(name) {
+            return *kind;
+        }
+        let kind = match asked(self.interp, name, ".whatis") {
+            Some(Value::Int(1)) => Some(Kind::Number),
+            Some(Value::Int(2)) => Some(Kind::Text),
+            Some(Value::Int(3)) => Some(Kind::Data),
+            Some(Value::Int(4)) => Some(Kind::Code),
+            _ => None,
+        };
+        self.kinds.insert(name.to_string(), kind);
+        kind
+    }
+}
+
+/// Whether `name`, as code running now would find it, is something other
+/// than the operator or the procedure it was: PostScript's or psanim's (a
+/// library's too, once it is loaded; `.base` in the prelude holds what the
+/// prelude and the libraries defined). False for a name that was neither.
+fn is_redefined(interp: &mut Interp, name: &str) -> bool {
+    matches!(asked(interp, name, ".redefined"), Some(Value::Bool(true)))
+}
+
+/// What the prelude's `question` answers about `name`, with the stack as it
+/// was.
+fn asked(interp: &mut Interp, name: &str, question: &str) -> Option<Value> {
+    let below = interp.operand_count();
+    interp.push_name(name);
+    let answer = interp
+        .run_str(question)
+        .ok()
+        .and_then(|_| interp.pop_value().ok());
+    while interp.operand_count() > below && interp.pop_value().is_ok() {}
+    answer
 }
 
 /// What the probe pass found out.
