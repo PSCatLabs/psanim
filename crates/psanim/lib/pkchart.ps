@@ -430,12 +430,16 @@
         % digits and the next as it grows, so a moving range changes no size at once
         /pb-tf /title 100 .fontof def
         /pb-dg pb-lo abs pb-hi abs max 1 max log def /pb-dk pb-dg floor def
-        /pb-dw { 10 exch exp pb-lo 0 lt { neg } if pb-text pb-tf .textwide } def
+        % (and room for a minus sign, the more of it the more of the axis is below zero)
+        /pb-dm 0 pb-lo sub pb-hi pb-lo sub div 10 mul 0 1 clamp def
+        /pb-dw { 10 exch exp dup pb-text pb-tf .textwide exch neg pb-text pb-tf .textwide pb-dm 3 1 roll between } def
         pb-dg pb-dk sub pb-dk pb-dw pb-dk 1 add pb-dw between
         100 div pb-pitch 0.94 mul exch div
       } ifelse pb-size min
     } ifelse def
-    /pb-values pb-o /Values true .opt pb-stack pb-o /Size known or pb-o /Values known or pb-nsize 1.2 vmin ge or and def
+    /pb-values pb-o /Values true .opt pb-stack pb-o /Size known or pb-o /Values known or /pb-asked 1 index def pb-nsize 1.1 vmin gt or and def
+    % too small to read, they are left out, and fade on the way there
+    /pb-nal pb-asked { 1 } { pb-nsize 1.1 vmin sub 0.2 vmin div 0 1 clamp } ifelse def
     /pb-total pb-stack pb-o /Total pb-o /Values true .opt .opt and def
     /pb-font /title pb-nsize .fontof def
     /pb-fg [ /fg rgbof ] def
@@ -447,8 +451,10 @@
     /pb-key null def
     0 1 pb-n 1 sub { /pb-i exch def
       pb-v pb-i get length 0 gt {
-        % a stack with nothing above zero runs down from it, its zeros too
-        pb-v pb-i get dup 0 exch { max } forall 0 gt 1 index 0 exch { min } forall 0 ge or
+        % a stack with nothing above zero runs down from it, its zeros too, and
+        % one of zeros alone runs the way the axis does
+        pb-v pb-i get dup 0 exch { max } forall 0 gt
+          1 index 0 exch { min } forall 0 ge pb-hi 0 gt and or
           { 1 .stacked false } { -1 .stacked [ exch { neg } forall ] true } ifelse
         pb-rev xor /pb-keydn exch def /pb-key exch def
         /pb-keyal pb-i pb-n pb-u pb-o /Stagger 0.6 .opt pb-o /Ease /cubic-out .opt .growth 0 1 clamp def
@@ -517,7 +523,7 @@
               pb-q pb-base pb-at ne { [ pb-rgb aload pop 1 pb-base pb-at pb-q pb-cj pb-pt pb-rect ] } if
               pb-values {
                 /pb-s pb-val pb-num def
-                [ pb-fg aload pop pb-al pb-font pb-s pb-q pb-val 0 ge pb-cj pb-pt 2 div add pb-past pb-s ]
+                [ pb-fg aload pop pb-al pb-nal mul pb-font pb-s pb-q pb-val 0 ge pb-cj pb-pt 2 div add pb-past pb-s ]
               } if
             } ifelse
           } for
@@ -688,7 +694,7 @@
 %      /Ticks 5 (about how many) or /Values [ ... ] (exactly there)
 %      /Minor 0 (parts to cut each step into, by shorter ticks; not with /Fade)
 %      /Fade false (true: while the range moves, ticks cross-fade)
-%      /Draw u /Decimals (as many as the ticks have) /Prefix () /Suffix () /Size s >>
+%      /Draw u /Decimals (as many as the ticks have; with /Fade each its own) /Prefix () /Suffix () /Size s >>
 /ruler { 3 array astore { aload pop .ruler } /ruler .guarded } bind def
 /.ruler {
   40 dict begin
@@ -706,12 +712,12 @@
     /ru-tk ru-o /Values known { [ ru-o /Values get { 1 } forall ] } {
       ru-lo ru-hi ru-o /Ticks 5 .opt ru-o /Fade false .opt { fadeticks } { niceticks [ exch { 1 } forall ] } ifelse
     } ifelse def
-    % as many decimals as the ticks have, up to 6
-    /ru-dec ru-o /Decimals known { ru-o /Decimals get } {
-      0 { dup 6 ge { exit } if
-          true 0 2 ru-tk length 1 sub { ru-tk exch get 2 index 10 exch exp mul dup round sub abs 1e-6 lt and } for
-          { exit } if 1 add } loop
-    } ifelse def
+    % [v al ...] .. n     as many decimals as the ticks have, up to 6. Ticks that
+    % cross-fade have their own each, or all would change when some have gone.
+    /ru-decs { 0 { dup 6 ge { exit } if
+      true 0 2 3 index length 1 sub { 3 index exch get 2 index 10 exch exp mul dup round sub abs 1e-6 lt and } for
+      { exit } if 1 add } loop exch pop } def
+    /ru-dec ru-o /Decimals known { ru-o /Decimals get } { ru-o /Fade false .opt { null } { ru-tk ru-decs } ifelse } ifelse def
     % v len alpha .. mark     a tick, there once the line has been drawn past it
     /ru-frac { ru-v0 sub ru-v1 ru-v0 sub div } def
     /ru-in { ru-frac ru-u 1.08 mul exch sub 0.08 div 0 1 clamp } def
@@ -740,7 +746,7 @@
           /ru-t ru-tk ru-i get def /ru-al ru-tk ru-i 1 add get def
           ru-t ru-holds {
             ru-t ru-size 0.65 mul ru-al ru-tick
-            /ru-s ru-o /Prefix () .opt ru-t ru-dec fmtfixed strcat ru-o /Suffix () .opt strcat def
+            /ru-s ru-o /Prefix () .opt ru-t ru-dec null eq { [ ru-t 1 ] ru-decs } { ru-dec } ifelse fmtfixed strcat ru-o /Suffix () .opt strcat def
             /ru-tw ru-s ru-font .textwide def
             [ ru-ink aload pop ru-al ru-t ru-in mul ru-font
               ru-vt { ru-x ru-w add ru-size sub ru-tw sub ru-y ru-t ru-frac ru-len mul add ru-size 0.36 mul sub }

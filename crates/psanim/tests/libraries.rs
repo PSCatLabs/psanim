@@ -3665,8 +3665,65 @@ fn names_of_parts_keep_their_order_when_parts_are_zero() {
     assert!(t[0] < t[1] && t[1] < t[2], "waffle: {t:?}");
     let t = tops(&format!("[ [ 0 0 0 ] ] << /Stack true {roles} >> bars"));
     assert!(t[0] > t[1] && t[1] > t[2], "above zero: {t:?}");
+    let down = format!(
+        "<< /fg [0.2 0.2 0.2] >> usetheme /scene {{ [ 10 10 80 100 ] [ 0 1 ] [ -10 0 ] plotframe
+           [ [ 0 0 0 ] ] << /Stack true {roles} >> bars }} def"
+    );
+    let f = load(&down).render_at(0.0).unwrap();
+    let t = [0, 1, 2].map(|c| channel_box(&f, c).unwrap().1);
+    assert!(t[0] < t[1] && t[1] < t[2], "zeros on an axis below zero: {t:?}");
     let y = nums(&eval_at("", "[ 0 0 5 ] 2 -10 10 .spreaddown ==", 0.0));
     assert!(y[2] > y[0] && y[0] > y[1], "ties go downwards: {y:?}");
+}
+
+#[test]
+fn numbers_side_by_side_change_smoothly_as_the_range_moves() {
+    // The low end passing zero, and the top passing 99 and growing until the
+    // numbers have gone: at no step does much of their ink come or go.
+    for (range, gone) in [
+        ("[ 0 1 /linear tween 10 -10 between 0 min 100 ]", false),
+        ("[ 0 0 1 /linear tween 40 3000 between ]", true),
+    ] {
+        let mut m = load(&format!(
+            "/scene {{ [ 60 40 400 280 ] [ 0 8 ] {range} plotframe
+               [ 8 {{ [ 0 0 0 0 ] }} repeat ] << >> bars }} def"
+        ));
+        let ink: Vec<f64> = (0..=100)
+            .map(|i| {
+                let f = m.render_at(f64::from(i) * 0.01).unwrap();
+                f.data.iter().map(|&b| f64::from(b)).sum()
+            })
+            .collect();
+        let empty = {
+            let mut e = load("/scene { } def");
+            let f = e.render_at(0.0).unwrap();
+            f.data.iter().map(|&b| f64::from(b)).sum::<f64>()
+        };
+        let most = (ink[0] - empty).abs();
+        assert!(most > 0.0, "{range}: numbers at the start");
+        for w in ink.windows(2) {
+            assert!((w[1] - w[0]).abs() < most * 0.25, "{range}: {w:?} of {most}");
+        }
+        assert_eq!((ink[100] - empty).abs() < 1.0, gone, "{range}");
+    }
+}
+
+#[test]
+fn a_fading_rulers_labels_keep_their_decimals() {
+    // Each tick has its own, so none changes when the ticks between have gone.
+    let at = |hi: f64| {
+        let mut m = load(&format!(
+            "/scene {{ [ 20 40 160 40 ] [ 0 {hi} ] << /Fade true /Values [ 0 1 ] >> ruler }} def"
+        ));
+        let mut n = load(&format!(
+            "/scene {{ [ 20 40 160 40 ] [ 0 {hi} ] << /Decimals 0 /Values [ 0 1 ] >> ruler }} def"
+        ));
+        pixels(&mut m, 0.0) == pixels(&mut n, 0.0)
+    };
+    assert!(at(4.02) && at(4.11));
+    let mut a = load("/scene { [ 20 40 160 40 ] [ 0 1 ] << /Fade true /Values [ 0 0.5 1 ] >> ruler } def");
+    let mut b = load("/scene { [ 20 40 160 40 ] [ 0 1 ] << /Decimals 0 /Values [ 0 0.5 1 ] >> ruler } def");
+    assert!(pixels(&mut a, 0.0) != pixels(&mut b, 0.0), "0.5 is written 0.5");
 }
 
 #[test]
