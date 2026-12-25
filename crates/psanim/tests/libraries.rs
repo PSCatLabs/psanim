@@ -6901,6 +6901,32 @@ fn a_face_with_no_outlines_is_shown_as_it_is_and_the_state_is_kept() {
     let far = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
     assert!(far(&hollow, &full) > Some(100));
     assert!(far(&end, &full) <= Some(24), "{:?}", far(&end, &full));
+    // So for one that needs no U+FE0F, whatever block it is in; a sign that a
+    // text face draws keeps the ink's own strength all the way, as letters do.
+    for (sign, picture) in [("⌚", true), ("⏰", true), ("✓", false), ("★", false)] {
+        let at = |fill: &str| {
+            let mut m = sized(
+                160,
+                160,
+                &format!(
+                    "/l [ ({sign}) ] [ 20 20 120 120 ] << /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0 setgray 0 0 160 160 rectfill 1 setgray l showline }} def"
+                ),
+            );
+            pixels(&mut m, 0.0)
+        };
+        let (hollow, half, full) = (at("0"), at("0.5"), at("1"));
+        // (The edge of a clip has 16 levels, the edge of type more.)
+        let step = far(&at("0.99"), &full);
+        assert!(
+            step <= Some(if picture { 8 } else { 32 }),
+            "{sign}: {step:?}"
+        );
+        if !picture {
+            let on = |p: &[u8]| p.chunks(4).filter(|p| p[0] > 250).count();
+            assert!(on(&hollow) > 50, "{sign}: {}", on(&hollow));
+            assert!(on(&half) >= on(&hollow), "{sign}: {}", on(&half));
+        }
+    }
     // At the caller's opacity all through: outline and inside do not add up.
     for fill in ["0", "0.5", "0.9"] {
         let mut m = sized(
@@ -6914,6 +6940,78 @@ fn a_face_with_no_outlines_is_shown_as_it_is_and_the_state_is_kept() {
         let top = f.premultiplied.chunks(4).map(|p| p[0]).max().unwrap();
         assert!((120..=130).contains(&top), "{fill}: {top}");
     }
+}
+
+/// pktype's list of the characters PSCat draws in colour, against what it
+/// draws: each in red, alone and with what can follow it. A picture has green
+/// or blue in it. If a new PSCat fails this, `.pictures` is what to change.
+#[test]
+fn the_characters_drawn_as_emoji_are_the_ones_pktype_lists() {
+    const COLS: u32 = 40;
+    const ROWS: u32 = 25;
+    const CELL: u32 = 32;
+    let mut all = Vec::new();
+    for c in (0x21..0x3400).chain(0xFF01..0xFF61).chain(0x1F300..0x1F600) {
+        // Not controls, and not the characters that have no picture of their own.
+        if matches!(c, 0x7F..=0xA0 | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F) {
+            continue;
+        }
+        let c = char::from_u32(c).unwrap();
+        if matches!(c, '(' | ')' | '\\') {
+            continue;
+        }
+        for after in ["", "\u{FE0E}", "\u{FE0F}", "\u{FE0F}\u{20E3}"] {
+            all.push(format!("{c}{after}"));
+        }
+    }
+    let (mut pictures, mut wrong) = (0, Vec::new());
+    for page in all.chunks((COLS * ROWS) as usize) {
+        let mut body = String::new();
+        for (i, s) in page.iter().enumerate() {
+            let (x, y) = (i as u32 % COLS * CELL + 4, i as u32 / COLS * CELL + 8);
+            body += &format!("{x} {y} moveto ({s}) dup show .picture? =\n");
+        }
+        let (w, h) = (COLS * CELL, ROWS * CELL);
+        let mut m = sized(
+            w,
+            h,
+            &format!(
+                "/scene {{ 0 setgray 0 0 {w} {h} rectfill 1 0 0 setrgbcolor /Helvetica 16 face\n{body} }} def"
+            ),
+        );
+        m.take_output();
+        let f = m.render_at(0.0).unwrap().premultiplied.to_vec();
+        let said = m.take_output();
+        let said: Vec<bool> = said.lines().map(|l| l == "true").collect();
+        assert_eq!(said.len(), page.len());
+        for (i, s) in page.iter().enumerate() {
+            let (col, row) = (i as u32 % COLS, ROWS - 1 - i as u32 / COLS);
+            let drawn = (row * CELL..(row + 1) * CELL).any(|y| {
+                let at = ((y * w + col * CELL) * 4) as usize;
+                f[at..at + CELL as usize * 4]
+                    .chunks(4)
+                    .any(|p| p[1] > 8 || p[2] > 8)
+            });
+            // What no face has is a box in the ink's colour; nobody outlines one.
+            if s.starts_with(|c| c >= '\u{1F000}') && !drawn && !s.contains('\u{FE0E}') {
+                continue;
+            }
+            pictures += drawn as u32;
+            if drawn != said[i] {
+                wrong.push(format!(
+                    "{:X?} drawn {drawn}",
+                    s.chars().collect::<Vec<_>>()
+                ));
+            }
+        }
+    }
+    assert!(pictures > 500, "{pictures}");
+    assert!(
+        wrong.is_empty(),
+        "{} wrong: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(20)]
+    );
 }
 
 // --- log scales (#35) --------------------------------------------------------
