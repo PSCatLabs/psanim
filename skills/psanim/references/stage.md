@@ -290,18 +290,19 @@ times. Retiming the film is then editing one list.
 } def
 ```
 
-A beat that fades out followed by a beat that fades in leaves the frames
-between them empty, and `check --all` reports blank frames. Carry
-something across the cut: an element drawn outside the beats (a rule, a
-progress bar: `/accent ink 0 0 width progress mul 4 rectfill`), a
-heading that `swapped`s exactly on the beat, or a figure that moves
-from its place in one beat to its place in the next (`u placeA placeB
-between`, with times from `/name beat`).
+A beat that fades out followed by a beat that fades in leaves the frame
+between them empty, and `check` reports it. Carry something across the
+cut: an element drawn outside the beats (a rule, a progress bar: `/accent
+ink 0 0 width progress mul 4 rectfill`), or a figure that moves from its
+place in one beat to its place in the next, drawn once after the beats.
+[storytelling.md](storytelling.md#carry-something-across-the-beats) has a
+film that does it, with a heading for each beat.
 
 To dissolve, wipe or push from one beat to the next instead of cutting,
 write a transition between them, as in a reel: `[ /title 2.5 [0.6
-/dissolve] /build 4 ]`. It overlaps the two beats (the film is 0.6 s
-shorter), and each beat with one paints its own `ground`; see
+/dissolve] /build 4 ]`. It overlaps the two beats: the film is 0.6 s
+shorter and the later beats that much earlier, unless `/title` is made
+0.6 s longer. Each beat with one paints its own `ground`; see
 [storytelling.md](storytelling.md#join-two-beats-with-a-transition).
 
 `/name { } inbeat` runs the body during the beat (clock from 0, `span`

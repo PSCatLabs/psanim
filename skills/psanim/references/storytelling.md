@@ -16,6 +16,7 @@ seconds, libraries loaded; `%!PS` blocks are whole movies.
 - [Single out a detail](#single-out-a-detail)
 - [Summarize](#summarize)
 - [Join two beats with a transition](#join-two-beats-with-a-transition)
+- [Carry something across the beats](#carry-something-across-the-beats)
 - [Planning a film](#planning-a-film)
 
 ## The grammar of an explainer
@@ -198,6 +199,14 @@ clock: in the dissolve `ask`'s body sees `now` 2.2 to 3 and `answer`'s
 0 to 0.8, so neither is drawn outside its beat. Inside a beat nothing
 changes; only absolute times written against the old cut move.
 
+**To leave every later beat where it was**, on a bar of music say, make
+the beat before the transition longer by the time it shares: `/a 4 counts
+/b 4 counts` becomes `/a 5 counts [1 counts /dissolve] /b 4 counts`. `b`
+still starts 4 counts in and the film keeps its length; the picture changes
+over the count after the start. With the extra count on `b` instead, the
+change is over by the 4th count, but `/b beat` is then 3 counts in, and so is
+everything timed from it.
+
 Three rules make it work:
 
 - **A beat with a transition paints its own ground** (`ground`, or
@@ -221,6 +230,67 @@ Keep a deliberate cut a cut: a hard change of subject, a cut on the
 music, or a hand-off where one beat's figure moves to its place in the
 next. Transitions cost the overlap's length and the drawing of two
 beats at once.
+
+## Carry something across the beats
+
+A beat that fades out and one that fades in leave the frame between them
+empty, and a dissolve between two lines of text in one place shows both at
+once. What joins two beats best is something that is in both: draw it once,
+after the beats, on the film's clock.
+
+```postscript
+%!PS
+% A raindrop through four beats, a bar of 4 counts each
+120 tempo
+/join 1 counts def                              % what two beats share
+[ /cloud 5 counts [join /dissolve]  /sand   5 counts [join /dissolve]
+  /clay  5 counts [join /dissolve]  /spring 6 counts ] storyboard
+<< /Size [640 360] /Duration storylength /FPS 30 >> animation
+/pktype use
+
+/page canvasbox 6 vmin inset def
+page 0.18 splity /pic exch def /head exch def
+/slab { ink pic 5 1 roll subbox 1.5 vmin roundpath fill } def    % fx fy fw fh /role -
+/spot { pic 3 1 roll 0.1 0.18 subbox } def                       % fx fy spot box
+/heading { /title 7 vmin face /fg ink head /w showin } def       % (text) heading -
+/ends { beatspan exch pop } def                                  % /beat ends t
+/in  [/mask-up join /cubic-inout] def                            % the headings roll
+/out [/mask-down join /cubic-inout] def
+
+/scene {
+  /cloud  { ground  0.06 0.72 0.4 0.2 /line slab } inbeat
+  /sand   { ground  0 0.12 1 0.6 /surface slab } inbeat
+  /clay   { ground  0 0.12 1 0.6 /surface slab  0 0 1 0.14 /line slab } inbeat
+  /spring { ground  0 0.12 0.7 0.6 /surface slab  0 0 1 0.14 /line slab } inbeat
+
+  % carried: it moves while two beats share the screen, and rests in each
+  /accent ink
+  [ /sand beat    0.21 0.52 spot   /cloud ends  0.40 0.35 spot  /cubic-inout
+    /clay beat    0.40 0.35 spot   /sand ends   0.55 0.13 spot  /cubic-inout
+    /spring beat  0.55 0.13 spot   /clay ends   0.82 0.13 spot  /cubic-inout
+  ] keyframes /c boxpoint 3.5 vmin disc
+
+  % a heading for each beat: it comes and goes in the time the beats share
+  /cloud beatspan  /rise out { (Rain falls) heading } onstage
+  /sand beatspan   in out { (Sand lets it through) heading } onstage
+  /clay beatspan   in out { (Clay turns it aside) heading } onstage
+  /spring beat     in { (It comes out as a spring) heading } enters
+} def
+```
+
+- **The thing carried** rests until `/next beat` and has arrived when `/this`
+  ends: those two times are the transition's, so retiming the list moves the
+  drop with it. Between beats with no transition, move it over a time of your
+  own around `/next beat`.
+- **A heading, or a lower third, for one beat** is `/name beatspan in out {
+  ... } onstage`. The spans of two beats overlap by the transition, so the
+  old heading rolls up and out while the new one rolls in under it: never
+  none, never two on top of each other. Use a `/mask-up` and a `/mask-down`
+  as long as the transition, with the same `-inout` easing. With `/rise` and
+  `/fade` the two show through each other. Between beats with no transition
+  a heading leaves, then the next arrives: keep something else on screen.
+- **A thing for some of the beats**: `/sand beat /clay ends /fade /fade {
+  ... } onstage`. For the rest of the film: `/sand { ... } frombeat`.
 
 ## Planning a film
 

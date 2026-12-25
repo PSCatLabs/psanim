@@ -401,9 +401,11 @@ replaces the substitute with the face; see [type.md](type.md#pixel-faces-termina
 ## Single blank frames between sections
 
 One section fades out by its end and the next fades in from its start,
-so the frame between them is empty; only `check --all` sees it. Let
-something persist across the cut (a rule, a progress bar, a heading
-that changes on the cut) or overlap the sections.
+so the frame between them is empty. `check` looks for it at each beat of a
+`storyboard` and clip of a `reel`; between other sections only `check
+--all` sees it. Overlap the two (a transition between the beats) or let
+something persist across the cut:
+[storytelling.md](storytelling.md#carry-something-across-the-beats).
 
 ## `storyboard` refuses a list that used to load
 

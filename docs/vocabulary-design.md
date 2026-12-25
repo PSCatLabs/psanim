@@ -251,6 +251,21 @@ libraries are about 2,000 lines of PostScript.
   word beside `camera`, not a camera object: `camera` notes what it set,
   and `p { ... } parallax` right under it redraws the view for a nearer
   or farther layer, so there is still no rig to build or hold.
+- **Words for what stays across storyboard beats** (#33). A transition
+  between beats is an entry of the storyboard. An element carried over it,
+  and a section heading or lower third that lives as long as its beat, are
+  existing words on the film's clock, drawn after the beats: `/this ends`
+  and `/next beat` are the transition's two times, and `/name beatspan in
+  out { } onstage` overlaps two headings by exactly the transition
+  (`storytelling.md`, "Carry something across the beats"). Rejected: a
+  `crossbeat` (a second way to write the transition); a transition that
+  keeps the later beats' times (the beat before it made longer by as much
+  says that, in the list where the times are); a `carry` word taking a
+  place for each beat (it would own the clock and the easing of a
+  `keyframes` track); a heading word (one line already, and it would fix a
+  look); and a word for a beat less half of each transition (how-it-works
+  works that out by hand for its headings; the overlapping spans make it
+  unnecessary).
 - **Auto-layout of graphs.** Explainers want deliberate layouts, and
   grids of boxes give them. A layered-graph layout is on the roadmap for
   data-driven diagrams.

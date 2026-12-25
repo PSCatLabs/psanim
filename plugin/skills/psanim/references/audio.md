@@ -95,6 +95,9 @@ drifts, so a time worked out from the tempo is off by the end of the song.
 } def
 ```
 
+- **A transition moves the beats after it** earlier by its length. Give that
+  time back to the beat before it: `/intro 8 beatat 0.4 add [0.4 /dissolve]
+  /drop ...` still starts `/drop` on beat 8.
 - **Keep one clock.** `eventtime` answers on the film's clock, so give it to
   words used at the top of `scene`. Inside `inbeat`, `after` or a `script`
   step the clock has started again from 0: wrap the call,
