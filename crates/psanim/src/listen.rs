@@ -170,7 +170,8 @@ fn recorded(t: &Track) -> bool {
 fn bands(s: &Signals) -> Option<Bands<'_>> {
     let tracks: Vec<&Track> = (0..audio::MAX_BANDS)
         .map_while(|k| {
-            s.tracks
+            s.data()
+                .tracks
                 .get(&bank_name(audio::BAND, k))
                 .filter(|t| recorded(t))
         })
@@ -268,7 +269,7 @@ impl PartialEq for ScanMemo {
 /// The level track, if it is recorded (readings over time, not one value
 /// a host sets).
 fn recorded_level(s: &Signals) -> Option<&Track> {
-    s.tracks.get(audio::LEVEL).filter(|t| recorded(t))
+    s.data().tracks.get(audio::LEVEL).filter(|t| recorded(t))
 }
 
 /// Whether there was sound at a beat placed at `t`: an `audio.level`
@@ -699,7 +700,7 @@ const PRODUCER_LEAST: usize = 2;
 /// median of the last four intervals between them (from at least two),
 /// so one beat early or late does not move it.
 fn producer_period(s: &Signals, g: f64) -> Option<f64> {
-    let times = s.events.get(audio::BEAT)?;
+    let times = s.data().events.get(audio::BEAT)?;
     let to = times.partition_point(|e| *e <= g);
     let from = to.saturating_sub(PRODUCER_INTERVALS + 1);
     let mut gaps: Vec<f64> = times[from..to].windows(2).map(|w| w[1] - w[0]).collect();
@@ -720,8 +721,8 @@ fn producer_period(s: &Signals, g: f64) -> Option<f64> {
 /// the newest), if it is still known: beats let go (the producer's past
 /// [`Signals::MAX_EVENTS`], the scan's past its own cap) are not.
 pub(crate) fn beat_time(s: &Signals, rule: BeatRule, g: f64, n: usize) -> Option<f64> {
-    if s.events.contains_key(audio::BEAT) || s.dropped.contains_key(audio::BEAT) {
-        let times = s.events.get(audio::BEAT)?;
+    if s.data().events.contains_key(audio::BEAT) || s.data().dropped.contains_key(audio::BEAT) {
+        let times = s.data().events.get(audio::BEAT)?;
         let kept = times.partition_point(|e| *e <= g);
         return kept.checked_sub(n + 1).map(|i| times[i]);
     }
@@ -747,12 +748,12 @@ fn scanned<R>(
     f: impl FnOnce(&Scan) -> R,
     producer: impl FnOnce(usize, Option<f64>) -> R,
 ) -> R {
-    if s.events.contains_key(audio::BEAT) || s.dropped.contains_key(audio::BEAT) {
+    if s.data().events.contains_key(audio::BEAT) || s.data().dropped.contains_key(audio::BEAT) {
         let (last, count) = s.last_event_at(audio::BEAT, g);
         return producer(count, last);
     }
     let empty = Vec::new();
-    let onsets = s.events.get(audio::ONSET).unwrap_or(&empty);
+    let onsets = s.data().events.get(audio::ONSET).unwrap_or(&empty);
     let b = bands(s);
     let n = b.as_ref().map_or(0, |b| b.tracks.len());
     let mut memo = s.scan_memo.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -907,7 +908,7 @@ impl PhaseMemo {
 /// before `g` only, whatever was asked before; it goes on across readings
 /// let go. 0 with no readings.
 pub(crate) fn phase(s: &Signals, name: &str, rule: PhaseRule, g: f64) -> f64 {
-    let Some(track) = s.tracks.get(name) else {
+    let Some(track) = s.data().tracks.get(name) else {
         return 0.0;
     };
     let r = &track.samples;
@@ -950,7 +951,7 @@ pub(crate) fn phase(s: &Signals, name: &str, rule: PhaseRule, g: f64) -> f64 {
 /// `quietsince`: `g` while the level at `g` is above `gate`, else the time
 /// of the last reading above it; none if there is none.
 pub(crate) fn quiet_since(s: &Signals, gate: f64, g: f64) -> Option<f64> {
-    let track = s.tracks.get(audio::LEVEL)?;
+    let track = s.data().tracks.get(audio::LEVEL)?;
     if track.at(g) > gate {
         return Some(g);
     }
@@ -963,7 +964,7 @@ pub(crate) fn quiet_since(s: &Signals, gate: f64, g: f64) -> Option<f64> {
 /// above `gate` in the last `hold` seconds (the level read at `g` included).
 /// True with no level at all: nothing is heard.
 pub(crate) fn quiet(s: &Signals, gate: f64, hold: f64, g: f64) -> bool {
-    let Some(track) = s.tracks.get(audio::LEVEL) else {
+    let Some(track) = s.data().tracks.get(audio::LEVEL) else {
         return true;
     };
     if track.at(g) > gate {
@@ -990,7 +991,7 @@ pub(crate) fn rise(s: &Signals, gate: f64, hold: f64, d: f64, g: f64) -> f64 {
     if quiet(s, gate, hold, g) {
         return 0.0;
     }
-    let Some(track) = s.tracks.get(audio::LEVEL) else {
+    let Some(track) = s.data().tracks.get(audio::LEVEL) else {
         return 0.0;
     };
     if !recorded(track) {
@@ -1206,7 +1207,7 @@ fn band_peak(
 
 /// The peaks of bands 0 to n-1 (at most 64) at movie time `g` under `rule`.
 fn band_peaks(s: &Signals, n: usize, rule: PeakRule, g: f64) -> Vec<f64> {
-    let (level, caught) = match s.tracks.get(audio::LEVEL) {
+    let (level, caught) = match s.data().tracks.get(audio::LEVEL) {
         Some(l) if recorded(l) => (
             Level::Recorded(&l.samples),
             l.samples.last().map_or(f64::NEG_INFINITY, |x| x.0),
@@ -1226,7 +1227,7 @@ fn band_peaks(s: &Signals, n: usize, rule: PeakRule, g: f64) -> Vec<f64> {
         .iter()
         .zip(runs.iter_mut())
         .map(|(name, run)| {
-            let Some(track) = s.tracks.get(name) else {
+            let Some(track) = s.data().tracks.get(name) else {
                 return 0.0;
             };
             let run = run.get_or_insert_with(|| PeakRun {

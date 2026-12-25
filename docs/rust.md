@@ -114,6 +114,10 @@ let song = Signals::from_csv(&std::fs::read_to_string("song.csv")?)?;
 let options = Options { signals: song, ..Options::default() };
 ```
 
+The movies loaded from one `Options` (the threads of `render_frames`, or
+your own) share one copy of its signals, an hour of sound's 104 MB. A movie
+you set or record a signal in takes its own copy at that first write.
+
 Muxing the song into a file is the command line's (`render --audio`). A
 host that plays it draws the frame at the song's own clock.
 

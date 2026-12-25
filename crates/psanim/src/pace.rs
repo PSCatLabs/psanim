@@ -138,7 +138,7 @@ impl Signals {
         let Ok(k) = usize::try_from(k) else {
             return NEVER;
         };
-        let dropped = self.dropped.get(name);
+        let dropped = self.data().dropped.get(name);
         let gone = dropped.map_or(0, |d| d.count);
         if k < gone {
             return match dropped {
@@ -146,7 +146,8 @@ impl Signals {
                 _ => -NEVER,
             };
         }
-        self.events
+        self.data()
+            .events
             .get(name)
             .and_then(|times| times.get(k - gone))
             .copied()
@@ -162,7 +163,7 @@ impl Signals {
     pub(crate) fn beat_of(&self, name: &str, beat: f64, g: f64, read: BeatOf) -> f64 {
         match read {
             BeatOf::Length => {
-                let times = self.events.get(name).map_or(&[][..], Vec::as_slice);
+                let times = self.data().events.get(name).map_or(&[][..], Vec::as_slice);
                 beat_length(times).unwrap_or(beat)
             }
             // With no beat nothing is counted and nothing kicks.
@@ -175,8 +176,8 @@ impl Signals {
     /// The beat `g` is in, as `read` (the count or the kick) sees it; `None`
     /// on a track with no events.
     pub(crate) fn beat_at(&self, name: &str, beat: f64, g: f64, read: BeatOf) -> Option<Beat> {
-        let times = self.events.get(name).filter(|t| !t.is_empty())?;
-        let dropped = self.dropped.get(name).filter(|d| d.count > 0);
+        let times = self.data().events.get(name).filter(|t| !t.is_empty())?;
+        let dropped = self.data().dropped.get(name).filter(|d| d.count > 0);
         // The event at or before g (its place among the kept, 1 the first;
         // 0 the latest let go) and the one after it.
         let at = times.partition_point(|e| *e <= g);
