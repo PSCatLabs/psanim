@@ -27,6 +27,8 @@
 //! numbers, no threads, ties to the earlier choice: the same sound gives
 //! the same beats.
 
+use std::ops::Range;
+
 use psanim::audio;
 
 /// The tempos tried, in beats a minute, and the one favoured, with the
@@ -79,7 +81,7 @@ const REACH: f64 = 1.5;
 /// an onset may be timed from the frame before its own.
 const SNAP: f64 = 0.015;
 /// Silence this long holds no beats, in seconds.
-const REST: f64 = 2.0;
+pub const REST: f64 = 2.0;
 /// The first and last beats of a stretch must rise at least this share of
 /// what its beats do, and a stretch must have this many.
 const EDGE_SHARE: f64 = 0.4;
@@ -146,22 +148,32 @@ fn envelope(bands: &[Vec<f64>], flux: &[f64], per_second: f64) -> Vec<f64> {
         .collect()
 }
 
-/// The frames of silence (every band under the floor) that hold no beats:
-/// [`REST`] or longer, and those at either end.
-fn rests(bands: &[Vec<f64>], per_second: f64) -> Vec<bool> {
+/// The runs of silent frames (every band under the floor) that hold no
+/// beats: [`REST`] or longer, and those at either end.
+pub fn silences(bands: &[Vec<f64>], per_second: f64) -> Vec<Range<usize>> {
     let n = bands.len();
     let quiet = |i: usize| bands[i].iter().all(|&a| audio::scale(a) <= 0.0);
-    let mut out = vec![false; n];
+    let mut out = Vec::new();
     let mut i = 0;
     while i < n {
         let from = i;
         while i < n && quiet(i) {
             i += 1;
         }
-        if from == 0 || i == n || (i - from) as f64 >= REST * per_second {
-            out[from..i].fill(true);
+        let ends = from == 0 || i == n;
+        if i > from && (ends || (i - from) as f64 >= REST * per_second) {
+            out.push(from..i);
         }
         i += 1;
+    }
+    out
+}
+
+/// Whether each frame is in one of the [`silences`].
+fn rests(bands: &[Vec<f64>], per_second: f64) -> Vec<bool> {
+    let mut out = vec![false; bands.len()];
+    for s in silences(bands, per_second) {
+        out[s].fill(true);
     }
     out
 }

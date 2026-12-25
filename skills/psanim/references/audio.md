@@ -30,9 +30,12 @@ silence, 20 beats, and the hats and claps come in at beat 8. Their
 
 ```sh
 psanim analyze song.ogg       # ... 20 beats at 100.0 bpm, the first at 0.50 s; 13.00 s ...
+                              #   the sound ends at 12.51 s; no rest of 2 s or more before it
 ```
 
-That line has what you plan with: the length, the tempo, the first beat.
+Those lines have what you plan with: the length, the tempo, the first beat,
+where the sound ends (often before the file does: a place to end the
+picture) and its long rests.
 (It also writes `song.csv` beside the song, which `--audio` reads from then
 on.) Then draw the song on one picture, with [song-map.ps](../examples/song-map.ps)
 from this skill:
@@ -51,8 +54,8 @@ are the beats, by number. Read off it, and write down as beat numbers:
   through the middle and the top on every second beat is the clap or snare.
   Short marks in the top rows, between the beats, are the hats. So you can
   give each its own thing on the screen.
-- **The rests.** A gap in every row is a silence: a good place to end, and
-  the end of the sound is often before the end of the file.
+- **The short rests.** A gap in every row is a silence, and a place to hold
+  the picture still. `analyze` names those of 2 s or more.
 - **The strong beats.** psanim finds no bars. The red line every fourth
   beat is only a count from beat 0: look whether the parts start on it.
 
@@ -245,8 +248,8 @@ psanim sheet film.ps --audio song.ogg --from 5.0 --to 5.8 --count 24 --cols 6 -o
    every beat read "on it"**, whatever your entrances do. So give the pulse a
    switch, `/pulse /pulse 1 param def` and `kick pulse mul`, and measure with
    `--param pulse=0`. A beat you did not use then has "no clear change",
-   which is fine. Look at the ones you meant. The text shows the first 24
-   beats; `--json` has them all, in `sync.looks`, with how much of the
+   which is fine. Look at the ones you meant. The text shows the first and the
+   last 12 beats, where a drift shows; `--json` has them all, in `sync.looks`, with how much of the
    picture each `change` was: one far smaller than your other hits is on the
    beat and still not seen. A beat mostly falls between two
    frames, and the count is from the later one, where `kick` is 1 and a cut

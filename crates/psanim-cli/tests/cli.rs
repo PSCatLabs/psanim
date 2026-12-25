@@ -1290,6 +1290,46 @@ fn voice_writes_a_voice_to_a_wav() {
     }
 }
 
+/// #738: a note, on stderr and in `--json`, and the film all the same.
+#[test]
+fn render_notes_a_song_of_another_length() {
+    if !have_audio_tools() {
+        eprintln!("skipped: no ffmpeg with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let track = dir.join("click_of_length.wav");
+    click_wav(&track, 3.0);
+    for (duration, says) in [
+        ("5", Some("the last 2.00 s")),
+        // Shorter than the last click, at 2 s: only silence is cut by "2.5".
+        ("1.5", Some("cuts the song's last 1.50 s")),
+        ("2.5", None),
+        ("3", None),
+    ] {
+        let ps = movie(
+            &format!("length_{duration}"),
+            &format!("<< /Size [64 48] /Duration {duration} /FPS 10 >> animation {SCENE}"),
+        );
+        let out = dir.join(format!("length_{duration}.mp4"));
+        let (code, r, stderr) = run_raw(&[
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--audio".as_ref(),
+            track.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ]);
+        assert_eq!(code, 0, "{r}{stderr}");
+        let notes = r["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), usize::from(says.is_some()), "{r}");
+        if let Some(says) = says {
+            assert!(notes[0].as_str().unwrap().contains(says), "{r}");
+            assert!(stderr.contains(says), "{stderr}");
+        }
+    }
+}
+
 #[test]
 fn render_audio_warns_for_png_frames_and_rejects_bad_flags() {
     let ps = movie("audio_flags", &format!("{HEAD}{SCENE}"));

@@ -1368,6 +1368,9 @@ fn a_render_job_takes_a_soundtrack_and_its_level() {
     wait_for(&mut c, &job, "done");
     let (t, _) = c.call_ok("render_result", json!({"job_id": job}));
     assert_eq!(facts(&t)["audio"]["codec"], "aac", "{t}");
+    // What the render says of the lengths comes along (#738).
+    let note = facts(&t)["notes"][0].as_str().unwrap_or("").to_string();
+    assert!(note.contains("cuts the song's last 0.25 s"), "{t}");
     let l = levels(&t);
     assert!(l[0] < 0.03 && (l[5] - 0.9).abs() < 0.03, "{l:?}");
 }

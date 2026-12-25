@@ -1924,6 +1924,32 @@ fn frame_errors_say_which_frame_and_suggest_a_fix() {
     assert!(e.hint.unwrap().contains("procedure"));
 }
 
+/// #738: `mod` with a real says so, and which: the stack shows a real 0 as
+/// `0`. Any other wrong operand keeps the plain hint.
+#[test]
+fn mod_of_a_real_suggests_fmod_and_cvi() {
+    let hint = |code: &str| {
+        let mut m = load(&format!("120 tempo /scene {{ {code} pop }} def"));
+        let e = m.render_frame(0).unwrap_err();
+        assert_eq!((&*e.kind, e.command.as_deref()), ("typecheck", Some("mod")));
+        e.hint.unwrap()
+    };
+    for (code, real) in [
+        ("countnow 4 mod", "0.0 here"),
+        ("7 2.5 mod", "2.5 here"),
+        ("1.5 2.5 mod", "1.5 here"),
+    ] {
+        let h = hint(code);
+        assert!(
+            h.contains(real) && h.contains("fmod") && h.contains("cvi"),
+            "{code}: {h}"
+        );
+    }
+    assert!(hint("(a) 2.5 mod").contains("wrong type"));
+    let setup = load_err(&format!("{HEAD}2.5 2 mod pop /scene {{ }} def"));
+    assert!(setup.hint.unwrap().contains("2.5 here"));
+}
+
 #[test]
 fn frame_errors_show_where_in_the_program() {
     let mut m = load(

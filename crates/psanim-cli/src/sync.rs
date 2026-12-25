@@ -373,7 +373,8 @@ impl Report {
 
     /// The lines of the plain report.
     pub fn lines(&self) -> Vec<String> {
-        const SHOWN: usize = 24;
+        // Of this many at either end: drift shows in the last ones.
+        const ENDS: usize = 12;
         let mut out = vec![format!(
             "sync with {}: {} of {} event{} looked at; where the picture changes most near each",
             self.name,
@@ -381,19 +382,23 @@ impl Report {
             self.events,
             if self.events == 1 { "" } else { "s" }
         )];
-        for l in self.looks.iter().take(SHOWN) {
+        let n = self.looks.len();
+        let left_out = n.saturating_sub(2 * ENDS);
+        for (i, l) in self.looks.iter().enumerate() {
+            if left_out > 0 && i == ENDS {
+                out.push(format!(
+                    "... {left_out} more between these (--json has them all)"
+                ));
+            }
+            if left_out > 0 && (ENDS..n - ENDS).contains(&i) {
+                continue;
+            }
             out.push(format!(
                 "{:8.3}s  frame {:5}  {}",
                 l.t,
                 l.frame,
                 l.offset
                     .map_or("no clear change".to_string(), |o| self.describe(o))
-            ));
-        }
-        if self.looks.len() > SHOWN {
-            out.push(format!(
-                "... and {} more (--json has them all)",
-                self.looks.len() - SHOWN
             ));
         }
         if let Some(t) = self.typical() {
@@ -531,6 +536,45 @@ mod tests {
         assert_eq!(typical(&[4]), Some(4));
         assert_eq!(typical(&[]), None);
         assert_eq!(typical(&[-7, -4, -1, 2, 5, 8]), None);
+    }
+
+    /// #738: drift shows at the end, so a long list is cut in its middle.
+    #[test]
+    fn a_long_list_shows_both_ends() {
+        let report = |n: u64| Report {
+            name: "key".into(),
+            fps: 10.0,
+            tolerance: 1,
+            events: n as usize,
+            looks: (0..n)
+                .map(|k| Look {
+                    t: k as f64,
+                    frame: 10 * k,
+                    offset: None,
+                    change: 0.0,
+                })
+                .collect(),
+            skipped: 0,
+            interval: None,
+        };
+        let frames = |n| -> Vec<String> {
+            let lines = report(n).lines();
+            lines[1..]
+                .iter()
+                .map(|l| l.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
+                .collect()
+        };
+        let all = frames(24);
+        assert_eq!((all.len(), &*all[23]), (24, "23.000s frame 230"));
+        let long = frames(40);
+        assert_eq!(long.len(), 25);
+        assert_eq!(long[0], "0.000s frame 0");
+        assert_eq!(
+            long[11..14],
+            ["11.000s frame 110", "... 16 more", "28.000s frame 280"]
+        );
+        assert_eq!(long[24], "39.000s frame 390");
+        assert_eq!(frames(25)[12], "... 1 more");
     }
 
     #[test]
