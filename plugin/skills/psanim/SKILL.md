@@ -81,6 +81,15 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
 - To judge *motion* (an
   easing, an overlap, a pop) sample densely around the moment:
   `psanim sheet movie.ps --from 2.0 --to 3.0 --count 12`.
+- To judge *sync* without hearing, give `sheet` the soundtrack: `--audio
+  song.ogg` draws the sound under each row, a tick at each frame, beats,
+  onsets and `/Cues` marked. Take every frame around a beat (`--from 1.8
+  --to 2.6 --count 24 --cols 6`): the picture is late by the frames from
+  the beat's line to the first frame that changed. `--events audio.beat`
+  shows each beat's frame and the one before it. `check --audio song.ogg
+  --sync audio.beat` (or `--sync cues`) measures it over the film. Its
+  warning is a reason to look, not a verdict: an entrance that settles on
+  the beat moves most before it.
 - `psanim api` lists the whole vocabulary; `psanim api tween` explains one
   word. Trust it over memory.
 - Preview small while iterating: `--scale 0.5` on any command. `psanim

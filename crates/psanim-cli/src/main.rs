@@ -10,12 +10,15 @@ mod atomic;
 mod beats;
 mod credit;
 mod encode;
+mod events;
 mod group;
 mod interrupt;
 mod loudness;
 mod mcp;
 mod mix;
 mod scan;
+mod strip;
+mod sync;
 mod text;
 
 use std::cmp::Reverse;
@@ -29,7 +32,7 @@ use args::{Common, number_list};
 use encode::{Dither, Encoder, Format, FrameShape, GIF_COLORS, GifStyle, Soundtrack};
 use psanim::render::{Rendered, effective_threads, render_frames, render_frames_from};
 use psanim::sheet::{self, Still};
-use psanim::{Error, Meta, Movie, Options, Scale, raster};
+use psanim::{Error, Meta, Movie, Options, Scale, Signals, raster};
 use serde_json::json;
 
 /// Write to stdout. A reader that has gone away (`psanim help | head`)
@@ -78,7 +81,9 @@ COMMANDS
            or with no glyph, and the cost of the heaviest frame. The first thing
            to run on a new or edited program.
   frame    Render one frame to a PNG:  psanim frame a.ps --at 2.5 -o still.png
-  sheet    Render several frames onto one labelled contact sheet PNG.
+  sheet    Render several frames onto one labelled contact sheet PNG. With --audio (or
+           --signals of a sound) a strip under each row shows the sound: its loudness,
+           a tick at each frame, and marks at the beats, onsets and /Cues.
   render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
            --poster and --contact-sheet, write a still and a sheet in the same run.
            The sounds a simulation's step makes (`sound`) and the declaration's
@@ -106,8 +111,14 @@ SELECTING FRAMES
   --count N           N frames spread evenly    (sheet, render --contact-sheet; default 12)
   --from T --to T     a time range       (sheet, render, check, bench)
   --seam N            the last N frames then the first N: a loop's join   (sheet)
+  --events NAME       the frame at each event of a track and the one before it: audio.beat,
+                      audio.onset, a CSV's own, `cues` for the /Cues, or one cue's name;
+                      --count is then how many events (default 8)         (sheet)
   --sweep N           scan exactly N runs of frames for pops, and every beat start
                       and reel clip start, on any machine (check)
+  --sync NAME         how many frames early or late the picture's nearest peak of change
+                      is at each event of a track (names as for --events)  (check)
+  --sync-frames N     how far off is still in time (default 1/15 s, at least 1 frame) (check)
 
 SIZE AND TIMING
   --scale F           pixels per canvas unit (0.5 for a half-size preview)
@@ -588,10 +599,19 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
             "cols",
             "thumb",
             "seam",
+            "events",
             "audio",
             "audio-offset",
         ],
     )?;
+    if let (true, Some(other)) = (
+        c.has("events"),
+        ["at", "frame", "seam"].iter().find(|f| c.has(f)),
+    ) {
+        return Err(usage(format!(
+            "--events and --{other} both choose the frames: give one"
+        )));
+    }
     let (path, source) = program(&c)?;
     let thumb: u32 = c.extra_num("thumb").map_err(usage)?.unwrap_or(320);
     // Render at thumbnail size directly unless a size was asked for: a
@@ -601,7 +621,14 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
     let mut first = Movie::load(&source, &opts)?;
     let meta = first.meta().clone();
     let mut printed = first.take_printed();
-    let frames = select_frames(&c, &meta, 12)?;
+    let picked = match c.extra.get("events") {
+        Some(name) => Some(EventFrames::pick(&c, name, &opts.signals, &meta)?),
+        None => None,
+    };
+    let frames = match &picked {
+        Some(p) => p.frames.clone(),
+        None => select_frames(&c, &meta, 12)?,
+    };
     let cols: usize = c.extra_num("cols").map_err(usage)?.unwrap_or(4);
     let out = c
         .output
@@ -617,6 +644,7 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
         cols,
         thumb,
         &name_of(&path),
+        picked.as_ref(),
         &mut printed,
     );
     // What was printed is the best clue to a frame that failed, too.
@@ -625,11 +653,12 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
     write_file(&out, &made.png)?;
     let elapsed = started.elapsed().as_secs_f64();
     if c.json {
-        outln!(
-            "{}",
-            json!({"ok": true, "output": out, "frames": frames, "width": made.width, "height": made.height,
-                   "seconds": elapsed, "printed": printed.text, "output_truncated": printed.truncated})
-        );
+        let mut facts = json!({"ok": true, "output": out, "frames": frames, "width": made.width, "height": made.height,
+                   "seconds": elapsed, "printed": printed.text, "output_truncated": printed.truncated});
+        if let Some(p) = &picked {
+            facts["events"] = json!({"name": p.track.0, "shown": p.shown, "in_range": p.in_range});
+        }
+        outln!("{facts}");
     } else if !c.quiet {
         eprintln!(
             "wrote {} ({} frames, {}x{}, {:.2} s)",
@@ -639,8 +668,68 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
             made.height,
             elapsed
         );
+        if let Some(note) = picked.as_ref().and_then(EventFrames::left_out) {
+            eprintln!("note: {note}: --count N shows more, --from T starts later");
+        }
     }
     Ok(())
+}
+
+/// The frames `sheet --events NAME` shows: at each event the first frame
+/// that can show it, and the one before.
+struct EventFrames {
+    /// The track's name, and all its events' times.
+    track: (String, Vec<f64>),
+    frames: Vec<u64>,
+    /// How many events the frames are of, and how many the range has.
+    shown: usize,
+    in_range: usize,
+}
+
+impl EventFrames {
+    fn pick(c: &Common, name: &str, signals: &Signals, meta: &Meta) -> Result<Self, Fail> {
+        let track =
+            events::find(name, signals, meta).map_err(|e| usage(format!("--events: {e}")))?;
+        let (first, end) = range(c, meta)?;
+        let count: usize = c.extra_num("count").map_err(usage)?.unwrap_or(8);
+        let at: Vec<u64> = track
+            .1
+            .iter()
+            .filter_map(|t| events::frame_of(*t, meta))
+            .filter(|f| (first..end).contains(f))
+            .collect();
+        if at.is_empty() || count == 0 {
+            return Err(usage(format!(
+                "--events {}: no events in the frames asked for ({:.2} to {:.2} s)",
+                track.0,
+                meta.time_of(first),
+                meta.time_of(end)
+            )));
+        }
+        let shown = count.min(at.len());
+        let mut frames: Vec<u64> = at[..shown]
+            .iter()
+            .flat_map(|&f| [f.saturating_sub(1), f])
+            .collect();
+        frames.sort_unstable();
+        frames.dedup();
+        Ok(EventFrames {
+            track,
+            frames,
+            shown,
+            in_range: at.len(),
+        })
+    }
+
+    /// What the sheet leaves out, if anything.
+    fn left_out(&self) -> Option<String> {
+        (self.shown < self.in_range).then(|| {
+            format!(
+                "the first {} of {} {} events",
+                self.shown, self.in_range, self.track.0
+            )
+        })
+    }
 }
 
 /// A contact sheet, encoded.
@@ -653,8 +742,9 @@ struct SheetPng {
 /// The contact sheet of `frames` of the movie `first` (loaded from
 /// `source` with `opts`, at thumbnail size), composed and encoded: what
 /// `psanim sheet` writes, and `render --contact-sheet` too, so the two are
-/// the same bytes. What the frames print is appended to `printed`, also
-/// when one fails.
+/// the same bytes. A movie with sound among its signals gets a strip of it
+/// under each row (`strip.rs`). What the frames print is appended to
+/// `printed`, also when one fails.
 #[allow(clippy::too_many_arguments)]
 fn contact_sheet(
     first: Movie,
@@ -665,6 +755,7 @@ fn contact_sheet(
     cols: usize,
     thumb: u32,
     name: &str,
+    events: Option<&EventFrames>,
     printed: &mut psanim::Printed,
 ) -> Result<SheetPng, Fail> {
     let meta = first.meta().clone();
@@ -681,8 +772,18 @@ fn contact_sheet(
         Ok(())
     })?;
     let title = sheet::default_title(&meta, name);
-    let page =
-        sheet::compose(&stills, cols, thumb, Some(&title), matte(&meta)).map_err(Fail::Output)?;
+    let page = match strip::Sound::of(&opts.signals, &meta, events.map(|e| &e.track)) {
+        None => sheet::compose(&stills, cols, thumb, Some(&title), matte(&meta)),
+        Some(sound) => sound.sheet(
+            &stills,
+            cols,
+            thumb,
+            &title,
+            events.and_then(EventFrames::left_out).as_deref(),
+            matte(&meta),
+        ),
+    }
+    .map_err(Fail::Output)?;
     let png = psanim::encode_png(&page).map_err(|e| Fail::Output(e.to_string()))?;
     Ok(SheetPng {
         png,
@@ -1519,6 +1620,7 @@ impl SheetJob {
                     cols,
                     thumb,
                     &name,
+                    None,
                     &mut printed,
                 )?;
                 Ok((made, started.elapsed().as_secs_f64()))
@@ -1621,10 +1723,16 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             "all",
             "sweep",
             "sounds",
+            "sync",
+            "sync-frames",
             "audio",
             "audio-offset",
         ],
     )?;
+    let sync_frames: Option<u64> = c.extra_num("sync-frames").map_err(usage)?;
+    if sync_frames.is_some() && !c.has("sync") {
+        return Err(usage("--sync-frames needs --sync NAME"));
+    }
     let (path, source) = c.source().map_err(usage)?;
     // The sound map a render would get, so its names are not reported.
     let sound_map = sound_map(&c)?;
@@ -1643,6 +1751,14 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     movie.set_key_check(true);
     let meta = movie.meta().clone();
     let (first, end) = range(&c, &meta)?;
+    // The events to compare the picture with: a name nothing has stops the
+    // check before it renders anything.
+    let sync_track = match c.extra.get("sync") {
+        Some(name) => Some(
+            events::find(name, &opts.signals, &meta).map_err(|e| usage(format!("--sync: {e}")))?,
+        ),
+        None => None,
+    };
     let count = if c.has("all") {
         (end - first) as usize
     } else {
@@ -2366,11 +2482,18 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
     warnings.extend(movie.key_warnings());
     warnings.extend(movie.setup_warnings());
+    let synced = match sync_track {
+        Some(track) => {
+            let all = c.has("all");
+            let r = sync::look(&source, &opts, track, (first, end), matte, sync_frames, all)?;
+            r.judge(&meta, &mut warnings, &mut notes);
+            Some(r)
+        }
+        None => None,
+    };
     let printed = movie.take_printed();
     if c.json {
-        outln!(
-            "{}",
-            json!({
+        let mut report = json!({
                 "ok": true, "file": path, "movie": meta.to_json(), "load_ms": load_ms,
                 "mean_frame_ms": mean_ms,
                 "slowest_frame": slowest.map(|s| json!({"frame": s.index, "ms": s.millis})),
@@ -2384,8 +2507,11 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 "samples": samples.iter().map(|s| json!({
                     "frame": s.index, "time": s.time, "ms": (s.millis * 100.0).round() / 100.0,
                     "motion": (s.motion * 1e5).round() / 1e5, "stats": stats_json(&s.stats)})).collect::<Vec<_>>(),
-            })
-        );
+        });
+        if let Some(r) = &synced {
+            report["sync"] = r.to_json();
+        }
+        outln!("{report}");
         return Ok(());
     }
     outln!(
@@ -2454,6 +2580,11 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             "  looked at the frames around {looked} reel clip start{} ({join_ms:.0} ms)",
             if looked == 1 { "" } else { "s" }
         );
+    }
+    if let Some(r) = &synced {
+        for (i, line) in r.lines().iter().enumerate() {
+            outln!("  {}{line}", if i == 0 { "" } else { "  " });
+        }
     }
     if let Some((join, typical)) = seam {
         outln!("  loop join: step {join:.4} against {typical:.4} beside it");

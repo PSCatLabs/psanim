@@ -1,0 +1,424 @@
+//! `psanim check --sync NAME`: does the picture change when the sound does?
+//!
+//! Around each event of a track, the frames are rendered small and each is
+//! compared with the one before it. The nearest peak of that change is taken
+//! as the picture's answer to the event, and its distance from the event is
+//! the lead or lag. It is a measurement and not a verdict: a film may mean
+//! to move before a beat (an entrance that settles on it) or not to answer
+//! it at all, so what it reports says so.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use psanim::{Meta, Movie, Options, audio, raster};
+use serde_json::json;
+
+use crate::{Fail, events};
+
+/// The most events looked at, spread over the range, without `--all`.
+const MAX_EVENTS: usize = 64;
+/// How far from an event its answer is looked for, in seconds, and never
+/// more than half way to the next event.
+const REACH: f64 = 0.5;
+/// How far off a change may be before it is reported, in seconds: two frames
+/// at 30 a second.
+const TOLERANCE: f64 = 1.0 / 15.0;
+
+/// One event, and what the picture did around it.
+struct Look {
+    t: f64,
+    /// The first frame that can show the event.
+    frame: u64,
+    /// Frames from there to the frame that changed most: 0 is on it, above
+    /// 0 is late. `None` when no change near it stands out.
+    offset: Option<i64>,
+    /// How much that frame differs from the one before it.
+    change: f64,
+}
+
+pub struct Report {
+    name: String,
+    fps: f64,
+    /// Offsets up to this many frames either way are not reported.
+    tolerance: u64,
+    /// The events in the range that a frame before them can be compared at.
+    events: usize,
+    looks: Vec<Look>,
+    /// The track's usual interval.
+    interval: Option<f64>,
+}
+
+/// The tolerance in frames when none is asked for: at least one, since an
+/// event between two frames is already up to a frame from both.
+fn default_tolerance(fps: f64) -> u64 {
+    ((TOLERANCE * fps + 1e-6).floor() as u64).max(1)
+}
+
+/// Look at the events of `track` in the frames `first..end` of a movie. It
+/// loads a movie of its own, so the rest of the report does not depend on it.
+#[allow(clippy::too_many_arguments)]
+pub fn look(
+    source: &str,
+    opts: &Options,
+    track: (String, Vec<f64>),
+    (first, end): (u64, u64),
+    matte: [u8; 3],
+    tolerance: Option<u64>,
+    all: bool,
+) -> Result<Report, Fail> {
+    let mut movie = Movie::load(source, opts)?;
+    let meta = movie.meta().clone();
+    let (name, times) = track;
+    // The first frame of the range has none before it to differ from.
+    let mut found: Vec<(f64, u64)> = times
+        .iter()
+        .filter_map(|t| Some((*t, events::frame_of(*t, &meta)?)))
+        .filter(|(_, f)| *f > first && *f < end)
+        .collect();
+    found.dedup_by_key(|e| e.1);
+    let reach = (REACH * meta.fps).round().max(1.0) as u64;
+    let picked: Vec<usize> = if all {
+        (0..found.len()).collect()
+    } else {
+        psanim::sheet::spread(found.len() as u64, MAX_EVENTS)
+            .into_iter()
+            .map(|i| i as usize)
+            .collect()
+    };
+    // The frames each event's answer may be on.
+    let window = |i: usize| -> (u64, u64) {
+        let f = found[i].1;
+        let half = |other: Option<&(f64, u64)>| {
+            other.map_or(reach, |o| (o.1.abs_diff(f) / 2).clamp(1, reach))
+        };
+        let back = half(i.checked_sub(1).map(|j| &found[j]));
+        let on = half(found.get(i + 1));
+        (f.saturating_sub(back).max(first + 1), (f + on).min(end - 1))
+    };
+    // A peak needs the change either side of it, and a change the frame
+    // before: in order, since a movie with history cannot go back cheaply.
+    let needed: BTreeSet<u64> = picked
+        .iter()
+        .flat_map(|&i| {
+            let (lo, hi) = window(i);
+            lo.saturating_sub(2).max(first)..=(hi + 1).min(end - 1)
+        })
+        .collect();
+    let changes = changes(&mut movie, &needed, matte)?;
+    let looks = picked
+        .iter()
+        .map(|&i| {
+            let (t, frame) = found[i];
+            let peak = nearest_peak(&changes, window(i), frame);
+            Look {
+                t,
+                frame,
+                offset: peak.map(|p| p.0 as i64 - frame as i64),
+                change: peak.map_or(0.0, |p| p.1),
+            }
+        })
+        .collect();
+    Ok(Report {
+        name,
+        fps: meta.fps,
+        tolerance: tolerance.unwrap_or_else(|| default_tolerance(meta.fps)),
+        events: found.len(),
+        looks,
+        interval: psanim::signals::beat_length(&times),
+    })
+}
+
+/// How much each of `frames` differs from the frame before it, for those
+/// whose frame before is among them too.
+fn changes(
+    movie: &mut Movie,
+    frames: &BTreeSet<u64>,
+    matte: [u8; 3],
+) -> Result<BTreeMap<u64, f64>, Fail> {
+    let mut out = BTreeMap::new();
+    let (mut last, mut before, mut flat) = (None, Vec::new(), Vec::new());
+    for &k in frames {
+        let frame = movie.render_frame(k)?;
+        raster::flatten_onto(frame.premultiplied, matte, &mut flat);
+        if last.is_some_and(|l: u64| l + 1 == k) {
+            out.insert(k, raster::difference(&before, &flat));
+        }
+        last = Some(k);
+        std::mem::swap(&mut before, &mut flat);
+    }
+    Ok(out)
+}
+
+/// The frame in `lo..=hi` nearest to `at` where the change peaks, and the
+/// change. A peak is no smaller than the changes beside it, and at least
+/// half way up from the window's usual change to its largest; none where
+/// the largest does not stand out (a steady move, a still).
+fn nearest_peak(changes: &BTreeMap<u64, f64>, (lo, hi): (u64, u64), at: u64) -> Option<(u64, f64)> {
+    if lo > hi {
+        return None;
+    }
+    let near: Vec<(u64, f64)> = changes.range(lo..=hi).map(|(k, v)| (*k, *v)).collect();
+    let mut sorted: Vec<f64> = near.iter().map(|c| c.1).collect();
+    sorted.sort_by(f64::total_cmp);
+    let (usual, most) = (*sorted.get(sorted.len() / 2)?, *sorted.last()?);
+    // In a window of one or two frames the usual change is the largest one:
+    // the least is what it stands out from.
+    let usual = if sorted.len() < 3 { 0.0 } else { usual };
+    if most < usual * 1.5 + 1e-4 {
+        return None;
+    }
+    let beside = |k: Option<u64>| k.and_then(|k| changes.get(&k)).copied().unwrap_or(0.0);
+    near.into_iter()
+        .filter(|(k, v)| {
+            *v >= usual + (most - usual) / 2.0
+                && *v >= beside(k.checked_sub(1))
+                && *v >= beside(Some(k + 1))
+        })
+        .min_by(|a, b| {
+            (a.0.abs_diff(at))
+                .cmp(&b.0.abs_diff(at))
+                .then(b.1.total_cmp(&a.1))
+        })
+}
+
+fn frames_text(n: u64) -> String {
+    format!("{n} frame{}", if n == 1 { "" } else { "s" })
+}
+
+/// The offset most events share, one frame either way counted half: what a
+/// film cut late has at most events, whatever else moves near the others
+/// (their middle one is pulled aside by those). `None` when fewer than a
+/// third are within a frame of any one offset.
+fn typical(offsets: &[i64]) -> Option<i64> {
+    let near = |o: i64, by: u64| offsets.iter().filter(|p| p.abs_diff(o) <= by).count();
+    let best = offsets
+        .iter()
+        .copied()
+        .max_by_key(|&o| (near(o, 0) + near(o, 1), std::cmp::Reverse(o.abs()), o))?;
+    (near(best, 1) * 3 >= offsets.len()).then_some(best)
+}
+
+impl Report {
+    /// The offsets of the events the picture answers.
+    fn offsets(&self) -> Vec<i64> {
+        self.looks.iter().filter_map(|l| l.offset).collect()
+    }
+
+    /// The offset most events share.
+    fn typical(&self) -> Option<i64> {
+        typical(&self.offsets())
+    }
+
+    fn off(&self, frames: i64) -> bool {
+        frames.unsigned_abs() > self.tolerance
+    }
+
+    fn seconds(&self, frames: i64) -> f64 {
+        frames as f64 / self.fps
+    }
+
+    /// `3 frames (0.10 s) late`.
+    fn describe(&self, frames: i64) -> String {
+        if frames == 0 {
+            return "on it".into();
+        }
+        let n = frames.unsigned_abs();
+        format!(
+            "{} ({:.2} s) {}",
+            frames_text(n),
+            self.seconds(frames).abs(),
+            if frames > 0 { "late" } else { "early" }
+        )
+    }
+
+    /// Whether the events were found in the sound, not written by the author.
+    fn analysed(&self) -> bool {
+        self.name == audio::BEAT || self.name == audio::ONSET
+    }
+
+    /// Put what is off into the report's `warnings` and `notes`: at most one
+    /// line of it. A film that is off as a rule is a warning. One that misses
+    /// an event here and there is a warning on the author's own events, and a
+    /// note on beats or onsets, which no film answers one and all.
+    pub fn judge(&self, meta: &Meta, warnings: &mut Vec<String>, notes: &mut Vec<String>) {
+        if self.events == 0 {
+            notes.push(format!(
+                "no {} events in the frames checked: nothing to compare the picture with",
+                self.name
+            ));
+            return;
+        }
+        let (name, answered) = (&self.name, self.offsets().len());
+        let silent = self.looks.len() - answered;
+        if silent > 0 {
+            notes.push(format!(
+                "no change of the picture stands out near {silent} of the {} {name} events looked at",
+                self.looks.len()
+            ));
+        }
+        let off: Vec<&Look> = self
+            .looks
+            .iter()
+            .filter(|l| l.offset.is_some_and(|o| self.off(o)))
+            .collect();
+        let Some(first) = off.first() else { return };
+        let typical = self.typical();
+        let late = typical.filter(|t| self.off(*t));
+        let (what, shown) = if let Some(t) = late {
+            (
+                format!(
+                    "the picture may be {} against {name}: its nearest peak of change is typically {}",
+                    if t > 0 { "late" } else { "early" },
+                    self.describe(t),
+                ),
+                off.iter().find(|l| l.offset == Some(t)).unwrap_or(first),
+            )
+        } else {
+            let list: Vec<String> = off
+                .iter()
+                .take(5)
+                .map(|l| format!("{:.2} s: {}", l.t, self.describe(l.offset.unwrap_or(0))))
+                .collect();
+            (
+                format!(
+                    "the picture's nearest peak of change is more than {} from {} of the {answered} {name} events it changes near ({}{})",
+                    frames_text(self.tolerance),
+                    off.len(),
+                    list.join(", "),
+                    if off.len() > 5 { ", ..." } else { "" },
+                ),
+                first,
+            )
+        };
+        let mut why = "Not a certain fault: a move that settles on an event changes most before it, and one that eases in from it changes most after".to_string();
+        if self.analysed() {
+            why.push_str("; and the events are found by analysis, which can be wrong");
+        }
+        if let (Some(t), Some(gap)) = (late, self.interval)
+            && name == audio::BEAT
+            && self.seconds(t).abs() > 0.35 * gap
+        {
+            why.push_str(" (this is near half a beat, so the beats found may be the off-beats)");
+        }
+        let around = |by: i64| meta.time_of(shown.frame.saturating_add_signed(by));
+        let line = format!(
+            "{what}. {why}. Look at `psanim sheet --from {:.2} --to {:.2} --count 12` with the same --audio or --signals: its strip marks the sound under the frames",
+            around(-4),
+            around(8).min(meta.duration),
+        );
+        if late.is_some() || !self.analysed() {
+            warnings.push(line);
+        } else {
+            notes.push(line);
+        }
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        let ms = |v: f64| (v * 1e4).round() / 1e4;
+        json!({
+            "name": self.name,
+            "tolerance_frames": self.tolerance,
+            "events": self.events,
+            "looked_at": self.looks.len(),
+            "typical_frames": self.typical(),
+            "typical_seconds": self.typical().map(|o| ms(self.seconds(o))),
+            "looks": self.looks.iter().map(|l| json!({
+                "t": ms(l.t), "frame": l.frame, "offset_frames": l.offset,
+                "offset_seconds": l.offset.map(|o| ms(self.seconds(o))),
+                "change": (l.change * 1e5).round() / 1e5,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// The lines of the plain report.
+    pub fn lines(&self) -> Vec<String> {
+        const SHOWN: usize = 24;
+        let mut out = vec![format!(
+            "sync with {}: {} of {} event{} looked at; where the picture changes most near each",
+            self.name,
+            self.looks.len(),
+            self.events,
+            if self.events == 1 { "" } else { "s" }
+        )];
+        for l in self.looks.iter().take(SHOWN) {
+            out.push(format!(
+                "{:8.3}s  frame {:5}  {}",
+                l.t,
+                l.frame,
+                l.offset
+                    .map_or("no clear change".to_string(), |o| self.describe(o))
+            ));
+        }
+        if self.looks.len() > SHOWN {
+            out.push(format!(
+                "... and {} more (--json has them all)",
+                self.looks.len() - SHOWN
+            ));
+        }
+        if let Some(t) = self.typical() {
+            out.push(format!("typically {}", self.describe(t)));
+        } else if !self.offsets().is_empty() {
+            out.push("no usual distance: it differs from event to event".into());
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peak(changes: &[f64], window: (u64, u64), at: u64) -> Option<u64> {
+        let map = changes
+            .iter()
+            .enumerate()
+            .map(|(k, v)| (k as u64, *v))
+            .collect();
+        nearest_peak(&map, window, at).map(|p| p.0)
+    }
+
+    #[test]
+    fn the_nearest_peak_is_one_that_stands_out() {
+        // One cut, three frames after the event.
+        let mut cut = [0.0; 20];
+        cut[13] = 0.3;
+        assert_eq!(peak(&cut, (5, 15), 10), Some(13));
+        // Outside the window it is another event's.
+        assert_eq!(peak(&cut, (5, 12), 10), None);
+        // A hit that dies away peaks where it starts.
+        let hit = [0.0, 0.0, 0.0, 0.2, 0.1, 0.05, 0.02, 0.0, 0.0];
+        assert_eq!(peak(&hit, (1, 7), 4), Some(3));
+        // Ripples nearer the event are not the peak.
+        let mut busy = [0.010, 0.012].repeat(10);
+        busy[13] = 0.3;
+        assert_eq!(peak(&busy, (5, 15), 10), Some(13));
+        // A steady move, a still, and an empty window have none.
+        assert_eq!(peak(&[0.02; 20], (5, 15), 10), None);
+        assert_eq!(peak(&[0.0; 20], (5, 15), 10), None);
+        assert_eq!(peak(&cut, (30, 40), 35), None);
+        // Of two as near, the larger.
+        let mut two = [0.0; 20];
+        (two[8], two[12]) = (0.2, 0.3);
+        assert_eq!(peak(&two, (5, 15), 10), Some(12));
+        // A window of one frame.
+        assert_eq!(peak(&cut, (13, 13), 13), Some(13));
+    }
+
+    #[test]
+    fn the_typical_offset_is_the_one_most_events_share() {
+        // Most are 3 late; the rest answer something else.
+        assert_eq!(typical(&[3, 3, 3, 3, -7, -7, -1, -6]), Some(3));
+        assert_eq!(typical(&[-3, -3, -3, -2, 2, 2, -1, 0]), Some(-3));
+        assert_eq!(typical(&[0, 1, 0, 1, 1]), Some(1));
+        assert_eq!(typical(&[4]), Some(4));
+        assert_eq!(typical(&[]), None);
+        assert_eq!(typical(&[-7, -4, -1, 2, 5, 8]), None);
+    }
+
+    #[test]
+    fn the_tolerance_is_a_fifteenth_of_a_second_and_at_least_a_frame() {
+        let t: Vec<u64> = [10.0, 24.0, 25.0, 30.0, 60.0]
+            .map(default_tolerance)
+            .to_vec();
+        assert_eq!(t, [1, 1, 1, 2, 4]);
+    }
+}
