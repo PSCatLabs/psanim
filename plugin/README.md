@@ -49,8 +49,9 @@ measures how many frames early or late the picture changes
   writes beside the sound is read first.
 - **The analysis must fit in the memory limit** (`--max-memory`, 1024 MiB
   by default), or the call fails and says so. The sound is read a part at a
-  time: an hour fits in 320 MiB. The threads that render hold copies of the
-  signals on top of that (0.9 GB in all for an hour on 4 threads).
+  time: an hour fits in 320 MiB. The copy of the signals that the rendering
+  threads share comes on top and is not counted (0.4 GB in all for an hour,
+  on 1 thread or 4).
 - **A WAV file needs no ffmpeg**; anything else needs `ffmpeg` and
   `ffprobe` on the server's `PATH`. Without them, or when the file holds
   no audio, the call fails and says so: it does not return a still drawn

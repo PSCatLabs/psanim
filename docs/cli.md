@@ -569,10 +569,13 @@ The sound is read a part at a time, so memory grows with the analysis, not
 with the sound file. With `--max-memory-mb N` (or `--untrusted`, 1 GiB) an
 analysis that needs more than that is refused with an error that says so
 (exit 2; `info` warns). Ten minutes of 48 kHz stereo WAV fit in 64 MiB and
-an hour in 320 MiB. The copies of the signals that the movie itself holds,
-one or two for each thread that renders, come on top and are not counted:
-an hour rendered on 4 threads took 0.9 GB in all. For a longer one, raise
-the limit, or run `psanim analyze FILE --rate 10` once: its smaller CSV
+an hour in 320 MiB. The movies of a render share one copy of the signals,
+whatever the number of threads, and that copy comes on top: it is there
+before the program starts, so it does not count as the program's memory,
+and a limit that is enough on one thread is not used up by the signals on
+eight. An hour's signals take 104 MB a copy (the command holds a second),
+and its analysis and 120 frames of a 360x180 film together took 0.4 GB on 1
+thread and on 4 (Apple M4). For a longer one, raise the limit, or run `psanim analyze FILE --rate 10` once: its smaller CSV
 beside the sound is read first.
 
 `--audio-offset S` moves the signals with the soundtrack: its first
