@@ -196,8 +196,8 @@ sound's end (a sound shorter than the film) the frame clock carries the
 film on, silent, and a loop starts the sound again. There is no autoplay
 with a soundtrack: `autoplay` is passed over, and the play button starts
 both, as the browsers' autoplay rule wants. The file is what the
-browser's `<audio>` plays; the checks below ran a 16-bit WAV, and no
-other format was tried. This
+browser's `<audio>` plays; the checks below ran a 16-bit WAV, and #731's an M4A and
+MP3s, in both browsers. This
 `audio` is a soundtrack, not `<psanim-widget>`'s `audio`, which listens
 to a sound for the audio contract's signals: here the movie hears its
 soundtrack through `signals`.

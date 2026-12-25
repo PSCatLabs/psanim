@@ -1,6 +1,6 @@
 ---
 name: psanim
-description: Author, preview, debug and render animations written as PostScript programs with the psanim engine (PSCat-powered). Use when asked to make an animation, motion graphic, animated explainer (architecture diagrams, code walkthroughs, data stories, maths), kinetic typography, title sequence, looping visual, simulation or short film as code, or to edit or diagnose a psanim `.ps` movie. Covers the core vocabulary (time scopes, tweens, path drawing, layers, reels), the pk libraries (layout and themes, named motions, type, diagrams, code, charts, ink), the check / sheet / render loop, and how to judge motion from stills.
+description: Author, preview, debug and render animations written as PostScript programs with the psanim engine (PSCat-powered). Use when asked to make an animation, motion graphic, animated explainer (architecture diagrams, code walkthroughs, data stories, maths), kinetic typography, title sequence, looping visual, simulation or short film as code, a film cut to a song or reacting to a soundtrack, or to edit or diagnose a psanim `.ps` movie. Covers the core vocabulary (time scopes, tweens, path drawing, layers, reels), the pk libraries (layout and themes, named motions, type, diagrams, code, charts, ink), the check / sheet / render loop, cutting to the beat, and how to judge motion and sync from stills.
 ---
 
 # psanim: animation as a PostScript program
@@ -31,7 +31,8 @@ psanim sheet  movie.ps -o sheet.png    # 2. 12 frames on one labelled image: LOO
 psanim frame  movie.ps --at 3.2 -o f.png     # 3. one frame at full size, to judge detail
 psanim check  movie.ps --all           # 4. every frame, small: before any long render
 psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a directory of PNGs)
-                                       #    --audio track.wav muxes a soundtrack (docs/cli.md)
+                                       #    --audio song.ogg puts a soundtrack in it: give
+                                       #    it to every command (references/audio.md)
                                        #    --format webm-alpha|prores4444|apng keeps a
                                        #    /Background /transparent movie's alpha
                                        #    --gif-colors 64 --gif-dither bayer:3 makes
@@ -81,15 +82,10 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
 - To judge *motion* (an
   easing, an overlap, a pop) sample densely around the moment:
   `psanim sheet movie.ps --from 2.0 --to 3.0 --count 12`.
-- To judge *sync* without hearing, give `sheet` the soundtrack: `--audio
-  song.ogg` draws the sound under each row, a tick at each frame, beats,
-  onsets and `/Cues` marked. Take every frame around a beat (`--from 1.8
-  --to 2.6 --count 24 --cols 6`): the picture is late by the frames from
-  the beat's line to the first frame that changed. `--events audio.beat`
-  shows each beat's frame and the one before it. `check --audio song.ogg
-  --sync audio.beat` (or `--sync cues`) measures it over the film. Its
-  warning is a reason to look, not a verdict: an entrance that settles on
-  the beat moves most before it.
+- **A film to music:** read [audio.md](references/audio.md) before you
+  write it. To judge *sync* without hearing, `check --audio song.ogg --sync
+  audio.beat` counts the frames the picture is early or late, and `sheet
+  --audio song.ogg` draws the sound and its beats under each row.
 - `psanim api` lists the whole vocabulary; `psanim api tween` explains one
   word. Trust it over memory.
 - Preview small while iterating: `--scale 0.5` on any command. `psanim
@@ -360,7 +356,9 @@ From blind reviews of finished films, the defects that recur:
   inside every big entrance.
 - **Late for the beat.** "On the beat" or "at 4 s" means *arrived* then,
   not starting then. `enters` takes the start time, so start a motion
-  its own duration early: `4 0.6 sub [/rise 0.6] { ... } enters`.
+  its own duration early: `4 0.6 sub [/rise 0.6] { ... } enters`. To hit
+  a beat of music, ease in as well (`[/pop 0.3 /quad-in]`): the default
+  easings do most of their moving at the start.
 - **An ending that is still moving, or already gone.** End on the
   finished picture, everything arrived and nothing leaving, for at least
   a second unless the brief says otherwise. Look at the last frame.
@@ -406,6 +404,7 @@ for such a film:
 | Text: fitting, wrapping, kinetic type, counters, captions, end credits | [references/type.md](references/type.md) |
 | Diagrams, code, charts | [references/explain.md](references/explain.md) |
 | Brush marks, self-drawing textured strokes, PSCat media in motion | [references/ink.md](references/ink.md) |
+| A film to a song: cut on its beats, react to a band, cue sounds, check the sync, a live widget | [references/audio.md](references/audio.md) |
 | A character that dances to a beat (Twiddle, and your own) | [references/figure.md](references/figure.md) |
 | Balls that bounce off pins and walls and drop into pockets: a Galton board, pachinko, a tray | [references/physics.md](references/physics.md) |
 | A pachinko game of your own: board, game logic as hooks, a skin | [references/pachinko.md](references/pachinko.md) |

@@ -549,6 +549,8 @@ no track nothing kicks and `countnow` stays 0.
   starts. Look at a sheet with `--audio` before trusting a film's end.
 - The analyzer prints the tempo and the first beat's time. Slow music may
   come out at twice its tempo: use every other beat (`countnow 2 div`).
+- From a song to a film, step by step, with how to check it:
+  [audio.md](audio.md).
 
 ## Any aspect ratio
 

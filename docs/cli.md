@@ -195,6 +195,11 @@ psanim render film.ps -o film.mp4 --poster poster.png --poster-at 12 \
 
 ### A soundtrack
 
+Making a film to a song, from the first look at the song to checking the
+cuts: the skill's chapter
+[A film to music](../skills/psanim/references/audio.md). This section and
+the ones after it are the reference.
+
 `render --audio FILE` muxes a sound file into the video: AAC in an MP4,
 Opus in a WebM, 16-bit PCM in ProRes, FLAC in FFV1. The input is any file ffmpeg can decode; WAV and Ogg
 Opus are the ones run. `ffprobe`, which comes with ffmpeg, reads its
@@ -214,7 +219,8 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
   starts at the first frame's time (`first / fps`) and lasts as long as
   the frames do, so a part rendered alone is in sync on its own.
 - A file longer than the render is cut at its end with a 50 ms fade; a
-  shorter one is padded with silence. The video and audio streams are
+  shorter one is padded with silence. Neither is a warning: `--json`
+  has both lengths, below. The video and audio streams are
   the same length to within a frame.
 - A GIF, APNG, WebP or a PNG sequence has no sound: `--audio` prints a
   warning and the frames are written anyway. ProRes takes it as 16-bit

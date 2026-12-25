@@ -97,7 +97,7 @@ COMMANDS
   analyze  Analyse a sound file into the audio signals a movie reads (level, bands,
            onsets, beats) as a --signals CSV:  psanim analyze song.ogg -o song.csv
            [--bands N] [--rate ROWS]. --audio FILE on frame, sheet, check and
-           render loads it (docs/cli.md, \"Analysing a sound file\").
+           render loads it (docs/cli.md, \"psanim analyze\").
   voice    Write a built-in voice, the sound `sound` makes, to a WAV file:
            psanim voice thud --opts '{\"Pitch\": 60}' -o thud.wav. With no
            name, list the voices.
@@ -137,8 +137,8 @@ INPUTS
   --text NAME=VALUE   a text signal for `textsignal` (repeatable; wins over a CSV's)
   --audio FILE        a soundtrack to mux into an .mp4 (AAC), .webm (Opus),
                       ProRes (PCM) or FFV1 (FLAC) (render); and its analysis
-                      (audio.level, audio.band.*, audio.onset) as signals, unless
-                      --signals gives audio.*: FILE.csv beside it when it is
+                      (audio.level, audio.band.*, audio.onset, audio.beat) as signals,
+                      unless --signals gives audio.*: FILE.csv beside it when it is
                       current, else a cached one, else made now
                                                (info, frame, sheet, check, render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays

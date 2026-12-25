@@ -16,7 +16,7 @@ For how to *write* an animation see the [authoring guide](authoring.md).
    signals,         │    raster / pathmath / ease / signals   pure building blocks                    │
    budget)          │    render      frame ranges on worker threads      sheet   contact sheets       │
                     │                                                                                 │
-                    │  psanim-cli  info check frame sheet render bench api ── ffmpeg (a subprocess)   │
+                    │  psanim-cli  info check frame sheet render analyze ... ── ffmpeg (a subprocess) │
                     │  psanim-wasm C ABI for the browser ── web/psanim.js ── <psanim-player>          │
                     └───────────────────────────────────────┬─────────────────────────────────────────┘
                                                             │ Rust API, in process
@@ -199,6 +199,16 @@ the pointer. The program cannot tell which host it has. Nothing in the
 engine assumes a fixed offline frame loop: a host asks for a time and
 gets a frame.
 
+**Sound** is on both sides of that line and never inside it. Coming in, a
+song is signals and events: `psanim analyze` (in the CLI) or a live host
+turns it into a level, bands, onsets and, from a file, beats, under the
+names of one contract ([audio.md](audio.md)), and the engine sees numbers.
+Going out, a movie only says when and what kind (`sound` in a step, `/Cues`
+in the declaration); the engine makes the built-in voices' samples, and the
+host plays or mixes them. The soundtrack itself never reaches the engine:
+the CLI gives the file to ffmpeg, and the browser player plays it and draws
+the frame at its clock.
+
 A **text signal** is a short string a live host sets (`Movie::set_text`),
 read with `textsignal`, which gives a default when none is set: an
 offline render with none draws the default. Offline, `--text NAME=VALUE`
@@ -227,7 +237,8 @@ signal table, so the reads it makes count for sleeping and for a
   workers run ahead of the sink.
 - **Encoding** is outside the engine. The CLI pipes opaque RGBA frames to
   `ffmpeg` (H.264 or VP9, yuv420p; GIF with a generated palette) or
-  writes a PNG sequence with PSCat's own encoder.
+  writes a PNG sequence with PSCat's own encoder. It muxes the soundtrack
+  and the movie's own sounds there too.
 - **GPU**: not used. PSCat's rasterizer is CPU (tiny-skia); its optional
   GPU path covers compiled per-pixel kernels only, which animation scenes
   rarely are. Frame parallelism already scales with cores. See

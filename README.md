@@ -89,7 +89,8 @@ when it arrives and by what motion.
   transitions, text helpers. One table in the source generates the
   reference, `psanim api`, and the agent skill.
 - **A CLI** (`crates/psanim-cli`): `info`, `check`, `frame`, `sheet`,
-  `render` (MP4, WebM, GIF, PNG sequence), `bench`, `api`. Everything has
+  `render` (MP4, WebM, GIF, PNG sequence), `analyze` (a sound file),
+  `bench`, `api`. Everything has
   `--json`. `psanim mcp` serves them as MCP tools for agents.
 - **A browser build** (`crates/psanim-wasm`, `web/`): the same engine in
   WebAssembly, a `<psanim-player>` element, a playground, and
@@ -107,6 +108,11 @@ when it arrives and by what motion.
 - **A Linux clock window** (`hosts/linux/`): a small native host for the
   catalog's live digital clock, including ChromeOS's Linux environment
   ([build and run](hosts/linux/README.md)).
+- **Films to music**: `psanim analyze` finds a song's beats, loudness and
+  bands, a movie cuts and moves to them, `render --audio` puts the song in
+  the film, and `check --sync` and `sheet` show from stills whether the
+  picture is on the beat ([the chapter](skills/psanim/references/audio.md)).
+  A movie makes sounds of its own too, on cues or from a simulation.
 - **Audio visualizers** (`widgets/visualizers/`): widgets that follow
   sound, outside any host, on the shared words of `/pkaudio use`
   ([writing one](docs/widgets-guide/writing.md#writing-a-visualizer));
@@ -189,11 +195,11 @@ standard library of Python 3 (for the site).
 | | |
 |---|---|
 | [Writing an animation](docs/authoring.md) | the tutorial |
-| [Staging](skills/psanim/references/stage.md), [type](skills/psanim/references/type.md), [diagrams, code, charts](skills/psanim/references/explain.md), [ink](skills/psanim/references/ink.md), [storytelling](skills/psanim/references/storytelling.md) | the libraries, by what you want to make; every example is run by the tests and rendered on the site |
+| [Staging](skills/psanim/references/stage.md), [type](skills/psanim/references/type.md), [diagrams, code, charts](skills/psanim/references/explain.md), [ink](skills/psanim/references/ink.md), [storytelling](skills/psanim/references/storytelling.md), [films to music](skills/psanim/references/audio.md) | the libraries, by what you want to make; every example is run by the tests and rendered on the site |
 | [Patterns](skills/psanim/references/patterns.md), [craft](skills/psanim/references/craft.md), [pitfalls](skills/psanim/references/pitfalls.md), [modes](skills/psanim/references/modes.md) | the chapters, shared with the agent skill; every example is run by the tests |
 | [Vocabulary](skills/psanim/references/vocabulary.md), [library vocabulary](skills/psanim/references/vocabulary-libraries.md) | every word (generated) |
 | [Widgets on your Mac](docs/widgets-guide/mac.md) · [configuring them](docs/widgets-guide/config.md) · [in a web page](docs/widgets-guide/web.md) · [writing your own](docs/widgets-guide/writing.md) | the widgets user guide |
-| [Command line](docs/cli.md) · [Rust API](docs/rust.md) · [Browser](docs/wasm.md) · [Widgets](docs/widgets.md) | reference |
+| [Command line](docs/cli.md) · [Rust API](docs/rust.md) · [Browser](docs/wasm.md) · [Widgets](docs/widgets.md) · [Audio signals and sounds](docs/audio.md) | reference |
 | [Stability](docs/STABILITY.md) · [Releasing](docs/RELEASING.md) | what a version keeps; how a release is cut and published |
 | [Architecture](docs/architecture.md) | the model, the decisions, what was rejected |
 | [The expressive vocabulary](docs/vocabulary-design.md) · [its evaluation](docs/vocabulary-evaluation.md) | the five ideas behind the libraries, and what fresh agents did with them |

@@ -105,6 +105,18 @@ records `audio.band.0`, `audio.band.1` and so on, which the program reads
 with `/audio.band 16 signalbank`. The audio names and scales a live feed
 gives are in [audio.md](audio.md).
 
+The engine reads no sound file. To render a film to a song, load the CSV
+that `psanim analyze song.ogg` writes and pass it as the options' signals;
+the beats come with it, as events on `audio.beat`, and setup can read them:
+
+```rust
+let song = Signals::from_csv(&std::fs::read_to_string("song.csv")?)?;
+let options = Options { signals: song, ..Options::default() };
+```
+
+Muxing the song into a file is the command line's (`render --audio`). A
+host that plays it draws the frame at the song's own clock.
+
 Text goes as a text signal: `movie.set_text("now.playing", Some(title))`,
 read with `/now.playing (nothing playing) textsignal`, which gives the
 default until one is set and after `set_text(name, None)`. Offline,

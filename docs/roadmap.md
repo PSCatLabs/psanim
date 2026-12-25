@@ -22,7 +22,7 @@ What psanim does not do today, stated plainly, and what would come next.
 
 **Model**
 
-- Sound comes in as signals only: a file's analysis or a live feed. `render --audio` muxes a
+- A movie sees sound as signals only: a file's analysis or a live feed. `render --audio` muxes a
   soundtrack into MP4 and WebM (`docs/cli.md`, "A soundtrack"), and
   `<psanim-player audio>` plays one in the page, its clock driving the
   film (#197; `docs/wasm.md`, "A soundtrack"). `psanim analyze` turns a
@@ -31,7 +31,9 @@ What psanim does not do today, stated plainly, and what would come next.
   onsets and beats as event tracks), and `--audio` reads that analysis. The
   tempo words follow the beats (`/audio.beat tempo`, #193). It finds no
   bars, and counts slow or very fast music at twice or half its tempo
-  (`docs/audio.md`, "Beats"). The live feeds, the macOS
+  (`docs/audio.md`, "Beats"). `check --sync` measures the whole frame, so
+  it reads an entrance that eases as early or late, and nothing compares the
+  film's length with the song's. The live feeds, the macOS
   host's (#176) and a browser widget's (#198), are held to the contract's
   fixture; neither has been run with a real microphone yet.
 - Stateful and persistent movies render on one thread, in order, and
@@ -292,14 +294,18 @@ Roughly in order of value:
    0.8.0 from crates.io, which carries the host API. Publishing psanim
    itself is in the release pipeline (#4): `psanim` and `psanim-cli`.
 2. **A Worker-based browser player** with a time budget, and export from
-   the page through WebCodecs.
-3. **An MCP server** (`psanim-mcp`): `check`, `frame`, `sheet` and
-   `render` as tools returning images and structured diagnostics, so an
-   agent without a shell can author movies. The CLI's `--json` output is
-   already the shape those tools would return.
-4. **Audio**: done: a sound file read into level, onset and beat signals
-   (`psanim analyze`), the `tempo` words following a real track, and the
-   file muxed into the render (`render --audio`).
+   the page through WebCodecs. Done: the player and the widget draw in a
+   Worker, and `exportVideo()` saves an MP4 or a WebM with its sound (#7,
+   #722; `docs/wasm.md`).
+3. **An MCP server**: done, as `psanim mcp`: `check`, `frame`, `sheet`,
+   render jobs and `api` as tools, with a soundtrack where the command line
+   takes one (`plugin/README.md`).
+4. **Audio**: done: a sound file read into level, band, onset and beat
+   signals (`psanim analyze`), the `tempo` words following a real track, the
+   file muxed into the render (`render --audio`) with its loudness and
+   credit, sounds of the movie's own (`sound`, `/Cues`), and sync judged
+   from stills (the strip under a sheet, `check --sync`). Not done: bars,
+   and ducking a soundtrack under the cues.
 5. **Linear-light compositing** and 16-bit intermediates for layers.
 6. **Incremental rendering**: cache frames by a hash of program,
    options and time so an edit that changes one clip re-renders only its
