@@ -24,6 +24,7 @@ use crate::param::Param;
 use crate::raster::Accumulator;
 use crate::reads::{self, FrameReads};
 use crate::signals::Signals;
+use crate::silent::SilentTrack;
 
 /// The PostScript prelude, run before every program.
 pub const PRELUDE: &str = include_str!("prelude.ps");
@@ -2025,6 +2026,17 @@ impl Movie {
         vec![format!(
             "setup left {left} operand{s} on the stack{shown}, and nothing used {them}: a value pushed by mistake, or an operator given one operand too many (`arc` takes 5, artkit's `ellipsearc` 6). The frames do not see {them}. To find the line, put `count =` between the lines of setup and run `psanim frame`"
         )]
+    }
+
+    /// The event tracks the movie follows (`/name tempo`, `/name k
+    /// eventtime`), in setup or in the frames rendered so far, that had no
+    /// events when it asked: a soundtrack's beats without the soundtrack.
+    /// `sinceevent` and `eventcount` do not count, since no event yet is
+    /// their ordinary answer. Empty for a movie that itself speaks to a live
+    /// host (`steadyfor`, `stepsettled`, `hitregion`): its events are the
+    /// host's to send.
+    pub fn silent_tracks(&self) -> Vec<SilentTrack> {
+        self.ctx.borrow().silent.tracks()
     }
 
     /// The film times, in seconds, at which a reel drawn by the frames

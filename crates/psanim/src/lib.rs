@@ -81,6 +81,7 @@ mod reads;
 pub mod render;
 pub mod sheet;
 pub mod signals;
+mod silent;
 mod soft;
 pub mod sound;
 pub mod terminal;
@@ -97,6 +98,7 @@ pub use ops::TRANSITIONS;
 pub use param::{Param, ParamError};
 pub use reads::FrameReads;
 pub use signals::{Signals, TextTrack};
+pub use silent::SilentTrack;
 pub use sound::{Cue, Sound, SoundOpts, Sounds};
 pub use vocab::{LIBRARIES, pixel_faces};
 

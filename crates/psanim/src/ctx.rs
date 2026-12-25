@@ -205,6 +205,8 @@ pub(crate) struct Ctx {
     pub signals: Signals,
     /// What the moment being drawn has read of the clock and the inputs.
     pub reads: crate::reads::Reads,
+    /// The event tracks with no events the movie follows, for `check`.
+    pub silent: crate::silent::Silent,
     /// The sounds the tick running has said (`sound`, #473): `Some` only
     /// while the engine runs a tick's `step` or a persistent movie's
     /// scene, the places a sound is said once for its moment.
@@ -414,6 +416,7 @@ impl Ctx {
             params: BTreeMap::new(),
             signals: Signals::default(),
             reads: crate::reads::Reads::default(),
+            silent: crate::silent::Silent::default(),
             sounding: None,
             step_settled: false,
             params_seen: BTreeMap::new(),
@@ -574,6 +577,7 @@ impl Ctx {
     /// own reads of its clock count. Anywhere else it is a read of the
     /// innermost clock.
     pub fn scope_within(&self, a: f64, b: f64) -> (TimeScope, bool) {
+        self.silent.note_window(a, b);
         if self.scopes.len() <= 1 && self.comps.is_empty() {
             let s = self.top_scope();
             let within = self.reads.ask(
@@ -628,6 +632,9 @@ impl Ctx {
     pub fn promise_steady(&self, d: f64) {
         let top = self.scopes.len() <= 1 && self.comps.is_empty();
         self.reads.promise_steady(if top { d } else { 0.0 });
+        if top && d > 0.0 {
+            self.silent.note_host();
+        }
     }
 
     /// `place`: the instance's time and phase as the innermost clock gives

@@ -2367,3 +2367,54 @@ fn barcues_go_into_cues_as_they_are() {
     assert!(cues.iter().all(|c| c["name"] == "glide"), "{r}");
     assert!(cues[0]["opts"]["Pitch"].as_f64().unwrap() > 220.0, "{r}");
 }
+
+/// `frame` says what setup left on the stack, as `check` does (#447): on
+/// stderr, or among the warnings its `--json` already has. The picture and
+/// the exit code are what they were.
+#[test]
+fn frame_warns_about_what_setup_left() {
+    let dir = std::env::temp_dir().join(format!("psanim-frame-setup-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let frame = |name: &str, setup: &str, json: bool| {
+        let ps = dir.join(format!("{name}.ps"));
+        let png = dir.join(format!("{name}.png"));
+        std::fs::write(
+            &ps,
+            format!("{HEAD}{setup} /scene {{ 0.5 setgray 9 9 9 9 rectfill }} def"),
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg("frame")
+            .arg(&ps)
+            .args(["--at", "0", "-o"])
+            .arg(&png)
+            .args(json.then_some("--json"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+            std::fs::read(&png).unwrap(),
+        )
+    };
+    let (out, err, clean) = frame("clean", "", false);
+    assert_eq!(out, "");
+    assert!(!err.contains("warning"), "{err}");
+    let (out, err, left) = frame("left", "58 (a)", false);
+    assert_eq!(out, "");
+    assert!(
+        err.contains("warning: setup left 2 operands on the stack (top last: 58 (a))"),
+        "{err}"
+    );
+    assert_eq!(clean, left);
+    let (out, err, left) = frame("left", "58 (a)", true);
+    assert_eq!(err, "");
+    assert_eq!(clean, left);
+    let w = warnings(&serde_json::from_str(&out).unwrap());
+    assert!(
+        w.len() == 1 && w[0].starts_with("setup left 2 operands"),
+        "{w:?}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

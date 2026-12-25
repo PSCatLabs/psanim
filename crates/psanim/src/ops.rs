@@ -2740,6 +2740,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let mut c = ctx.borrow_mut();
         if c.running == Running::Step {
             c.step_settled = true;
+            c.silent.note_host();
         }
         Ok(())
     });
@@ -2760,8 +2761,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "eventtime wants an event's number, whole, from 0: /audio.beat 16 eventtime",
             );
         }
-        let v = ctx.borrow().ask(Probe::EventTime(name, k as i64));
-        push_answer(i, v)
+        let probe = Probe::EventTime(name, k as i64);
+        let c = ctx.borrow();
+        c.silent.note(&probe, &c.signals, false);
+        push_answer(i, c.ask(probe))
     });
     // /name bpm .trackcount -> n    countnow, kick and one counts on an event
     // track (/name tempo); bpm is the tempo where the track does not say.
@@ -2771,6 +2774,11 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         (".trackbeat", BeatOf::Length),
     ] {
         reg(interp, ctx, word, move |i, ctx| {
+            // The tempo no one set is the prelude's own integer 120; `tempo`
+            // keeps a number given as a real.
+            let bpm = i.pop_value()?;
+            let own = !matches!(bpm, Value::Int(_));
+            i.push_value(&bpm)?;
             let bpm = i.pop_f64()?;
             let name = i.pop_name()?;
             let beat = if bpm.is_finite() && bpm > 0.0 {
@@ -2778,8 +2786,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             } else {
                 0.5
             };
-            let v = ctx.borrow().ask(Probe::Tempo(name, beat, read));
-            push_answer(i, v)
+            let probe = Probe::Tempo(name, beat, read);
+            let c = ctx.borrow();
+            c.silent.note(&probe, &c.signals, own);
+            push_answer(i, c.ask(probe))
         });
     }
 
