@@ -6776,6 +6776,49 @@ fn outline_type_has_the_filled_types_edge_and_becomes_it() {
 }
 
 #[test]
+fn the_corners_of_an_outline_come_to_a_point() {
+    // Up the middle of a W: how far the outline runs from the counter's
+    // corner into the letter, in thicknesses. A cut join stops at about 1.
+    let frame = |look: &str| {
+        let mut m = sized(
+            700,
+            600,
+            &format!(
+                "/l [ (W) ] [ 20 20 660 560 ] << /Role /AvantGarde-Demi {look} >> textflow 0 get def /scene {{ l showline }} def"
+            ),
+        );
+        let b = ink_box(&mut m, 0.0);
+        let f = m.render_at(0.0).unwrap();
+        let mid = ((b[0] + b[2]) / 2.0) as u32;
+        // The shortest way down from the top of the letter to a change.
+        let runs = |from_ink: bool| {
+            (mid - 12..mid + 12)
+                .filter_map(|x| {
+                    let lit = |y: &u32| f.premultiplied[((*y * f.width + x) * 4) as usize] > 128;
+                    let top = (0..f.height).find(lit)?;
+                    let gap = (top..f.height).find(|y| !lit(y))?;
+                    if from_ink {
+                        Some(gap)
+                    } else {
+                        (gap..f.height).find(lit)
+                    }
+                })
+                .min()
+        };
+        (runs(true), runs(false))
+    };
+    let corner = frame("").0.unwrap();
+    let tip = frame("/Outline 0.022").1.unwrap();
+    let em = nums(&printed(
+        700,
+        600,
+        "[ (W) ] [ 20 20 660 560 ] /AvantGarde-Demi textflow 0 get /Size get ==",
+    ))[0];
+    let long = (f64::from(corner) - f64::from(tip)) / (0.022 * em);
+    assert!(long > 3.0, "{long} thicknesses");
+}
+
+#[test]
 fn an_outlined_line_in_kinetic_ends_as_showline_and_takes_its_own_numbers() {
     let far = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
     let line = "/Outline 0.03 /Track 0.05";
