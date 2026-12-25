@@ -31,6 +31,12 @@ reads the sound's analysis as the `audio.*` signals (unless `signals`
 gives them), so a still is a frame of the film the render makes.
 `start_render` also muxes the file.
 
+With `audio`, a `sheet` shows the sound under each row of frames, its
+beats, onsets and the movie's `/Cues` marked. `events` (`audio.beat`, say)
+picks the frame at each event and the one before it, and `sync` on `check`
+measures how many frames early or late the picture changes
+(`docs/cli.md`, "The sound under a sheet" and "Sync").
+
 - **The first call analyses the sound**, inside that call's time limit; a
   cancel or the limit stops the ffmpeg that decodes it too. The analysis
   is kept, so later calls read it: in the user's cache folder, as the

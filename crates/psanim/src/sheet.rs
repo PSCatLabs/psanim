@@ -54,11 +54,22 @@ pub fn compose(
     title: Option<&str>,
     matte: [u8; 3],
 ) -> Result<Page, String> {
-    let captions: Vec<String> = stills
+    compose_captioned(
+        stills,
+        &captions(stills),
+        columns,
+        thumb_width,
+        title,
+        matte,
+    )
+}
+
+/// The captions [`compose`] sets: each still's `#index  time`.
+pub fn captions(stills: &[Still]) -> Vec<String> {
+    stills
         .iter()
         .map(|s| format!("#{}  {:.2}s", s.index, s.time))
-        .collect();
-    compose_captioned(stills, &captions, columns, thumb_width, title, matte)
+        .collect()
 }
 
 /// [`compose`] with a caption of your own under each still.
@@ -70,6 +81,49 @@ pub fn compose_captioned(
     title: Option<&str>,
     matte: [u8; 3],
 ) -> Result<Page, String> {
+    let header = match title {
+        Some(t) if !t.is_empty() => text_strip(t, 16, true).map_err(|e| e.to_string())?,
+        _ => None,
+    };
+    compose_with_room(
+        stills,
+        captions,
+        columns,
+        thumb_width,
+        header.as_ref(),
+        matte,
+        0,
+    )
+    .map(|placed| placed.page)
+}
+
+/// A contact sheet and where its rows are, from [`compose_with_room`].
+pub struct Placed {
+    pub page: Page,
+    pub rows: Vec<PlacedRow>,
+}
+
+/// One row of a [`Placed`] sheet, in pixels from the sheet's top-left.
+pub struct PlacedRow {
+    /// The left edge and the width of each thumbnail, left to right.
+    pub thumbs: Vec<(u32, u32)>,
+    /// The top of the room left empty under the row's captions.
+    pub room_y: u32,
+}
+
+/// [`compose_captioned`] with a picture of your own, `header`, above the
+/// first row, and `room` pixels left white under each row's captions, for
+/// the caller to draw what belongs to the whole row (`psanim sheet --audio`
+/// draws the row's sound there).
+pub fn compose_with_room(
+    stills: &[Still],
+    captions: &[String],
+    columns: usize,
+    thumb_width: u32,
+    header: Option<&Page>,
+    matte: [u8; 3],
+    room: u32,
+) -> Result<Placed, String> {
     if stills.is_empty() {
         return Err("a contact sheet needs at least one frame".into());
     }
@@ -96,26 +150,28 @@ pub fn compose_captioned(
         let caption = text_strip(text, 13, false).map_err(err)?;
         cells.push((page, caption));
     }
-    let header = match title {
-        Some(t) if !t.is_empty() => text_strip(t, 16, true).map_err(err)?,
-        _ => None,
+    let size = |p: Option<&Page>| p.map_or((0, 0), |p| (p.width(), p.height()));
+    // The room under a row is part of its captions' slots: the layout keeps
+    // it clear, and counts it against the largest sheet there can be.
+    let slot = |cap: &Option<Page>| {
+        let (w, h) = size(cap.as_ref());
+        (w, h.saturating_add(room))
     };
-    let size = |p: &Option<Page>| p.as_ref().map_or((0, 0), |p| (p.width(), p.height()));
     let rows: Vec<RowSize> = cells
         .chunks(columns)
         .enumerate()
         .map(|(r, row)| {
             RowSize::new(
-                if r == 0 { size(&header) } else { (0, 0) },
+                if r == 0 { size(header) } else { (0, 0) },
                 row.iter()
-                    .map(|(img, cap)| CellSize::new((img.width(), img.height()), size(cap)))
+                    .map(|(img, cap)| CellSize::new((img.width(), img.height()), slot(cap)))
                     .collect(),
             )
         })
         .collect();
     let layout = SheetLayout::new(&rows).map_err(err)?;
     let mut sheet = Sheet::new(&layout).map_err(err)?;
-    if let Some(h) = &header {
+    if let Some(h) = header {
         sheet.put_header(0, h).map_err(err)?;
     }
     for (k, (img, cap)) in cells.iter().enumerate() {
@@ -125,7 +181,27 @@ pub fn compose_captioned(
             sheet.put_caption(r, c, cap).map_err(err)?;
         }
     }
-    Ok(sheet.into_page())
+    let rows = cells
+        .chunks(columns)
+        .enumerate()
+        .map(|(r, row)| PlacedRow {
+            thumbs: row
+                .iter()
+                .enumerate()
+                .filter_map(|(c, (img, _))| Some((layout.image_xy(r, c)?.0, img.width())))
+                .collect(),
+            room_y: row
+                .iter()
+                .enumerate()
+                .filter_map(|(c, (_, cap))| Some(layout.caption_xy(r, c)?.1 + size(cap.as_ref()).1))
+                .max()
+                .unwrap_or(0),
+        })
+        .collect();
+    Ok(Placed {
+        page: sheet.into_page(),
+        rows,
+    })
 }
 
 /// The title line a sheet gets by default: the movie's title and its vital
@@ -190,6 +266,23 @@ mod tests {
             );
         }
         assert!(compose(&[], 3, 40, None, [0, 0, 0]).is_err());
+        // Room under each row's captions, as wide as the sheet and white,
+        // and the thumbnails where they were.
+        let roomy = compose_with_room(&stills, &captions(&stills), 3, 40, None, [0, 0, 0], 30);
+        let roomy = roomy.unwrap();
+        let bare = compose(&stills, 3, 40, None, [0, 0, 0]).unwrap();
+        assert_eq!(roomy.page.width(), bare.width());
+        assert_eq!(roomy.page.height(), bare.height() + 2 * 30);
+        let (w, px) = (roomy.page.width() as usize * 4, roomy.page.rgba8());
+        assert_eq!(roomy.rows.len(), 2);
+        for row in &roomy.rows {
+            assert_eq!(row.thumbs.len(), 3);
+            assert!(row.thumbs.iter().all(|t| t.1 == 40));
+            let y = row.room_y as usize;
+            assert!(px[y * w..(y + 30) * w].iter().all(|b| *b == 255));
+            // The caption's ink is just above it.
+            assert!(px[(y - 13) * w..y * w].iter().any(|b| *b < 128));
+        }
         // One column, no title.
         let tall = compose(&stills[..2], 1, 40, None, [0, 0, 0]).unwrap();
         assert!(tall.height() > tall.width());

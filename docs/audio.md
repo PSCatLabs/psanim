@@ -458,6 +458,9 @@ at an even pace:
 
     psanim sheet visualizer.ps --signals out/audio/sweep.csv -o sheet.png
 
+The sheet shows the sound itself under each row of frames, with its onsets
+marked (`docs/cli.md`, "The sound under a sheet").
+
 ```postscript
 %!PS
 << /Size [640 360] /Duration 16 /FPS 30 /Background [0.05 0.05 0.08] >> animation
