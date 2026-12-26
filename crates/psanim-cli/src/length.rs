@@ -18,17 +18,18 @@ const STEPS: u64 = 200_000_000;
 const TIME: Duration = Duration::from_secs(10);
 
 /// The note on a song of `seconds` whose first sample plays at `offset`,
-/// under the frames `first..end` of the movie (`source` and `opts`, which
-/// loaded as `meta`). None where they end together, where only silence is
-/// cut, where a range (`--to`) is what cuts the song, and where the song
-/// gave the movie its length.
+/// under the frames `first..end` of `movie` (`source` and `opts`, loaded).
+/// None where they end together, where only silence is cut, where a range
+/// (`--to`) is what cuts the song, and where the song gave the movie its
+/// length.
 pub fn note(
     source: &str,
     opts: &Options,
-    meta: &Meta,
+    movie: &Movie,
     (first, end): (u64, u64),
     (offset, seconds): (f64, f64),
 ) -> Option<String> {
+    let meta = movie.meta();
     let whole = end == meta.frames;
     let stop = if whole {
         meta.duration
@@ -64,7 +65,7 @@ pub fn note(
     } else {
         return None;
     };
-    (!from_the_song(source, opts, meta, outruns, over)).then_some(said)
+    (!from_the_song(source, opts, movie, outruns, over)).then_some(said)
 }
 
 /// When the song has gone silent for good, on the film's clock: every band
@@ -139,8 +140,9 @@ impl Other {
 /// loaded with other songs, and the length is its own only if none of them
 /// changes it.
 ///
-/// (What the movie *read* of the song would not tell: a film of a length of
-/// its own is cut on the song's beats as well.)
+/// One that read nothing of the song while it loaded has a length of its own,
+/// and is not loaded again. (What it did read would not tell: a film of a
+/// length of its own is cut on the song's beats as well.)
 ///
 /// One that ends before the song may rest on any beat, or on the tempo: the
 /// song is played slower, faster, and later. One that outruns it, by `28
@@ -156,8 +158,15 @@ impl Other {
 /// `film 16 beatat sub`, may come out below 0. One a hair from its own song
 /// is tried then, and where that fails too there is no telling: yes, since a
 /// wrong note is worse than none.
-fn from_the_song(source: &str, opts: &Options, meta: &Meta, outruns: bool, over: f64) -> bool {
+fn from_the_song(source: &str, opts: &Options, movie: &Movie, outruns: bool, over: f64) -> bool {
     use Other::{Cut, Moved};
+    // Each try holds the song's signals twice more, about 200 MB for an hour
+    // of it (#809). A setup of more steps than a try may take gets no note,
+    // whatever it read.
+    if !movie.setup_read_song() && movie.setup_steps() <= STEPS {
+        return false;
+    }
+    let meta = movie.meta();
     // Each with the one a hair from the movie's own.
     let songs = if outruns {
         vec![[Moved(1.0, 2.5), Moved(1.0, 0.01)], [Cut(2.5), Cut(0.01)]]

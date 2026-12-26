@@ -531,6 +531,8 @@ pub struct Movie {
     /// [`Movie::setup_warnings`]: how many, and the top few, topmost last.
     setup_left: (usize, Vec<String>),
     setup_steps: u64,
+    /// Loading read the sound: see [`Movie::setup_read_song`].
+    setup_song: bool,
     /// Counts the host's changes to signals and events, so that a failure
     /// after one is looked into again.
     inputs: u64,
@@ -1108,6 +1110,7 @@ impl Movie {
         let checkpoint_every = ((tick_rate * 2.0).max(total_ticks / 64.0).ceil() as u64).max(1);
         let duration_ticks = total_ticks as u64;
         let params = ctx.borrow().params_seen.clone();
+        let setup_song = probed.song || ctx.borrow().reads.song();
         let mut movie = Movie {
             interp,
             ctx,
@@ -1177,6 +1180,7 @@ impl Movie {
             culprits: Vec::new(),
             setup_left,
             setup_steps,
+            setup_song,
             inputs: 0,
         };
         if mode == Mode::Persistent {
@@ -2156,9 +2160,18 @@ impl Movie {
         self.ctx.borrow().silent.used()
     }
 
+    /// For `psanim check`: whether loading the movie, the code before
+    /// `animation` or its setup, read any `audio.*` signal or event track.
+    /// If not, with another song it would have loaded the same.
+    #[doc(hidden)]
+    pub fn setup_read_song(&self) -> bool {
+        self.setup_song
+    }
+
     /// The steps the program's top level took, counted as
     /// [`Movie::last_frame_steps`] are.
-    pub(crate) fn setup_steps(&self) -> u64 {
+    #[doc(hidden)]
+    pub fn setup_steps(&self) -> u64 {
         self.setup_steps
     }
 
@@ -3033,6 +3046,8 @@ struct Probed {
     /// That code printed something. (The text is dropped with the probe's
     /// interpreter: the real pass prints it again, once.)
     printed: bool,
+    /// That code read the sound (`audio.*`).
+    song: bool,
 }
 
 /// Run the program in a throwaway interpreter until `animation` is called,
@@ -3080,7 +3095,9 @@ fn probe(
         .map(|(clock, started)| clock() - started);
     let decl = ctx.borrow_mut().decl.take();
     let called = decl.is_some();
+    let song = ctx.borrow().reads.song();
     Ok(Probed {
+        song,
         seconds: seconds.filter(|_| called),
         printed: called && !interp.captured_stdout().is_empty(),
         decl,
@@ -3839,5 +3856,56 @@ mod tests {
         assert_eq!(grey(&mut other), half);
         assert!((100..160).contains(&half));
         assert_eq!(options.signals.value("level", 2.0), Some(0.5));
+    }
+
+    /// #809: a movie whose loading read nothing of the song is not loaded
+    /// again to ask whether its length comes from it.
+    #[test]
+    fn a_movie_says_whether_loading_it_read_the_song() {
+        let options = Options {
+            signals: Signals::from_csv(
+                "t,audio.level,audio.band.0,audio.beat!,own,own!\n0,0,0,1,1,1\n4,1,1,1,1,1\n",
+            )
+            .unwrap(),
+            ..Options::default()
+        };
+        let read = |before: &str, after: &str, scene: &str| {
+            let src = format!(
+                "{before} << /Size [8 8] /Duration 4 /FPS 2 >> animation {after}
+                 /scene {{ {scene} }} def"
+            );
+            let mut m = Movie::load(&src, &options).unwrap_or_else(|e| panic!("{src}: {e}"));
+            m.render_at(1.0).unwrap_or_else(|e| panic!("{src}: {e}"));
+            m.setup_read_song()
+        };
+        for reads in [
+            "/audio.level signal pop",
+            "/audio.level hassignal pop",
+            "1 { /audio.level 1 signalat pop } attime",
+            "/audio.band 4 signalbank pop",
+            "/audio.beat 1 eventtime pop",
+            "/audio.beat tempo 4 counts pop",
+            "/audio.beat eventcount pop",
+            "/pkaudio use audiobeats pop",
+            "/pkaudio use audioquiet pop",
+            "/pkaudio use 4 bandgains pop",
+            "/pkaudio use /own 0 1 audiophase pop",
+            "/c << /Duration /audio.beat 1 eventtime /Scene { } >> component",
+            "/c << /Duration 2 /Setup { /audio.level signal pop } /Scene { } >> component",
+        ] {
+            assert!(read(reads, "", ""), "before `animation`: {reads}");
+            assert!(read("", reads, ""), "in setup: {reads}");
+        }
+        for not in [
+            "",
+            "/own signal pop /own 1 eventtime pop /own hassignal pop",
+            "/own tempo 4 counts pop",
+            "/pkaudio use",
+        ] {
+            assert!(!read(not, not, ""), "{not}");
+        }
+        // The song in the scene is the picture's, not the length's.
+        assert!(!read("", "", "/audio.level signal pop"));
+        assert!(!read("", "/pkaudio use", "audiobeats pop"));
     }
 }
