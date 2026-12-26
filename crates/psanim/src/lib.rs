@@ -82,6 +82,7 @@ mod reads;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod render;
 pub mod sheet;
+mod short;
 pub mod signals;
 mod silent;
 mod soft;

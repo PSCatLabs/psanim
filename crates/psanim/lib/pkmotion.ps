@@ -154,11 +154,12 @@
 /entering   { exch .enterspec .domotion? } bind def              % spec proc
 /leaving    { exch .leavespec .domotion? } bind def              % spec proc
 /emphasized { 3 1 roll .emphspec .domotion? } bind def           % t spec proc
-/enters     { [ 3 1 roll /entering cvx ] cvx after } bind def    % t spec proc
-/leaves     { [ 3 1 roll /leaving cvx ] cvx before } bind def    % t spec proc
+/enters     { 2 index pop [ 3 1 roll /entering cvx ] cvx after } bind def    % t spec proc
+/leaves     { 2 index pop [ 3 1 roll /leaving cvx ] cvx before } bind def    % t spec proc
 % specin specout proc staged     arrive at the start of the current time
 %                                scope and depart at its end
 /staged {
+  2 index pop
   [ 3 1 roll /leaving cvx ] cvx
   entering
 } bind def

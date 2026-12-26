@@ -519,7 +519,10 @@ ground
 
 For a film cut to a pulse, set a tempo and write times in beats.
 `n counts` is n beats in seconds; `kick` is 1 on every beat and falls to
-0 before the next; `countnow` is the beat the film is on.
+0 before the next; `countnow` is the beat the film is on. A tempo is a
+number above 0: at `0 tempo` the beat stands still and below it runs
+backward, which `check` warns of; `[] tempo` is an error where the beat is
+read.
 
 ```postscript
 %!PS

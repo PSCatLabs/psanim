@@ -8,6 +8,10 @@
 //! asked about, so the words go through [`crate::reads::Probe`] like any
 //! other read and answer alike in any frame order.
 
+use std::collections::BTreeMap;
+
+use pscat::host::Value;
+
 use crate::signals::Signals;
 
 /// The time of an event that has not come, or never will: long after any
@@ -233,6 +237,62 @@ impl Beat {
             (_, Some(k)) => k as f64 + part.max(0.0),
         }
     }
+}
+
+/// What `tempo` was last given, in the movie and in each of its components,
+/// where that is no tempo (#841). Kept for [`crate::Movie::setup_warnings`]:
+/// `-5 tempo` and `0 tempo` draw, and have since 0.3.0.
+#[derive(Debug, Default)]
+pub(crate) struct Tempos(BTreeMap<String, Value>);
+
+impl Tempos {
+    /// The most components kept.
+    const MOST: usize = 8;
+
+    /// `tempo` was given `v` in the component `who` (`/part`), or in the
+    /// movie (empty). A tempo, or a track's name, settles what came before:
+    /// `0 tempo /audio.beat tempo` counts by the track.
+    pub fn note(&mut self, who: String, v: &Value) {
+        let fine = matches!(v, Value::Name(_))
+            || v.as_f64().is_some_and(|bpm| bpm.is_finite() && bpm > 0.0);
+        if fine {
+            self.0.remove(&who);
+        } else if self.0.len() < Self::MOST || self.0.contains_key(&who) {
+            self.0.insert(who, v.clone());
+        }
+    }
+
+    pub fn warnings(&self) -> impl Iterator<Item = String> + '_ {
+        self.0.iter().map(|(who, v)| {
+            let place = if who.is_empty() {
+                String::new()
+            } else {
+                format!("in the component {who}, ")
+            };
+            let shown = crate::engine::short_repr(v);
+            let what = match v.as_f64() {
+                None => format!(
+                    "{}. `counts`, `countnow` and `kick` fail where they are read",
+                    no_tempo(v)
+                ),
+                Some(0.0) => format!(
+                    "`tempo` was given {shown}, and a tempo is a number of beats a minute above 0: `countnow` stands still at 0, and `counts` fails"
+                ),
+                Some(_) => format!(
+                    "`tempo` was given {shown}, and a tempo is a number of beats a minute above 0: `countnow` runs backward, and `counts` gives times below 0"
+                ),
+            };
+            format!("{place}{what}")
+        })
+    }
+}
+
+/// Why `v` is no operand for `tempo`.
+pub(crate) fn no_tempo(v: &Value) -> String {
+    format!(
+        "`tempo` was given {}, which is neither beats a minute (`120 tempo`) nor an event track's name (`/audio.beat tempo`)",
+        crate::engine::short_repr(v)
+    )
 }
 
 #[cfg(test)]

@@ -214,10 +214,10 @@
 } bind def
 % (text) width wraplines -> [ (line) ... ]    break into lines no wider
 %                                             than width; \n forces a break
-/wraplines { { stringwidth pop } .wrap } bind def
+/wraplines { 1 index pop { stringwidth pop } .wrap } bind def
 % (text) width emojilines -> [ (line) ... ]   the same, with `:name:` counted
 %                                             as the emoji it will show
-/emojilines { { emojitextwidth } .wrap } bind def
+/emojilines { 1 index pop { emojitextwidth } .wrap } bind def
 % --- emoji: small pictures drawn in PostScript -----------------------------------------
 % Twelve round, flat, friendly pictures in one style: a warm yellow face, one dark
 % brown line, a few flat colours. Each is drawn in a unit square centred on the
@@ -406,7 +406,7 @@ end
 % (text) box opts textlayout -> [ [ (line) x y ] ... ]
 %   opts is an alignment (/left /center /right) or a dictionary:
 %   << /Align /left /Leading 1.3 /VAlign /top >>   (/VAlign /top /middle /bottom)
-/textlayout { 0 .textlayout } bind def
+/textlayout { 2 index pop 0 .textlayout } bind def
 /.textlayout {           % (text) box opts track(ems) -> lines
   14 dict begin
     fontsize mul /tl-tk exch def
@@ -703,7 +703,7 @@ end
     ws-w ws-i get ws-i /ws-p load
   end exec
 } bind def
-/eachword { 0 exch .eachword } bind def
+/eachword { 1 index pop 0 exch .eachword } bind def
 /.eachword {             % (str) track(units) proc
   10 dict begin
     /ew-p exch def /ew-tk exch def /ew-w exch splitwords def

@@ -2118,11 +2118,13 @@ impl Movie {
     /// to report: operands the program's top level left on the stack (#721).
     /// A scene or step that leaves one is a `stackleft` error, but what
     /// setup leaves is dropped before the first frame. And names it had
-    /// defined that a library loaded after them took over (#820). Empty when
-    /// all is well.
+    /// defined that a library loaded after them took over (#820). And what
+    /// `tempo` was given that is no tempo, in setup or in the frames rendered
+    /// so far (#841). Empty when all is well.
     pub fn setup_warnings(&self) -> Vec<String> {
         let replaced = crate::options::replaced(&self.ctx.borrow());
         let mut warnings: Vec<String> = replaced.into_iter().collect();
+        warnings.extend(self.ctx.borrow().tempos.warnings());
         let (left, top) = &self.setup_left;
         if *left == 0 {
             return warnings;
@@ -2931,7 +2933,7 @@ const MOVIE_FILE: &str = "<movie>";
 
 /// The name the prelude is read under: a frame that carries it is the
 /// engine's own plumbing, and is left out of a backtrace.
-const PRELUDE_FILE: &str = "<psanim prelude>";
+pub(crate) const PRELUDE_FILE: &str = "<psanim prelude>";
 
 /// Run the movie's source (its setup), named so that its procedures know
 /// their lines.
@@ -2981,6 +2983,14 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         e.kind = kind.to_string();
         e.message = message;
     }
+    // A word of psanim's that found too few operands, not the operator it
+    // found that out in.
+    let short = (d.command.as_deref())
+        .filter(|_| e.kind == "stackunderflow")
+        .and_then(|c| crate::short::word(&d.backtrace, c));
+    if let Some(word) = short {
+        e.message = format!("stackunderflow in `{}`", word.name);
+    }
     // A `raise`: the error is its rangecheck, whether it escaped at once or
     // was caught, cleaned up after and stopped again. (A `raise` given the
     // wrong operand fails as something else, and is reported as that.)
@@ -2998,6 +3008,8 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         .backtrace
         .iter()
         .filter(|f| f.file.as_deref() != Some(PRELUDE_FILE))
+        // A library's private procedure: it has no file, a movie's has.
+        .filter(|f| f.file.is_some() || !f.procedure.as_deref().is_some_and(|n| n.starts_with('.')))
         .filter(|f| {
             !f.excerpt.split_whitespace().any(|w| {
                 let w = w.trim_start_matches(['{', '>', '-']);
@@ -3035,7 +3047,8 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     e.hint = if is_raised {
         None
     } else {
-        hint.or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
+        hint.or_else(|| short.map(crate::short::hint))
+            .or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
             .or_else(|| explain(d.name, d.command.as_deref()))
     };
     if e.limit.is_none() {
