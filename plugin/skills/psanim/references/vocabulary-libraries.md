@@ -696,7 +696,7 @@ The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height,
 
 `[ v ... ] opts  hbars  -`
 
-Rows down the plot frame, on the frame's x scale. opts as for `bars`, plus /Names [ (a) ... ] written left of the rows and /Ranks [ r ... ], the row each bar sits in: `u A ranks B ranks between` slides bars past each other as their order changes. Arrays of parts work as in `bars` (/Stack, /Total, /Parts; values below zero go left from it); there /Parts is a key in a row above the frame (where /YLabelAt /top would write a title: use one of them).
+Rows down the plot frame, on the frame's x scale: from zero, those below it to the left. opts as for `bars`, plus /Names [ (a) ... ] written left of the rows and /Ranks [ r ... ], the row each bar sits in: `u A ranks B ranks between` slides bars past each other as their order changes. Arrays of parts work as in `bars` (/Stack, /Total, /Parts; values below zero go left from it); there /Parts is a key in a row above the frame (where /YLabelAt /top would write a title: use one of them).
 
 ### `plotline`
 
