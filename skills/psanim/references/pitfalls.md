@@ -214,6 +214,13 @@ shadow psanim's own words for the rest of the program; `/index`, `/add`,
 `/cardframe`). psanim's own procedures are bound and keep working, but
 your code that expected the original will not.
 
+It goes the other way too: a name you defined **above** `/pkchart use` is
+the library's after it, if the library has a word of that name (`/ruler`,
+`/ink`, `/node`). So load the libraries first and define your names after.
+`check` has a warning of it, and an error in such a movie says it in its
+hint. A release adds words: in this order, a new one does not take the place
+of yours.
+
 ## The motion pops
 
 - An object appears at full size: animate its entry (`0 0.4 /back-out

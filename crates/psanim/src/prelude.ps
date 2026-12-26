@@ -795,8 +795,11 @@ end
     % from a component's setup, it also goes in that component's namespace
     % (never over its own words), and any name the movie had already
     % defined for itself is put back in userdict: the component loading a
-    % library must not change the movie's own words.
-    8 dict begin
+    % library must not change the movie's own words. Loaded by the movie
+    % itself, the library's word stands, and .replaced notes it for `check`
+    % and for errors: a name that was there before, and is no library's.
+    10 dict begin
+      dup /.us-lib exch def
       /.us-before userdict dup length dict copy def
       /.us-ns /.isinst where { } { null } ifelse def
       /.us-back 16 dict def
@@ -804,6 +807,10 @@ end
       userdict {
         /.us-v exch def /.us-k exch def
         .us-before .us-k known { .us-before .us-k get /.us-v load ne } { true } ifelse {
+          .us-ns null eq .us-before .us-k known and {
+            .base .us-k known { .base .us-k get .us-before .us-k get ne } { true } ifelse
+            { .us-k .us-lib .replaced } if
+          } if
           .base .us-k /.us-v load put
           .us-ns null ne {
             .us-k /.us-v load .compword
