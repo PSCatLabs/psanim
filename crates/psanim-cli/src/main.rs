@@ -1216,9 +1216,17 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // ffmpeg cannot read fails before the first frame too. A pure movie
     // has no step to name them.
     if with_sound && !no_sounds {
-        sounds.load_files(&interrupt::caught).map_err(usage)?;
+        // An ffmpeg that hangs is the machine's fault, not the map's (#826).
+        let unread = |e: String| {
+            if encode::is_stuck(&e) {
+                Fail::Output(e)
+            } else {
+                usage(e)
+            }
+        };
+        sounds.load_files(&interrupt::caught).map_err(unread)?;
         if meta.mode != psanim::Mode::Pure {
-            sounds.probe_files(&interrupt::caught).map_err(usage)?;
+            sounds.probe_files(&interrupt::caught).map_err(unread)?;
         }
     }
     let place = {
