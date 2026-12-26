@@ -576,6 +576,106 @@ fn a_motion_given_its_box_moves_in_the_drawings_own_axes() {
 }
 
 #[test]
+fn a_turned_drawing_moves_in_its_own_axes_with_any_box_a_textbox_or_a_box_per_glyph() {
+    // stage.md, "In the drawing's own directions". An offset reads the
+    // box's axes, not its place or size: a box that is not the drawing's
+    // gives the same frame.
+    for name in ["rise", "fall", "slide-left", "slide-right", "drop", "shake"] {
+        let frame = |form: &str| {
+            let mut m = load(&format!(
+                "/scene {{ 100 50 translate 30 rotate 1 1 1 setrgbcolor
+                   0.7 {form} {{ -20 -10 40 20 rectfill }} motion }} def"
+            ));
+            pixels(&mut m, 0.0)
+        };
+        let any = frame(&format!("<< /Motion /{name} /Box [0 0 1 1] >>"));
+        let own = frame(&format!("<< /Motion /{name} /Box [-20 -10 40 20] >>"));
+        assert!(any == own, "{name}: the box's place or size moved it");
+        assert!(
+            any != frame(&format!("/{name}")),
+            "{name}: the canvas's axes"
+        );
+    }
+    // Text rising into its own box, upright and turned a quarter: turned, it
+    // is the upright frame turned. (x, y) from the origin, y up, becomes
+    // (-y, x).
+    let text = |turn: &str, form: &str| {
+        let mut m = load(&format!(
+            "/scene {{ 100 20 translate {turn} rotate 1 1 1 setrgbcolor
+               /Helvetica-Bold findfont 30 scalefont setfont 0 0 moveto {form} }} def"
+        ));
+        let (x0, y0, x1, y1, _) = ink_at(&mut m, 0.2).unwrap();
+        [
+            x0 as i64 - 100,
+            100 - y1 as i64,
+            x1 as i64 - 100,
+            100 - y0 as i64,
+        ]
+    };
+    for (what, own, form) in [
+        (
+            "textbox",
+            true,
+            "0 << /Motion /mask-up /Seconds 1 /Box (HI) textbox >> { 0 0 moveto (HI) show } enters",
+        ),
+        (
+            "kinetic",
+            true,
+            "(HI) /glyphs 0 << /Motion /mask-up /Seconds 1 /Vector true >> kinetic",
+        ),
+        (
+            "kinetic, measured",
+            false,
+            "(HI) /glyphs 0 [/mask-up 1] kinetic",
+        ),
+    ] {
+        let [x0, y0, x1, y1] = text("0", form);
+        let (want, got) = ([-y1, x0, -y0, x1], text("90", form));
+        let near = want.iter().zip(got).all(|(a, b)| (a - b).abs() <= 1);
+        assert_eq!(near, own, "{what}: wanted {want:?}, got {got:?}");
+    }
+}
+
+#[test]
+fn a_clip_a_motions_body_leaves_is_as_documented() {
+    // stage.md, "A clip the body sets". What a fill of the whole canvas
+    // after the motion reaches, y up.
+    let after = |u: &str, form: &str| {
+        let mut m = load(&format!(
+            "/scene {{ {u} {form} {{ 0 setgray 60 40 80 40 rectfill 80 50 20 20 rectclip }} motion
+               1 setgray 0 0 200 120 rectfill }} def"
+        ));
+        let (x0, y0, x1, y1, _) = ink_at(&mut m, 0.0).unwrap();
+        [x0, 120 - y1, x1, 120 - y0]
+    };
+    let (all, rest) = ([0, 0, 200, 120], [80, 50, 100, 70]);
+    let boxed = |name: &str| spec(name, true);
+    for name in ["drop", "pop", "mask-up", "wipe-right"] {
+        for form in [format!("/{name}"), boxed(name)] {
+            assert_eq!(after("0", &form), all, "{form}: absent, nothing is clipped");
+            assert_eq!(after("1", &form), rest, "{form}: at rest");
+        }
+        assert_eq!(after("0.5", &format!("/{name}")), rest, "{name}: a layer");
+    }
+    // A change of coordinates leaves it where the drawing is; a wipe's or a
+    // mask's clip ends it.
+    for form in [boxed("drop"), "<< /Motion /drop /Vector true >>".into()] {
+        let moved = after("0.9", &form);
+        assert!(
+            moved[0] == 80 && moved[2] == 100 && moved[1] > 50,
+            "{form}: {moved:?}"
+        );
+    }
+    for name in ["mask-up", "wipe-right"] {
+        assert_eq!(
+            after("0.5", &boxed(name)),
+            all,
+            "{name}: ended with its own"
+        );
+    }
+}
+
+#[test]
 fn a_motion_given_its_box_leaves_the_graphics_state_as_it_would_at_rest() {
     // Colour, the body's own change of coordinates and the current point
     // after it are as at rest, moving or not, with a clip (mask-up) or not.

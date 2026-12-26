@@ -119,7 +119,8 @@ What psanim does not do today, stated plainly, and what would come next.
 - A motion measures what was painted. Applied to something that covers
   the frame (a ground) it moves the frame. Motions move in screen
   directions whatever the transformation, unless given the drawing's box
-  (#37).
+  (#37). For a motion that only moves the drawing (`/rise`, `/drop`), any
+  box will do.
 - Text in a `face` font is UTF-8 with PSCat's fallback faces and colour
   emoji, but Korean, Japanese, Chinese, Thai, Arabic, the Indic scripts,
   Armenian, Georgian and Ethiopic have no face yet (each character draws
@@ -204,8 +205,11 @@ agent with the report it came from (summarised in
 6. **Diagrams**: a layered layout for graphs given as data; labels along
    curved edges. A section header or lower third needs no word of its own:
    `/name beatspan in out { } onstage` (#33).
-7. **Motion**: a vector scale or turn without a box, and the drawing's
-   own axes on the layer path. Done: per-contour `morphpath` (#17);
+7. **Motion**: a vector scale or turn without a box, which waits for
+   PSCat to measure a procedure's ink without drawing it (pscat#1819). Not
+   planned: the drawing's own axes on the layer path, and a body's clip
+   kept past a mask or wipe given its box (`docs/vocabulary-design.md` says
+   why). Done: per-contour `morphpath` (#17);
    vector motions, and motion along the drawing's own axes, for a motion
    given the drawing's box, a `/Vector` offset without one, and a box for
    each unit of `kinetic` (#37).
