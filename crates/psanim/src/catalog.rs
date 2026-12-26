@@ -150,13 +150,14 @@ pub fn param_notes(source: &str) -> std::collections::BTreeMap<String, String> {
 }
 
 /// What an entry says about each value it publishes: the comment at the end
-/// of its line in the declaration's `/Publish <<`, one value a line, closed
-/// by a line that starts with `>>`.
+/// of its line in the declaration's `/Publish <<`, or `/Publish { <<` for
+/// values worked out later in setup, one value a line, closed by a line that
+/// starts with `>>`.
 pub fn publish_notes(source: &str) -> std::collections::BTreeMap<String, String> {
     source
         .lines()
         .map(str::trim_start)
-        .skip_while(|l| !l.starts_with("/Publish <<"))
+        .skip_while(|l| !l.starts_with("/Publish <<") && !l.starts_with("/Publish { <<"))
         .skip(1)
         .take_while(|l| !l.starts_with(">>"))
         .filter_map(|l| {

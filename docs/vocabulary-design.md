@@ -407,6 +407,17 @@ What makes a component more than a procedure is isolation:
   for the key. A key per value in the declaration (/Marks, /Bursts) was
   rejected because every new one would be vocabulary. Also rejected:
   reading any name of the namespace (a debugger, not a contract).
+  What an entry publishes (#789) is what a film answers with a sound, a
+  caption or a cut, and no more. `/Finish` is one word for one moment, in
+  every entry that comes to an end of its own (`/progress`, `/odometer`,
+  `/turing`), and null when it does not get there; the others are named for
+  what is seen (`/Results`, `/Failures`, `/Runs`, `/Changes`, `/Stamps`).
+  What did not happen is left out of a list, so every time in it is one
+  where the picture changes. Rejected: `/Halt` (`/turing` has a parameter of
+  that name, the halting state), `/Stages` (`/pipeline`'s names), `/Fails`
+  (`/testdots`' positions), a `/Finish` for the entries whose list ends with
+  it, and every flap of `/splitflap` or carry of `/odometer` (hundreds of
+  times, where a film wants the start and the end).
 
 - **Unknown keys are errors** (#788) in the options of `place`,
   `instance` and `componentvalue` and in a component's declaration, with

@@ -466,6 +466,10 @@ A number counting up on rolling digit drums: the units wheel spins, each wheel a
 | /Track | `null` | instead of From and To: a keyframes list [ t v t v /ease ... ] |
 | /Wheel | `[40 60]` | one wheel's window, width and height |
 
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Finish | t: when the last number is reached and the wheels come to rest; null if it never changes |
+
 ## `/pipeline`: Pipeline
 
 A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal. In a row, or a column for a narrow space.
@@ -485,6 +489,10 @@ A pipeline of stages lighting up in turn: each runs with a sweeping ring, then p
 | /Stages | `[(build) (test) (deploy)]` | the names, left to right (top to bottom when vertical) |
 | /Times | `[]` | N+1 times: stage i runs from Times[i] to Times[i+1]; or N [start end] pairs; empty for equal stages over /Seconds |
 | /Value | `-1` | 0 to the number of stages: a still, instead of time (1.5 is build done, test half way) |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Runs | [[start end] ...]: when each stage runs, in order, up to the one that fails: it passes, or fails, at its end; empty when a value or a signal drives it |
 
 ## `/progress`: Progress
 
@@ -508,6 +516,11 @@ A progress bar, ring or row of blocks. Determinate, driven by time, a value or a
 | /Times | `[]` | in /time mode: [t0 ... tn], it reads k/n at tk, eased by Ease between; empty for one fill over Seconds |
 | /Track | `[1 1 1]` | the empty part, faint |
 | /Value | `0.6` | 0 to 1, shown in /value mode |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Failure | t: when it reaches /FailAt and goes red; null if it never does |
+| /Finish | t: when it is full and goes green; null if it fails first, and when nothing timed fills it |
 
 ## `/spinner`: Spinner
 
@@ -546,6 +559,10 @@ An arrivals board of split-flap cells: rows of text that change on a schedule, e
 | /Scatter | `0.35` | seconds: each cell starts late by up to this |
 | /States | `[...]` | [ [time [row row ...]] ... ]: the board from that time on |
 | /Tail | `1.5` | seconds to hold after the last flap lands |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Changes | [[start end] ...]: for each state that changes the board, when its first flap falls and its last one lands |
 
 ## `/stat`: Stat panel
 
@@ -646,6 +663,11 @@ A grid of test results arriving: dots fill in green or red, each at its own pace
 | /Times | `[]` | in /time mode: when each test comes in, in place of Seconds; empty for an uneven pace over Seconds |
 | /Value | `0.5` | 0 to 1, how many are in, in /value mode (below 0: not started) |
 
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Failures | [t ...]: when each failing test comes in, in order |
+| /Results | [t ...]: when each test comes in, by position; empty when a value or a signal drives it |
+
 ## `/timeseries`: Time series
 
 A scrolling line chart of up to four series with a legend; the y range follows the data and its ticks cross-fade as it moves. From host signals or arrays.
@@ -720,6 +742,11 @@ A Turing machine at work: a paper tape, a head on a carriage that reads a cell, 
 | /Table | `[...]` | the program: rows [state reads writes move next], move /L /R or /N; shown in this order |
 | /Tail | `3.5` | seconds to hold on the stopped machine (the camera pulls back in the first two) |
 | /Tape | `[]` | the cells at the start, left to right: 0 is blank, 1 a mark, 2 and up a digit; blank beyond |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Finish | t: when the machine halts; null if /MaxSteps stops it |
+| /Stamps | [t ...]: when the stamp meets the paper, once a step |
 
 ## `/twiddle`: Twiddle
 

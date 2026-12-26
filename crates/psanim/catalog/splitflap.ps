@@ -59,7 +59,7 @@
   sr rows length lt { rows sr get dup length sc gt { sc get lut exch get } { pop 0 } ifelse } { 0 } ifelse
 } def
 
-% real -> cells : for every cell [ first-index [ [start flaps] ... ] ]. The flaps
+% real -> cells : for every cell [ first-index [ [start flaps state] ... ] ]. The flaps
 % of a change start at the state's time plus the cell's own delay; false gives
 % the longest delay, which is what the duration needs.
 /plan {
@@ -78,7 +78,7 @@
             nn 0 gt {
               states sk get 0 get real { [ sr sc sk ] hash01 scatter mul } { scatter } ifelse add /ss exch def
               /last last ss nn rate div add max def
-              [ ss nn ]
+              [ ss nn sk ]
             } if
           } for
         ] ]
@@ -88,10 +88,32 @@
 } def
 /cells false plan def
 << /Size [ bw bh ] /Duration last tail add 10 mul ceiling 10 div 1 max /FPS 30 /Loop false
+   /Publish { <<
+     /Changes changes                             % [[start end] ...]: for each state that changes the board, when its first flap falls and its last one lands
+   >> }
    /Title (Split-flap board)
    /Description (An arrivals board of split-flap cells: rows of text that change on a schedule, each character flipping through the drum to the next, with the bounce and the shadow under the falling flap.)
 >> animation
 /cells true plan def                                  % again, with the seed the movie ended up with
+
+% when each state's flaps fall: from the first start to the last landing. As `cellat`
+% has it, a cell's change waits for the one before it to start, and is cut short by
+% the next: one the next has overtaken is never seen, and one whose flaps have had
+% their time by then is there at once
+/spans [ states { pop null } forall ] def
+cells { 1 get /tr exch def /from 0 def
+  0 1 tr length 1 sub { /ti exch def
+    tr ti get aload pop /sk exch def /nn exch def /ss exch def
+    /from from ss max def
+    /next ti 1 add tr length lt { tr ti 1 add get 0 get } { 1.0e9 } ifelse def
+    next from gt {
+      /se ss nn rate div add next min from max def
+      spans sk get dup null eq { pop [ from se ] } { aload pop se max exch from min exch 2 array astore } ifelse
+      spans exch sk exch put
+    } if
+  } for
+} forall
+/changes [ spans { dup null eq { pop } if } forall ] def
 
 % ---- one cell ---------------------------------------------------------------------
 /sfrad 5 def
@@ -182,7 +204,7 @@
   /pos cr 0 get def /tr cr 1 get def /ntr tr length def
   /fu -1 def /fs 99 def
   0 1 ntr 1 sub { /ti exch def
-    tr ti get aload pop /nn exch def /ss exch def
+    tr ti get aload pop pop /nn exch def /ss exch def
     now ss lt { exit } if
     now ss sub rate mul /fp exch def
     /done fp nn ge def

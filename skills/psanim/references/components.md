@@ -175,8 +175,11 @@ Ask the instance: `/name /Key componentvalue` is a value it publishes.
 `psanim catalog` and [catalog.md](catalog.md) say what each entry
 publishes: `/fireworks` and `/confetti` their `/Bursts`, `/terminal` the
 `/Marks` of its session, `/chat` the `/Arrivals` of its messages,
-`/dotmatrix` when each page `/Tears` off. A name it does not publish is an
-error that lists the ones it does.
+`/dotmatrix` when each page `/Tears` off, `/testdots` its `/Results` and
+`/Failures`, `/pipeline` the `/Runs` of its stages, `/splitflap` the
+`/Changes` of its board, `/turing` its `/Stamps`; `/progress`, `/odometer`
+and `/turing` their `/Finish`. A name it does not publish is an error that
+lists the ones it does.
 
 Published times are **on the instance's own clock**, 0 when it starts: the
 same instance may be placed twice. Give `componentvalue` the options you
@@ -216,6 +219,20 @@ that last.
   0.3 0.8 0.5 setrgbcolor                               % a bar that fills while it builds
   20 16 600 marks /started get marks /built get /linear tween mul 10 rectfill
 } def
+```
+
+A sound on each of them is a cue at the same time: a tick for every test
+that comes in, a thud for one that fails.
+
+```postscript
+%!PS
+/tests /testdots << /Params << /Count 12 /Cols 6 /Fails [7] >> >> instance
+/on << /At 0.5 /Speed 1.2 /Box [40 20 400 200] /After /hold >> def
+<< /Size [480 240] /Duration 4.5 /Background [0.05 0.06 0.09]
+   /Cues [ /tests /Results on componentvalue { [ exch /tick 0.5 ] } forall
+           /tests /Failures on componentvalue { [ exch /thud 0.9 ] } forall ]
+>> animation
+/scene { /tests on place } def
 ```
 
 The options are only for times: a value that holds text (the terminal's
