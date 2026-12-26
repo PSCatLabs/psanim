@@ -10,8 +10,6 @@ mod atomic;
 mod beats;
 mod cache;
 mod credit;
-#[cfg(test)]
-mod doc_commands;
 mod encode;
 mod events;
 mod group;
@@ -229,11 +227,11 @@ fn usage(msg: impl Into<String>) -> Fail {
 
 /// Called by each command when its arguments have been read, before it does
 /// anything. It is `Ok` in the program. The test of the commands in the
-/// docs (`doc_commands.rs`) stops the command here.
+/// docs (`tests/unit/doc_commands.rs`) stops the command here.
 fn parsed() -> Result<(), Fail> {
     #[cfg(test)]
-    if doc_commands::parse_only() {
-        return Err(usage(doc_commands::PARSED));
+    if tests::doc_commands::parse_only() {
+        return Err(usage(tests::doc_commands::PARSED));
     }
     Ok(())
 }
@@ -3571,6 +3569,11 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The commands in the docs, against this program's parsing (#710).
+    pub mod doc_commands {
+        include!("../tests/unit/doc_commands.rs");
+    }
 
     /// A panic inside the engine is a normal failure: exit status 1 and a
     /// JSON error naming it, not an abort. Run in process, on this thread,

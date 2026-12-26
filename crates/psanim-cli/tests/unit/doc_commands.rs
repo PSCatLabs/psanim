@@ -1,28 +1,33 @@
-//! The commands written in the documentation, against the parser that would
-//! read them (#710). The `postscript` fences run in
-//! `crates/psanim/tests/docs.rs`; here the other fences and the inline code
-//! of `docs/`, `skills/`, `README.md` and `plugin/README.md` are read for
-//! `psanim` commands, and each goes through the program's own dispatch and
-//! argument parsing, which stops before it does anything ([`crate::parsed`]).
-//! So there is no list of commands or options here to go stale.
-//!
-//! Checked: the command, every option, that an option which takes a value
-//! has one, and what the parser asks of a value (a number for `--fps`,
-//! `name=value` for `--param`). Not checked is what a command refuses after
-//! its arguments are read: `--count x`, `--sync-frames` without `--sync`, a
-//! missing program, an option every command reads and this one does not
-//! use.
-//!
-//! A fence is one of [`SHELLS`] or has no language. In one with `$ `
-//! prompts only the lines with a prompt are commands. A fence that shows
-//! the form of a command and not a command says so in its opening line,
-//! ```` ```text unchecked ````; inline code that starts as a command and is
-//! none is in [`NOT_COMMANDS`]. Both fail when there is nothing left to
-//! excuse.
-//!
-//! A command that runs one of the repository's `scripts/` is held against
-//! the script: it exists, its text has each option, and an option after
-//! which it shifts twice has a value.
+// The commands written in the documentation, against the parser that would
+// read them (#710). The `postscript` fences run in
+// `crates/psanim/tests/docs.rs`; here the other fences and the inline code
+// of `docs/`, `skills/`, `README.md` and `plugin/README.md` are read for
+// `psanim` commands, and each goes through the program's own dispatch and
+// argument parsing, which stops before it does anything ([`crate::parsed`]).
+// So there is no list of commands or options here to go stale.
+//
+// Checked: the command, every option, that an option which takes a value
+// has one, and what the parser asks of a value (a number for `--fps`,
+// `name=value` for `--param`). Not checked is what a command refuses after
+// its arguments are read: `--count x`, `--sync-frames` without `--sync`, a
+// missing program, an option every command reads and this one does not
+// use.
+//
+// A fence is one of [`SHELLS`] or has no language. In one with `$ `
+// prompts only the lines with a prompt are commands. A fence that shows
+// the form of a command and not a command says so in its opening line,
+// ```` ```text unchecked ````; inline code that starts as a command and is
+// none is in [`NOT_COMMANDS`]. Both fail when there is nothing left to
+// excuse.
+//
+// A command that runs one of the repository's `scripts/` is held against
+// the script: it exists, its text has each option, and an option after
+// which it shifts twice has a value.
+//
+// `src/main.rs` includes this file in its test module, since it needs the
+// program's own functions. It is not in `src/`, all of which keys the
+// gallery's film cache (`scripts/engine_id.py`). `cargo fmt` does not reach
+// it: `rustfmt --edition 2024` with its path does.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -489,22 +494,18 @@ impl Reader<'_> {
             self.excused.push(text);
             return;
         }
-        let mut more = false;
-        let first = match commands(&code) {
-            Ok((list, _)) => {
-                more = list.len() > 1;
-                list.into_iter().next().unwrap_or_default()
-            }
+        let list = match commands(&code) {
+            Ok((list, _)) => list,
             // Told by `shell`, if it is a command.
-            Err(_) => code.split(' ').map(str::to_string).collect(),
+            Err(_) => vec![code.split(' ').map(str::to_string).collect()],
         };
-        let command = match runs(&first) {
+        let command = list.iter().any(|words| match runs(words) {
             // `psanim` alone is a name, `psanim = "0.3"` a line of Cargo.toml.
             Command::Psanim(args) => args.first().is_some_and(|a| a != "="),
             // A script's name alone may be a pattern (`scripts/ci_*`).
-            Command::Script(_, args) => more || !args.is_empty(),
+            Command::Script(_, args) => list.len() > 1 || !args.is_empty(),
             Command::Other => false,
-        };
+        });
         if command {
             self.shell(line, &code, true);
         }
@@ -749,6 +750,12 @@ fn a_wrong_command_is_found_wherever_it_stands() {
         ),
         (
             "> quoted `psanim info\n> a.ps --oops` text",
+            "unknown option --oops",
+        ),
+        // Behind another command, in inline code too.
+        ("`cat a.ps | psanim chekc -`", "unknown command 'chekc'"),
+        (
+            "`cargo build && psanim info a.ps --oops`",
             "unknown option --oops",
         ),
         // A script that is not there, an option it does not have.
