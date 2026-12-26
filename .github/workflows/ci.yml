@@ -443,10 +443,13 @@ jobs:
       # (#691's first run: mp4 without sound, webm with Opus; WebKit both
       # with their sound). The list is in the order exportFormats() must
       # give: those that carry the sound first, so here webm, the default
-      # (#696).
+      # (#696). --sound-expect (#711): Chromium's AudioContext ran after the
+      # click in each of the 20 runs looked at, and the soundtrack played in
+      # both browsers, so a sound check that finds no sound running here
+      # fails rather than say NOT VERIFIED.
       - name: Page checks and playground in headless Chromium
         timeout-minutes: 5
-        run: node scripts/browser_smoke.mjs --playground out/playground --export-expect webm+opus,mp4 chromium
+        run: node scripts/browser_smoke.mjs --playground out/playground --sound-expect --export-expect webm+opus,mp4 chromium
       # Playwright's WebKit may give the page no pixels of a Worker's canvas:
       # the script then says NOT VERIFIED for a frame it cannot read.
       # Its VP9 encoder changes the colour: a flat (51, 102, 204) sent as
@@ -456,7 +459,7 @@ jobs:
       # --export-colour-off says KNOWN OFF rather than failing on it.
       - name: Playground in headless WebKit
         timeout-minutes: 5
-        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only --export-expect mp4+aac,webm+opus --export-colour-off webm webkit
+        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only --sound-expect --export-expect mp4+aac,webm+opus --export-colour-off webm webkit
 
   # `psanim watch` in a real browser (#748): the program serves a film, the
   # page is opened in headless Chromium, and the film is saved under it
