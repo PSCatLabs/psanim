@@ -406,7 +406,7 @@ pub(crate) fn flat_path(i: &mut Interp, ctx: &Shared) -> Result<Vec<pathmath::Po
 const PATH_ITEMS_PER_STEP: u64 = 16;
 
 /// Counts a walk over a path against the program's limits (#674).
-fn path_meter(i: &mut Interp) -> pathmath::Meter<impl FnMut(u64) -> OpResult> {
+pub(crate) fn path_meter(i: &mut Interp) -> pathmath::Meter<impl FnMut(u64) -> OpResult> {
     pathmath::Meter::new(|items| i.check_limits(items / PATH_ITEMS_PER_STEP))
 }
 

@@ -146,7 +146,7 @@ over time belongs to the movie: `signalago` and `signalseries`.
   whether or not anything sounds on it. Only the analyzer gives it
   ([Beats](#beats), below). A live movie that wants a pulse uses
   pkaudio's beats, which follow the tempo of the recorded bands
-  (`audiobeats`), and are the analyzer's where a file has them.
+  (`audiobeats`), and are the analyzer's where a file has any.
 - **Silence.** Below the floor, a level or band reads 0 and no onset is
   reported. Digital silence reads exactly 0.
 
@@ -231,7 +231,8 @@ a held chord, has little say in the tempo; it can still happen after a
 break, below.
 
 **No beat.** A tone, a chord, noise, speech (16 s of the Mac's `say`) and
-silence give no event: the column is there and empty. Fewer than four beats
+silence give no event: the column is there and empty, which reads as no
+column at all ([below](#a-column-with-no-events)). Fewer than four beats
 are none. Two seconds of silence or more hold no beats, nor does the
 silence before the first sound and after the last (`psanim analyze` prints
 where these rests are, and where the sound ends); a shorter rest keeps
@@ -302,6 +303,31 @@ time, in any order, with `--from` and on any number of threads, and
 the program runs, so setup reads it too; a live host has sent nothing
 yet when setup runs, so there `counts` is the bpm's and `eventtime` a
 million.
+
+### A column with no events
+
+An event column with no marked cell is the same as no column (#827), for
+every word and every way in: `--signals`, `--audio`, `watch`, and the
+`signals` of a player in a page.
+
+- **`audio.beat!`.** The track has no events: `eventcount` is 0,
+  `eventtime` a million, and `/audio.beat tempo` stands still. pkaudio's
+  beats (`audiobeats`, `beatpulse`) go by the live rule, as they do in a
+  widget, where no producer gives `audio.beat`. So speech, or a song in
+  which `analyze` found no beat, moves a visualizer from its file by the
+  rule that moves it live: 13 s of the Mac's `say` gave 20 beats with the
+  column empty and 20 without it. With one event or more the file's beats
+  are the only ones, all through the film.
+- **`audio.onset!`.** There are no onsets, and nothing stands in for them:
+  `onsetpulse` is 0, and pkaudio's live rule has no accents to count, only
+  the tempo it finds in the bands.
+
+A film that should rest where the analysis found no beat asks the track
+first (live there is never one, so there it always rests):
+
+```postscript partial
+/audio.beat 0 eventtime 1e5 lt { 0.3 beatpulse } { 0 } ifelse
+```
 
 ## Waveforms
 

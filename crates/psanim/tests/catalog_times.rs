@@ -330,3 +330,113 @@ fn a_turing_machine_stamps_at_its_stamps_and_halts_at_its_finish() {
     );
     assert_eq!((f.times(0).len(), f.printed[1].as_str()), (3, "null"));
 }
+
+/// What the setup of these entries works their times out of may be empty or
+/// have one element: each such list draws, or is refused with what is wrong
+/// and the parameter's name (#834).
+#[test]
+fn a_short_list_draws_or_says_what_is_wrong() {
+    let load = |entry: &str, params: &str| {
+        let src = format!(
+            "<< /Size [320 180] /Duration 4 /FPS 10 >> animation
+             /x /{entry} << /Params << {params} >> >> instance
+             /scene {{ /x << >> place }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).map_err(Box::new)?;
+        for t in [0.0, 1.05, 3.9] {
+            m.render_at(t).map_err(Box::new)?;
+        }
+        Ok::<_, Box<psanim::Error>>(())
+    };
+    for (entry, params) in [
+        ("odometer", "/Track [0 5]"),
+        ("odometer", "/Track [0 5 /linear]"),
+        ("testdots", "/Times []"),
+        ("testdots", "/Times [1]"),
+        ("testdots", "/Times [1] /Count 1"),
+        ("testdots", "/Fails []"),
+        ("testdots", "/Fails [3]"),
+        ("testdots", "/Count 0"),
+        ("pipeline", "/Stages [(a)]"),
+        ("pipeline", "/Stages [(a)] /Times [1 2]"),
+        ("pipeline", "/Stages [(a)] /Times [[1 2]]"),
+        ("pipeline", "/Stages [] /Times [1]"),
+        ("pipeline", "/Times []"),
+        ("pipeline", "/Times [1]"),
+        ("progress", "/Times []"),
+        ("progress", "/Times [1]"),
+        ("progress", "/Times [1] /FailAt 0.5"),
+        ("splitflap", "/States []"),
+        ("splitflap", "/States [] /Cols 5 /Drum ()"),
+        ("splitflap", "/States [[1 []]]"),
+        ("splitflap", "/States [[1 [(AB)]]]"),
+        ("splitflap", "/Drum [( ABC)]"),
+        ("splitflap", "/States [[1 [(A)]]] /Drum [( ABC) ()]"),
+        ("turing", "/Table [[/A 0 1 /R /H]]"),
+        ("turing", "/Tape []"),
+        ("turing", "/Tape [1]"),
+        ("chat", "/Script []"),
+        ("chat", "/Script [[/me (hi)]]"),
+        ("chat", "/Script [[/me (hi) << /React [] >>]]"),
+        ("chat", "/Script [[/me (hi) << /React [/heart] >>]]"),
+        ("confetti", "/Bursts []"),
+        ("confetti", "/Bursts [1]"),
+        ("fireworks", "/Bursts []"),
+        ("fireworks", "/Bursts [1]"),
+        ("dotmatrix", "/Text []"),
+        ("dotmatrix", "/Text [(a)]"),
+        ("terminal", "/Session []"),
+        ("terminal", "/Session [[/type (ls)]]"),
+    ] {
+        if let Err(e) = load(entry, params) {
+            panic!("{entry} {params}: {e}");
+        }
+    }
+    for (entry, params, says) in [
+        ("odometer", "/Track []", "/Track is empty"),
+        (
+            "odometer",
+            "/Track [2]",
+            "/Track is short of its last value",
+        ),
+        (
+            "odometer",
+            "/Track [0 5 1]",
+            "/Track is short of its last value",
+        ),
+        ("odometer", "/Track (0 5)", "/Track is not a list"),
+        ("pipeline", "/Stages []", "/Stages is empty"),
+        (
+            "pipeline",
+            "/Stages [(a)] /Times [[]]",
+            "each of /Times is [start end]",
+        ),
+        (
+            "pipeline",
+            "/Stages [(a)] /Times [[1]]",
+            "each of /Times is [start end]",
+        ),
+        (
+            "pipeline",
+            "/Stages [(a) (b)] /Times [[1 2] 3]",
+            "each of /Times is [start end]",
+        ),
+        ("splitflap", "/Drum []", "/Drum is empty"),
+        ("splitflap", "/Drum ()", "/Drum is empty"),
+        ("splitflap", "/States [[]]", "each of /States is [ time"),
+        ("splitflap", "/States [[1]]", "each of /States is [ time"),
+        ("turing", "/Table []", "/Table is empty"),
+        ("turing", "/Table [[/A]]", "each row of /Table is [state"),
+        (
+            "chat",
+            "/Script [[/me]]",
+            "each message of /Script is [ sender",
+        ),
+    ] {
+        let e = load(entry, params).expect_err(params).to_string();
+        assert!(
+            e.contains(says) && e.contains(entry),
+            "{entry} {params}: {e}"
+        );
+    }
+}

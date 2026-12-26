@@ -165,10 +165,11 @@
 } bind def
 % d pass .paintseed d      srand with the stroke's /Seed (plus the pass)
 /.paintseed { 1 index /Seed get exch dup 0 lt { pop 0 } if add srand } bind def
-% d u .paintease d u'      the stroke's /Ease applied to u
+% d u .paintease d u'      the stroke's /Ease applied to u; what a failing
+%   one left open is closed
 /.paintease {
   1 index /Ease get dup null eq { pop } {
-    dup type /nametype eq { ease } { exec } ifelse
+    dup type /nametype eq { ease } { .motiondepth? {} .mguard } ifelse
   } ifelse
 } bind def
 % d k proc .paintkeep d k     run proc (d k -> d k), which paints stroke k

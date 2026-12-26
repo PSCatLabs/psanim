@@ -149,7 +149,7 @@ Confetti that tumbles, sways and flutters down around a message, which arrives w
 
 | Published | What a movie reads with `/x /Name componentvalue` |
 |---|---|
-| /Bursts | [t ...]: when each blast fires; empty for /rain |
+| /Bursts | [t ...]: when each blast fires; /rain has none (its message pulses on those you give) |
 
 ## `/counter`: Counter
 
