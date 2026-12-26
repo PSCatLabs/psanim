@@ -88,7 +88,8 @@
   0 1 15 { /k exch def bass k 8 mod get { /nm exch def
       [ nm bass k 8 mod get 0 get eq { 0 } { 2 } ifelse k 4 mul add 1 add beatat
         /pluck << /Gain 0.4 /Pitch hertz nm get /Length 1.7 /Seed 2 >> ] } forall } for
-  [ 61 beatat /chime << /Gain 0.4 /Pitch 698.46 /Length 4 >> ]   % the last chord
+  [ 61 beatat /chime << /Gain 0.4 /Pitch 698.46 /Length 6.5 >> ]   % the last chord, and the bell once more
+  [ 61 beatat /chime << /Gain 0.5 /Pitch 174.61 /Length 6.5 >> ]
 ] def
 /theend 41 def                               % the show is over, the balloons at rest
 
@@ -102,7 +103,7 @@
   /every exch def
   year 0 gt /weektime hassignal and {
     /weektime every 0 gt { every signalfloor } { signal } ifelse target sub
-    dup 86400 gt { 604800 sub } if  dup -518400 lt { 604800 add } if
+    dup 86400 ge { 604800 sub } if  dup -518400 lt { 604800 add } if
   } { signame every 0 gt { every signalfloor } { signal } ifelse dayside } ifelse } def
 % Asleep where it can be: once an hour long after midnight, once a minute up to
 % then, once a second while it counts. Awake from 21 s before to the end.
@@ -351,7 +352,7 @@ motions /aloft { pop pose } put
     0 0 1280 720 rectfill 1 setalpha } if
   t 1 back 0.5 mul sub yearsign
   t 1 back 0.5 mul sub ball
-  t -10 lt { t -0.000001 add neg ceiling clockface } { t 0 lt { t lastten } if } ifelse
+  t -10 lt { t 0.000001 add neg ceiling clockface } { t 0 lt { t lastten } if } ifelse
   t -3 gt t theend lt and {                   % the shells, and the catalog's confetti, on this clock
     t 100 add 1000 { fireworks /paper << /At 100 >> place } timewindow } if
   yearballoons null ne { t yearup } if
