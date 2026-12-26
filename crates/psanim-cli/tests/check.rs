@@ -2419,6 +2419,18 @@ fn through(name: &str, fps: u32, defs: &str, scene: &str, extra: &[&str]) -> Vec
         .collect()
 }
 
+#[test]
+fn other_strings_over_each_other_in_every_frame_do_not_fill_the_memory() {
+    // 3,160 pairs a frame, none seen twice: all of them kept took 110 MB,
+    // and the movie was stopped for it (#824).
+    let source = "<< /Size [320 180] /Duration 2 /FPS 60 >> animation
+/scene { frame 1 add srand /Helvetica 12 selectfont 1 setgray
+  80 { 20 80 moveto rand 20 string cvs show } repeat } def";
+    let json = run("overlap_noise", source, &["--all", "--max-memory-mb", "32"]);
+    assert_eq!(json["ok"], true, "{json}");
+    assert_eq!(json["overlap_scan"]["pairs"], 1000, "{json}");
+}
+
 /// Two headings in one place, the second coming as the first goes, over
 /// `secs` seconds from 2 s.
 fn cross_fade(secs: f64) -> String {
