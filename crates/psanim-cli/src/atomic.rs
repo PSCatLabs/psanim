@@ -15,8 +15,9 @@
 //! bytes were still in a cache; the rename itself is not synced. A PNG
 //! sequence is made in a hidden directory inside its target directory and
 //! moved into place frame by frame when every frame is made
-//! ([`StagedDir`]); its frames are not synced one by one (a full sync costs
-//! 4 to 50 ms a file on macOS). After Ctrl-C nothing is committed
+//! ([`StagedDir`]; a frame that is a symlink is first copied beside the
+//! file it points to, and renamed there); its frames are not synced one by
+//! one (a full sync costs 4 to 50 ms a file on macOS). After Ctrl-C nothing is committed
 //! ([`crate::interrupt`]): no rename is tried again, and no further frame
 //! of a sequence is moved.
 //!
@@ -186,9 +187,9 @@ impl StagedDir {
     }
 
     /// Move every file written into the target directory, in name order.
-    /// A frame that is a symlink there is followed, as [`Staged`] does; one
-    /// that exists and is not a regular file (`/dev/null`, a FIFO) is
-    /// written in place, as [`Staged`] does, since a rename would replace
+    /// A frame that is a symlink there is followed, as [`Staged`] does, to
+    /// another volume too (#705); one that exists and is not a regular file
+    /// (`/dev/null`, a FIFO) is written in place, as [`Staged`] does, since a rename would replace
     /// it (#510). After Ctrl-C no further frame is moved: those moved
     /// already stay, and [`partly_moved`] says how many (#495). Any other
     /// failure after a frame has moved says so in its message.
@@ -237,9 +238,10 @@ impl StagedDir {
         // name has the same prefix and suffix, so a shorter one is earlier.
         names.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
         *total = names.len();
-        let targets = names
+        let plain: Vec<_> = names.iter().map(|n| self.target.join(n)).collect();
+        let targets = plain
             .iter()
-            .map(|n| resolve(&self.target.join(n)))
+            .map(|p| resolve(p))
             .collect::<io::Result<Vec<_>>>()?;
         // Whether each frame is written in place. A directory fails, and a
         // frame the user may not write is refused, as [`Staged`] does,
@@ -258,11 +260,32 @@ impl StagedDir {
             }
             in_place.push(special);
         }
-        for ((name, to), special) in names.iter().zip(&targets).zip(in_place) {
+        // A frame that is a symlink may lead to another volume, which no
+        // rename reaches: it is copied beside the file it points to first,
+        // before any frame is moved, so a copy that fails (a full disk, a
+        // folder that is not there) leaves the old sequence whole (#705).
+        let mut beside = Vec::with_capacity(targets.len());
+        for (((name, plain), to), special) in names.iter().zip(&plain).zip(&targets).zip(&in_place)
+        {
+            beside.push(if *special || plain == to {
+                None
+            } else {
+                refuse_if(stopped())?;
+                let staged = Staged::create(to)?;
+                let mut out = OpenOptions::new().write(true).open(staged.path())?;
+                io::copy(&mut fs::File::open(self.tmp.join(name))?, &mut out)?;
+                Some(staged)
+            });
+        }
+        for (((name, to), special), beside) in names.iter().zip(&targets).zip(in_place).zip(beside)
+        {
             refuse_if(stopped())?;
             let from = self.tmp.join(name);
             if special {
                 write_in_place(to, &mut fs::File::open(&from)?, stopped)?;
+            } else if let Some(mut staged) = beside {
+                replace_with(staged.path(), to, stopped, || {})?;
+                staged.tmp = None;
             } else {
                 replace_with(&from, to, stopped, || {})?;
             }
@@ -727,6 +750,77 @@ mod tests {
             names(&d),
             ["frame_00000.png", "frame_00001.png", "frame_00002.png"]
         );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Frames that are symlinks into another folder (another volume, where
+    /// a rename from here would fail, looks the same to this code): each is
+    /// copied beside its file before any frame moves, the links stay, one
+    /// that points at nothing yet makes its file, and no temporary file is
+    /// left in either folder (#705).
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_directory_follows_frame_links_into_another_folder() {
+        use std::cell::Cell;
+        use std::os::unix::fs::symlink;
+        let (d, far) = (dir("stagedir-link"), dir("stagedir-link-far"));
+        fs::write(d.join("frame_00000.png"), b"old0").unwrap();
+        fs::write(far.join("one.png"), b"old1").unwrap();
+        symlink(far.join("one.png"), d.join("frame_00001.png")).unwrap();
+        symlink(far.join("two.png"), d.join("frame_00002.png")).unwrap();
+        fs::write(d.join("frame_00003.png"), b"old3").unwrap();
+        let stage = || {
+            let s = StagedDir::create(&d).unwrap();
+            for k in 0..4 {
+                let name = format!("frame_0000{k}.png");
+                fs::write(s.path().join(name), format!("new{k}")).unwrap();
+            }
+            s
+        };
+        // Stopped at the last ask before the first move: both copies are
+        // beside their files by then, and go with nothing moved.
+        let (asked, seen) = (Cell::new(0), Cell::new(0));
+        let (_, moved, total) = stage()
+            .commit_with(|| {
+                asked.set(asked.get() + 1);
+                seen.set(names(&far).len());
+                asked.get() == 4
+            })
+            .unwrap_err();
+        assert_eq!((moved, total, seen.get()), (0, 4, 3));
+        assert_eq!(names(&far), ["one.png"]);
+        assert_eq!(fs::read(d.join("frame_00000.png")).unwrap(), b"old0");
+        assert_eq!(fs::read(far.join("one.png")).unwrap(), b"old1");
+        stage().commit().unwrap();
+        for k in 0..4 {
+            let f = d.join(format!("frame_0000{k}.png"));
+            assert_eq!(fs::read(&f).unwrap(), format!("new{k}").as_bytes());
+            let link = fs::symlink_metadata(&f).unwrap().file_type().is_symlink();
+            assert_eq!(link, k == 1 || k == 2, "{k}");
+        }
+        assert_eq!(names(&far), ["one.png", "two.png"]);
+        assert_eq!(names(&d).len(), 4);
+        fs::remove_dir_all(&d).unwrap();
+        fs::remove_dir_all(&far).unwrap();
+    }
+
+    /// A frame linked into a folder that is not there cannot be written:
+    /// that is found before any frame moves, so the old sequence is whole
+    /// (#705).
+    #[cfg(unix)]
+    #[test]
+    fn a_frame_link_that_cannot_be_written_moves_nothing() {
+        let d = dir("stagedir-link-gone");
+        fs::write(d.join("frame_00000.png"), b"old0").unwrap();
+        std::os::unix::fs::symlink(d.join("gone/one.png"), d.join("frame_00001.png")).unwrap();
+        let s = StagedDir::create(&d).unwrap();
+        fs::write(s.path().join("frame_00000.png"), b"new0").unwrap();
+        fs::write(s.path().join("frame_00001.png"), b"new1").unwrap();
+        let (err, moved, total) = s.commit_with(|| false).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!((moved, total), (0, 2));
+        assert_eq!(fs::read(d.join("frame_00000.png")).unwrap(), b"old0");
+        assert_eq!(names(&d), ["frame_00000.png", "frame_00001.png"]);
         fs::remove_dir_all(&d).unwrap();
     }
 
