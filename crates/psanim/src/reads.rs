@@ -277,6 +277,38 @@ impl Answer {
 }
 
 impl Probe {
+    /// Whether it reads the sound: an `audio.*` signal or event track, by
+    /// name or through a word of pkaudio.
+    fn of_song(&self) -> bool {
+        match self {
+            Probe::Signal(name)
+            | Probe::Ago(name, _)
+            | Probe::Floor(name, _)
+            | Probe::Clamp(name, ..)
+            | Probe::At(name, _)
+            | Probe::Series(name, ..)
+            | Probe::Between(name, ..)
+            | Probe::Since(name)
+            | Probe::Count(name)
+            | Probe::EventTime(name, _)
+            | Probe::Tempo(name, ..)
+            | Probe::Has(name)
+            | Probe::Text(name) => name.starts_with("audio."),
+            // The bank `audio` is `audio.0` and on.
+            Probe::Bank(prefix, _) => prefix == "audio" || prefix.starts_with("audio."),
+            // A signal that `audiophase` names is only one of those it reads.
+            Probe::Phase(..)
+            | Probe::Beat(..)
+            | Probe::OnsetPulse(_)
+            | Probe::Quiet(..)
+            | Probe::QuietSince(_)
+            | Probe::QuietStop(..)
+            | Probe::Rise(..)
+            | Probe::Gains(..) => true,
+            Probe::Window(..) | Probe::Place(_) => false,
+        }
+    }
+
     /// Ask: what the word gives the program against `signals` when the
     /// movie's clock reads `g` (signals are read on the movie's own clock,
     /// inside components too). The words themselves call this, so a later
@@ -528,6 +560,8 @@ pub(crate) struct Reads {
     /// Every read of the clock or the inputs ever noted, never reset:
     /// `cachedlayer` compares it around a body to tell one that read either.
     seen: Cell<u64>,
+    /// One of them read the sound (`audio.*`); never reset either.
+    song: Cell<bool>,
 }
 
 impl Reads {
@@ -594,10 +628,16 @@ impl Reads {
         self.seen.get()
     }
 
+    /// Whether any read so far was of the sound (`audio.*`).
+    pub fn song(&self) -> bool {
+        self.song.get()
+    }
+
     /// Ask `probe` against `signals` at movie time `g`, keep it, and give
     /// the answer to the word.
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
         self.seen.set(self.seen.get() + 1);
+        self.song.set(self.song.get() || probe.of_song());
         let answer = probe.ask(signals, g);
         let since = Since::of(&probe, signals, g);
         // Past the cap the frame is never called unchanged: nothing more

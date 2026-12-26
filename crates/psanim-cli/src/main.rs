@@ -1106,7 +1106,13 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         .and_then(|(f, probed)| {
             // The length `check` goes by, so the two agree.
             let seconds = analyze::seconds_of(f).unwrap_or(probed);
-            length::note(&source, &opts, &meta, (first, end), (audio_offset, seconds))
+            length::note(
+                &source,
+                &opts,
+                &movie,
+                (first, end),
+                (audio_offset, seconds),
+            )
         });
     if let Some(n) = &length_note
         && !c.quiet
@@ -2931,7 +2937,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         notes.extend(length::note(
             &source,
             &opts,
-            &meta,
+            &movie,
             (first, end),
             (offset, seconds),
         ));
