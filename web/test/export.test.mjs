@@ -481,8 +481,9 @@ test("exportVideo muxes the soundtrack, opens with the signals, and mixes the cu
 
 /** An AudioEncoder that takes a piece every `ms` and gives its packet then:
  * `seen` has each AudioData's time and length, and the longest its queue
- * was. After `failAt` pieces it fails. `dequeue: false`: it never says so. */
-function slowAudioEncoder({ ms = 0, failAt = Infinity, dequeue = true, onPiece } = {}) {
+ * was. After `failAt` pieces it fails. `dequeue: false`: it never says so.
+ * `keepsUp`: its queue is always empty. */
+function slowAudioEncoder({ ms = 0, failAt = Infinity, dequeue = true, keepsUp = false, onPiece } = {}) {
   const seen = { pieces: [], most: 0, closed: 0 };
   const Encoder = class {
     constructor({ output, error }) { Object.assign(this, { output, error, state: "configured", encodeQueueSize: 0, done: 0, idle: Promise.resolve() }); }
@@ -491,12 +492,13 @@ function slowAudioEncoder({ ms = 0, failAt = Infinity, dequeue = true, onPiece }
     encode(d) {
       if (this.state === "closed") throw new Error("InvalidStateError");
       seen.pieces.push([d.timestamp, d.data.length]);
-      seen.most = Math.max(seen.most, ++this.encodeQueueSize);
+      if (!keepsUp) this.encodeQueueSize++;
+      seen.most = Math.max(seen.most, this.encodeQueueSize);
       onPiece?.(seen.pieces.length);
       const { timestamp } = d;
       this.idle = this.idle.then(() => new Promise((r) => setTimeout(r, ms))).then(() => {
         if (this.state === "closed") return;
-        this.encodeQueueSize--;
+        if (!keepsUp) this.encodeQueueSize--;
         if (++this.done === failAt) {
           this.state = "closed";
           this.error(new Error("the encoder broke"));
@@ -535,11 +537,13 @@ test("the audio encoder is fed as it takes the sound, and a stop or its failure 
   assert.equal(e?.name, "AbortError");
   assert.ok(seen.pieces.length < 30, `${seen.pieces.length} pieces`);
   assert.equal(seen.closed, 1);
-  // An encoder that keeps up lets the stop in too: between blocks.
+  // An encoder that keeps up is never waited for: the stop is heard after
+  // the first block, 54 pieces and a part.
   const soon = new AbortController();
-  ({ e, seen } = await run({ onPiece: (k) => { if (k === 1) setTimeout(() => soon.abort(), 0); } }, { signal: soon.signal }));
+  ({ e, seen } = await run({ keepsUp: true, onPiece: (k) => { if (k === 1) setTimeout(() => soon.abort(), 0); } }, { signal: soon.signal }));
   assert.equal(e?.name, "AbortError");
-  assert.ok(seen.pieces.length < 120, `${seen.pieces.length} pieces`);
+  assert.equal(seen.most, 0);
+  assert.equal(seen.pieces.length, 54);
   // Its own failure is the export's.
   ({ e, seen } = await run({ failAt: 15 }));
   assert.equal(e?.message, "the encoder broke");
