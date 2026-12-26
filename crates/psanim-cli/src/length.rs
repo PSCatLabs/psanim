@@ -46,10 +46,17 @@ pub fn note(
                 "none of the song plays under these frames: it is over at {over:.2} s, and they start at {start:.2} s"
             )
         } else {
+            // Not a length no film can have, nor one that reads as none.
+            let usable = over >= (1.0 / meta.fps).max(0.01);
             format!(
-                "the {} at {stop:.2} s and the song at {over:.2} s: the last {:.2} s have no sound from it. To end with the song, set /Duration to {over:.2}",
+                "the {} at {stop:.2} s and the song at {over:.2} s: the last {:.2} s have no sound from it{}",
                 if whole { "film ends" } else { "frames end" },
-                stop - over
+                stop - over,
+                if usable {
+                    format!(". To end with the song, set /Duration to {over:.2}")
+                } else {
+                    String::new()
+                }
             )
         }
     } else if offset >= stop {

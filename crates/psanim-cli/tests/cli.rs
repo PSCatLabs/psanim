@@ -1417,6 +1417,29 @@ fn render_notes_a_song_of_another_length() {
             assert!(stderr.contains(says), "{stderr}");
         }
     }
+    // A length is suggested only if a film can have it (#828).
+    let short = dir.join("click_of_no_length.wav");
+    let ps = movie(
+        "length_of_a_sample",
+        &format!("<< /Size [64 48] /Duration 2 /FPS 10 >> animation {SCENE}"),
+    );
+    for (seconds, suggested) in [(0.0001, false), (0.5, true)] {
+        click_wav(&short, seconds);
+        let out = dir.join("length_of_a_sample.mp4");
+        let (code, r, _) = run_raw(&[
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--audio".as_ref(),
+            short.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ]);
+        assert_eq!(code, 0, "{r}");
+        let note = r["notes"][0].as_str().unwrap();
+        assert!(note.contains("have no sound from it"), "{note}");
+        assert_eq!(note.contains("/Duration to 0.50"), suggested, "{note}");
+        assert_eq!(note.contains("/Duration"), suggested, "{note}");
+    }
 }
 
 #[test]
@@ -2664,11 +2687,10 @@ fn an_odd_sound_file_is_the_same_to_every_command() {
         ]);
         assert_eq!(code, 0, "{name}: {r}\n{said}");
         // Of a sound that starts this late ffprobe gives the container's
-        // length, which changes the report and not the film.
-        if file == &endless {
-            let length = r["audio"]["source_seconds"].as_f64().unwrap();
-            assert!((length - 3.0).abs() < 0.01, "{name}: {length} s long");
-        }
+        // length (#828).
+        let length = r["audio"]["source_seconds"].as_f64().unwrap();
+        assert!((length - 3.0).abs() < 0.01, "{name}: {length} s long");
+        assert_eq!(r["audio"]["cut"], false, "{name}: {r}");
         let as_song = click_onsets(&out);
         let map = dir.join("map.json");
         std::fs::write(&map, format!(r#"{{"song": "{name}"}}"#)).unwrap();
