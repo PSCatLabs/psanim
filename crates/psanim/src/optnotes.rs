@@ -8,6 +8,7 @@
 //! calls. That is a few names too many (`/FontMatrix`), never one too few.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use pscat::host::Value;
 
@@ -18,6 +19,8 @@ use crate::error::closest;
 const MOST_CALLS: usize = 256;
 const MOST_KEYS: usize = 64;
 const MOST_NOTES: usize = 8;
+/// The longest file looked through for the keys it reads.
+const MOST_BYTES: u64 = 4 << 20;
 
 /// The options library words were given: each word with each set of keys,
 /// once, in the order they came.
@@ -26,9 +29,23 @@ pub(crate) struct Given {
     calls: Vec<(String, BTreeSet<String>)>,
     /// Values outside a fixed list: the key, the value, and what to say.
     values: BTreeMap<(String, String), String>,
+    /// The files run and the catalog entries used: their text may read keys
+    /// of its own, as the movie's may.
+    files: BTreeSet<PathBuf>,
+    entries: BTreeSet<&'static str>,
 }
 
 impl Given {
+    pub fn file(&mut self, path: PathBuf) {
+        if self.files.len() < MOST_CALLS {
+            self.files.insert(path);
+        }
+    }
+
+    pub fn entry(&mut self, text: &'static str) {
+        self.entries.insert(text);
+    }
+
     pub fn note(&mut self, word: &str, keys: impl Iterator<Item = String>) {
         let keys: BTreeSet<String> = keys.take(MOST_KEYS).collect();
         let new = |g: &(String, BTreeSet<String>)| g.0 != word || g.1 != keys;
@@ -67,7 +84,7 @@ impl Given {
     /// One line for each value outside its list, and for each key a word was
     /// given and does not know. A dictionary may be for several readers: a
     /// key is left out when another word given the same keys knows it, or
-    /// when the movie's own text, `movie`, reads it.
+    /// when the movie's own text reads it: `movie`, or a file it ran.
     pub fn warnings(&self, movie: &str) -> Vec<String> {
         let mut out: Vec<String> = self.values.values().cloned().collect();
         if self.calls.is_empty() {
@@ -78,7 +95,14 @@ impl Given {
         for (word, _) in &self.calls {
             known.entry(word).or_insert_with(|| source.known(word));
         }
-        let own = read_in(movie);
+        let files: Vec<String> = self.files.iter().filter_map(|p| text_of(p)).collect();
+        let texts = || {
+            std::iter::once(movie)
+                .chain(files.iter().map(String::as_str))
+                .chain(self.entries.iter().copied())
+        };
+        let testers: BTreeSet<&str> = texts().flat_map(testers_in).collect();
+        let own: BTreeSet<&str> = texts().flat_map(|t| read_in(t, &testers)).collect();
         let mut said = BTreeSet::new();
         for (word, keys) in &self.calls {
             for key in keys {
@@ -133,19 +157,92 @@ fn keys_in(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The names a movie's text reads from a dictionary: `/Tint get`, `/Tint
-/// known`, or `Tint` with the dictionary open.
-fn read_in(movie: &str) -> BTreeSet<&str> {
+/// A file's text, if it is a plain file of a movie's size.
+fn text_of(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MOST_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The procedures of a text that look for a key they are handed: `/opt { 3
+/// 1 roll 2 copy known { get exch pop } { pop pop } ifelse } def`.
+fn testers_in(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    for (name, body) in definitions(text) {
+        if body.contains(&"known") {
+            found.push(name);
+        }
+    }
+    found
+}
+
+/// The names a movie's text reads from a dictionary. A bare `Tint` may be
+/// one, with the dictionary open. `/Tint` is one when what follows looks for
+/// it (`/Tint get`, `/Tint 2 copy known`, `o /Tint .5 opt`, `opt` being one
+/// of `testers`), and anywhere but in a `<< >>` unless `put` or `def` gives
+/// it a value there. A key too many keeps a remark back; one too few makes a
+/// false one.
+fn read_in<'a>(movie: &'a str, testers: &BTreeSet<&str>) -> BTreeSet<&'a str> {
+    let tokens: Vec<&str> = tokens(movie).collect();
     let mut read = BTreeSet::new();
-    let mut last = "";
-    for t in tokens(movie) {
-        match last.strip_prefix('/') {
-            Some(key) if matches!(t, "get" | "known") => read.insert(key),
-            _ => read.insert(t),
+    let mut open: Vec<&str> = Vec::new();
+    for (k, t) in tokens.iter().enumerate() {
+        match *t {
+            "{" | "<<" => open.push(t),
+            "}" | ">>" => {
+                open.pop();
+            }
+            _ => {}
+        }
+        let Some(key) = t.strip_prefix('/') else {
+            read.insert(*t);
+            continue;
         };
-        last = t;
+        let after = &tokens[k + 1..];
+        let end = (after.iter())
+            .position(|t| t.starts_with('/') || matches!(*t, "}" | ">>"))
+            .unwrap_or(after.len());
+        let given = matches!(after, [_, "put" | "def", ..]);
+        let after = &after[..end];
+        let looked_for = matches!(after.first(), Some(&("get" | "eq" | "ne" | "load")))
+            || after.windows(2).any(|w| w == ["exch", "get"])
+            || (after.iter()).any(|t| matches!(*t, "known" | "where") || testers.contains(t));
+        let given = given || after.iter().any(|t| matches!(*t, "put" | "def"));
+        if looked_for || (open.last() != Some(&"<<") && !given) {
+            read.insert(key);
+        }
     }
     read
+}
+
+/// Each procedure a text defines, with the tokens of its body.
+fn definitions(text: &str) -> Vec<(&str, Vec<&str>)> {
+    let mut defs = Vec::new();
+    let mut open: Option<(&str, i32, Vec<&str>)> = None;
+    let mut last = "";
+    for t in tokens(text) {
+        if let Some((_, depth, body)) = &mut open {
+            match t {
+                "{" => *depth += 1,
+                "}" => *depth -= 1,
+                _ => body.push(t),
+            }
+            if *depth == 0
+                && let Some((name, _, body)) = open.take()
+            {
+                defs.push((name, body));
+            }
+        } else if t == "{"
+            && let Some(name) = last.strip_prefix('/')
+        {
+            open = Some((name, 1, Vec::new()));
+        }
+        last = t;
+    }
+    defs
 }
 
 /// The libraries' definitions: each name with its body, comments and
@@ -156,26 +253,8 @@ impl Source {
     fn read() -> Source {
         let mut defs = HashMap::new();
         for (_, text, _) in crate::vocab::LIBRARIES {
-            let mut open: Option<(&str, i32, Vec<&str>)> = None;
-            let mut last = "";
-            for t in tokens(text) {
-                if let Some((_, depth, body)) = &mut open {
-                    match t {
-                        "{" => *depth += 1,
-                        "}" => *depth -= 1,
-                        _ => body.push(t),
-                    }
-                    if *depth == 0
-                        && let Some((name, _, body)) = open.take()
-                    {
-                        defs.entry(name).or_insert(body);
-                    }
-                } else if t == "{"
-                    && let Some(name) = last.strip_prefix('/')
-                {
-                    open = Some((name, 1, Vec::new()));
-                }
-                last = t;
+            for (name, body) in definitions(text) {
+                defs.entry(name).or_insert(body);
             }
         }
         Source(defs)
@@ -242,7 +321,7 @@ fn notes(body: &[&str]) -> bool {
     body.iter().any(|t| matches!(*t, ".optnote" | ".tlnote"))
 }
 
-/// The names, numbers and braces of PostScript text.
+/// The names, numbers, braces and `<<` `>>` of PostScript text.
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
     let b = text.as_bytes();
     let mut i = 0;
@@ -269,6 +348,10 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
                     }
                 }
                 b'{' | b'}' => return Some(&text[from..i]),
+                c @ (b'<' | b'>') if b.get(i) == Some(&c) => {
+                    i += 1;
+                    return Some(&text[from..i]);
+                }
                 c if c.is_ascii_whitespace() || b"[]<>)".contains(&c) => {}
                 _ => {
                     while i < b.len()
@@ -354,7 +437,12 @@ mod tests {
     #[test]
     fn the_libraries_are_read_as_postscript() {
         let t: Vec<&str> = tokens("/a { 1 (b } \\) c) % } /D\n [/E exch] <</F 2>> } def").collect();
-        assert_eq!(t, ["/a", "{", "1", "/E", "exch", "/F", "2", "}", "def"]);
+        assert_eq!(
+            t,
+            [
+                "/a", "{", "1", "/E", "exch", "<<", "/F", "2", ">>", "}", "def"
+            ]
+        );
         let bars = Source::read().keys("bars");
         assert!(
             bars.contains("Role") && !bars.contains("Colour"),
@@ -376,9 +464,27 @@ mod tests {
             ["`node` was given /Shpae, an option it does not know: did you mean /Shape?"]
         );
         // The movie reads it itself.
-        for own in ["/card { dup /Shpae get pop node } def", "o begin Shpae end"] {
+        for own in [
+            "/card { dup /Shpae get pop node } def",
+            "o begin Shpae end",
+            "/card { dup /Shpae 2 copy known { get } { pop pop () } ifelse node } def",
+            "/card { dup /Shpae known { dup /Shpae get } { () } ifelse node } def",
+            "/card { /o exch def /Shpae o exch get o node } def",
+            "/opt { 3 1 roll 2 copy known { get exch pop } { pop pop } ifelse } def
+             /card { /o exch def << /Fill o /Shpae (x) opt >> node } def",
+            "/card { { exch /Shpae eq { show } { pop } ifelse } forall } def",
+            "[/Shpae /Tag] { o exch get } forall",
+            "<< /Draw { dup /Shpae (x) lookup } >>",
+        ] {
             assert_eq!(g.warnings(own), [""; 0], "{own}");
         }
-        assert_eq!(g.warnings("<< /Shpae /box >> node").len(), 1);
+        for given in [
+            "<< /Fill (a) /Shpae /box >> node",
+            "<< /Shpae pal 0 get /Fill (a) >> node",
+            "/o 3 dict def o /Shpae /box put o node",
+            "3 dict dup begin /Shpae 1 def end node",
+        ] {
+            assert_eq!(g.warnings(given).len(), 1, "{given}");
+        }
     }
 }

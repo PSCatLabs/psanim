@@ -182,6 +182,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         };
         match source(&name) {
             Some(src) => {
+                ctx.borrow_mut().options_given.entry(src);
                 i.push_string(src.as_bytes());
                 Ok(())
             }

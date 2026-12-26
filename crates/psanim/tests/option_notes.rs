@@ -149,3 +149,35 @@ fn frames_are_noted_only_when_asked() {
     m.render_frame(1).unwrap();
     assert_eq!(m.option_warnings(src).len(), 1);
 }
+
+/// A key that a file the movie runs reads for itself is no mistake (#840):
+/// a component's file, or one of helpers; and one nobody reads still is.
+#[test]
+fn a_key_read_in_a_file_the_movie_runs_is_no_mistake() {
+    let dir = std::env::temp_dir().join(format!("psanim-optnotes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let helpers = "/card { 2 copy exch pop
+          dup /Badge 2 copy known { get } { pop pop () } ifelse pop pop panel pop } def";
+    let scene = "/scene { [9 9 80 40] << /Badge (new) /Rol 1 >> card } def";
+    let film = "<< /Size [90 60] /Duration 1 /FPS 10 >> animation /pkchart use";
+    std::fs::write(dir.join("helpers.ps"), helpers).unwrap();
+    std::fs::write(dir.join("card.ps"), format!("{film} {helpers} {scene}")).unwrap();
+    let file = dir.join("helpers.ps");
+    for src in [
+        format!("{film} {helpers} {scene}"),
+        format!("{film} ({}) run {scene}", file.display()),
+        format!("{film} /c (card.ps) component /scene {{ /c << >> place }} def"),
+    ] {
+        let opts = Options {
+            base_dir: Some(dir.clone()),
+            ..Options::default()
+        };
+        let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{src}: {e}"));
+        m.set_option_check(true);
+        m.render_frame(1).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let w = m.option_warnings(&src);
+        assert_eq!(w.len(), 1, "{src}: {w:?}");
+        assert!(w[0].starts_with("`panel` was given /Rol,"), "{w:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

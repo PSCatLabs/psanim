@@ -1004,9 +1004,9 @@ is not red and `render` says nothing. `check` names the word, the key and the
 nearest one the word takes, or all it takes; and the same for a value outside
 a fixed list (`/Align /centre`). It sees the calls made in setup and in the
 frames it draws. A dictionary may serve several words: a key that another
-word given the same keys takes, or that the movie's own text reads (`/Tint
-get`, `/Tint known`, or `Tint` with the dictionary open), is not remarked
-on. Which keys a word reads comes from the library's source, so a key it
+word given the same keys takes, or that the movie's own text or a file it
+runs reads (`/Tint get`, `/Tint 2 copy known`, or `Tint` with the dictionary
+open), is not remarked on. Which keys a word reads comes from the library's source, so a key it
 knows is never reported.
 
 **An event track with no events.** A movie that follows one (`/audio.beat

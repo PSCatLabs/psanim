@@ -1294,9 +1294,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // --- files loaded with `run` (see the prelude's `run` and `bind`) ----
-    // - .libenter -   a `run` begins loading a file
-    reg(interp, ctx, ".libenter", |_, ctx| {
+    // - .libenter -   a `run` begins loading a file, named on the stack
+    reg(interp, ctx, ".libenter", |i, ctx| {
         let mut c = ctx.borrow_mut();
+        if let Some(pscat::object::Value::String(s)) = i.operand_stack().last().map(|o| &o.value) {
+            let path = String::from_utf8_lossy(&s.borrow_bytes()).into_owned();
+            c.options_given.file(path.into());
+        }
         c.lib_runs = c.lib_runs.saturating_add(1);
         Ok(())
     });
@@ -2567,6 +2571,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             _ => p.to_path_buf(),
         };
         let full = fold_dots(&full);
+        ctx.borrow_mut().options_given.file(full.clone());
         i.push_string(full.to_string_lossy().as_bytes());
         Ok(())
     });
