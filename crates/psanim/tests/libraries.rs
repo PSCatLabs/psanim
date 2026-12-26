@@ -7347,7 +7347,7 @@ fn a_word_that_use_took_from_the_movie_is_named() {
     let movie = |above: &str, setup: &str, scene: &str| {
         let head = "<< /Size [40 40] /Duration 1 /FPS 4 >> animation";
         let source = format!("{above} {head} {setup} /scene {{ {scene} }} def");
-        Movie::load(&source, &Options::default())
+        Movie::load(&source, &Options::default()).map_err(Box::new)
     };
     let took = |name: &str, lib: &str| {
         format!(
