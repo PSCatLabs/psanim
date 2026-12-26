@@ -121,6 +121,13 @@ stops again, so the `stopped` sees the same error. Only then: catching an
 error loses PSCat's record of where it happened, so an error nothing
 catches is left alone; it ends the frame, which drops it all.
 
+The component words do the same and more (#839). A motion's body is the
+caller's own procedure, so its `begin`s and colours are the caller's to
+put back; a component's setup is a program of its own, run with its
+namespace open, so after an error the dictionary stack and the graphics
+state go back too. A component or playlist that failed is not
+registered, and one of that name defined before it stays.
+
 ### 3. Time is scripted or storyboarded, never tabulated
 
 The first gallery's films are full of absolute seconds. Changing one

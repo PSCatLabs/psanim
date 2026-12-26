@@ -248,8 +248,11 @@ left open is closed, and so is a transparency group, and the layers of
 (a colour, a translate) stay. The same holds for the words that shift the
 clock (`during`, `after`, `staggered`, and so `enters`, `leaves` and
 `onstage`), for `faded`, `blended`, `blurred`, `glowing`, `softclip` and
-`cachedlayer` on their own, and for `within` and `fitted`: after the
-`stopped`, `now`, `width` and the layers are the caller's again. An `exit`
+`cachedlayer` on their own, and for `within`, `fitted` and `onplane`: after the
+`stopped`, `now`, `width` and the layers are the caller's again. After a
+`component`, `instance`, `playlist` or `place` that fails, the dictionary
+stack, the colour and the coordinates are too, whatever its setup or scene
+had done, and what you define next is the movie's. An `exit`
 in a body still leaves the loop around the word. An error nothing
 catches is reported from the body's own lines, as ever.
 
@@ -516,7 +519,10 @@ ground
 
 For a film cut to a pulse, set a tempo and write times in beats.
 `n counts` is n beats in seconds; `kick` is 1 on every beat and falls to
-0 before the next; `countnow` is the beat the film is on.
+0 before the next; `countnow` is the beat the film is on. A tempo is a
+number above 0: at `0 tempo` the beat stands still and below it runs
+backward, which `check` warns of; `[] tempo` is an error where the beat is
+read.
 
 ```postscript
 %!PS
