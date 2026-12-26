@@ -11,7 +11,6 @@
 //! It would rather miss a case than be wrong: where it cannot tell (text
 //! drawn as outlines, a movie with a `step` or a kept canvas), it is silent.
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -347,7 +346,9 @@ pub fn look(
         faint_second: false,
     };
     let mut pairs: Vec<_> = suspects.0.iter().collect();
-    pairs.sort_by_key(|(_, frames)| Reverse(frames.len()));
+    // A cross-fade is in a few frames: those pairs first, before the time is
+    // spent on texts that lie over each other all along.
+    pairs.sort_by_key(|(_, frames)| frames.len());
     for ((a, b), frames) in pairs.into_iter().take(PAIRS) {
         if late() {
             break;
