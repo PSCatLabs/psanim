@@ -469,3 +469,114 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     proc.waitUntilExit()
     #expect(proc.terminationStatus == 0)
 }
+
+private func launch(_ type: String, _ desc: String, t: Double, _ s: String = "s1") -> AgentLine {
+    AgentLine(t: t, kind: .launch, session: s, type: type, desc: desc)
+}
+private func started(_ a: String, _ type: String, t: Double, _ s: String = "s1") -> AgentLine {
+    AgentLine(t: t, kind: .start, session: s, agent: a, type: type)
+}
+private func label(_ tr: AgentTracker, _ k: Int) -> String? {
+    tr.texts(prefix: "agents").first { $0.0 == "agents.label.\(k)" }?.1
+}
+
+/// #427: a start takes the oldest launch of its session and type from the
+/// last `pairing` seconds; with none, its label is its type.
+@Test func aStartTakesItsLaunchsDescription() {
+    var tr = AgentTracker(slots: 6)
+    for l in [launch("Explore", "Find the feed", t: 0), launch("Explore", "Find the tests", t: 0.1),
+              launch("Plan", "Plan it", t: 0.2), launch("Explore", "Elsewhere", t: 0.3, "s2")]
+    {
+        _ = tr.apply(l, at: l.t, events: true)
+    }
+    for (a, type, t) in [("a1", "Explore", 0.5), ("p1", "Plan", 0.6), ("a2", "Explore", 0.7), ("a3", "Explore", 0.8)] {
+        _ = tr.apply(started(a, type, t: t), at: t, events: true)
+    }
+    #expect(tr.texts(prefix: "agents").map(\.1) == ["Find the feed", "Plan it", "Find the tests", "Explore", "", ""])
+    // A repeated start (a resume, a teammate's message) takes no launch.
+    _ = tr.apply(launch("Explore", "For the next one", t: 1), at: 1, events: true)
+    _ = tr.apply(started("a1", "Explore", t: 1.1), at: 1.1, events: true)
+    #expect(label(tr, 0) == "Find the feed")
+    _ = tr.apply(started("a4", "Explore", t: 1.2), at: 1.2, events: true)
+    #expect(label(tr, 4) == "For the next one")
+    // A finished agent started again (resumed) keeps its label.
+    _ = tr.apply(stop("a2"), at: 2, events: true)
+    #expect(label(tr, 2) == "Find the tests")
+    _ = tr.apply(launch("Explore", "Not for a2", t: 3), at: 3, events: true)
+    _ = tr.apply(started("a2", "Explore", t: 3.1), at: 3.1, events: true)
+    #expect(tr.slots.first { $0.key == "s1/a2" && $0.state == .running }?.label == "Find the tests")
+    _ = tr.apply(started("a5", "Explore", t: 3.2), at: 3.2, events: true)
+    #expect(tr.slots.first { $0.key == "s1/a5" }?.label == "Not for a2")
+}
+
+@Test func aLaunchPairsOnlyWhileItIsFresh() {
+    var tr = AgentTracker(slots: 2, pairing: 60)
+    _ = tr.apply(launch("Explore", "Denied, never started", t: 0), at: 0, events: true)
+    _ = tr.apply(started("a1", "Explore", t: 61), at: 61, events: true)
+    #expect(label(tr, 0) == "Explore")
+    // A launch that names no type pairs with a start of any type with none
+    // of its own; one with no description gives the type.
+    _ = tr.apply(launch("", "No type given", t: 70), at: 70, events: true)
+    _ = tr.apply(launch("Plan", "", t: 70.1), at: 70.1, events: true)
+    _ = tr.apply(stop("a1"), at: 71, events: true)
+    _ = tr.apply(started("g1", "general-purpose", t: 71), at: 71, events: true)
+    _ = tr.apply(started("p1", "Plan", t: 71.5), at: 71.5, events: true)
+    #expect(tr.slots.first { $0.key == "s1/g1" }?.label == "No type given")
+    #expect(tr.slots.first { $0.key == "s1/p1" }?.label == "Plan")
+    // A session's end drops its launches.
+    _ = tr.apply(launch("Explore", "Left over", t: 80), at: 80, events: true)
+    _ = tr.apply(AgentLine(t: 81, kind: .sessionEnd, session: "s1"), at: 81, events: true)
+    _ = tr.apply(started("a9", "Explore", t: 82), at: 82, events: true)
+    #expect(tr.slots.first { $0.key == "s1/a9" }?.label == "Explore")
+}
+
+@Test func aLabelIsTextAndWaitsWithItsAgent() {
+    var tr = AgentTracker(slots: 1, linger: 2)
+    _ = tr.apply(launch("Explore", "first\nline\tand 👩‍💻", t: 0), at: 0, events: true)
+    _ = tr.apply(launch("Plan", "  waits  ", t: 0), at: 0, events: true)
+    _ = tr.apply(started("a1", "Explore", t: 0.1), at: 0.1, events: true)
+    _ = tr.apply(started("p1", "Plan", t: 0.2), at: 0.2, events: true)
+    #expect(label(tr, 0) == "first line and 👩‍💻")   // the joiner kept, the controls gone
+    _ = tr.apply(stop("a1"), at: 1, events: true)
+    tr.advance(now: 4)
+    #expect(tr.slots[0].key == "s1/p1")
+    #expect(label(tr, 0) == "waits")
+}
+
+/// The sample replayed: each lane's label, as the panel shows them.
+@Test func theSampleLabelsItsAgents() throws {
+    let path = repo.appendingPathComponent("hosts/agents/sample.jsonl").path
+    let lines = try LineTail.readAll(path).get().compactMap(AgentLine.parse)
+    var tr = AgentTracker(slots: 8)
+    var clock = AgentClock(replay: true)
+    for l in lines {
+        let t = clock.widgetTime(l, wallNow: 0, now: 25)
+        if t > 25 { break }
+        tr.advance(now: t)
+        _ = tr.apply(l, at: t, events: false)
+    }
+    #expect(tr.texts(prefix: "agents").map(\.1) == [
+        "Find the feed code", "general-purpose", "Read the hooks docs", "Plan the change",
+        "Review the tail", "Review the tracker", "Review the widget", "Survey the repo",
+    ])
+    // b2 had no launch: it shows its type, in the slot of the agent that
+    // finished first (a2, "Find the widget tests").
+}
+
+/// Codex round 1 on #556: launches no start takes are let go without a
+/// session's end, and a full queue keeps its oldest, so starts still pair
+/// in order.
+@Test func waitingLaunchesAreBoundedAndKeepTheirOrder() {
+    var tr = AgentTracker(slots: 2, pairing: 60)
+    for i in 0..<5 { _ = tr.apply(launch("Explore", "old \(i)", t: Double(i), "gone"), at: Double(i), events: true) }
+    #expect(tr.waitingLaunches == 5)
+    _ = tr.apply(launch("Plan", "later", t: 100), at: 100, events: true)
+    #expect(tr.waitingLaunches == 1)   // the other session's, a minute stale, let go
+    var full = AgentTracker(slots: 1)
+    for i in 0..<(AgentTracker.maxLaunches + 3) {
+        _ = full.apply(launch("Explore", "L\(i)", t: 0), at: 0, events: true)
+    }
+    #expect(full.waitingLaunches == AgentTracker.maxLaunches)
+    _ = full.apply(started("a0", "Explore", t: 1), at: 1, events: true)
+    #expect(label(full, 0) == "L0")
+}
