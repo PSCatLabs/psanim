@@ -737,8 +737,10 @@ directory at once. Its frames are not flushed to the disk one by one,
 also by design: a full flush costs 4 to 50 ms a file on macOS, and a
 sequence lost to a power cut is rendered again. While it renders, the new sequence sits beside the
 old one, so it needs room for both. Its frames are moved into the
-directory itself: an old frame that is a symlink is followed, but one that
-leads to a regular file on another filesystem fails. A target, or an old
+directory itself. An old frame that is a symlink is followed, to another
+filesystem too: the new frame is first copied beside the file it leads to
+(so that directory must be writable), before any frame is moved, and a
+copy that fails leaves the old sequence as it was. A target, or an old
 frame, that exists and is not a regular file (`/dev/null`, a FIFO) is
 written in place; a symlink is followed and stays a link.
 The directory must be writable (it was enough before that the file was).
