@@ -9,7 +9,9 @@
 # sources mended, #567, else the "no Ubuntu apt sources" error, #551), on
 # the apt output of run 48464197344, with stand-ins for sudo, timeout, sleep,
 # tee, dpkg, apt-get, apt-cache and ffmpeg; the errors they print become
-# the annotations of the rerun cases that need them.
+# the annotations of the rerun cases that need them. The browser script's
+# "package mirror refused" error (#685) is tested on the apt output of run
+# 49171994568, and on variants of it written here.
 #
 # The stand-ins fail closed: they answer only the calls the scripts make
 # (gh for a repository that does not exist, example/none), and exit
@@ -113,13 +115,15 @@ cat > "$abin/apt-get" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in for apt-get: run 48464197344's update (it read only
 # packages.microsoft.com; with UPDATE_FAILS set, an update that fails) and
-# its install's answer (exit 100); on a mended runner, an update that reads
+# its install's answer (exit 100), or with UPDATE_SAYS or DOWNLOAD_SAYS an
+# update or a download that prints that file and fails; on a mended runner, an update that reads
 # the Ubuntu archive, a download and an install that work (with
 # MENDED_UPDATE_FAILS or MENDED_DOWNLOAD_FAILS, an update or a download
 # that fails there too).
 echo "apt-get $*" >> "$CASE/calls.log"
 case "$*" in
   "-q -o Dpkg::Use-Pty=0 update")
+    [ -z "$UPDATE_SAYS" ] || { cat "$UPDATE_SAYS" >&2; exit 100; }
     [ -z "$UPDATE_FAILS" ] || { echo "E: Some index files failed to download." >&2; exit 100; }
     if mended && [ -n "$MENDED_UPDATE_FAILS" ]; then
       echo "E: The repository is not signed." >&2; exit 100
@@ -127,6 +131,7 @@ case "$*" in
     cat "$FIXTURES/apt-update-48464197344.txt"
     ! mended || echo "Hit:9 http://archive.ubuntu.com/ubuntu resolute InRelease" ;;
   "-q -o Dpkg::Use-Pty=0 install -y --no-install-recommends --download-only "*)
+    [ -z "$DOWNLOAD_SAYS" ] || { cat "$DOWNLOAD_SAYS" >&2; exit 100; }
     mended && [ -z "$MENDED_DOWNLOAD_FAILS" ] && exit 0
     cat "$FIXTURES/apt-install-48464197344.txt" >&2; exit 100 ;;
   "-q -o Dpkg::Use-Pty=0 install -y --no-install-recommends "*)
@@ -153,8 +158,10 @@ touch "$CASE/slept"
 EOF
 cat > "$abin/tee" <<'EOF'
 #!/usr/bin/env bash
-# Stand-in for tee: writes one file, only inside the case's folder.
+# Stand-in for tee: writes one file, only inside the case's folder, or adds
+# to the browser script's own log of what apt printed.
 echo "tee $*" >> "$CASE/calls.log"
+if [ "$#" = 2 ] && [ "$1" = -a ] && [ "${2##*/}" = apt.log ]; then exec /usr/bin/tee -a "$2"; fi
 [ "$#" = 1 ] && [ "${1#"$CASE"/}" != "$1" ] || { echo "stub: tee outside the case: $*" >&2; exit 97; }
 cat > "$1"
 EOF
@@ -210,7 +217,8 @@ ubuntu_policy=' 500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Pac
 # download that many times (- for POLICY: apt-cache fails). STEPS is the
 # order of its apt-get updates, downloads and installs and its waits, as
 # `update download sleep ...`. From the environment, UPDATE_FAILS: apt-get
-# update fails; DISTRO: the runner's os-release, ubuntu when unset;
+# update fails; UPDATE_SAYS, DOWNLOAD_SAYS: a file apt-get prints as its
+# update or its download fails; DISTRO: the runner's os-release, ubuntu when unset;
 # LATE_SOURCES, FALLBACK_BROKEN, MENDED_UPDATE_FAILS, MENDED_DOWNLOAD_FAILS:
 # the mended runner above. The case's /etc/apt is $case_dir/etc/apt, with
 # made-up files of the names run 48641583661's shard 1 listed.
@@ -236,6 +244,7 @@ install_case() {
   local status=0
   env -i PATH="$path" HOME="$work" CASE="$case_dir" FIXTURES="$fixtures" \
     PLAYWRIGHT_DIR="$work/playwright" UPDATE_FAILS="${UPDATE_FAILS:-}" \
+    UPDATE_SAYS="${UPDATE_SAYS:-}" DOWNLOAD_SAYS="${DOWNLOAD_SAYS:-}" \
     LATE_SOURCES="${LATE_SOURCES:-}" FALLBACK_BROKEN="${FALLBACK_BROKEN:-}" \
     MENDED_UPDATE_FAILS="${MENDED_UPDATE_FAILS:-}" MENDED_DOWNLOAD_FAILS="${MENDED_DOWNLOAD_FAILS:-}" \
     OS_RELEASE="$work/os-release-${DISTRO:-ubuntu}" APT_ETC="$case_dir/etc/apt" \
@@ -347,6 +356,47 @@ install_case "browsers, Ubuntu sources, a fast failure: retried" ci_install_play
 UPDATE_FAILS=1 install_case "browsers, apt-get update failed: retried, sources not asked" ci_install_playwright.sh \
   "apt could not fetch the browsers' system packages after two attempts" 0 "$microsoft_only" \
   "update update" chromium
+
+# A package mirror's 403 or 5xx (#685): run 49171994568's apt, then variants
+# of its lines, made up.
+refused_apt="$fixtures/apt-update-49171994568.txt"
+generic="apt could not fetch the browsers' system packages after two attempts"
+UPDATE_SAYS=$refused_apt install_case "browsers, a mirror's 403 (49171994568's apt)" ci_install_playwright.sh \
+  "package mirror refused:" 0 "$with_ubuntu" "update update" chromium
+cp "$work/ci_install_playwright.error" "$work/browsers-refused.error"
+sed 's/  403  Forbidden/  503  Service Unavailable/' "$refused_apt" > "$work/apt-503.txt"
+UPDATE_SAYS="$work/apt-503.txt" install_case "browsers, a mirror's 503" ci_install_playwright.sh \
+  "package mirror refused:" 0 "$with_ubuntu" "update update" chromium
+cat > "$work/apt-deb-502.txt" <<'EOF'
+Err:7 http://azure.archive.ubuntu.com/ubuntu resolute/universe amd64 xfonts-cyrillic all 1:1.0.5
+  502  Bad Gateway [IP: 20.106.104.242 80]
+E: Failed to fetch http://azure.archive.ubuntu.com/ubuntu/pool/universe/x/xfonts-cyrillic/xfonts-cyrillic_1.0.5_all.deb  502  Bad Gateway [IP: 20.106.104.242 80]
+E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?
+EOF
+DOWNLOAD_SAYS="$work/apt-deb-502.txt" install_case "browsers, a mirror's 502 for a package" ci_install_playwright.sh \
+  "package mirror refused:" 2 "$with_ubuntu" "update download download" chromium
+sed 's/  502  Bad Gateway/  404  Not Found/' "$work/apt-deb-502.txt" > "$work/apt-deb-404.txt"
+DOWNLOAD_SAYS="$work/apt-deb-404.txt" install_case "browsers, a 404 for a package" ci_install_playwright.sh \
+  "$generic" 2 "$with_ubuntu" "update download download" chromium
+sed 's/  403  Forbidden/  404  Not Found/' "$refused_apt" > "$work/apt-404.txt"
+UPDATE_SAYS="$work/apt-404.txt" install_case "browsers, a 404 for a list" ci_install_playwright.sh \
+  "$generic" 0 "$with_ubuntu" "update update" chromium
+cat "$refused_apt" "$work/apt-deb-404.txt" > "$work/apt-403-404.txt"
+UPDATE_SAYS="$work/apt-403-404.txt" install_case "browsers, a 403 and a 404" ci_install_playwright.sh \
+  "$generic" 0 "$with_ubuntu" "update update" chromium
+{ cat "$refused_apt"; echo "E: Unable to locate package fonts-unifont"; } > "$work/apt-403-locate.txt"
+UPDATE_SAYS="$work/apt-403-locate.txt" install_case "browsers, a 403 and a package that is not there" \
+  ci_install_playwright.sh "$generic" 0 "$with_ubuntu" "update update" chromium
+# 403 and 503 where apt does not mean an answer: a size, a port, a warning.
+cat > "$work/apt-no-refusal.txt" <<'EOF'
+Get:3 http://azure.archive.ubuntu.com/ubuntu resolute/main amd64 Packages [403 kB]
+W: Failed to fetch http://azure.archive.ubuntu.com/ubuntu/dists/resolute/InRelease  503  Service Unavailable [IP: 20.106.104.242 80]
+E: Failed to fetch http://azure.archive.ubuntu.com/ubuntu/dists/resolute/main/403  Hash Sum mismatch [IP: 20.106.104.242 503]
+EOF
+UPDATE_SAYS="$work/apt-no-refusal.txt" install_case "browsers, a 403 that is no answer" ci_install_playwright.sh \
+  "$generic" 0 "$with_ubuntu" "update update" chromium
+UPDATE_SAYS=$refused_apt install_case "ffmpeg, a mirror's 403: not told apart" ci_install_ffmpeg.sh \
+  "apt could not fetch ffmpeg after two attempts" 0 "$with_ubuntu" "update update"
 
 # On a GitHub Ubuntu runner (CI job `test`, after its ffmpeg step ran
 # `apt-get update`), each script's own check against the real `apt-cache
@@ -546,6 +596,26 @@ run_case "starved, and no Ubuntu sources by the script's error (48518305039)" re
   "$work/fast-nosrc-ann/ann-$fast_id.json"
 run_case "no Ubuntu sources in test's ffmpeg, by its script's error" rerun "$work/ffmpeg.json" \
   "$work/ffmpeg-nosrc-ann/ann-$test_id.json"
+
+# A package mirror's 403 or 5xx (#685), by the browser script's error (from
+# the case above).
+refused=$fixtures/jobs-49171994568.json      # wasm-smoke's install failed in 9 s (a 403), before the script said so
+refused_ann=$fixtures/ann-151265543600.json
+refused_id=$(check_run "$refused" wasm-smoke)
+mkdir -p "$work/refused-ann"
+annotation "$work/refused-ann/ann-$refused_id.json" "$(cat "$work/browsers-refused.error")"
+refused_now="$work/refused-ann/ann-$refused_id.json"
+jq '(.jobs[] | select(.name == "test")) |= (.conclusion = "failure"
+    | .steps = [.steps[] | if .name == "Test" then .conclusion = "failure" else . end])' \
+  "$refused" > "$work/refused-and-test.json"
+jq '(.jobs[] | select(.name == "wasm-smoke")) |= (.steps = [.steps[]
+    | if .name == "Page checks and playground in headless Chromium" then .conclusion = "failure" else . end])' \
+  "$refused" > "$work/refused-and-page.json"
+run_case "a mirror's 403, as recorded before the script said so (49171994568)" none "$refused" "$refused_ann"
+run_case "a mirror's 403, by the script's error" rerun "$refused" "$refused_now"
+run_case "a mirror's 403, and a real failure in another job" none "$work/refused-and-test.json" "$refused_now"
+run_case "a mirror's 403, and another step of its job failed" none "$work/refused-and-page.json" "$refused_now"
+ATTEMPT=2 run_case "second attempt, a mirror's 403" none "$refused" "$refused_now"
 
 # Conclusions that arrive late (#551).
 THEN_JOBS=$late READS=2 run_case "a conclusion null at first, then filled (48599034463)" rerun "$work/late-null.json"

@@ -48,10 +48,12 @@ the browsers of `wasm-smoke` and `watch-smoke` and their system libraries do
 (`scripts/ci_install_playwright.sh`). `.github/workflows/ci-rerun.yml`
 reruns a CI run once when a job never got a runner or one of those
 installs ran out of time or found no Ubuntu apt sources (which the
-scripts first try to mend, #567), and a second attempt once more when a
+scripts first try to mend, #567), or a package mirror answered the
+browsers' install with a 403 or a 5xx (#685), and a second attempt once more when a
 job starved again; `scripts/ci_rerun_test.sh` (CI job `test`) runs its
 rules on recorded runs, and the install scripts' handling of a runner
-with no Ubuntu apt sources on a recorded apt answer.
+with no Ubuntu apt sources, or refused by a mirror, on recorded apt
+answers.
 [The roadmap](roadmap.md), "Platform",
 says what runs where.
 

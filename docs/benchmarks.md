@@ -347,8 +347,12 @@ tell the fast failure apart: a retry on the same runner reads the same
 sources, so after an `apt-get update` that succeeded and a download that
 failed fast they ask `apt-cache policy` whether any Ubuntu archive is
 listed, and when none is they fail at once with "no Ubuntu apt sources:",
-which `ci-rerun.yml` also reruns once (another runner). Any other fast
-install failure is still left alone. The check has run on the recorded
+which `ci-rerun.yml` also reruns once (another runner). Since #685 it also
+reruns once when a package mirror answered 403 or 5xx while the browsers'
+system packages were fetched, and apt reports nothing else wrong: run
+49171994568 got a 403 from packages.microsoft.com twice in 9 s, and passed
+when rerun by hand. Any other fast install failure, a 404 included, is
+still left alone. The check has run on the recorded
 apt output of 48464197344 with stand-ins, and on a healthy runner's real
 `apt-cache policy` (CI job `test`); not yet on a runner that lacks the
 sources.
