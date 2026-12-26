@@ -7292,6 +7292,40 @@ fn an_outlined_line_in_kinetic_ends_as_showline_and_takes_its_own_numbers() {
         let s = set_line("Palatino-Italic", same, "showline", 0.0);
         assert!(far(&k, &s) <= Some(1), "{own} with {spec}");
     }
+    // So too see-through, where the outlines of tight letters cross.
+    for look in ["/Outline 0.05", "/Outline 0.05 /Fill 0.5"] {
+        let at = |draw: &str| {
+            let mut m = sized(
+                300,
+                160,
+                &format!(
+                    "/l [ (OOMO) ] [ 20 20 260 120 ] << /Track -0.09 {look} >> textflow 0 get def /scene {{ 0.5 setalpha l {draw} }} def"
+                ),
+            );
+            pixels(&mut m, 3.0)
+        };
+        let k = at("/glyphs 0.05 << /Motion /rise /Vector true >> kinetic");
+        assert!(far(&k, &at("showline")) <= Some(1), "{look}");
+    }
+    // A motion that clips to a unit's own box leaves its outline whole: just
+    // before it is over, the mask has the edges it has after.
+    for motion in ["mask-up", "wipe-right", "wipe-down"] {
+        let at = |t: f64| {
+            let mut m = sized(
+                400,
+                200,
+                &format!(
+                    "/l [ (AWMO) ] [ 30 30 340 140 ] << /Outline 0.05 >> textflow 0 get def /scene {{ l /glyphs 0 << /Motion /{motion} /Vector true /Seconds 1 /Ease /linear >> kinetic }} def"
+                ),
+            );
+            ink_box(&mut m, t)
+        };
+        let (before, after) = (at(0.9999), at(2.0));
+        assert!(
+            before.iter().zip(&after).all(|(a, b)| (a - b).abs() < 0.6),
+            "{motion}: {before:?} {after:?}"
+        );
+    }
     // Strings and paragraphs too, and a paragraph keeps its lines.
     let para = |spec: &str| {
         let mut m = sized(
@@ -7325,8 +7359,12 @@ fn a_face_with_no_outlines_is_shown_as_it_is_and_the_state_is_kept() {
         )
     };
     let was = line("");
-    assert_eq!(line("/Outline 0.05"), was);
-    assert_eq!(line("/Outline 0.05 /Fill 0.5"), was);
+    for look in ["/Outline 0.05", "/Outline 0.05 /Fill 0.5"] {
+        let (is, was) = (nums(&line(look)), nums(&was));
+        assert_eq!(is.len(), was.len(), "{look}");
+        let same = is.iter().zip(&was).all(|(a, b)| (a - b).abs() < 1e-3);
+        assert!(same, "{look}: {is:?} {was:?}");
+    }
     // An emoji is hollow too, and its outline is gone by the time it is full.
     for sign in ["\u{1F389}", "⌚", "▶", "❤\u{FE0F}", "✓"] {
         let at = |fill: &str| {
@@ -7348,14 +7386,13 @@ fn a_face_with_no_outlines_is_shown_as_it_is_and_the_state_is_kept() {
             far(&end, &full)
         );
     }
-    // At the caller's opacity all through: outline and inside do not add up,
-    // nor do the outlines of two letters that touch.
+    // At the caller's opacity all through: outline and inside do not add up.
     for fill in ["0", "0.5", "0.9"] {
         let mut m = sized(
             300,
             160,
             &format!(
-                "/l [ (HOM) ] [ 20 20 260 120 ] << /Track -0.09 /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0.5 setalpha l showline }} def"
+                "/l [ (HOM) ] [ 20 20 260 120 ] << /Track 0.1 /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0.5 setalpha l showline }} def"
             ),
         );
         let f = m.render_at(0.0).unwrap();

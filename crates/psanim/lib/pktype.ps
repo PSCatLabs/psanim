@@ -102,34 +102,44 @@
     2 copy 0 le exch 1 ge or { pop pop null } { exch 2 array astore } ifelse
   } ifelse
 } bind def
-% (str) track look .lookshow -     show, plain or outlined. The outline is a
-%   stroke along the letters' edges, half of it on either side, which thins
-%   to nothing as they fill: full type is as large as plain type. It thins by
-%   1-u*u, late, so a light face does not dim before it fills. One stroke
-%   draws them all, so letters that touch are no darker where they do. Its
+% look .lookpen -     the pen of an outline: it thins to nothing as the letters
+%   fill, by 1-u*u, late, so a light face does not dim before it fills. Its
 %   mitres are long enough for the corners of an M and a W to come to a point.
-% The inside is the string itself, shown at the fill's opacity (at 0 too:
-%   `check` reads what is shown). Over it, the outline is as strong as brings
-%   the two to the caller's opacity A, A(1-u)/(1-Au). 0.98 keeps that from
-%   0/0, and fades the last hair of it, which is never thinner than a tenth
-%   of a pixel: nothing jumps when plain type takes over.
+/.lookpen {
+  aload pop 1 exch dup mul sub mul fontsize mul setlinewidth
+  0 setlinecap 0 setlinejoin 10 setmiterlimit [ ] 0 setdash
+} bind def
+% (str) track look .lookshow -     show, plain or outlined. The outline is a
+%   stroke along the letter's edge, half of it on either side; it is gone
+%   when the letter is full, which is then as large as plain type. Letter by
+%   letter, the inside and then the outline, as `kinetic` draws them, so
+%   where letters touch the two agree.
+% The inside is shown at the fill's opacity (the whole string at 0 when that
+%   is 0: `check` reads what is shown). Over it, the outline is as strong as
+%   brings the two to the caller's opacity A, A(1-u)/(1-Au). 0.98 keeps that
+%   from 0/0, and fades the last hair of it, which is never thinner than a
+%   tenth of a pixel: nothing jumps when plain type takes over.
 /.lookshow {
   dup null eq { pop .trackshow } {
     2 index .inkext not { pop .trackshow } {      % a pixel face has no outline
       pop pop pop pop
       10 dict begin
-        aload pop /lk-u exch def /lk-w exch def /lk-t exch def /lk-s exch def
-        /lk-a currentalpha def
+        /lk-l exch def /lk-t exch def /lk-s exch def
+        /lk-u lk-l 1 get def /lk-a currentalpha def
+        /lk-b lk-a 1 lk-u sub mul 1 lk-a lk-u mul 0.98 mul sub div def
         currentpoint /lk-y exch def /lk-x exch def
-        lk-a lk-u mul setalpha lk-s lk-t .trackshow lk-a setalpha
         gsave
-          lk-a 1 lk-u sub mul 1 lk-a lk-u mul 0.98 mul sub div setalpha
-          lk-w 1 lk-u dup mul sub mul fontsize mul setlinewidth
-          0 setlinecap 0 setlinejoin 10 setmiterlimit [ ] 0 setdash
-          newpath lk-x lk-y moveto
-          lk-s lk-t 0 eq { false charpath } { lk-t fontsize mul { pop false charpath } eachspaced } ifelse
-          stroke
+          lk-l .lookpen
+          lk-u 0 le { gsave 0 setalpha lk-s lk-t .trackshow grestore } if
+          lk-s lk-t fontsize mul {
+            pop
+            lk-u 0 gt { gsave lk-a lk-u mul setalpha dup show grestore } if
+            gsave
+              lk-b setalpha currentpoint newpath moveto false charpath stroke
+            grestore
+          } eachspaced
         grestore
+        lk-x lk-s stringwidth pop add lk-s .fontcharcount lk-t mul fontsize mul add lk-y moveto
       end
     } ifelse
   } ifelse
@@ -820,10 +830,11 @@ end
 % as u goes 0 to 1; they are taken out of the spec before a motion sees it. In
 % place of the string, a line of a `textflow`: its face, its place, its
 % turn, its tracking and its outline, where the spec has none of its own.
-/.kn-boxed {             % (unit) track spec -> spec, with /Box the unit's ink box here
-  3 1 roll gsave
+/.kn-boxed {             % (unit) track look spec -> spec, with /Box the unit's ink box here, its outline's too
+  4 1 roll 3 1 roll gsave
     currentpoint newpath moveto
-    dup 0 eq { pop false charpath } { fontsize mul { pop false charpath } eachspaced } ifelse flattenpath
+    dup 0 eq { pop false charpath } { fontsize mul { pop false charpath } eachspaced } ifelse
+    dup null eq { pop } { .lookpen strokepath } ifelse flattenpath
     mark { pathbbox } stopped
   grestore
   { cleartomark } {
@@ -843,7 +854,7 @@ end
     /kn-l exch def /kn-t exch def 0 get /kn-s exch def /kn-g exch def add /kn-i exch def /kn-c exch def
     kn-c ( ) ne {
       kn-i kn-g [
-        /kn-s load .kn-vector? { kn-c kn-t } if
+        /kn-s load .kn-vector? { kn-c kn-t kn-l } if
         [ /kn-s load ] 0 /get cvx
         /kn-s load .kn-vector? { /.kn-boxed cvx } if
         [ kn-c kn-l null ne { kn-t kn-l /.lookshow cvx }
