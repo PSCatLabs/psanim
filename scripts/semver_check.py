@@ -147,12 +147,50 @@ def findings(output):
     return list(dict.fromkeys(found))
 
 
+def plain(text):
+    """Without generic arguments: `a::Frame<'_>::b` is `a::Frame::b`."""
+    while (shorter := re.sub(r"<[^<>]*>", "", text)) != text:
+        text = shorter
+    return text
+
+
+def names(finding):
+    """The names of the item a finding of cargo semver-checks is about, outer
+    ones first. It writes `a::S::m`, `S.field`, `E:Variant`, and `field f of
+    struct S`."""
+    text = plain(finding.split(": ", 1)[1])
+    if m := re.search(r"(?:field|method) (\w+) of \w+ ([\w:]+)", text):
+        return [*m.group(2).strip(":").split("::"), m.group(1)]
+    m = re.search(r"\w+(?:(?:::?|\.)\w+)+", text)
+    return re.split(r"[:.]+", m.group(0)) if m else []
+
+
 def same_item(finding, items):
     """Whether a finding is about one of `items`, which the listing found
-    too. By the last two names: the tool also names an item by the path of a
-    `pub use`."""
-    ends = {"::".join(p.split("::")[-2:]) for p in re.findall(r"\w+(?:::\w+)+", finding)}
-    return any("::".join(i.split("::")[-2:]) in ends for i in items if not i.startswith("impl"))
+    too. The last two names must be the same, and the longer path must have
+    the names of the shorter: each may go by the path of a `pub use`."""
+    def within(short, long):
+        rest = iter(long)
+        return all(n in rest for n in short)
+    theirs = names(finding)
+    ours = [plain(i).split("::") for i in items if not i.startswith("impl")]
+    return len(theirs) > 1 and any(o[-2:] == theirs[-2:] and (within(o, theirs) or within(theirs, o)) for o in ours)
+
+
+def deprecated_lines(old, lasting):
+    """The lines of `old` whose item is not in `lasting`, the listing without
+    the deprecated items. By item, not by line: a signature that names a
+    deprecated type is printed otherwise there, and is not deprecated. An
+    `impl` goes with the type it is for."""
+    def head(line):
+        return line[:line.index(path_of(line)) + len(path_of(line))]
+    kept = {head(line) for line in lasting if not line.startswith("impl")}
+    gone = {line for line in old if not line.startswith("impl") and head(line) not in kept}
+    types = {plain(path_of(line)) for line in gone}
+
+    def of(line):
+        return plain(line.removeprefix("impl").split(" where ")[0]).split(" for ")[-1].strip()
+    return gone | {line for line in old if line.startswith("impl") and of(line) in types}
 
 
 def merged(listed, found):
@@ -331,7 +369,7 @@ def compare(package, crate, source, line, folder):
     of the dependencies are known even when the tree cannot be built."""
     old_doc = rustdoc(package["name"], crate, source, folder / "target")
     old = listing(old_doc, folder)
-    going = collections.Counter(old) - collections.Counter(listing(lasting(old_doc), folder))
+    going = deprecated_lines(old, listing(lasting(old_doc), folder))
     was = requirements(line["deps"], lambda d: d["name"])
     now = requirements(package["dependencies"], lambda d: d["rename"] or d["name"])
     used = {m for text in old for m in re.findall(r"(?<![\w:])(\w+)::", text)}
@@ -457,6 +495,29 @@ Failed in:
                      "inherent_method_missing: a::inner::S::old"], found
     assert [(b[0], b[2], b[3]) for b in merged(got, found)] == [
         ("a::S::bytes", False, False), ("a::S::old", True, True), (found[0], False, True)], merged(got, found)
+    # One item, as each tool names it; and two that only look alike.
+    for finding, item, want in [
+        ("inherent_method_missing: a::Frame::png", "a::Frame<'_>::png", True),
+        ("inherent_method_missing: a::W::get", "a::w::W<alloc::vec::Vec<T>>::get", True),
+        ("struct_pub_field_missing: field fps of struct Options", "a::Options::fps", True),
+        ("struct_pub_field_missing: field fps of struct Meta", "a::Options::fps", False),
+        ("enum_variant_missing: variant Kind::Ball", "a::physics::Kind::Ball", True),
+        ("enum_variant_added: variant Kind:Ball", "a::physics::Kind::Ball", True),
+        ("constructible_struct_adds_field: field S.extra", "a::S::extra", True),
+        ("struct_missing: struct a::signals::Track", "a::signals::Track", True),
+        ("function_missing: function a::motion::Kind::go", "a::physics::Kind::go", False),
+        ("feature_missing: feature test-panic in the package's Cargo.toml", "a::S::panic", False),
+    ]:
+        assert same_item(finding, [item]) == want, (finding, item)
+    # What is deprecated: `Error`, all in it and its impls. `load` only names
+    # it, and is listed otherwise without it.
+    listed = ["pub enum a::Error", "pub a::Error::Io", "impl core::fmt::Debug for a::Error", "impl a::Movie",
+              "impl core::convert::From<a::Error> for a::Movie", "pub fn a::Movie::load() -> a::Error",
+              "pub fn a::Frame<'_>::png(&self)", "impl<'a> a::Frame<'a>"]
+    without = ["impl a::Movie", "impl core::convert::From<a::error::Error> for a::Movie",
+               "pub fn a::Movie::load() -> a::error::Error", "impl<'a> a::Frame<'a>"]
+    got = deprecated_lines(listed, without)
+    assert got == {*listed[:3], listed[6]}, got
     for old, new, want in [("^0.8.0", "^0.8.3", False), ("^0.8.0", "^0.9.0", True), ("0.8", "=0.8.1", False),
                            ("^1.2.0", "^1.9.0", False), ("^1", "^2", True), (">=0.8, <0.10", ">=0.8, <0.10", False),
                            ("^0.8.0", ">=0.8", True)]:
