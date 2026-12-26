@@ -272,11 +272,13 @@ It runs once, when the setup ends, with the component's own names:
 | /After | /hide, /hold its last frame, /loop, or /run (its time runs on past its end, as a live host runs a movie's clock: for a visualizer, which reads the past at its own `now`) | /loop if it declared /Loop true, else /hide |
 
 An option that is not in the table is an error naming it, so a misspelt
-`/at` cannot leave a part at its default. The same goes for `instance`
-(/Seed and /Params) and for the keys of a component's declaration. A name
-inside /Params is not checked: a component gives the default for each one
-it reads and says nothing about the others, so when a parameter seems to
-do nothing, compare its name with the entry's table in
+`/at` cannot leave a part at its default; so is another value of /Before
+or /After. The same goes for `instance` (/Seed and /Params) and for the
+keys of a component's declaration. A name inside /Params is no error: one
+set may go to several components, each reading what it knows. `psanim
+check` prints a note when a name was not read and is close to one that
+was (`/Stile`: did you mean /Style?). For any other, when a parameter
+seems to do nothing, compare its name with the entry's table in
 [catalog.md](catalog.md).
 
 `place` is itself drawing: wrap it in `faded`, `blurred`, a motion from

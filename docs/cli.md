@@ -993,6 +993,14 @@ Nothing is said of a track read only with `sinceevent` or `eventcount`, of
 setup runs, so a timeline built on one is still warned about. A widget that
 says none of these and follows a live track with `tempo` is warned about.
 
+**A misspelt parameter of a component.** `/Params << /Stile /finale >>`
+for /Style leaves the default, so `check` has a note: "/g (the catalog's
+/fireworks) was given /Stile in /Params and did not read it: did you mean
+/Style?". Only for a name close to one the component read in its setup and
+was not given. A name that is close to none, or that any component given
+it reads by the last sampled frame, gets no note: one set of parameters
+may go to several components.
+
 **Code before `animation` runs twice.** The declaration is found by a
 first pass that runs the program in a throwaway interpreter until
 `animation` is called (the canvas must exist before the real pass can

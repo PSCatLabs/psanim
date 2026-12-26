@@ -1189,6 +1189,15 @@ impl Movie {
         &self.meta
     }
 
+    /// Names a component was given in /Params and never read, each close to
+    /// one it reads (`/Stile` for `/Style`), one line each, for `check` (#793).
+    /// Names close to nothing are left out: a movie may give several
+    /// components one set, each reading what it knows. Ask after some frames
+    /// are drawn: a component may read a parameter as late as its scene.
+    pub fn param_notes(&self) -> Vec<String> {
+        crate::options::param_notes(&self.ctx.borrow())
+    }
+
     /// A remark for a movie that declares a `/Seed` and computes its
     /// declaration from random numbers: the declaration was read at the default
     /// seed, before that `/Seed` was known, and comes out otherwise at the seed the

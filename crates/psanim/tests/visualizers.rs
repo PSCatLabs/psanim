@@ -798,6 +798,8 @@ fn load_visualizer(path: &Path, compact: bool, aspect: Option<f64>, signals: Sig
         "{}",
         path.display()
     );
+    // The showcase gives all its solos the same names, on purpose (#793).
+    assert_eq!(m.param_notes(), Vec::<String>::new(), "{}", path.display());
     m
 }
 

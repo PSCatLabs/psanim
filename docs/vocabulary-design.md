@@ -388,10 +388,16 @@ What makes a component more than a procedure is isolation:
   `instance` and `componentvalue` and in a component's declaration, with
   the keys there are. No piece, template or doc fence passed one, so an
   error costs nothing that a `check` note would have spared, and a note is
-  not seen by someone who only renders. The names inside /Params are left
-  alone: the showcase hands every visualizer the same /Text and /Aspect
-  and each reads what it knows, and a `param` may be read as late as the
-  scene. `componentduration` given `place`'s options is an error too, not
+  not seen by someone who only renders. The options of `playlist` and of
+  its scenes, and the values that are one of a few names (/Before, /After,
+  /Orientation, /Clock), followed for the same reason (#793). The names
+  inside /Params are never an error: the showcase hands every visualizer
+  the same /Text and /Aspect and each reads what it knows, and a `param`
+  may be read as late as the scene. `check` has a note for a near miss
+  only: not read by any component given it, and a letter or a capital from
+  a name that was read and not given. No film, widget or doc fence in the
+  tree raises one, and a test keeps it so.
+  `componentduration` given `place`'s options is an error too, not
   the part's end: a word called duration that answers with a time on the
   film's clock would be read wrongly.
 

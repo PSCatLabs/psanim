@@ -808,6 +808,92 @@ fn an_option_place_does_not_take_is_named() {
     .unwrap();
 }
 
+/// #793: `/After /hlod` was taken for /hide.
+#[test]
+fn a_value_place_does_not_know_is_named() {
+    for (opts, why) in [
+        (
+            "/After /hlod",
+            "unknown value /hlod for /After. /After takes /hide /hold /loop /run",
+        ),
+        ("/After /Hold", "did you mean /hold?"),
+        ("/After true", "unknown value true for /After"),
+        (
+            "/Before /loop",
+            "unknown value /loop for /Before. /Before takes /hide /hold",
+        ),
+    ] {
+        let e = frame_err(&format!(
+            "/a << /Scene {{ }} >> component /scene {{ /a << {opts} >> place }} def"
+        ));
+        assert!(e.contains("in `place`"), "{opts}: {e}");
+        assert!(e.contains(why), "{opts}: {e}");
+    }
+    // Every value there is, and text for a name.
+    for after in ["/hide", "/hold", "/loop", "/run", "(hold)"] {
+        for before in ["/hide", "/hold", "(hide)"] {
+            load(&format!(
+                "/a << /Scene {{ }} >> component
+                 /scene {{ /a << /Before {before} /After {after} >> place }} def"
+            ))
+            .render_at(0.0)
+            .unwrap();
+        }
+    }
+}
+
+/// The remarks once the frame at time 0 is drawn.
+fn param_notes(body: &str) -> Vec<String> {
+    let mut m = load(body);
+    m.render_at(0.0).unwrap();
+    m.param_notes()
+}
+
+#[test]
+fn a_misspelt_parameter_is_a_remark() {
+    for given in ["/Stile", "/style", "/stile", "/STYLE"] {
+        assert_eq!(
+            param_notes(&format!(
+                "/g /fireworks << /Params << {given} /finale >> >> instance
+                 /scene {{ /g << >> place }} def"
+            )),
+            [format!(
+                "/g (the catalog's /fireworks) was given {given} in /Params and did not read it: did you mean /Style?"
+            )]
+        );
+    }
+    let part = "/a << /Setup { /Speed 1 param pop /Low 0 param pop } /Scene { } >> component";
+    assert_eq!(
+        param_notes(&format!(
+            "{part} /b /a << /Params << /Sped 2 >> >> instance /scene {{ }} def"
+        )),
+        ["/b was given /Sped in /Params and did not read it: did you mean /Speed?"]
+    );
+}
+
+#[test]
+fn a_parameter_that_may_be_meant_is_no_remark() {
+    let part = "/a << /Setup { /Speed 1 param pop /Low 0 param pop } /Scene { } >> component";
+    let quiet = |body: &str| assert_eq!(param_notes(body), Vec::<String>::new(), "{body}");
+    // Close to nothing, too short to tell, or beside the name it resembles.
+    for given in ["/Text (x)", "/Row 1", "/Speeds 2 /Speed 1"] {
+        quiet(&format!(
+            "{part} /b /a << /Params << {given} >> >> instance /scene {{ }} def"
+        ));
+    }
+    // Read as late as the scene.
+    quiet(
+        "/a << /Setup { /Speed 1 param pop } /Scene { /Speeds 1 param pop } >> component
+         /b /a << /Params << /Speeds 2 >> >> instance /scene { /b << >> place } def",
+    );
+    // One set given to two components, and the other reads it.
+    quiet(&format!(
+        "{part} /c << /Setup {{ /Speeds 1 param pop }} /Scene {{ }} >> component
+         /all << /Speeds 2 >> def
+         /b /a << /Params all >> instance /d /c << /Params all >> instance /scene {{ }} def"
+    ));
+}
+
 #[test]
 fn an_option_instance_does_not_take_is_named() {
     let e = load_err("/g /fireworks << /Style /finale >> instance /scene { } def");

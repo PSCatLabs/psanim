@@ -1,7 +1,7 @@
 //! The state the host operators share with the engine: the clock, the time
 //! scope stack, open layers, parameters and signals.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pscat::Page;
 use pscat::host::Value;
@@ -233,6 +233,13 @@ pub(crate) struct Ctx {
     /// Keys where a `keyframes` track stops dead, when
     /// [`Ctx::record_stops`] is on (`psanim check`), each once.
     pub key_stops: Vec<crate::keystops::KeyStop>,
+    /// Names given in a component's /Params that its setup did not read,
+    /// each close to one it did, and the given names some component read,
+    /// in setup or later (#793).
+    pub near_params: Vec<crate::options::NearMiss>,
+    pub params_read: BTreeSet<String>,
+    /// Pairs of names compared for it so far (`options::MOST_PAIRS`).
+    pub near_pairs: usize,
     pub record_stops: bool,
     /// Reels drawn but not yet confirmed: the offset of each one's clock
     /// from the movie's, its clip starts, its transitions' ends, and the
@@ -320,6 +327,9 @@ pub(crate) struct Comp {
     pub seed: i64,
     /// The values its `param` lookups get; a name not here gets the default.
     pub params: Vec<(String, Value)>,
+    /// The names its `param` lookups asked for, kept while it was given any
+    /// (see `options::near_misses`).
+    pub asked: BTreeSet<String>,
     /// How many of the movie's units one of its units is where it is
     /// drawn: blur and glow radii, given in its units, are scaled by this.
     pub scale: f64,
@@ -442,6 +452,9 @@ impl Ctx {
             reel_ends: Vec::new(),
             record_joins: false,
             key_stops: Vec::new(),
+            near_params: Vec::new(),
+            params_read: BTreeSet::new(),
+            near_pairs: 0,
             record_stops: false,
             reel_offsets: Vec::new(),
             hint: None,
