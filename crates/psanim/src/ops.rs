@@ -2768,9 +2768,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         c.silent.note(&probe, &c.signals, false);
         push_answer(i, c.ask(probe))
     });
-    // v who .temponote -     `tempo` was given v in the component who, or in
-    //                        the movie (null): kept for `check` while it is
-    //                        no tempo and no track's name
+    // bpm who .temponote -   the tempo in force in the component who, or in
+    //                        the movie (null), when setup ends: kept for
+    //                        `check` if it is none
     reg(interp, ctx, ".temponote", |i, ctx| {
         let who = match i.pop_value()? {
             Value::Null => String::new(),

@@ -8,8 +8,6 @@
 //! asked about, so the words go through [`crate::reads::Probe`] like any
 //! other read and answer alike in any frame order.
 
-use std::collections::BTreeMap;
-
 use pscat::host::Value;
 
 use crate::signals::Signals;
@@ -239,26 +237,22 @@ impl Beat {
     }
 }
 
-/// What `tempo` was last given, in the movie and in each of its components,
-/// where that is no tempo (#841). Kept for [`crate::Movie::setup_warnings`]:
-/// `-5 tempo` and `0 tempo` draw, and have since 0.3.0.
+/// The tempos in force when setup ends, in the movie and in each of its
+/// components, that are none (#841). Kept for
+/// [`crate::Movie::setup_warnings`]: `-5 tempo` and `0 tempo` draw, and have
+/// since 0.3.0.
 #[derive(Debug, Default)]
-pub(crate) struct Tempos(BTreeMap<String, Value>);
+pub(crate) struct Tempos(Vec<(String, Value)>);
 
 impl Tempos {
-    /// The most components kept.
+    /// The most kept.
     const MOST: usize = 8;
 
-    /// `tempo` was given `v` in the component `who` (`/part`), or in the
-    /// movie (empty). A tempo, or a track's name, settles what came before:
-    /// `0 tempo /audio.beat tempo` counts by the track.
+    /// The tempo of the component `who` (`/part`), or of the movie (empty).
     pub fn note(&mut self, who: String, v: &Value) {
-        let fine = matches!(v, Value::Name(_))
-            || v.as_f64().is_some_and(|bpm| bpm.is_finite() && bpm > 0.0);
-        if fine {
-            self.0.remove(&who);
-        } else if self.0.len() < Self::MOST || self.0.contains_key(&who) {
-            self.0.insert(who, v.clone());
+        let fine = v.as_f64().is_some_and(|bpm| bpm.is_finite() && bpm > 0.0);
+        if !fine && self.0.len() < Self::MOST {
+            self.0.push((who, v.clone()));
         }
     }
 

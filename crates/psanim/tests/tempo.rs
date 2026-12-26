@@ -290,6 +290,19 @@ fn a_tempo_that_is_none_is_a_warning() {
             "/c << /Setup { 0 tempo } /Scene { } >> component",
             "in the component /c, `tempo` was given 0",
         ),
+        // Two components of one name, in two others: each has its own.
+        (
+            "/a << /Setup { /c << /Setup { 0 tempo } /Scene { } >> component } /Scene { } >> component
+             /b << /Setup { /c << /Setup { 90 tempo } /Scene { } >> component } /Scene { } >> component",
+            "in the component /c, `tempo` was given 0",
+        ),
+        // One that failed to take its place leaves it its tempo.
+        (
+            "/c << /Setup { 0 tempo } /Scene { } >> component
+             { /c << /Setup { 90 tempo 1 0 div } /Scene { } >> component } stopped
+             count { pop } repeat",
+            "in the component /c, `tempo` was given 0",
+        ),
     ] {
         let w = warned(src);
         assert_eq!(w.len(), 1, "{src}: {w:?}");
@@ -301,6 +314,11 @@ fn a_tempo_that_is_none_is_a_warning() {
         "0.5 tempo",
         "-5 tempo 90 tempo",
         "0 tempo /beat tempo",
+        "/c << /Setup { 90 tempo } /Scene { } >> component
+         { /c << /Setup { 0 tempo 1 0 div } /Scene { } >> component } stopped
+         count { pop } repeat",
+        "/c << /Setup { 0 tempo } /Scene { } >> component
+         /c << /Setup { 90 tempo } /Scene { } >> component",
         "(beat) tempo",
         "/c << /Setup { 0 tempo 90 tempo } /Scene { } >> component",
     ] {

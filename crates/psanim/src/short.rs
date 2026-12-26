@@ -116,6 +116,16 @@ pub(crate) struct Short {
     called: Option<&'static ApiEntry>,
 }
 
+impl Short {
+    /// The words it goes by.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> {
+        [Some(self.word), self.called]
+            .into_iter()
+            .flatten()
+            .map(|w| w.name)
+    }
+}
+
 /// What to say of it.
 pub(crate) fn hint(short: Short) -> String {
     let word = short.word;

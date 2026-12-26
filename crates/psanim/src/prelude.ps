@@ -978,17 +978,23 @@ end
 % /track tempo    follow an event track's beats instead (src/pace.rs); the last
 %                 bpm set stands where the track has fewer than two. A bpm
 %                 given is kept as a real: the integer 120 is no one's. One
-%                 that is no tempo is noted for `check` (.temponote), and
-%                 fails where the beat is read (.tempook) if it is no number:
-%                 a film that never reads it has always drawn.
+%                 that is no tempo is noted for `check` when setup ends
+%                 (.tempos), and fails where the beat is read (.tempook) if
+%                 it is no number: a film that never reads it has always drawn.
 .pk /bpm 120 put
 .pk /track null put
 /.bpm { .pk /bpm get .tempook } bind def
 /.ontrack { .pk /track get dup null eq { pop false } { .bpm true } ifelse } bind def   % -> track bpm true | false
 /tempo    {
   dup type /stringtype eq { cvn } if
-  dup /.isinst where { /.instwho get } { null } ifelse .temponote
   dup type /nametype eq { .pk exch /track exch put } { dup type /integertype eq { cvr } if .pk exch /bpm exch put  .pk /track null put } ifelse
+} bind def
+% names who .tempos -     note the tempo in force where names are defined, the
+%                       movie's (who is null) or an instance's, and in the
+%                       instances defined there
+/.tempos {
+  1 index /.pk get dup /track get null eq { /bpm get 1 index .temponote } { pop } ifelse
+  pop /.comps get { exch pop dup /ns get exch /who get .tempos } forall
 } bind def
 /counts   { .ontrack { .trackbeat mul } { 60 mul .bpm div } ifelse } bind def
 /countnow { .ontrack { .trackcount } { globaltime .bpm mul 60 div } ifelse } bind def

@@ -266,7 +266,10 @@ pub(crate) struct Ctx {
     /// in their place, each with that library (#820).
     pub replaced: std::collections::BTreeMap<String, String>,
     pub params_read: BTreeSet<String>,
-    /// What `tempo` was last given that is no tempo, for `check` (#841).
+    /// What the interpreter said of the run that failed (its text in byte
+    /// fonts, its steps), taken before an error's report ran code of its own.
+    pub after_run: Option<(pscat::host::Utf8TextReport, u64)>,
+    /// The tempos set that are none, for `check` (#841).
     pub tempos: crate::pace::Tempos,
     /// Pairs of names compared for it so far (`options::MOST_PAIRS`).
     pub near_pairs: usize,
@@ -466,6 +469,7 @@ impl Ctx {
             sounding: None,
             step_settled: false,
             params_seen: BTreeMap::new(),
+            after_run: None,
             tempos: Default::default(),
             comps: Vec::new(),
             particles: Vec::new(),

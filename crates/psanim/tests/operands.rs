@@ -136,6 +136,13 @@ fn the_movies_own_code_keeps_its_operator() {
 /// A word the movie has defined over is the movie's.
 #[test]
 fn a_word_the_movie_took_is_its_own() {
-    let e = fails("/waffle { exch 1 pop } def waffle 1 pop");
-    assert_eq!(e.message, "stackunderflow in `exch`", "{e}");
+    for code in [
+        "/waffle { exch 1 pop } def waffle 1 pop",
+        // Made as it ran, so it has no file, and bound, as a library's are.
+        "/waffle [ /exch load 1 /pop load ] cvx def waffle 1 pop",
+        "/waffle { [ /exch load 1 /pop load ] cvx exec 1 pop } bind def waffle 1 pop",
+    ] {
+        let e = fails(code);
+        assert_eq!(e.message, "stackunderflow in `exch`", "{code}: {e}");
+    }
 }
