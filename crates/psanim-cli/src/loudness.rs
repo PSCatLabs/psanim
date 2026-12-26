@@ -355,8 +355,10 @@ pub fn normalize(
 /// How loud the sound of the film at `path` is, by ffmpeg's `ebur128`
 /// (true peak on). A mono track counts as the same sound on both sides,
 /// as it plays and as the mix makes it (`dualmono`): without that it
-/// measures 3 LU under the stereo mix of the same file. Polls `stopped`
-/// (Ctrl-C).
+/// measures 3 LU under the stereo mix of the same file. `framelog=verbose`
+/// keeps its line for every 0.1 s out of the `info` log; `quiet` says it
+/// more plainly, but ffmpeg 5.1 (Debian 12) refuses it (#847). Polls
+/// `stopped` (Ctrl-C).
 pub fn measure_file(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Measured, String> {
     let file = path.to_string_lossy().into_owned();
     let said = ffmpeg(
@@ -368,7 +370,7 @@ pub fn measure_file(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Measured,
             "-map",
             "0:a:0",
             "-af",
-            "ebur128=peak=true:dualmono=true:framelog=quiet",
+            "ebur128=peak=true:dualmono=true:framelog=verbose",
             "-f",
             "null",
             "-",
