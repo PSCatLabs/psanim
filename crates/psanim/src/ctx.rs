@@ -262,6 +262,9 @@ pub(crate) struct Ctx {
     /// each close to one it did, and the given names some component read,
     /// in setup or later (#793).
     pub near_params: Vec<crate::options::NearMiss>,
+    /// Names the movie had defined when a library it loaded put its own words
+    /// in their place, each with that library (#820).
+    pub replaced: std::collections::BTreeMap<String, String>,
     pub params_read: BTreeSet<String>,
     /// Pairs of names compared for it so far (`options::MOST_PAIRS`).
     pub near_pairs: usize,
@@ -481,6 +484,7 @@ impl Ctx {
             record_joins: false,
             key_stops: Vec::new(),
             near_params: Vec::new(),
+            replaced: Default::default(),
             params_read: BTreeSet::new(),
             near_pairs: 0,
             record_stops: false,

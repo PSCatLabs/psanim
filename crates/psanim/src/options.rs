@@ -227,7 +227,62 @@ pub(crate) fn param_notes(c: &Ctx) -> Vec<String> {
         .collect()
 }
 
+/// What became of names the movie had defined when `use` ran and the library
+/// defined them too: a fact, for `check`'s warnings and under any error,
+/// which may well be of something else (#820). `None` when there are none.
+pub(crate) fn replaced(c: &Ctx) -> Option<String> {
+    const MOST: usize = 4;
+    let (first, lib) = c.replaced.first_key_value()?;
+    let (what, them) = if c.replaced.len() == 1 {
+        let what = format!(
+            "`{first}` was already defined when `/{lib} use` ran, and the library's word of that name took its place"
+        );
+        (what, "it")
+    } else {
+        let named = (c.replaced.iter().take(MOST))
+            .map(|(name, lib)| format!("`{name}` ({lib})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = match c.replaced.len().saturating_sub(MOST) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        let what = format!(
+            "names already defined when `use` loaded a library now have the library's words in their place: {named}{more}"
+        );
+        (what, "them")
+    };
+    Some(format!(
+        "{what}. To keep your own, define {them} after `use`, or under another name (/{first}-x)"
+    ))
+}
+
+/// `hint` with [`replaced`] after it.
+pub(crate) fn with_replaced(ctx: &Shared, hint: Option<String>) -> Option<String> {
+    match (hint, replaced(&ctx.borrow())) {
+        (Some(h), Some(r)) => {
+            let stop = if h.ends_with(['.', ')', '?']) {
+                ""
+            } else {
+                "."
+            };
+            Some(format!("{h}{stop} Also: {r}"))
+        }
+        (h, r) => h.or(r),
+    }
+}
+
 pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
+    // /name /library .replaced -   a library's word took the place of one the
+    //                          movie had defined. A name with a dot is private.
+    reg(interp, ctx, ".replaced", |i, ctx| {
+        let lib = i.pop_name()?.to_string();
+        let name = i.pop_name()?.to_string();
+        if !name.starts_with('.') {
+            ctx.borrow_mut().replaced.insert(name, lib);
+        }
+        Ok(())
+    });
     // opts /word .optcheck -   refuse options `place`, `instance`, `playlist`
     //                          or a playlist's /scene does not take. `place`
     //                          runs in every frame: one look at the

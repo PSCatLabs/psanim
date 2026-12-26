@@ -1952,10 +1952,11 @@ impl Movie {
                 message.push_str(&format!(" (called from `{}`)", f.outer));
             }
         }
-        let mut e = Error::new(phase, "stackleft", message)
-        .hint(format!(
+        let mut e = Error::new(phase, "stackleft", message);
+        let hint = format!(
             "`{who}` is called on an empty stack and must leave it empty. Something pushed a value nothing used: look for the values shown above. (The time is not passed as an operand; read it with `now`.)"
-        ));
+        );
+        e.hint = crate::options::with_replaced(&self.ctx, Some(hint));
         e.stack = stack;
         Err(e)
     }
@@ -2116,12 +2117,15 @@ impl Movie {
     /// What went wrong in setup without failing, one line each, for `check`
     /// to report: operands the program's top level left on the stack (#721).
     /// A scene or step that leaves one is a `stackleft` error, but what
-    /// setup leaves is dropped before the first frame. Empty when all is
-    /// well.
+    /// setup leaves is dropped before the first frame. And names it had
+    /// defined that a library loaded after them took over (#820). Empty when
+    /// all is well.
     pub fn setup_warnings(&self) -> Vec<String> {
+        let replaced = crate::options::replaced(&self.ctx.borrow());
+        let mut warnings: Vec<String> = replaced.into_iter().collect();
         let (left, top) = &self.setup_left;
         if *left == 0 {
-            return Vec::new();
+            return warnings;
         }
         let (s, them) = if *left == 1 {
             ("", "it")
@@ -2134,9 +2138,10 @@ impl Movie {
             let more = if *left > top.len() { "... " } else { "" };
             format!(" (top last: {more}{})", top.join(" "))
         };
-        vec![format!(
+        warnings.push(format!(
             "setup left {left} operand{s} on the stack{shown}, and nothing used {them}: a value pushed by mistake, or an operator given one operand too many (`arc` takes 5, artkit's `ellipsearc` 6). The frames do not see {them}. To find the line, put `count =` between the lines of setup and run `psanim frame`"
-        )]
+        ));
+        warnings
     }
 
     /// The event tracks the movie follows (`/name tempo`, `/name k
@@ -3033,6 +3038,9 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         hint.or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
             .or_else(|| explain(d.name, d.command.as_deref()))
     };
+    if e.limit.is_none() {
+        e.hint = crate::options::with_replaced(ctx, e.hint);
+    }
     e
 }
 
