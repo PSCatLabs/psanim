@@ -292,7 +292,8 @@ pub(crate) fn resample_metered<E, F: FnMut(u64) -> Result<(), E>>(
     let looped = !polys.is_empty() && polys.iter().all(|p| p.closed);
     let mut out = Vec::with_capacity(n * 2);
     // The most the sums of lengths can be off by rounding: a sample this
-    // close past a subpath's end is on it (the next one may start far away).
+    // close past a subpath's end is on it (the next one may start far away),
+    // but for the path's own end.
     let terms = polys.iter().map(|p| p.points.len() + 1).sum::<usize>() + 2;
     let slack = total * f64::EPSILON * terms as f64;
     struct Edge {
@@ -358,7 +359,7 @@ pub(crate) fn resample_metered<E, F: FnMut(u64) -> Result<(), E>>(
             if e.len > 0.0 {
                 last = Some(e.b);
             }
-            if e.from == 0.0 && before.is_some() && s - e.base <= slack {
+            if e.from == 0.0 && before.is_some() && s < total && s - e.base <= slack {
                 break before;
             }
         };
@@ -658,6 +659,21 @@ mod tests {
                 }
             }
         }
+        // A last subpath shorter than the rounding of a long path before it
+        // still ends the path.
+        let back_and_forth = Poly {
+            points: (0..=10_000)
+                .map(|k| (100.0 * f64::from(k % 2), 0.0))
+                .collect(),
+            closed: false,
+        };
+        let speck = Poly {
+            points: vec![(0.0, 100.0), (1e-6, 100.0)],
+            closed: false,
+        };
+        let out = resample(&[back_and_forth, speck], 2);
+        assert_eq!(out[..3], [0.0, 0.0, 1e-6]);
+        assert_eq!(out[3], 100.0);
         // A polyline with no points does not hide the ones after it.
         let empty = Poly {
             points: Vec::new(),
