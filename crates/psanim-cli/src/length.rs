@@ -18,9 +18,10 @@ const STEPS: u64 = 200_000_000;
 const TIME: Duration = Duration::from_secs(10);
 
 /// The note on a song of `seconds` whose first sample plays at `offset`,
-/// under the frames `first..end` of the movie (`source` and `opts`, loaded). None where they end together, where only silence is
-/// cut, where a range (`--to`) is what cuts the song, and where the song
-/// gave the movie its length.
+/// under the frames `first..end` of `movie` (`source` and `opts`, loaded).
+/// None where they end together, where only silence is cut, where a range
+/// (`--to`) is what cuts the song, and where the song gave the movie its
+/// length.
 pub fn note(
     source: &str,
     opts: &Options,
@@ -159,8 +160,9 @@ impl Other {
 /// wrong note is worse than none.
 fn from_the_song(source: &str, opts: &Options, movie: &Movie, outruns: bool, over: f64) -> bool {
     use Other::{Cut, Moved};
-    // Each try holds the song's signals twice more, an hour of them 250 MB
-    // (#809). One whose setup is more than a try may run is not told.
+    // Each try holds the song's signals twice more, about 200 MB for an hour
+    // of it (#809). A setup of more steps than a try may take gets no note,
+    // whatever it read.
     if !movie.setup_read_song() && movie.setup_steps() <= STEPS {
         return false;
     }
