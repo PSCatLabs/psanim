@@ -281,7 +281,8 @@ pub fn resample(polys: &[Poly], n: usize) -> Vec<f64> {
 /// (#674). The samples come in order along the path, so one walk over the
 /// edges serves them all: each is what [`point_at`] gives at its arc length,
 /// but for the rounding of the lengths before it (`point_at` takes them off
-/// one by one; here they are summed as [`total_length`] sums them).
+/// one by one; here they are summed as [`total_length`] sums them). A sample
+/// that falls on the end of a subpath is that end, not the next one's start.
 pub(crate) fn resample_metered<E, F: FnMut(u64) -> Result<(), E>>(
     polys: &[Poly],
     n: usize,
@@ -289,12 +290,11 @@ pub(crate) fn resample_metered<E, F: FnMut(u64) -> Result<(), E>>(
 ) -> Result<Vec<f64>, E> {
     let total = total_length(polys);
     let looped = !polys.is_empty() && polys.iter().all(|p| p.closed);
-    let Some(&start) = polys.first().and_then(|p| p.points.first()) else {
-        return Ok(Vec::new());
-    };
     let mut out = Vec::with_capacity(n * 2);
-    // The last edge's `to` is its subpath's length to the bit, so a sample
-    // at a subpath's end stays on it.
+    // The most the sums of lengths can be off by rounding: a sample this
+    // close past a subpath's end is on it (the next one may start far away).
+    let terms = polys.iter().map(|p| p.points.len() + 1).sum::<usize>() + 2;
+    let slack = total * f64::EPSILON * terms as f64;
     struct Edge {
         a: (f64, f64),
         b: (f64, f64),
@@ -305,10 +305,10 @@ pub(crate) fn resample_metered<E, F: FnMut(u64) -> Result<(), E>>(
         from: f64,
         to: f64,
     }
-    let mut before = 0.0;
+    let mut start = 0.0;
     let mut edges = polys.iter().flat_map(|poly| {
-        let (base, mut from) = (before, 0.0);
-        before += poly.length();
+        let (base, mut from) = (start, 0.0);
+        start += poly.length();
         poly.edges().map(move |(a, b)| {
             let len = dist(a, b);
             let e = Edge {
@@ -324,7 +324,8 @@ pub(crate) fn resample_metered<E, F: FnMut(u64) -> Result<(), E>>(
         })
     });
     let mut edge: Option<Edge> = None;
-    let mut last = start;
+    // The end of the last edge with a length.
+    let mut last = None;
     for i in 0..n {
         meter.add(1)?;
         let u = if looped {
@@ -342,19 +343,26 @@ pub(crate) fn resample_metered<E, F: FnMut(u64) -> Result<(), E>>(
             if let Some(e) = &edge {
                 let along = s - e.base;
                 if e.len > 0.0 && along <= e.to {
-                    break lerp(e.a, e.b, ((along - e.from) / e.len).clamp(0.0, 1.0));
+                    let u = ((along - e.from) / e.len).clamp(0.0, 1.0);
+                    break Some(lerp(e.a, e.b, u));
                 }
             }
             meter.add(1)?;
             edge = edges.next();
-            match &edge {
-                Some(e) if e.len > 0.0 => last = e.b,
-                Some(_) => {}
-                // Rounding left a sliver past the last edge: its end.
-                None => break last,
+            let Some(e) = &edge else {
+                // Rounding left a sliver past the last edge: its end. A path
+                // of no length: its first point.
+                break last.or_else(|| polys.first()?.points.first().copied());
+            };
+            let before = last;
+            if e.len > 0.0 {
+                last = Some(e.b);
+            }
+            if e.from == 0.0 && before.is_some() && s - e.base <= slack {
+                break before;
             }
         };
-        out.extend([point.0, point.1]);
+        out.extend(point.into_iter().flat_map(|(x, y)| [x, y]));
     }
     meter.finish()?;
     Ok(out)
@@ -621,6 +629,46 @@ mod tests {
             let (_, d) = differ(&resample(&polys, n), &resample_by_walks(&polys, n));
             assert!(d < 1e-9, "{n} points: {d:e}");
         }
+        // Equal subpaths (coordinates that move exactly, lengths that
+        // round), a sample on the end of each: that end, where a walk for
+        // each gave the next one's start for some.
+        for copies in 2..=9 {
+            for edges in 1..=7 {
+                let polys: Vec<Poly> = (0..copies)
+                    .map(|k| Poly {
+                        points: (0..=edges)
+                            .map(|e| {
+                                let e = f64::from(e);
+                                let y = (3789.0 * (e * 1.3).sin()).round() / 1024.0;
+                                (1000.0 * f64::from(k) + 1.125 * e, y)
+                            })
+                            .collect(),
+                        closed: false,
+                    })
+                    .collect();
+                let out = resample(&polys, copies as usize + 1);
+                for (k, poly) in polys.iter().enumerate() {
+                    let end = poly.points[edges as usize];
+                    let got = (out[2 * k + 2], out[2 * k + 3]);
+                    let off = (got.0 - end.0).hypot(got.1 - end.1);
+                    assert!(
+                        off < 1e-9,
+                        "{copies} of {edges} edges, the end of {k}: {got:?}"
+                    );
+                }
+            }
+        }
+        // A polyline with no points does not hide the ones after it.
+        let empty = Poly {
+            points: Vec::new(),
+            closed: false,
+        };
+        let line = Poly {
+            points: vec![(0.0, 0.0), (10.0, 0.0)],
+            closed: false,
+        };
+        assert_eq!(resample(&[empty.clone(), line], 2), [0.0, 0.0, 10.0, 0.0]);
+        assert!(resample(&[empty], 2).is_empty());
         // Paths with no length at all.
         let dot = vec![Poly {
             points: vec![(3.0, 4.0), (3.0, 4.0)],
