@@ -1621,7 +1621,7 @@ Xcode; Swift Testing ships with them), one external display at scale
   full-screen app, Mission Control, and a display at scale 2.
 
 - **Template pictures in the layer** (#407), on the same Mac (macOS
-  27.2, one display at scale 1, ten Spaces, 20 replicants an item), the
+  27.2.1, one display at scale 1, ten Spaces, 20 replicants an item), the
   screen locked, the machine shared (load average 5 to 17). Timed as in
   #273 above: `--timer --stats`, CPU of the app from `ps` over 60 s from
   10 s after launch, frozen builds before and after in turn, every frame
@@ -1630,7 +1630,11 @@ Xcode; Swift Testing ships with them), one external display at scale
   | Config, 30 fps | Before | After | WindowServer, before / after |
   |---|---|---|---|
   | visualizer `bars`, 40 by 20 px, template | 23.9%, 22.9%, 21.7% | 4.7%, 4.7%, 4.1% | 5.6%, 5.4%, 5.2% / 2.5%, 2.7%, 2.2% |
-  | the same view, not a template (path unchanged) | 3.2% | 3.8% | 2.1% / 2.5% |
+  | the same view, not a template | 3.2% | 3.8% | 2.1% / 2.5% |
+
+  Two more pairs of the first row at a load of 2 to 4, after a last
+  change to how the layer finds its drawing: 19.9%, 23.8% before, 3.2%,
+  3.8% after.
 
   Of the 7.3 to 8.0 ms of CPU a picture before, the movie took about 0.2,
   the `CGImage` 0.01 and the host's main-thread part 0.15; the rest is
@@ -1647,7 +1651,11 @@ Xcode; Swift Testing ships with them), one external display at scale
   and 2, and the layer's own contents against the button's drawing: no
   byte differs (another frame in its place: every one differs). So with
   the 20 replicants' content for 25 of the frames, dimmed ones included,
-  and with six other sizes, odd ones too. Not seen: the menu bar itself,
+  and with six other sizes, odd ones too. Coloured pictures that are not
+  templates were compared between the old `BarPicture.swift` and the new
+  in the same way (ten pictures, five sizes, both scales, and the
+  replicants for one picture at each): no byte differs. Not seen: the
+  menu bar itself,
   another Space or a second display (where the picture may now move once
   a second only), a full-screen app, Mission Control, and a real display
   at scale 2.
