@@ -1520,17 +1520,17 @@ end
         { 604800 } { 0 } ifelse
       } { 0 } ifelse
     put
-    % Registered by the component's setup, so a playlist refused there is not
+    % Registered once its component is made, so a playlist refused there is not
     % half made (nor one of that name before it lost).
-    pf-n << /Setup [ .pls pf-n pf-r /put load ] cvx
-            /Size pf-r /size get
+    .pls pf-n pf-r
+    pf-n << /Size pf-r /size get
             /Seed pf-o /Seed 1 .dget
             /Duration
               pf-r /scheduled get { pf-o /Duration 604800 .dget } { pf-r /cycle get } ifelse
             /Loop true
             /Scene [ pf-r /.plscene cvx ] cvx >>
   end
-  component
+  component put
 } def
 % /name entries-or-(file) opts  playlist
 /playlist {

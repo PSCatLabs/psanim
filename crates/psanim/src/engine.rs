@@ -2950,9 +2950,13 @@ fn load_movie(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, source: &str) -> Resu
 /// Whether `name`, to the code that failed, is still the prelude's or a
 /// library's (`.base` in the prelude holds them), not the movie's own.
 fn is_psanims(interp: &mut Interp, name: &str) -> bool {
+    // An operator is what it is; a native word's name may have another.
+    if matches!(interp.lookup(name), Some(Value::Other(o)) if o.type_name() == "operatortype") {
+        return true;
+    }
     // systemdict on top, so the movie's own `load` or `eq` are not used.
     let probe = format!(
-        "systemdict begin userdict /.base get dup /{name} known {{ /{name} get /{name} load eq }} {{ pop true }} ifelse end"
+        "systemdict begin userdict /.base get dup /{name} known {{ /{name} get /{name} load eq }} {{ pop false }} ifelse end"
     );
     let same =
         interp.run_str(&probe).is_ok() && matches!(interp.pop_value(), Ok(Value::Bool(true)));

@@ -298,3 +298,20 @@ fn an_error_nothing_catches_is_reported_from_the_component() {
         assert!(!e.to_string().contains("guard"), "{e}");
     }
 }
+
+/// An instance of a playlist is set up again without touching the playlist
+/// of the name it came from, which may be another by then.
+#[test]
+fn an_instance_of_a_playlist_leaves_the_one_it_came_from() {
+    let src = "<< /Size [90 60] /Duration 1 /FPS 10 >> animation
+        /a << /Size [9 9] /Duration 9 /Scene { } >> component
+        /p [ [3 /a] ] << >> playlist
+        /q /p << >> instance
+        /p [ [6 /a] ] << >> playlist
+        /p playlistduration
+        /r /q << >> instance
+        /p playlistduration eq =
+        /scene { } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.take_output(), "true\n");
+}

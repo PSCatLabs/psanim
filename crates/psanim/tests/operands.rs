@@ -140,6 +140,7 @@ fn a_word_the_movie_took_is_its_own() {
         "/waffle { exch 1 pop } def waffle 1 pop",
         // Made as it ran, so it has no file, and bound, as a library's are.
         "/waffle [ /exch load 1 /pop load ] cvx def waffle 1 pop",
+        "/hash01 [ /exch load 1 /pop load ] cvx def hash01 1 pop",
         "/waffle { [ /exch load 1 /pop load ] cvx exec 1 pop } bind def waffle 1 pop",
     ] {
         let e = fails(code);
