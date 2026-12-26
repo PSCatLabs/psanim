@@ -29,8 +29,6 @@ final class BarPicture {
     /// points, and transparent to clicks.
     private final class PictureView: NSView {
         var appearanceChanged: (() -> Void)?
-        /// Draws the template picture; nil for one that is not a template.
-        var drawTemplate: ((CGContext, CGRect) -> Void)?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func makeBackingLayer() -> CALayer { PictureLayer() }
         override func viewDidChangeEffectiveAppearance() { appearanceChanged?() }
@@ -38,8 +36,10 @@ final class BarPicture {
 
     /// What a snapshot of the button draws. The screen shows `contents`.
     private final class PictureLayer: CALayer {
+        /// Draws the template picture; nil for one that is not a template.
+        var drawTemplate: ((CGContext, CGRect) -> Void)?
         override func render(in ctx: CGContext) {
-            if let draw = (delegate as? PictureView)?.drawTemplate { draw(ctx, bounds) } else { super.render(in: ctx) }
+            if let drawTemplate { drawTemplate(ctx, bounds) } else { super.render(in: ctx) }
         }
     }
 
@@ -79,7 +79,7 @@ final class BarPicture {
             let image = NSImage(cgImage: img, size: size)
             image.isTemplate = true
             template = (img, image)
-            v.drawTemplate = { [weak self] ctx, rect in self?.drawTemplate(in: ctx, rect) }
+            (v.layer as? PictureLayer)?.drawTemplate = { [weak self] ctx, rect in self?.drawTemplate(in: ctx, rect) }
             tint()
         } else {
             setContents(img)
