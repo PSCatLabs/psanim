@@ -235,6 +235,23 @@ def record(text):
     return entries
 
 
+def counts(entry_release, old, new, release):
+    """Whether an entry is for the release being judged. Between two
+    releases that is the next one, whichever it is."""
+    if old == new and not release:
+        return final(entry_release) > old
+    return final(entry_release) == new
+
+
+def unmatched(old, new, breaks, recorded, release):
+    """The items recorded for this release that are no break in it: undone
+    since, or mistyped. A version compared with itself has none."""
+    if old == new and release:
+        return []
+    items = {b[0] for b in breaks}
+    return [i for r, i in recorded if counts(r, old, new, release) and i not in items]
+
+
 def judge(old, new, breaks, recorded, release):
     """(passes, lines to say). `breaks` is [(item, what, deprecated, sure)];
     `sure` for one that cannot be recorded as compatible: cargo semver-checks
@@ -242,12 +259,10 @@ def judge(old, new, breaks, recorded, release):
     if not breaks:
         return True, ["no breaks found"]
     allowed = may_break(old, new)
-    # Between two releases: judged for the next one, whichever it is.
     next_one = old == new and not release
     lines, open_ones = [], []
     for item, what, deprecated, sure in breaks:
-        entry = next((e for (r, i), e in recorded.items() if i == item
-                      and (final(r) > old if next_one else final(r) == new)), None)
+        entry = next((e for (r, i), e in recorded.items() if i == item and counts(r, old, new, release)), None)
         if entry and entry.get("compatible") and not sure:
             said = f"recorded as no break: {entry['why']}"
         elif entry and (allowed or next_one) and not entry.get("compatible"):
@@ -257,9 +272,9 @@ def judge(old, new, breaks, recorded, release):
         else:
             said = "NOT RECORDED" if allowed or next_one else "A BREAK"
             open_ones.append(item)
-        lines.append(f"- {item}: {what} ({said})")
-    entry = "\n".join(f'[[break]]\nrelease = "{"X.Y.Z" if next_one else dotted(new)}"\n'
-                      f"item = {json.dumps(i, ensure_ascii=False)}\nwhy = \"\"\n" for i in open_ones)
+        lines.append(f"- `{item}`: {what} ({said})")
+    entry = "\n```toml\n" + "\n".join(f'[[break]]\nrelease = "{"X.Y.Z" if next_one else dotted(new)}"\n'
+                      f"item = {json.dumps(i, ensure_ascii=False)}\nwhy = \"\"\n" for i in open_ones) + "```"
     if not open_ones:
         return True, ["every break is recorded or was deprecated: CHANGELOG.md must name them", *lines]
     if next_one:
@@ -415,11 +430,12 @@ def check(release):
         with tempfile.TemporaryDirectory() as folder:
             line = index[dotted(old)]
             source = unpack(name, dotted(old), line["cksum"], folder)
+            made = True
             try:
                 breaks = compare(p, libraries[0]["name"].replace("-", "_"), source, line, Path(folder))
                 passes, lines = judge(old, new, breaks, recorded, release)
             except NoAnswer as e:
-                breaks = e.breaks
+                breaks, made = e.breaks, False
                 passes, lines = judge(old, new, breaks, recorded, release)
                 if passes:
                     passes, lines = False, [f"the check could not be made: {e}. This says nothing about the API"]
@@ -428,9 +444,9 @@ def check(release):
         if not passes:
             print(f"::error::Rust API of {name}: {lines[0]}")
         say("\n".join([f"Rust API of {name} {p['version']} against {dotted(old)} on crates.io: {lines[0]}", *lines[1:]]))
-        stale = [i for (r, i) in recorded if final(r) == new and i not in {b[0] for b in breaks}] if passes else []
-        if stale:
-            say(f"{RECORD} records for {dotted(new)} what is no break now: {', '.join(stale)}")
+        # Not after a check that could not be made: it did not see them all.
+        if made and (extra := unmatched(old, new, breaks, recorded, release)):
+            say(f"{RECORD} has entries that match no break (undone since, or not as the check names it): {', '.join(extra)}")
         failed |= not passes
     return 1 if failed else 0
 
@@ -557,6 +573,12 @@ why = "a patch cannot"
     ]:
         got = judge(final(old), final(new), breaks, book, release)
         assert got[0] == want, f"{old} to {new}, {breaks}, release {release}: {got}"
+    # An entry that matches nothing is said before the release it is for, and
+    # not once that release is out.
+    for old, new, release, want in [("0.3.0", "0.3.0", False, ["a::typo"]), ("0.3.0", "0.4.0", True, ["a::typo"]),
+                                    ("0.4.0", "0.4.0", False, []), ("0.3.0", "0.3.1", True, []), ("0.4.0", "0.4.0", True, [])]:
+        got = unmatched(final(old), final(new), [gone], {("0.4.0", "a::typo"): {}, ("0.4.0", "a::x"): {}}, release)
+        assert got == want, f"{old} to {new}: {got}"
     assert "NOT RECORDED" not in "".join(judge((0, 3, 0), (0, 3, 0), [gone], book, False)[1])
     record((ROOT / RECORD).read_text())
     print("semver check: self-test passed")

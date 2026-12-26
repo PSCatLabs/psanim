@@ -632,8 +632,9 @@ why = "What replaces it, and why it was not deprecated first."
 ```
 
 An entry counts for its release only, and stays in the file as the record.
-The list shows changed lines, and now and then one that breaks no caller (a
-bound that was loosened). Such an entry says `compatible = true`, and is the
+One that matches no break is named in the output and fails nothing. The
+listing now and then shows a change that breaks no caller (a bound that was
+loosened). Such an entry says `compatible = true`, and is the
 only kind a patch release takes; what `cargo semver-checks` finds, or an
 incompatible PSCat, cannot be recorded that way.
 
