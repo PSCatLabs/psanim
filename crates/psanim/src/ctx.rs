@@ -341,8 +341,9 @@ pub(crate) struct Ctx {
     /// the names `.libshield` hides from `bind` while a file loads.
     pub natives: Vec<std::rc::Rc<str>>,
     /// How many `run`s are loading a file now (see the prelude's `run`).
-    /// An error inside one can leave it counting; the only effect is that a
-    /// later `bind` hides psanim's operators too, as a library's does.
+    /// An error inside one can leave it counting, unless a word that
+    /// unwinds is around it (`.motionunwind`); the only effect is that a later
+    /// `bind` hides psanim's operators too, as a library's does.
     pub lib_runs: u32,
 }
 

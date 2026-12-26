@@ -107,7 +107,10 @@
   /.isinst where { } { userdict } ifelse .planeinstallin
   .planest /a get .planest /n get 3 -1 roll put
   .planest /n 2 copy get 1 add put
-  exec
+  .motiondepth? { .planeout } .mguard .planeout
+} bind def
+% - .planeout -   close the innermost plane and put back what it covered
+/.planeout {
   .planeend
   .planest /n 2 copy get 1 sub put
   .planest /a get .planest /n get get .planeuninstall
@@ -132,7 +135,7 @@
 % nothing of the word's open (#37, #692): a time word puts the clock back, a
 % layer word ends its layer, a motion its poses, layers and change of
 % coordinates; the gsaves, transparency groups, layers, soft clips, time
-% scopes and views the body itself left open are ended too. The word then
+% scopes, views and components the body itself left open are ended too. The word then
 % stops again, so the `stopped` sees the same error. An `exit` in the body
 % that leaves the word ends the same things, then leaves the loop around it.
 % Only when a `stopped` is running: an error nothing catches ends the frame,
@@ -157,7 +160,7 @@
 /.mgops { exec loop exit put stopped stop ifelse get } bind def
 % [depths] undo .mgclean -   end what the body left open since depths (its
 %   groups first, while the layer they composite onto is current; then the
-%   layers, poses, soft clips, scopes and views; then the gsaves), and run
+%   layers, poses, soft clips, scopes, views and components; then the gsaves), and run
 %   undo, the caller's own undoing
 /.mgclean {
   exch dup .motiongroups { endgroup } repeat
@@ -1059,6 +1062,22 @@ end
   } { userdict exch get } ifelse
   } ifelse
 } bind def
+% proc .cguard -   run proc, the whole of a component word, so that an error
+%   a `stopped` around it catches leaves the caller where it was (#839): on
+%   top of what `.mguard` closes, the dictionary stack (a setup, a scene and
+%   the words' own workings all run with dictionaries open), the graphics
+%   state a setup changed and the count of instances being set up.
+/.cguard {
+  .motiondepth? dup null eq { pop exec } {
+    [ countdictstack array dictstack gstate currentgstate .compst /n get
+      /.compundo load //.mgops 0 get ] cvx .mguard
+  } ifelse
+} bind def
+% [dicts] gstate n .compundo -
+/.compundo {
+  .compst exch /n exch put setgstate
+  cleardictstack countdictstack 1 index length 1 index sub getinterval { begin } forall
+} bind def
 % decl .companimation     `animation`, called while an instance is set up:
 %                         read its declaration instead of the movie's.
 /.companimation {
@@ -1176,12 +1195,12 @@ end
 %                                       define a component and set up its
 %                                       first instance, under the same name.
 %                                       A name is a catalog entry.
-/component { null null .mkinst .comps 3 1 roll put } bind def
+/component { { null null .mkinst .comps 3 1 roll put } .cguard } bind def
 % /new /name << /Seed s /Params << ... >> >> instance
 %                                       another instance of a component (or
 %                                       of a catalog entry), set up again
 %                                       with its own seed and params.
-/instance { dup /instance .optcheck exch .compsrc exch .instof } bind def
+/instance { { dup /instance .optcheck exch .compsrc exch .instof } .cguard } bind def
 % /new src opts .instof     the instance itself, from what .compsrc gives. A
 %                           playlist's scene comes here with its own options
 %                           beside /Seed and /Params, so they are not checked.
@@ -1240,7 +1259,8 @@ end
 %                       (0), /Speed (1), /Box [x y w h] (the whole view),
 %                       /Before /hide or /hold, /After /hide /hold /loop or
 %                       /run (/loop if the component declares /Loop, else /hide).
-/place {
+/place { { .place } .cguard } bind def
+/.place {
   dup /place .optcheck
   12 dict begin
     /pl-o exch def /pl-r exch .compget def
@@ -1489,8 +1509,10 @@ end
         { 604800 } { 0 } ifelse
       } { 0 } ifelse
     put
-    .pls pf-n pf-r put
-    pf-n << /Size pf-r /size get
+    % Registered by the component's setup, so a playlist refused there is not
+    % half made (nor one of that name before it lost).
+    pf-n << /Setup [ .pls pf-n pf-r /put load ] cvx
+            /Size pf-r /size get
             /Seed pf-o /Seed 1 .dget
             /Duration
               pf-r /scheduled get { pf-o /Duration 604800 .dget } { pf-r /cycle get } ifelse
@@ -1501,13 +1523,14 @@ end
 } def
 % /name entries-or-(file) opts  playlist
 /playlist {
-  exch .plsrc exch .plprepare
-  { aload pop .plmake } forall
-  .plfinish
+  { exch .plsrc exch .plprepare
+    { aload pop .plmake } forall
+    .plfinish } .cguard
 } def
 % /name playlistduration  seconds    one round at the playlist's start time: the length of
 %                                    its loop (a scheduled list's rounds can change later)
-/playlistduration {
+/playlistduration { { .plduration } .cguard } def
+/.plduration {
   4 dict begin
     .pls 1 index known { .pls exch get } { userdict /.pls get exch get } ifelse /pd-r exch def
     pd-r /sched get pd-r /start get 0 0 .plsolve pop pop pop pop exch pop
@@ -1632,21 +1655,26 @@ end
   gsave 1 0.25 0.45 setrgbcolor width 300 div setlinewidth
   [ width 80 div dup ] 0 setdash newpath aload pop rectstroke grestore
 } def
+% [t on] .plclockback -    what `weektime` answers again, after a playlist
+/.plclockback {
+  aload pop
+  .plclock exch /on exch put
+  .plclock exch /t exch put
+} bind def
 % rec arr tp wk .plrun    play the round's reel at time tp, with `weektime` at wk
 /.plrun {
   [ .plclock /t get .plclock /on get ]       % rec arr tp wk old
   exch .plclock exch /t exch put             % rec arr tp old
   .plclock /on true put
   3 1 roll                                   % rec old arr tp
-  1 index length 0 eq {
-    pop pop 1 index /bg get .plground         % nothing is scheduled: just the ground
-  } {
-    exch [ exch /reel cvx ] cvx              % rec old tp proc
-    1000000 exch timewindow
-  } ifelse
-  aload pop
-  .plclock exch /on exch put
-  .plclock exch /t exch put
+  { 1 index length 0 eq {
+      pop pop 1 index /bg get .plground       % nothing is scheduled: just the ground
+    } {
+      exch [ exch /reel cvx ] cvx            % rec old tp proc
+      1000000 exch timewindow
+    } ifelse
+  } .motiondepth? 4 index //.plclockback //.mgops 0 get 3 array astore cvx .mguard
+  .plclockback
 } def
 % record .plscene    the playlist's scene: which round is it, and play it
 /.plscene {
