@@ -143,8 +143,9 @@ struct Hub {
     state: Mutex<State>,
     changed: Condvar,
     /// The engine options, which hold the parsed signals and the sound's
-    /// analysis, and the files they were made from.
-    options: Mutex<Option<(Vec<Sig>, Options)>>,
+    /// analysis, and the files they were made from: once a film has loaded,
+    /// the last one's own ([`Hub::keep`]).
+    options: Mutex<Option<(Vec<Sig>, Arc<Options>)>>,
     /// The preview scale the last version came out at.
     guess: Mutex<Option<Scale>>,
     /// Held while a sound is made: one at a time.
@@ -394,17 +395,20 @@ impl Hub {
     ) -> Result<(), Fail> {
         let started = Instant::now();
         let source: Arc<str> = args::program_text(source).into();
-        let options = self.engine_options()?;
         let sized = self.c.scale.is_some();
-        let load = || film::load(&source, options.clone(), sized, &self.guess, stop);
-        let (mut movie, options) = match load() {
+        let load = |options| film::load(&source, options, sized, &self.guess, stop);
+        let (mut sigs, mut options) = self.engine_options()?;
+        let (mut movie, options) = match load(options) {
             // As for a frame: the last version's sound may be on the way.
             Err(Fail::Program(e)) if e.limit == Some("memory") => {
                 drop(lock(&self.sounding));
-                load()?
+                (sigs, options) = self.engine_options()?;
+                load(options)?
             }
             loaded => loaded?,
         };
+        let options = Arc::new(options);
+        self.keep(&sigs, &options);
         let ms = started.elapsed().as_secs_f64() * 1e3;
         let threads = self.c.threads;
         // Only a simulation's step says `sound`.
@@ -447,19 +451,31 @@ impl Hub {
 
     /// The options every version is loaded with, made again only when a
     /// file they come from has changed: a soundtrack's analysis can take
-    /// longer than the film.
-    fn engine_options(&self) -> Result<Options, Fail> {
+    /// longer than the film. With the files they were made from.
+    fn engine_options(&self) -> Result<(Vec<Sig>, Options), Fail> {
         let _helper = Counted::take(&self.helpers, usize::MAX);
         let mut kept = lock(&self.options);
         let sigs = sign(&self.option_files());
         if let Some((of, o)) = &*kept
             && *of == sigs
         {
-            return Ok(o.clone());
+            return Ok((sigs, Options::clone(o)));
         }
         let o = crate::movie_options(&self.c, Scale::Factor(1.0))?;
-        *kept = Some((sigs, o.clone()));
-        Ok(o)
+        *kept = Some((sigs.clone(), Arc::new(o.clone())));
+        Ok((sigs, o))
+    }
+
+    /// Keep the options a film has loaded with in place of those they were
+    /// copied from, if the files are still `sigs`: one copy for the two of
+    /// them (#787). An hour of sound's signals are 100 MB, and the next
+    /// version's movies share what these do.
+    fn keep(&self, sigs: &[Sig], options: &Arc<Options>) {
+        if let Some((of, o)) = &mut *lock(&self.options)
+            && of == sigs
+        {
+            *o = options.clone();
+        }
     }
 
     // --- What is shown ---
