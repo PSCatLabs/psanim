@@ -1918,6 +1918,23 @@ fn the_explainer_templates_check_clean() {
     }
 }
 
+/// An option a library word passes over is a warning of `check` (#840), the
+/// one of a word called only in setup too; the film still renders.
+#[test]
+fn an_option_a_library_word_does_not_know_is_warned_about() {
+    let film = "<< /Size [320 180] /Duration 2 /FPS 10 >> animation
+        /pkchart use /pktype use
+        [ [ /name (A) ] ] << /Spede 9 >> creditsspeed pop
+        /scene { [1 2 3] << /Rol /accent >> bars now 90 mul 0 20 20 rectfill } def";
+    let w = check("unknown_option", film, &[]);
+    let said = |what: &str| w.iter().filter(|w| w.contains(what)).count();
+    assert_eq!(said("`bars` was given /Rol, an option"), 1, "{w:?}");
+    assert_eq!(said("did you mean /Speed?"), 1, "{w:?}");
+    let good = film.replace("/Rol ", "/Role ").replace("/Spede", "/Speed");
+    let w = check("known_option", &good, &[]);
+    assert!(w.iter().all(|w| !w.contains("was given")), "{w:?}");
+}
+
 /// A square moved by keyframes, KEYS standing for the track.
 const KEYED: &str = "
 << /Size [320 180] /Duration 2 /FPS 30 >> animation

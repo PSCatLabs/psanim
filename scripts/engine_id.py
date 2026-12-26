@@ -136,6 +136,9 @@ TABLE_MENTIONS = {
     "crates/psanim/src/lib.rs": {"CATALOG": 1, "LIBRARIES": 1},
     # library_of: names only.
     "crates/psanim/src/api.rs": {"LIBRARIES": 1},
+    # The keys each library word knows, for the warnings of `check`
+    # (Movie::option_warnings): no frame asks for them.
+    "crates/psanim/src/optnotes.rs": {"LIBRARIES": 1},
     # `catalog`: names, each source through catalog::source; `api --libs`:
     # names and summaries.
     "crates/psanim-cli/src/main.rs": {"CATALOG": 2, "LIBRARIES": 2},

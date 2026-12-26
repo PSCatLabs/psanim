@@ -262,6 +262,10 @@ pub(crate) struct Ctx {
     /// each close to one it did, and the given names some component read,
     /// in setup or later (#793).
     pub near_params: Vec<crate::options::NearMiss>,
+    /// The options library words were given, noted while `note_options` is
+    /// on: in setup, and in the frames `psanim check` draws (#840).
+    pub options_given: crate::optnotes::Given,
+    pub note_options: bool,
     /// Names the movie had defined when a library it loaded put its own words
     /// in their place, each with that library (#820).
     pub replaced: std::collections::BTreeMap<String, String>,
@@ -484,6 +488,8 @@ impl Ctx {
             record_joins: false,
             key_stops: Vec::new(),
             near_params: Vec::new(),
+            options_given: Default::default(),
+            note_options: true,
             replaced: Default::default(),
             params_read: BTreeSet::new(),
             near_pairs: 0,

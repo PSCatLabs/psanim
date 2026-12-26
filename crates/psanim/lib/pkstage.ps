@@ -290,6 +290,7 @@
 %                           Draw the thing to notice before it and anything
 %                           that should stay bright after.
 /spotlight {
+  dup /spotlight .optnote
   dup type /dicttype eq { .spotsoft } { .spothard } ifelse
 } bind def
 % box << /Amount a /Feather f /Ragged r /Seed n >> spotlight -

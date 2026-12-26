@@ -516,19 +516,19 @@ The roll after it has moved offset units, for a caller who owns the clock (an ea
 
 `sections opts  creditsheight  h`
 
-The height of the roll's content in units, final card included: what the roll has to travel, besides the box's own height.
+The height of the roll's content in units, final card included: what the roll has to travel, besides the box's own height. opts as for `credits`.
 
 ### `creditsspeed`
 
 `sections opts  creditsspeed  units-a-second`
 
-How fast the roll goes: /Speed if opts gives one, else the speed that makes it take /Duration seconds, else 8% of the box's height a second. To move whole pixels a frame at a render scale, give /Speed as pixels-a-frame times fps divided by the scale.
+How fast the roll goes: /Speed if opts gives one, else the speed that makes it take /Duration seconds, else 8% of the box's height a second. To move whole pixels a frame at a render scale, give /Speed as pixels-a-frame times fps divided by the scale. opts as for `credits`.
 
 ### `creditsduration`
 
 `sections opts  creditsduration  seconds`
 
-How long the credits take: the cards, then the roll to its stop. Use it for the movie's /Duration (it works before `animation`, when opts has a /Box, since sizes follow the box): `<< /Duration secs opts creditsduration ... >> animation`.
+How long the credits take: the cards, then the roll to its stop. opts as for `credits`. Use it for the movie's /Duration (it works before `animation`, when opts has a /Box, since sizes follow the box): `<< /Duration secs opts creditsduration ... >> animation`.
 
 ## pkdiagram: nodes, connectors, flows, a presenter's marks
 
@@ -626,7 +626,7 @@ Draw tokenized code (from `codetokens`) in a box as a panel. opts: << /Reveal u 
 
 `lines box opts n  codelinebox  box`
 
-The box where line n (from 0) of a code block is drawn, given the same lines, box and opts: for notes, arrows, circles and camera moves onto a line.
+The box where line n (from 0) of a code block is drawn, given the same lines, box and opts as `codeblock`: for notes, arrows, circles and camera moves onto a line.
 
 ### `codecolors`
 

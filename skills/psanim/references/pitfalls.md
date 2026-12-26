@@ -162,6 +162,13 @@ Only the first 64 KB is kept: a line `[output truncated at 64 KB]` ends the
 text, and `--json` has `"output_truncated": true`. Print less (one value
 per frame, or `frame 0 eq { ... } if`).
 
+## An option does nothing
+
+A library word passes over a key it does not know, and draws:
+`[1 2] << /Colour (red) >> bars` is not red. `check` names the key and the
+nearest one the word takes, and a value outside a fixed list (`/Align /centre`); `render` says
+nothing. `psanim api bars` lists what the word takes.
+
 ## A name I defined has the wrong value
 
 - **In the scene, `def` is per frame.** `/x x 1 add def` in `scene` does

@@ -958,7 +958,8 @@ the movie follows that has no events (below); for a `/Loop true` movie, a join w
 is larger than the steps beside it and than the film's other big steps; a blank
 frame where a storyboard beat starts, a transition into one ends, or a
 reel's clip starts; text with a character the font has
-no glyph for, text cut off at an edge, and type too small to read. Under
+no glyph for, text cut off at an edge, and type too small to read; an
+option a library word does not know (below). Under
 `--all`, also every local abrupt change. Notes (not problems): opening
 from or closing to the background; local abrupt changes in the default
 scan; frequent small changes taken as an effect; a join excused as a beat;
@@ -996,6 +997,17 @@ too. The warning gives how many and the top six values, not the procedure that l
 `count =` between the lines of setup, read with `psanim frame`, finds the
 line. A `clear` or `cleartomark` anywhere discards what is there on
 purpose, and is not reported.
+
+**An option a word does not know.** A library word draws and passes over a
+key of its options that it does not read, so `[1 2] << /Colour (red) >> bars`
+is not red and `render` says nothing. `check` names the word, the key and the
+nearest one the word takes, or all it takes; and the same for a value outside
+a fixed list (`/Align /centre`). It sees the calls made in setup and in the
+frames it draws. A dictionary may serve several words: a key that another
+word given the same keys takes, or that the movie's own text reads (`/Tint
+get`, `/Tint known`, or `Tint` with the dictionary open), is not remarked
+on. Which keys a word reads comes from the library's source, so a key it
+knows is never reported.
 
 **An event track with no events.** A movie that follows one (`/audio.beat
 tempo` or `/audio.beat 16 eventtime`, with `--audio` forgotten) still

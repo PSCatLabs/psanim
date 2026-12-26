@@ -2765,6 +2765,35 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         c.silent.note(&probe, &c.signals, false);
         push_answer(i, c.ask(probe))
     });
+    // - .optnotes? bool        whether anyone asks what options were given
+    reg(interp, ctx, ".optnotes?", |i, ctx| {
+        let on = ctx.borrow().note_options;
+        i.push_value(&Value::Bool(on))
+    });
+    // /word /Key v [names] .optval -     a value that is one of a few names
+    reg(interp, ctx, ".optval", |i, ctx| {
+        let names = i.pop_value()?;
+        let (v, key, word) = (i.pop_value()?, i.pop_value()?, i.pop_value()?);
+        if let (Value::Name(word), Value::Name(key), Value::Array(names)) = (word, key, names) {
+            ctx.borrow_mut()
+                .options_given
+                .value(&word, &key, &v, &names);
+        }
+        Ok(())
+    });
+    // /word [keys] .optkeys -  the keys of the options a library word got
+    reg(interp, ctx, ".optkeys", |i, ctx| {
+        let keys = i.pop_value()?;
+        let word = i.pop_value()?;
+        if let (Value::Name(word), Value::Array(keys)) = (word, keys) {
+            let names = keys.iter().filter_map(|k| match k {
+                Value::Name(n) => Some(n.to_string()),
+                _ => None,
+            });
+            ctx.borrow_mut().options_given.note(&word, names);
+        }
+        Ok(())
+    });
     // /name bpm .trackcount -> n    countnow, kick and one counts on an event
     // track (/name tempo); bpm is the tempo where the track does not say.
     for (word, read) in [
