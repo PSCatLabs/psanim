@@ -999,8 +999,8 @@ line. A `clear` or `cleartomark` anywhere discards what is there on
 purpose, and is not reported.
 
 **An option a word does not know.** A library word draws and passes over a
-key of its options that it does not read, so `<< /Colour (red) >> bars` is
-grey and `render` says nothing. `check` names the word, the key and the
+key of its options that it does not read, so `[1 2] << /Colour (red) >> bars`
+is not red and `render` says nothing. `check` names the word, the key and the
 nearest one the word takes, or all it takes; and the same for a value outside
 a fixed list (`/Align /centre`). It sees the calls made in setup and in the
 frames it draws. A dictionary may serve several words: a key that another

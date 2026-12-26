@@ -165,8 +165,8 @@ per frame, or `frame 0 eq { ... } if`).
 ## An option does nothing
 
 A library word passes over a key it does not know, and draws:
-`<< /Colour (red) >> bars` is not red. `check` names it (`did you mean
-/Role?`), and a value outside a fixed list (`/Align /centre`); `render` says
+`[1 2] << /Colour (red) >> bars` is not red. `check` names the key and the
+nearest one the word takes, and a value outside a fixed list (`/Align /centre`); `render` says
 nothing. `psanim api bars` lists what the word takes.
 
 ## A name I defined has the wrong value
