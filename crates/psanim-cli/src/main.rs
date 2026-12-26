@@ -225,29 +225,28 @@ fn usage(msg: impl Into<String>) -> Fail {
     Fail::Usage(msg.into())
 }
 
-fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    let json_errors = argv.iter().any(|a| a == "--json");
-    let Some(command) = argv.first() else {
-        out!("{HELP}");
-        return ExitCode::from(2);
-    };
-    let rest = &argv[1..];
-    if command == "mcp" {
-        return mcp::run(rest);
+/// Called by each command when its arguments have been read, before it does
+/// anything. It is `Ok` in the program. The test of the commands in the
+/// docs (`tests/unit/doc_commands.rs`) stops the command here.
+fn parsed() -> Result<(), Fail> {
+    #[cfg(test)]
+    if tests::doc_commands::parse_only() {
+        return Err(usage(tests::doc_commands::PARSED));
     }
-    // The commands that write outputs stop cleanly on Ctrl-C: no temporary
-    // file is left and no target is touched (#449). `frame`, `sheet` and
-    // `render` catch it once their program is read ([`program`]).
-    if command == "catalog" && rest.iter().any(|a| a == "--sheet") {
-        interrupt::install();
-    }
-    let result = match command.as_str() {
+    Ok(())
+}
+
+/// Run `command` with the arguments after its name; `mcp` has its own exit
+/// status and is not one of these.
+fn dispatch(command: &str, rest: &[String]) -> Result<(), Fail> {
+    match command {
         "help" | "--help" | "-h" => {
+            parsed()?;
             out!("{HELP}");
             Ok(())
         }
         "--version" | "version" => {
+            parsed()?;
             outln!("psanim {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
@@ -265,8 +264,27 @@ fn main() -> ExitCode {
         other => Err(usage(format!(
             "unknown command '{other}' (see `psanim help`)"
         ))),
+    }
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let json_errors = argv.iter().any(|a| a == "--json");
+    let Some(command) = argv.first() else {
+        out!("{HELP}");
+        return ExitCode::from(2);
     };
-    match result {
+    let rest = &argv[1..];
+    if command == "mcp" {
+        return mcp::run(rest);
+    }
+    // The commands that write outputs stop cleanly on Ctrl-C: no temporary
+    // file is left and no target is touched (#449). `frame`, `sheet` and
+    // `render` catch it once their program is read ([`program`]).
+    if command == "catalog" && rest.iter().any(|a| a == "--sheet") {
+        interrupt::install();
+    }
+    match dispatch(command, rest) {
         Ok(()) => {
             interrupt::exit_if_caught();
             // Which compiled-in libraries, catalog entries and visualizers
@@ -339,7 +357,9 @@ fn failure(fail: &Fail) -> (u8, serde_json::Value) {
 }
 
 fn parse(rest: &[String], known: &[&str]) -> Result<Common, Fail> {
-    Common::parse(rest, known).map_err(usage)
+    let c = Common::parse(rest, known).map_err(usage)?;
+    parsed()?;
+    Ok(c)
 }
 
 fn name_of(path: &Path) -> String {
@@ -1616,8 +1636,6 @@ fn hundredths(t: f64) -> f64 {
 }
 
 fn cmd_voice(rest: &[String]) -> Result<(), Fail> {
-    // Ctrl-C leaves no temporary file behind (#449).
-    interrupt::install();
     let (mut name, mut output, mut rate, mut opts) = (None, None, None, None);
     let (mut json_out, mut quiet) = (false, false);
     let mut args = rest.iter();
@@ -1654,6 +1672,9 @@ fn cmd_voice(rest: &[String]) -> Result<(), Fail> {
             n => return Err(usage(format!("voice takes one name, not also '{n}'"))),
         }
     }
+    parsed()?;
+    // Ctrl-C leaves no temporary file behind (#449).
+    interrupt::install();
     let Some(name) = name else {
         if json_out {
             let list: Vec<_> = psanim::voice::VOICES
@@ -3548,6 +3569,11 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The commands in the docs, against this program's parsing (#710).
+    pub mod doc_commands {
+        include!("../tests/unit/doc_commands.rs");
+    }
 
     /// A panic inside the engine is a normal failure: exit status 1 and a
     /// JSON error naming it, not an abort. Run in process, on this thread,
