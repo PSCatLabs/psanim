@@ -218,6 +218,7 @@
 % On a log axis ticks are decades (.logticks), each with the decimals it needs;
 % /Grid adds faint lines at 2 to 9 of each, and upright ones for a log x axis.
 /plotaxes {
+  dup /plotaxes .optnote
   .plot /yl get 1 index /YValues known and { dup /YValues get { /plotaxes .onlog pop } forall } if
   .plot /xl get 1 index /XValues known and { dup /XValues get { /plotaxes .onlog pop } forall } if
   32 dict begin
@@ -373,7 +374,7 @@
 %      /Count true   value labels count up as the bars grow (by default they
 %                    show the true value, fading in) >>
 %   [ [part ...] ... ] opts bars -   a bar of parts for each: see .partbars
-/bars { .plot /yl get { /bars .nobase } if 1 index .parted { /bars .partbars } { /bars .flatonly .plainbars } ifelse } bind def
+/bars { dup /bars .optnote .plot /yl get { /bars .nobase } if 1 index .parted { /bars .partbars } { /bars .flatonly .plainbars } ifelse } bind def
 /.plainbars {
   32 dict begin
     /bs-o exch def /bs-v exch def
@@ -431,6 +432,7 @@
 %   /step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi
 %                  frame eq { sound } { pop pop } ifelse } forall } def
 /barcues {
+  dup /barcues .optnote
   dup /Range known { dup /Range get } {
     .plot /yl get { [ .plot /y0 get .plot /y1 get /log ] } { [ .plot /y0 get .plot /y1 get ] } ifelse
   } ifelse /barcues .range                                      % values opts lo hi log?
@@ -469,7 +471,7 @@
 %      /Ranks [r ...]   the row each bar sits in (fractions slide between
 %                       rows): `values ranks` orders them largest first >>
 %   [ [part ...] ... ] opts hbars -   a row of parts for each: see .partbars
-/hbars { .plot /xl get { /hbars .nobase } if 1 index .parted { /hbars .partbars } { /hbars .flatonly .plainhbars } ifelse } bind def
+/hbars { dup /hbars .optnote .plot /xl get { /hbars .nobase } if 1 index .parted { /hbars .partbars } { /hbars .flatonly .plainhbars } ifelse } bind def
 /.plainhbars {
   32 dict begin
     /bs-o exch def /bs-v exch def
@@ -829,7 +831,7 @@
 %      /Grow u /Stagger 4 /Ease /cubic-out   the cells are filled one after another
 %      /Shape /square (or /disc)
 %      /Gap 0.15 (of the step from cell to cell)  /Size 2.6 vmin (the names) >>
-/waffle { 3 array astore { aload pop .waffle } /waffle .guarded } bind def
+/waffle { dup /waffle .optnote 3 array astore { aload pop .waffle } /waffle .guarded } bind def
 /.waffle {
   60 dict begin
     /wf-o exch def 4 /waffle .sized aload pop /wf-h exch def /wf-w exch def /wf-y exch def /wf-x exch def /wf-v exch def
@@ -938,7 +940,7 @@
 %      /Draw u /Decimals (as many as the ticks have; with /Fade, or a log
 %      scale, each its own) /Short false (true: 5k, 2M) /Prefix () /Suffix () /Size s >>
 %      On a log scale any /Minor above 1 is ticks at 2 to 9 of each decade.
-/ruler { 3 array astore { aload pop .ruler } /ruler .guarded } bind def
+/ruler { dup /ruler .optnote 3 array astore { aload pop .ruler } /ruler .guarded } bind def
 /.ruler {
   40 dict begin
     /ru-o exch def
@@ -1138,6 +1140,7 @@
 % [v ...] box opts donut -     a ring of shares, swept on clockwise from the top
 %   << /Grow u /Roles [ ... ] /Inner 0.62 /Gap 2 /Center (text) /CenterRole /fg >>
 /donut {
+  dup /donut .optnote
   24 dict begin
     /dn-o exch def
     aload pop /dn-h exch def /dn-w exch def /dn-y exch def /dn-x exch def
@@ -1176,6 +1179,7 @@
 % << /Y v (or /X v) /Label (text) /Draw u /Dash true /Role /muted /Size s >> plotrule -
 %                      a reference line across the frame at a data value
 /plotrule {
+  dup /plotrule .optnote
   dup /Y known { .plot /yl get { dup /Y get /plotrule .onlog pop } if }
                { .plot /xl get { dup /X get /plotrule .onlog pop } if } ifelse
   16 dict begin
@@ -1209,6 +1213,7 @@
 %   the axes, and a label on a leader.
 %   << /Label (text) /Side /ne /Draw u /Drop true /Role /accent /Radius r /Size s >>
 /plotmark {
+  dup /plotmark .optnote
   [ 3 index 3 index 2 array astore ] /plotmark .onplot
   16 dict begin
     /pm-o exch def /pm-y exch def /pm-x exch def
@@ -1326,7 +1331,7 @@
 %                   in at the line's end as the line completes)
 %      /Size 3 vmin /Face /title /Gap 1.2 x Size (between baselines)
 %      /Pad 0.7 x Size (from the line's end) /Leader true >>
-/serieslabels { 3 array astore { aload pop .serieslabels } /serieslabels .guarded } bind def
+/serieslabels { dup /serieslabels .optnote 3 array astore { aload pop .serieslabels } /serieslabels .guarded } bind def
 /.serieslabels {
   32 dict begin
     /lb-o exch def /lb-names exch def /lb-s exch def
@@ -1403,7 +1408,7 @@
 %      /XDecimals n (also write x before it, as fmtfixed does: a year; the
 %                    value is then read at x as written, so the pair is true)
 %      /Drop true /Readout true /Plate true (a backing under the readout, in /bg) >>
-/tracer { 3 array astore { aload pop .tracer } /tracer .guarded } bind def
+/tracer { dup /tracer .optnote 3 array astore { aload pop .tracer } /tracer .guarded } bind def
 /.tracer {
   32 dict begin
     /tr-o exch def /tr-x exch def /tr-p exch .aspoints def
@@ -1496,6 +1501,7 @@
 %      box's width; outside the box is clipped: for a window read on a fixed
 %      grid that slides by part of a step) >>
 /sparkline {
+  dup /sparkline .optnote
   dup /Range known { dup /Range get /sparkline .flatrange pop pop } if
   20 dict begin
     /sk-o exch def /sk-b exch def /sk-v exch def
@@ -1536,6 +1542,7 @@
 %      /Role /accent2 /NegRole /accent3 /Ground /surface (the colour bands rise from)
 %      /Mirror false (negatives from the bottom too) /Draw u (the part drawn, from the left) >>
 /horizon {
+  dup /horizon .optnote
   20 dict begin
     /hz-o exch def /hz-b exch def /hz-v exch def
     hz-v length 2 ge {
@@ -1581,6 +1588,7 @@
 %      values above zero) /Roles [ /surface /accent ] (low high, or
 %      low mid high) /Gap g /Draw u (columns brought in from the left) >>
 /heatmap {
+  dup /heatmap .optnote
   dup /Range known {
     dup /Range get /heatmap .range 3 1 roll pop pop
     dup { 3 index { { /heatmap .onlog pop } forall } forall } if
@@ -1650,6 +1658,7 @@
 %   << /Title (text) /Status role (a lamp at the top right) /Fill /surface
 %      /Size s (title size: a fifteenth of the card's width, at most a seventh of its height) /Pad p >>
 /panel {
+  dup /panel .optnote
   12 dict begin
     /pn-o exch def /pn-b exch def
     pn-b aload pop /pn-h exch def /pn-w exch def /pn-y exch def /pn-x exch def
@@ -1681,6 +1690,7 @@
 %      /DeltaSuffix (%) /DownIsGood false  /Spark [v ...] /SparkRange [lo hi] /SparkFrom 0 /SparkTo 1 (see sparkline's /From /To)
 %      /Fill /surface, or /threshold to colour the card instead of the number >>
 /stattile {
+  dup /stattile .optnote
   dup /SparkRange known { dup /SparkRange get /stattile .flatrange pop pop } if
   24 dict begin
     /st-o exch def /st-b exch def /st-v exch def
@@ -1729,6 +1739,7 @@
 %      /Thick 0.17 (of the radius) /Unit (%) /Decimals 0 /Short false /Label (text)
 %      /Track /line >>
 /dial {
+  dup /dial .optnote
   dup /Range known { dup /Range get /dial .flatrange pop pop } if
   28 dict begin
     /dl-o exch def /dl-b exch def /dl-v exch def

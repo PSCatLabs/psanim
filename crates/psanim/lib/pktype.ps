@@ -406,7 +406,16 @@ end
 % (text) box opts textlayout -> [ [ (line) x y ] ... ]
 %   opts is an alignment (/left /center /right) or a dictionary:
 %   << /Align /left /Leading 1.3 /VAlign /top >>   (/VAlign /top /middle /bottom)
-/textlayout { 0 .textlayout } bind def
+/textlayout { dup /textlayout .tlnote 0 .textlayout } bind def
+% /align|opts /word .tlnote -     for `check`: are these options .textlayout knows?
+/.tlnote {
+  2 copy .optnote exch                       % word opts
+  dup type /nametype eq { << /Align 3 -1 roll >> } if
+  dup type /dicttype eq {
+    1 index /Align 2 index /Align /left .opt [ /left /center /right ] .optvalue
+    1 index /VAlign 2 index /VAlign /top .opt [ /top /middle /bottom ] .optvalue
+  } if pop pop
+} bind def
 /.textlayout {           % (text) box opts track(ems) -> lines
   14 dict begin
     fontsize mul /tl-tk exch def
@@ -431,6 +440,7 @@ end
 } bind def
 % (text) box opts paragraph -     set the text in the box, wrapped
 /paragraph {
+  dup /paragraph .tlnote
   textlayout { aload pop moveto show } forall
 } bind def
 
@@ -796,6 +806,7 @@ end
 %     whose glyphs, words or lines (/lines) enter one after another; a
 %     /Track in the spec is counted when the text is wrapped and aligned
 /kineticparagraph {
+  3 index /kineticparagraph .tlnote
   /kineticparagraph .kn-tracked? .kn-track
   12 dict begin
     /kp-t exch def /kp-s exch def /kp-g exch def /kp-u exch def
@@ -863,6 +874,7 @@ end
 %     << /Size 30 /Role /body /Plate true /Karaoke false >>. With /Karaoke
 %     the words light up across the caption's time.
 /captions {
+  dup /captions .optnote
   16 dict begin
     /cp-o exch def /cp-box exch def
     /cp-size cp-o /Size 4.2 vmin .opt def
@@ -1330,6 +1342,7 @@ end
   end
 } bind def
 /morphruns {
+  dup /morphruns .optnote
   dup type /nametype eq 1 index type /dicttype eq or
     { 3 copy .mrerr } { 2 copy null .mrerr } ifelse
   dup null eq { pop } { /morphruns exch errordict exch get exec } ifelse
@@ -1590,20 +1603,22 @@ end
 %     whole device pixels); /Cards [ sections ... ]; /Final sections and
 %     /FinalGap; /Settle units over which the roll slows to its stop.
 /credits {
+  dup /credits .optnote
   .cr-prep begin .cr-frame end .cr-draw
 } bind def
 % sections opts offset creditsat -      the roll after it has moved `offset` units: for
 %     a caller who owns the clock (cards and /Settle are not applied)
 /creditsat {
+  1 index /creditsat .optnote
   3 1 roll .cr-prep begin
     /ca-off exch def
     Items Box 1 get ca-off add Snap { .cr-snap } if 1 Fade .cr-place
   end .cr-draw
 } bind def
 % sections opts creditsheight -> h     the height of the whole roll, final card included
-/creditsheight { .cr-prep /H get } bind def
+/creditsheight { dup /creditsheight .optnote .cr-prep /H get } bind def
 % sections opts creditsspeed -> units a second       (from /Speed, /Duration or the default)
-/creditsspeed { .cr-prep /Speed get } bind def
+/creditsspeed { dup /creditsspeed .optnote .cr-prep /Speed get } bind def
 % sections opts creditsduration -> seconds       cards, then the roll to its stop:
 %     the length to give the movie, or the scope of the roll
-/creditsduration { .cr-prep /Total get } bind def
+/creditsduration { dup /creditsduration .optnote .cr-prep /Total get } bind def

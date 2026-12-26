@@ -107,6 +107,7 @@ fn exercise(
     if let Some(w) = movie.setup_warnings().first() {
         return Err(format!("{what}: {w}"));
     }
+    movie.set_option_check(true);
     let frames = movie.meta().frames;
     let mut any_ink = false;
     // A pure movie is sampled across its length. One whose frames depend on
@@ -131,6 +132,10 @@ fn exercise(
     // `check`'s note on a misspelt parameter: none of these has one (#793).
     if let Some(n) = movie.param_notes().first() {
         return Err(format!("{what}: {n}"));
+    }
+    // Nor an option a library word does not know (#840).
+    if let Some(w) = movie.option_warnings(source).first() {
+        return Err(format!("{what}: {w}"));
     }
     if !any_ink {
         return Err(format!("{what}: every sampled frame is one flat colour"));
@@ -244,8 +249,13 @@ fn every_widget_leaves_a_balanced_setup() {
                     };
                     let param = psanim::Param::Number(compact);
                     options.params.insert("Compact".into(), param);
-                    let movie = Movie::load(&source, &options)
+                    let mut movie = Movie::load(&source, &options)
                         .unwrap_or_else(|e| panic!("{what}, /Compact {compact}: {e}"));
+                    movie.set_option_check(true);
+                    movie
+                        .render_frame(0)
+                        .unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert_eq!(movie.option_warnings(&source), [""; 0], "{what}");
                     assert_eq!(
                         movie.setup_warnings(),
                         Vec::<String>::new(),

@@ -68,6 +68,7 @@ mod listen;
 pub mod motion;
 mod ops;
 mod options;
+mod optnotes;
 mod pace;
 mod paint;
 mod param;
