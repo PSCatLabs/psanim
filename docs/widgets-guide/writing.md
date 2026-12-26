@@ -263,7 +263,9 @@ signalbank` and `/audio.wave.r 128 signalbank`, and says when
 **The two sizes.** A visualizer takes `/Compact 0 param`. With 1 it is
 the menu bar's view: `/Size [40 20]`, a transparent background, drawn
 in white only (the menu bar shows it as a template image, recoloured for
-light and dark menus). With 0 it is the panel: `/Size [360 180]` on a
+light and dark menus; with [`"brightness": "drawn"`](config.md#a-widget) in
+the config it is as faint as you draw it, so keep a quiet passage at
+about a third of full white or more). With 0 it is the panel: `/Size [360 180]` on a
 background of its own. The tests hold every file in the folder to these
 sizes.
 

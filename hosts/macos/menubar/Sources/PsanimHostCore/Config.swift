@@ -40,20 +40,35 @@ public struct SurfaceConfig: Decodable, Equatable {
     /// Menu bar only: draw as a template image (brightness becomes
     /// opacity; macOS tints it for a light or dark bar).
     public var template: Bool
+    /// A template image: what its opacity follows, each frame's own
+    /// brightest pixel (default) or the brightness as drawn.
+    public var brightness: TemplateBrightness
 
-    public init(height: Double? = nil, params: [String: ParamValue] = [:], template: Bool = false) {
+    public init(height: Double? = nil, params: [String: ParamValue] = [:], template: Bool = false,
+                brightness: TemplateBrightness = .relative) {
         self.height = height
         self.params = params
         self.template = template
+        self.brightness = brightness
     }
 
-    enum CodingKeys: String, CodingKey { case height, params, template }
+    enum CodingKeys: String, CodingKey { case height, params, template, brightness }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         height = try c.decodeIfPresent(Double.self, forKey: .height)
         params = try c.decodeIfPresent([String: ParamValue].self, forKey: .params) ?? [:]
         template = try c.decodeIfPresent(Bool.self, forKey: .template) ?? false
+        let named = try c.decodeIfPresent(String.self, forKey: .brightness)
+        guard let b = named.map(TemplateBrightness.init(rawValue:)) ?? .relative else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .brightness, in: c, debugDescription: "`brightness` is \"relative\" or \"drawn\"")
+        }
+        if named != nil && !template {
+            throw DecodingError.dataCorruptedError(
+                forKey: .brightness, in: c, debugDescription: "`brightness` is for a menu-bar view with `template: true`")
+        }
+        brightness = b
     }
 }
 

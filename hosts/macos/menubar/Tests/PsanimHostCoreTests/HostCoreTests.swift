@@ -202,6 +202,63 @@ private func processes(matching marker: String) -> String {
     #expect(waiting["clock"] == clock)
 }
 
+// MARK: template images
+
+/// Premultiplied white pixels at these opacities.
+private func whites(_ opacities: [UInt8]) -> Data { Data(opacities.flatMap { [$0, $0, $0, $0] }) }
+
+/// The opacities of a template image; its colour must be black.
+private func opacities(_ template: Data) -> [UInt8] {
+    let b = [UInt8](template)
+    #expect(stride(from: 0, to: b.count, by: 4).allSatisfy { b[$0] == 0 && b[$0 + 1] == 0 && b[$0 + 2] == 0 })
+    return stride(from: 3, to: b.count, by: 4).map { b[$0] }
+}
+
+/// Against its own brightest pixel, a frame drawn at half the brightness
+/// is the same picture; as drawn, it is half as opaque (#607).
+@Test func drawnBrightnessKeepsAFramesLoudness() {
+    let loud = whites([255, 128, 0]), soft = whites([128, 64, 0])
+    #expect(opacities(Template.pixels(loud, .relative)) == [255, 64, 0])
+    #expect(opacities(Template.pixels(soft, .relative)) == [255, 64, 0])
+    #expect(opacities(Template.pixels(loud, .drawn)) == [255, 128, 0])
+    #expect(opacities(Template.pixels(soft, .drawn)) == [128, 64, 0])
+}
+
+/// As drawn, a pixel does not change because another one flashes.
+@Test func drawnBrightnessTakesEachPixelAlone() {
+    let quiet = whites([100, 40]), flash = whites([100, 255])
+    #expect(opacities(Template.pixels(quiet, .relative))[0] == 255)
+    #expect(opacities(Template.pixels(flash, .relative))[0] == 39)
+    #expect(opacities(Template.pixels(quiet, .drawn))[0] == 100)
+    #expect(opacities(Template.pixels(flash, .drawn))[0] == 100)
+}
+
+@Test func drawnBrightnessIsExactForEveryWhite() {
+    let all = (0...255).map { UInt8($0) }
+    #expect(opacities(Template.pixels(whites(all), .drawn)) == all)
+}
+
+/// The default keeps a coloured ink at full strength (a clock's amber),
+/// and an empty frame empty.
+@Test func relativeBrightnessFillsTheInkOfAColouredWidget() {
+    #expect(opacities(Template.pixels(Data([200, 90, 0, 255, 0, 0, 0, 0]), .relative)) == [255, 0])
+    #expect(opacities(Template.pixels(Data([200, 90, 0, 255]), .drawn)) == [107])
+    #expect(opacities(Template.pixels(Data(count: 8), .relative)) == [0, 0])
+    #expect(Template.pixels(Data(), .relative).isEmpty)
+}
+
+@Test func brightnessIsReadFromTheMenuBarsBlock() throws {
+    func bar(_ block: String) throws -> SurfaceConfig {
+        let json = #"{"widgets": [{"name": "v", "entry": "e", "menubar": \#(block)}]}"#
+        return try HostConfig.parse(Data(json.utf8), baseDirectory: URL(fileURLWithPath: "/tmp")).widgets[0].menubar
+    }
+    #expect(try bar(#"{"template": true}"#).brightness == .relative)
+    #expect(try bar(#"{"template": true, "brightness": "relative"}"#).brightness == .relative)
+    #expect(try bar(#"{"template": true, "brightness": "drawn"}"#).brightness == .drawn)
+    #expect(throws: DecodingError.self) { try bar(#"{"template": true, "brightness": "bright"}"#) }
+    #expect(throws: DecodingError.self) { try bar(#"{"brightness": "drawn"}"#) }
+}
+
 // MARK: config
 
 @Test func configParses() throws {

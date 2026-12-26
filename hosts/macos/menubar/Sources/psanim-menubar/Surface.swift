@@ -355,7 +355,7 @@ final class Surface {
         }
         inflight = true
         let gen = generation
-        let template = kind == .menubar && surfaceConfig.template
+        let bar = kind == .menubar ? surfaceConfig : nil
         // Only a rendered picture can be kept: after an error the glyph is
         // shown, and the engine's last good frame may still stand (a busy
         // worker, an image that could not be made), so render.
@@ -405,7 +405,7 @@ final class Surface {
                 renderMs = (t1 - t0) * 1000
                 if wantReads { reads = FrameReadSummary(json: movie.frameReads()) }
                 if wantSounds { sounds = SoundEvent.parse(movie.sounds()) }
-                if template { f.pixels = Images.templatePixels(f) }
+                if let bar { f.pixels = Images.barPixels(f, bar) }
                 let img = Images.image(f)
                 imageMs = (CACurrentMediaTime() - t1) * 1000
                 if let img {

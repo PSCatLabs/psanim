@@ -60,7 +60,7 @@ cat >"$CONFIG" <<JSON
       "name": "visualizer",
       "source": "$(json "$SOURCE")",
       "fps": 30,
-      "menubar": { "template": true, "params": { "Compact": 1 } },
+      "menubar": { "template": true, "brightness": "drawn", "params": { "Compact": 1 } },
       "panel": { "height": 180 },
       "signals": { "audio": { "feed": "audio", "file": "$(json "$SONG")", "play": true, "loop": true } }
     }

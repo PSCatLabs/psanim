@@ -43,6 +43,18 @@ ifelse
 << /Gate gate >> audiorules
 
 /n 16 def
+% k height minibar  -     one of the menu bar's bars: a pixel and a half wide,
+%   which is whole pixels at 2x. At 1x (a device pixel a unit) its half
+%   pixel, on the left of an even bar and the right of an odd one, is drawn
+%   fainter than a half, so the gaps do not fill with grey (#607).
+/minibar {
+  /mh exch def /mk exch def
+  1 0 dtransform dup mul exch dup mul add sqrt 1.5 lt {
+    mk 2 mod 0 eq { mk 2.5 mul dup 1 add } { mk 2.5 mul dup 1.5 add exch 0.5 add } ifelse
+    1 1 mh rectfill
+    0.3 setalpha 1 1 mh rectfill 1 setalpha
+  } { mk 2.5 mul 0.5 add 1 1.5 mh rectfill } ifelse
+} def
 /scene {
   /live /audio.level hassignal def
   compact 1 eq {
@@ -50,7 +62,7 @@ ifelse
     0 1 n 1 sub {
       /k exch def
       /v live { k 4 0.04 bandheld } { 0 } ifelse def
-      k 2.5 mul 0.25 add 1 2 v 18 mul 1 max rectfill
+      k v 18 mul 1 max minibar
     } for
   } {
     % 16 x 16 + 15 x 4 = 316 of the 360, a gap a quarter of a bar

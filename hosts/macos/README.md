@@ -171,7 +171,7 @@ A widget:
 | `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. With `hold` the movie's time stops at its end (the catalog clocks declare 24 hours), but the widget is still asked for a frame at its `fps` with the new `clock` signal, so a clock on the signal keeps the time; a held movie that reads no clock and no changed feed sleeps in the engine. A clock that also animates on movie time wants `run`. A widget with a recorded signal always runs (see the recording paragraph below; a `system` feed records unless it says `"record": false`). |
 | `fps` | The most frames a second to draw, never above the movie's `/FPS`. |
 | `timeout_ms` | The wall-clock budget for a load and for each frame (default 1000). |
-| `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, and `template`. With `template: true` the frame becomes a template image: brightness becomes opacity, squared against the brightest pixel so the clock's faint unlit segments stay faint, and macOS tints it black or white to suit the bar. |
+| `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, `template` and `brightness`. With `template: true` the frame becomes a template image: brightness becomes opacity, and macOS tints it black or white to suit the bar. `brightness` says how: `"relative"` (the default) squares each pixel against the frame's own brightest, so any ink colour is solid and the clock's faint unlit segments stay faint; `"drawn"` keeps the brightness as drawn (white is opaque, in every frame), so a visualizer's soft passages are dimmer than its loud ones and its beats flash (#607). |
 | `panel` | `height` in points (default 120) and `params`, for the larger view. |
 | `place` | Where the widget is shown: `"menubar"` (the default), `"desktop"` (a window on the desktop, below other windows) or `"floating"` (above other windows), or a list: `["menubar", "desktop"]`. Desktop and floating exclude each other. |
 | `desktop` | The desktop or floating window, below. |
@@ -1615,6 +1615,28 @@ Xcode; Swift Testing ships with them), one external display at scale
   menu bar itself (nobody looked at the screen), another Space, a
   full-screen app, Mission Control, and a display at scale 2.
 
+- **Loudness in the menu bar** (#607), on an Apple M4, macOS 27.2.1. Every
+  visualizer's `Compact` view through `--render-once`, 31 frames over 2 s,
+  from one made-up piece (chords, kick, hats) at full level, 26 dB down
+  ("soft") and 40 dB down ("quiet"). The opacity of the brightest pixel,
+  averaged over the frames, at 2x, with `relative` and `main`'s movies,
+  then with `"brightness": "drawn"` and this version's:
+
+  | View | `relative`, loud / soft / quiet | `drawn`, loud / soft / quiet |
+  |---|---|---|
+  | `tunnel` | 1.00 / 1.00 / 1.00 | 0.99 / 0.60 / 0.37 |
+  | `waterfall` | 1.00 / 1.00 / 1.00 | 1.00 / 0.56 / 0.30 |
+  | `neon` | 1.00 / 1.00 / 1.00 | 1.00 / 0.88 / 0.77 |
+  | `starfield` | 1.00 / 1.00 / 1.00 | 1.00 / 0.91 / 0.83 |
+
+  Views that always hold a white pixel (`bars`, `spectrum`, the pets) show
+  loudness by shape, as before. When loud beats came in over a soft pad,
+  `waterfall`'s mean opacity went from 26% to 13% with `relative` and from
+  25% to 26% with `drawn`. The clock as drawn would have been fainter
+  (its brightest pixel is 0.78 of white), so `relative` stays the default:
+  the clock, pachinko, the build light and the eyes are byte-identical to
+  the old host's, 54 images. The app itself ran for 14 s with `--timer`
+  and a file; how macOS tints the picture in a real bar was not seen.
 - **Two hosts writing the positions file at once** (#232): two
   processes running the host's `PositionStore` (its sources compiled
   with a small driver, not the app, since the app writes the file only

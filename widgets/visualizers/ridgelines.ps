@@ -301,7 +301,7 @@ compact 1 eq {
   rlcrest
   gsave
     1 setgray
-    1 rlu 0.88 sub 0 max 0.12 div 1 min sub 1 rlu 0.6 mul sub mul rlborn mul setalpha
+    1 rlu 0.88 sub 0 max 0.12 div 1 min sub 1 rlu 0.6 mul sub 1.6 exp mul rlborn mul setalpha   % (the ones behind well fainter, #607)
     0.9 setlinewidth 1 setlinejoin
     stroke
   grestore
