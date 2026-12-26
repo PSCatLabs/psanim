@@ -14,7 +14,7 @@ working directory.
 | Command | Does |
 |---|---|
 | `info` | Prints what the program declares: canvas, output size, duration, frames, mode, seed, parameters. |
-| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start, transition end and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
+| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start, transition end and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, two texts that show through each other, and timings. |
 | `watch` | Shows the movie in a page on this machine that follows the file: save, and the new version is drawn where the old one was ("`watch`, in detail", below). |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
@@ -1222,6 +1222,38 @@ outer one leaves the box as it was), its em scaled with it. Text projected `onpl
 judged. A stateful
 or persistent movie's text is what the frame and the ticks run to reach it
 drew.
+
+**Two texts that show through each other** (#745) get a note: two headings
+that cross-fade in one place for half a second, a label left under another.
+It names both strings, the frames and times, and the `psanim sheet` command
+that shows them. The boxes of the frames `check` draws (all of them, not
+only the samples) say which strings lie over each other. A box does not say
+whether its text can be seen, so a second copy of the movie draws such a
+frame again, 480 pixels wide, with one string left out, then the other, then
+both: what changes is each one's ink, however it is faded, covered, clipped
+or moved. A pair is noted when, for 0.17 s on end (and three frames at
+least), each ink differs from what is behind it by a quarter of full scale
+or more, the weaker is at least 0.4 of the stronger, enough of each is in
+sight where they meet (ink in 0.6 of the rows its lower-case letters fill
+and in 0.4 of the columns, so not a text a plate hides but for its feet),
+and glyphs of the two cross. That time is looked at frame by frame; how far
+the overlap goes on after it is found by steps. A straight cross-fade of 0.5 s is over that and one of 0.3 s is under.
+
+The default check finds these too, not only `--all`: from a frame that drew
+both strings it looks further, to where one takes over from the other. It
+takes half a second at most, out of what the scan for pops left of its 4 s
+(with `--all`, 4 s of its own; with `--sweep N`, no limit), and looks at 12
+pairs at most, those in the fewest frames first; where that is not all of
+them, `--all` may find more. A movie with no strings over each other pays
+nothing. `--json` has `overlap_scan`: the
+pairs found, how many were looked at, and the milliseconds.
+
+It rather misses a case than is wrong. Not noted: one string drawn twice or
+in parts (a shadow, an outline, a glow), a string that changes a few
+characters in place (a clock), strings of fewer than three letters or digits
+(type set a glyph at a time), a text 2.5 times the other's size, text drawn
+as outlines (`onplane`, `charpath`) or by `kshow`, a movie with a `step` or
+`/Persist`, and an overlap in a stretch none of the frames drawn come near.
 
 Four more rules keep intended motion out of the report. A spike with
 another spike within three tiles in the pair before or after is motion

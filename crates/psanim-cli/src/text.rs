@@ -133,7 +133,7 @@ const LIST: usize = 5;
 
 /// The string as a warning shows it: `?` for a character with no glyph,
 /// long ones cut.
-fn shown(text: &str) -> String {
+pub fn shown(text: &str) -> String {
     let t: String = text.trim().replace('\u{FFFD}', "?");
     if t.chars().count() > 40 {
         format!("{}...", t.chars().take(37).collect::<String>())

@@ -13,6 +13,7 @@ use psanim::{Movie, raster};
 
 use crate::Fail;
 use crate::moving::Look;
+use crate::overlap::Suspects;
 
 /// Consecutive frames rendered for one chunk of the sweep.
 const CHUNK: u64 = 24;
@@ -97,6 +98,8 @@ pub struct Scanner {
     motions: BTreeMap<u64, f64>,
     judged: BTreeSet<u64>,
     spikes: BTreeMap<u64, Pop>,
+    /// The strings that lay over each other in the frames of a pure movie.
+    pub suspects: Suspects,
 }
 
 /// What a scan found, after the judgements that need neighbours in time.
@@ -135,6 +138,7 @@ impl Scanner {
             motions: BTreeMap::new(),
             judged: BTreeSet::new(),
             spikes: BTreeMap::new(),
+            suspects: Suspects::default(),
         }
     }
 
@@ -183,6 +187,9 @@ impl Scanner {
         raster::flatten_onto(frame.premultiplied, self.matte, &mut flat);
         let mut millis = started.elapsed().as_secs_f64() * 1e3;
         let text = movie.frame_text();
+        if !self.sequential {
+            self.suspects.add(index, &text);
+        }
         if self.sequential {
             millis /= movie.last_frame_ticks().max(1) as f64;
         }
