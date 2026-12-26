@@ -167,6 +167,7 @@ page's thread, as where Workers are missing; there only the step budget
 | `wasm` | URL of `psanim.wasm` (default: beside `player.js`) |
 | `thread` | `worker` (default) or `main` |
 | `timeout` | milliseconds for an open or a frame in a Worker (default 5000) |
+| `alt` | what a screen reader reads for the picture (default: the movie's `/Title`); `alt=""` marks it decorative |
 | `audio` | URL of the film's soundtrack, whose clock drives the film (below) |
 | `signals` | URL of a signals CSV, the movie's signals and events (below) |
 | `sound` | play the movie's `/Cues` with Web Audio (on with `audio` too) |
