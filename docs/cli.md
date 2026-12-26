@@ -248,6 +248,13 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
   file that was there stays. It waits for five minutes of ffmpeg's own
   progress reports that all say the same, so a slow machine or a long
   film is not stopped. A video written in place (a FIFO) is not watched.
+- The other runs of ffmpeg and ffprobe that a command waits for have the
+  same five minutes (#826): reading a soundtrack or a file of a `--sounds`
+  map, the passes of `--loudness` and the measure of the film, and
+  `analyze`. The time counts only while nothing new comes, neither sound nor
+  a report that has moved, so a long song on a slow machine is read to its
+  end; a soundtrack that is skipped into gets the skipped sound's length on
+  top. The error names the file or the pass (exit 3).
 - With `--json` the result has `"audio"`: the file, `"codec"` (`aac`,
   `opus`, `pcm_s16le` or `flac`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
   time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
