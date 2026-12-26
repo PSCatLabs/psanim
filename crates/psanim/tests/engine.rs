@@ -1046,6 +1046,55 @@ fn path_operators() {
 }
 
 #[test]
+fn resampling_counts_its_work_against_the_frame_budget() {
+    // 500 curves of 200 chords: 100,000 edges, in few interpreter steps.
+    let scene = |op: &str| {
+        format!(
+            "{HEAD}/scene {{ newpath 0 0 moveto
+               500 {{ 0 900 900 -900 0 0 curveto }} repeat {{ {op} }} stopped pop clear }} def"
+        )
+    };
+    let steps = |op: &str, max: u64| {
+        let mut opts = Options::default();
+        opts.budget.frame = psanim::Limits::none().with_max_steps(max);
+        let mut m = Movie::load(&scene(op), &opts).unwrap();
+        m.render_frame(0)
+            .map(|_| ())
+            .map(|()| m.last_frame_steps())
+            .map_err(|e| (e.kind.clone(), e.limit))
+    };
+    for word in ["resamplepath", "resampleeach"] {
+        // Flattened, walked once, and a point each: not 20,000 walks.
+        let work = (100_000 + 100_000 + 20_000) / 16;
+        let with = steps(&format!("20000 {word}"), 1_000_000).unwrap();
+        let without = steps("20000", 1_000_000).unwrap();
+        let took = with - without;
+        assert!((work - 100..work + 200).contains(&took), "{word}: {took}");
+        // A cap the rest of the frame keeps to stops the word, and the
+        // program cannot catch it.
+        assert!(without < 9_000, "{without}");
+        assert!(steps("20000", 9_000).is_ok());
+        assert_eq!(
+            steps(&format!("20000 {word}"), 9_000),
+            Err(("limitexceeded".into(), Some("steps"))),
+            "{word}"
+        );
+        // Too many points is an error of its own, before any work.
+        for n in [1, 20_001, 2_000_000_000] {
+            let e = Movie::load(
+                &scene("").replace("{  } stopped pop", &format!("{n} {word}")),
+                &Options::default(),
+            )
+            .unwrap()
+            .render_frame(0)
+            .unwrap_err();
+            assert_eq!(e.kind, "rangecheck", "{n} {word}");
+            assert!(e.hint.unwrap().contains("between 2 and 20000"));
+        }
+    }
+}
+
+#[test]
 fn alignpath_turns_an_outline_to_its_best_start_and_sense() {
     // The same square, started at another corner and walked the other way:
     // aligned, the morph does not move a point at all.

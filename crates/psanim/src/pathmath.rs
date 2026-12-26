@@ -4,6 +4,8 @@
 //! lists in user space. The operators in [`crate::ops`] read the current path
 //! from the interpreter, call into this module, and write the result back.
 
+use std::convert::Infallible;
+
 use pscat::host::PathSegment;
 
 /// One subpath as a polyline: its points, and whether `closepath` ended it
@@ -39,9 +41,53 @@ fn lerp(a: (f64, f64), b: (f64, f64), u: f64) -> (f64, f64) {
     (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u)
 }
 
+/// Counts items of work and hands them to a host's check in batches, so a
+/// long loop can stop on an interpreter's limits: `check(items)` every
+/// [`Meter::BATCH`] items and for what is left at the end.
+pub(crate) struct Meter<F> {
+    items: u64,
+    check: F,
+}
+
+impl<E, F: FnMut(u64) -> Result<(), E>> Meter<F> {
+    pub(crate) const BATCH: u64 = 4096;
+
+    pub(crate) fn new(check: F) -> Self {
+        Meter { items: 0, check }
+    }
+
+    fn add(&mut self, items: u64) -> Result<(), E> {
+        self.items += items;
+        if self.items >= Self::BATCH {
+            self.finish()?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), E> {
+        (self.check)(std::mem::take(&mut self.items))
+    }
+}
+
+/// A [`Meter`] for a caller with no limits.
+fn unlimited() -> Meter<impl FnMut(u64) -> Result<(), Infallible>> {
+    Meter::new(|_| Ok(()))
+}
+
 /// Flatten a path into polylines. `tolerance` is the chord length, in user
 /// units, a curve is cut into (each curve gets between 4 and 200 chords).
 pub fn flatten(path: &[PathSegment], tolerance: f64) -> Vec<Poly> {
+    let Ok(polys) = flatten_metered(path, tolerance, &mut unlimited());
+    polys
+}
+
+/// [`flatten`], an item of work for every segment and every chord of a
+/// curve, counted before the chords are made.
+pub(crate) fn flatten_metered<E, F: FnMut(u64) -> Result<(), E>>(
+    path: &[PathSegment],
+    tolerance: f64,
+    meter: &mut Meter<F>,
+) -> Result<Vec<Poly>, E> {
     let tol = if tolerance.is_finite() && tolerance > 0.0 {
         tolerance
     } else {
@@ -51,6 +97,7 @@ pub fn flatten(path: &[PathSegment], tolerance: f64) -> Vec<Poly> {
     let mut cur: Option<Poly> = None;
     let mut start = (0.0, 0.0);
     for seg in path {
+        meter.add(1)?;
         match *seg {
             PathSegment::MoveTo(x, y) => {
                 out.extend(cur.take().filter(|p| p.points.len() > 1));
@@ -71,6 +118,7 @@ pub fn flatten(path: &[PathSegment], tolerance: f64) -> Vec<Poly> {
                     let ctrl =
                         dist(p0, (x1, y1)) + dist((x1, y1), (x2, y2)) + dist((x2, y2), (x3, y3));
                     let n = ((ctrl / tol).ceil() as usize).clamp(4, 200);
+                    meter.add(n as u64)?;
                     for i in 1..=n {
                         let t = i as f64 / n as f64;
                         let mt = 1.0 - t;
@@ -104,7 +152,8 @@ pub fn flatten(path: &[PathSegment], tolerance: f64) -> Vec<Poly> {
         }
     }
     out.extend(cur.filter(|p| p.points.len() > 1));
-    out
+    meter.finish()?;
+    Ok(out)
 }
 
 pub fn total_length(polys: &[Poly]) -> f64 {
@@ -224,10 +273,60 @@ pub fn trim_each(polys: &[Poly], u0: f64, u1: f64) -> Vec<PathSegment> {
 /// path whose subpaths are all closed is sampled as a loop (no repeated end
 /// point).
 pub fn resample(polys: &[Poly], n: usize) -> Vec<f64> {
+    let Ok(out) = resample_metered(polys, n, &mut unlimited());
+    out
+}
+
+/// [`resample`], an item of work for every edge passed and every point
+/// (#674). The samples come in order along the path, so one walk over the
+/// edges serves them all: each is what [`point_at`] gives at its arc length,
+/// but for the rounding of the lengths before it (`point_at` takes them off
+/// one by one; here they are summed as [`total_length`] sums them).
+pub(crate) fn resample_metered<E, F: FnMut(u64) -> Result<(), E>>(
+    polys: &[Poly],
+    n: usize,
+    meter: &mut Meter<F>,
+) -> Result<Vec<f64>, E> {
     let total = total_length(polys);
     let looped = !polys.is_empty() && polys.iter().all(|p| p.closed);
+    let Some(&start) = polys.first().and_then(|p| p.points.first()) else {
+        return Ok(Vec::new());
+    };
     let mut out = Vec::with_capacity(n * 2);
+    // The last edge's `to` is its subpath's length to the bit, so a sample
+    // at a subpath's end stays on it.
+    struct Edge {
+        a: (f64, f64),
+        b: (f64, f64),
+        len: f64,
+        /// The arc length its subpath starts at, and its own two ends within
+        /// the subpath.
+        base: f64,
+        from: f64,
+        to: f64,
+    }
+    let mut before = 0.0;
+    let mut edges = polys.iter().flat_map(|poly| {
+        let (base, mut from) = (before, 0.0);
+        before += poly.length();
+        poly.edges().map(move |(a, b)| {
+            let len = dist(a, b);
+            let e = Edge {
+                a,
+                b,
+                len,
+                base,
+                from,
+                to: from + len,
+            };
+            from = e.to;
+            e
+        })
+    });
+    let mut edge: Option<Edge> = None;
+    let mut last = start;
     for i in 0..n {
+        meter.add(1)?;
         let u = if looped {
             i as f64 / n as f64
         } else if n > 1 {
@@ -235,11 +334,30 @@ pub fn resample(polys: &[Poly], n: usize) -> Vec<f64> {
         } else {
             0.0
         };
-        if let Some((x, y, _)) = point_at(polys, u * total) {
-            out.extend([x, y]);
-        }
+        let s = u * total;
+        let s = if s.is_nan() { 0.0 } else { s.clamp(0.0, total) };
+        // On to the first edge that reaches s: at a corner, the edge that
+        // ends there. Edges of no length are passed over.
+        let point = loop {
+            if let Some(e) = &edge {
+                let along = s - e.base;
+                if e.len > 0.0 && along <= e.to {
+                    break lerp(e.a, e.b, ((along - e.from) / e.len).clamp(0.0, 1.0));
+                }
+            }
+            meter.add(1)?;
+            edge = edges.next();
+            match &edge {
+                Some(e) if e.len > 0.0 => last = e.b,
+                Some(_) => {}
+                // Rounding left a sliver past the last edge: its end.
+                None => break last,
+            }
+        };
+        out.extend([point.0, point.1]);
     }
-    out
+    meter.finish()?;
+    Ok(out)
 }
 
 /// Twice the signed area of the polygon `[x0, y0, x1, y1, ...]`: positive
@@ -437,6 +555,111 @@ mod tests {
             vec![0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0]
         );
         assert!(resample(&[], 4).is_empty());
+    }
+
+    /// `resample` as it was before #674: a walk from the start for every
+    /// sample. The reference for the one walk.
+    fn resample_by_walks(polys: &[Poly], n: usize) -> Vec<f64> {
+        let total = total_length(polys);
+        let looped = polys.iter().all(|p| p.closed);
+        let last = if looped { n } else { n - 1 } as f64;
+        (0..n)
+            .filter_map(|i| point_at(polys, i as f64 / last * total))
+            .flat_map(|(x, y, _)| [x, y])
+            .collect()
+    }
+
+    /// How many numbers differ in any bit, and by how much at most.
+    fn differ(a: &[f64], b: &[f64]) -> (usize, f64) {
+        assert_eq!(a.len(), b.len());
+        a.iter().zip(b).fold((0, 0.0), |(k, d), (x, y)| {
+            (
+                k + usize::from(x.to_bits() != y.to_bits()),
+                (x - y).abs().max(d),
+            )
+        })
+    }
+
+    #[test]
+    fn one_walk_gives_the_points_a_walk_for_each_gave() {
+        // Whole lengths: the same to the bit, on corners and on the ends of
+        // subpaths too, open and closed, with an edge of no length.
+        let whole = |closed: bool| {
+            let mut p = Vec::new();
+            for k in 0..3 {
+                let x = 50.0 * f64::from(k);
+                p.extend([
+                    MoveTo(x, 0.0),
+                    LineTo(x + 8.0, 6.0),
+                    LineTo(x + 8.0, 6.0),
+                    LineTo(x + 8.0, 16.0),
+                    LineTo(x + 20.0, 16.0),
+                ]);
+                p.extend(closed.then_some(Close));
+            }
+            flatten(&p, 1.0)
+        };
+        for closed in [false, true] {
+            let polys = whole(closed);
+            for n in [2, 3, 4, 7, 49, 97, 193] {
+                let (a, b) = (resample(&polys, n), resample_by_walks(&polys, n));
+                assert_eq!(differ(&a, &b).0, 0, "closed {closed}, {n} points");
+            }
+        }
+        // Lengths that round: within a hair, on no other subpath.
+        let k = 55.228_474_983;
+        let round = |x: f64| {
+            [
+                MoveTo(x + 100.0, 0.0),
+                CurveTo(x + 100.0, k, x + k, 100.0, x, 100.0),
+                LineTo(x - 33.3, 7.7),
+                Close,
+            ]
+        };
+        let polys = flatten(&[round(0.0), round(400.0), round(800.0)].concat(), 1.0);
+        for n in [2, 3, 6, 9, 192, 1000, 20_000] {
+            let (_, d) = differ(&resample(&polys, n), &resample_by_walks(&polys, n));
+            assert!(d < 1e-9, "{n} points: {d:e}");
+        }
+        // Paths with no length at all.
+        let dot = vec![Poly {
+            points: vec![(3.0, 4.0), (3.0, 4.0)],
+            closed: false,
+        }];
+        assert_eq!(resample(&dot, 2), [3.0, 4.0, 3.0, 4.0]);
+        assert_eq!(resample(&dot, 2), resample_by_walks(&dot, 2));
+    }
+
+    #[test]
+    fn work_grows_with_the_path_plus_the_points_and_stops_when_told() {
+        // A walk from the start for every point would be 2e9 edges.
+        let (edges, n) = (100_000, 20_000);
+        let zigzag = vec![Poly {
+            points: (0..=edges)
+                .map(|i| (f64::from(i), f64::from(i % 2)))
+                .collect(),
+            closed: false,
+        }];
+        let mut items = 0;
+        let mut meter = Meter::new(|k| {
+            items += k;
+            Ok::<(), ()>(())
+        });
+        let out = resample_metered(&zigzag, n, &mut meter).unwrap();
+        assert_eq!(out.len(), 2 * n);
+        let most = edges as u64 + n as u64 + 1;
+        assert!((n as u64..=most).contains(&items), "{items} items");
+        // Curves are counted before their chords are made: a check that
+        // fails is asked no more, a batch or so after its limit.
+        let mut path = vec![MoveTo(0.0, 0.0)];
+        path.resize(1001, CurveTo(0.0, 900.0, 900.0, -900.0, 0.0, 0.0));
+        let mut items = 0;
+        let mut meter = Meter::new(|k| {
+            items += k;
+            if items > 10_000 { Err(()) } else { Ok(()) }
+        });
+        assert_eq!(flatten_metered(&path, 1.0, &mut meter), Err(()));
+        assert!(items < 10_000 + 2 * Meter::<fn(u64) -> Result<(), ()>>::BATCH);
     }
 
     #[test]
