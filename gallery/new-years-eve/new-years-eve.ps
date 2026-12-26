@@ -178,15 +178,22 @@
 
 /veil { 0.5 mul setalpha 0.02 0.02 0.08 setrgbcolor 0 0 1280 720 rectfill 1 setalpha } def   % how far (0 to 1)
 
+% `cachedlayer` keeps a picture under its key and the state it is called in, so
+% the state is always this one: else a colour left by the ball made it again.
+/plain { 0 setgray 1 setalpha 1 setlinewidth } def
+/steady { % key proc: draw, and keep the picture while nothing in it changes (dm is not fading)
+  dm 1 eq dm 0.5 eq or { plain cachedlayer } { exch pop exec } ifelse } def
+
 % the year on the tower: dark until midnight, then lit
 /yearsign { % t dim
   /dm exch def /lit exch 0 ge def
   year 0 gt {
+    [/sign lit dm] {
     /yr year 8 string cvs def
     lit { 1 0.80 0.35 setrgbcolor 0.018 dm mul setalpha                       % its light on the wall
           0 1 19 { /g exch def gsave polex 114 translate 1.5 1 scale newpath 0 0 g 2.6 mul 8 add 0 360 arc fill grestore } for 1 setalpha } if
     lit { 1 0.90 0.55 } { 0.20 0.18 0.32 } ifelse 3 { dm mul 3 1 roll } repeat setrgbcolor
-    yr polex 98 46 sayat } if } def
+    yr polex 98 46 sayat } steady } if } def
 
 % ---- the ball: facets of a turning sphere ------------------------------------
 /ballat { % t -> y
@@ -198,8 +205,9 @@
   /dm exch def /bt2 exch def /party bt2 0 ge def
   gsave polex bt2 ballat translate
     % its light in the air
-    party { 1 0.80 0.95 } { 0.62 0.80 1 } ifelse setrgbcolor
-    0 1 23 { /g exch def party { 0.022 } { 0.014 } ifelse dm mul setalpha newpath 0 0 ballr 2 g g mul 0.17 mul add add 0 360 arc fill } for
+    /glow { party { 1 0.80 0.95 } { 0.62 0.80 1 } ifelse setrgbcolor
+    0 1 23 { /g exch def party { 0.022 } { 0.014 } ifelse dm mul setalpha newpath 0 0 ballr 2 g g mul 0.17 mul add add 0 360 arc fill } for } def
+    party { [/glow dm] { glow } steady } { glow } ifelse        % after midnight the ball stands still
     1 setalpha 0.12 0.16 0.34 setrgbcolor newpath 0 0 ballr 0 360 arc fill
     /tw bt2 4 mul floor cvi def                       % it glitters four times a second
     /spin bt2 24 mul 30 fmod def /turn bt2 24 mul 30 div floor cvi def
@@ -291,9 +299,6 @@
 /rise 2.4 def /apart 0.075 def               % seconds a balloon takes to come up, and between one and the next
 /settled 6.4 def                             % and until it is still
 
-% `cachedlayer` keeps a picture under its key and the state it is called in, so
-% the state is always this one: else a colour left by the ball made it again.
-/plain { 0 setgray 1 setalpha 1 setlinewidth } def
 /balloon { % b: draw one, at rest in its place
   /bl exch def
   plain [ bl /id get ] {
@@ -349,7 +354,7 @@ motions /aloft { pop pose } put
   [/night back 1 ge] { night back 1 ge { 1 veil } if } cachedlayer
   back 0 gt back 1 lt and { back veil } if
   /since 1e6 def  bursts { t exch sub dup 0 ge { /since exch def } { pop } ifelse } forall
-  since 1.5 lt {                              % the sky lights up with each shell
+  since 0.95 lt {                             % the sky lights up with each shell
     0.75 0.55 1 setrgbcolor since -3 mul 2.718 exch exp t 2.5 lt { 0.13 } { 0.06 } ifelse mul setalpha
     0 0 1280 720 rectfill 1 setalpha } if
   t 1 back 0.5 mul sub yearsign

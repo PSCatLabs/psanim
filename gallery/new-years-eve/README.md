@@ -97,17 +97,16 @@ At 1280 by 720, on an Apple M-series laptop with other work running:
 
 | | `psanim bench`, one thread | The widget in headless Chromium |
 |---|---|---|
-| Counting | 7 ms | 9 ms (17 at most) |
-| Midnight: shells, confetti, the year | 21 ms | 28 ms (33 at most) |
-| Balloons rising, the tune | 13 ms | 20 ms (32 at most) |
-| Every balloon up, at rest | 9 ms | 11 ms (15 at most) |
+| Counting | 7 ms | 10 ms (14 at most) |
+| Midnight: shells, confetti, the year | 19 ms | 25 ms (30 at most) |
+| Balloons rising, the tune | 12 ms | 16 ms (32 at most) |
+| Every balloon up, at rest | 7 ms | 10 ms (12 at most) |
 
-A frame at 30 a second has 33 ms. The browser column is the
-widget above at `scale="1"`, 30 frames a second throughout except in the
-seconds after midnight, where it drew 28. In a box 960 pixels wide midnight
-took 21 ms. Without `scale`, 1280 wide on a Retina screen (2560 by 1440
-pixels), it fell to 12 to 15 frames a second after midnight. The figures are
-medians, of balloons already made.
+A frame at 30 a second has 33 ms. The figures are medians, of balloons
+already made. The browser column is the widget above at `scale="1"`, which
+drew 29 to 30 frames a second throughout. Without `scale`, 1280 wide on a
+Retina screen (2560 by 1440 pixels), an earlier version of it fell to 12 to 15
+frames a second after midnight.
 
 ## Licences and credits
 
