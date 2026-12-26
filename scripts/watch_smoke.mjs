@@ -151,7 +151,7 @@ function spy(fps) {
     window.__player = this.context;
     const frame = Number(document.getElementById("scrub").value) + Math.round((when - this.context.currentTime) * fps);
     const which = Math.round(this.__to.gain.value * 10);
-    this.__step = { which, frame, round: window.__round, at: this.context.currentTime, when, seconds: this.buffer.duration };
+    this.__step = { which, frame, round: window.__round, at: this.context.currentTime, when, seconds: this.buffer.duration, lasts: Math.min(this.buffer.duration, rest[1] ?? Infinity) };
     window.__steps.push(this.__step);
     return start.call(this, when, ...rest);
   };
@@ -740,6 +740,53 @@ Object.assign(CHECKS, {
     });
   },
 
+  "a pause where the clock is ahead of the sounds it has been told of loses none": async (browser, edit) => {
+    // The check above meets this only by luck: here no frame that sounds
+    // comes until the film has been paused past the first of them.
+    const beats = [10, 11, 12, 13, 14, 15, 16, 17];
+    const once = async () => {
+      let go;
+      const held = new Promise((done) => (go = done));
+      const frames = async (route) => {
+        if (Number(new URL(route.request().url()).searchParams.get("k")) >= beats[0]) await held;
+        await route.continue().catch(() => {});
+      };
+      return watching(browser, { text: sounding(RED, { beats }), edit, frames }, async (w) => {
+        await w.shows(RED);
+        await w.scrub(0);
+        await w.shows(RED, 0);
+        // The clock goes on for a quarter of a second without a picture.
+        const past = beats[0] + 2;
+        const { at, round } = await w.page.evaluate(async ({ past, wait }) => {
+          const scrub = document.getElementById("scrub");
+          const play = document.getElementById("play");
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const round = window.__round;
+          const from = performance.now();
+          play.click();
+          while (Number(scrub.value) < past && performance.now() - from < wait) await new Promise(requestAnimationFrame);
+          play.click();
+          return { at: Number(scrub.value), round };
+        }, { past, wait: WAIT });
+        must(at >= past, `the clock came to frame ${at}, not ${past}`);
+        const n = (await w.steps()).length;
+        must(n === 0, `${n} sounds before their frames came`);
+        // The frame under the playhead brings word of those before it.
+        go();
+        await w.shows(RED, at);
+        const gap = await w.playTo(n, beats.length, true);
+        // In this round: lost, they would come in the next.
+        const heard = await w.page.evaluate((r) => window.__begun(0).filter((s) => s.round === r).map((s) => s.which).join(), round);
+        return { at, gap, heard };
+      });
+    };
+    // A page held up while the clock runs goes too far past them: look again.
+    let r;
+    for (let i = 0; i < 5 && !(r?.gap < 200 && r.at < beats.at(-1) + 3); i++) r = await once();
+    must(r.heard === "1,2,3,4,5,6,7,8", `heard ${r.heard}, paused at frame ${r.at}`);
+    return `paused at frame ${r.at}`;
+  },
+
   "a round does not begin before the last one's sounds are here": async (browser, edit) => {
     // Slow in its last frames only, which sound.
     const text = sounding(RED, { beats: [111, 112, 113, 114, 115, 116, 117, 118] });
@@ -752,6 +799,25 @@ Object.assign(CHECKS, {
       const eight = await w.until("eight sounds", async () => (await w.steps(n)).length >= 8 && (await w.steps(n)).slice(0, 8));
       const heard = eight.map((s) => s.which).join();
       must(heard === "1,2,3,4,5,6,7,8", `the sounds of the last frames: ${heard}`);
+    });
+  },
+
+  "a step's sound ends with the film": async (browser, edit) => {
+    // 1.5 s of sound, a quarter of a second before the end.
+    const last = FRAMES - 8;
+    return watching(browser, { text: sounding(RED, { beats: [last] }), edit }, async (w) => {
+      await w.shows(RED);
+      await w.scrub(last - 20);
+      await w.shows(RED, last - 20);
+      const n = (await w.steps()).length;
+      await w.page.locator("#play").click();
+      const [s] = await w.until("the sound", async () => {
+        const s = await w.steps(n);
+        return s.length > 0 && s;
+      });
+      must(s.seconds > 1.4, `not the long sound: ${JSON.stringify(s)}`);
+      must(s.lasts < 9.5 / FPS && s.lasts > 6 / FPS, `it rings ${s.lasts} s`);
+      return `${s.lasts.toFixed(3)} s of ${s.seconds} s`;
     });
   },
 
@@ -927,9 +993,10 @@ const LATE = "sounds whose samples come late keep their distance";
 const ONCE = "a step's sounds play as the film comes to them, once a round";
 const AGAIN = "a step's sounds are not played again by a pause, the slider or a save";
 const LAST = "a round does not begin before the last one's sounds are here";
-const BEHIND = "a pause while the simulation is behind loses no sound";
+const AHEAD = "a pause where the clock is ahead of the sounds it has been told of loses none";
 const TICK = "a save between two sounds of one tick plays the second, and only that";
 const END = "a save in the last frame plays what the new version has after it";
+const PAST = "a step's sound ends with the film";
 const RATE = "a save that changes the frame rate loses no sound and doubles none";
 const SLOW = "a simulation slower than the film sounds with its pictures";
 
@@ -962,10 +1029,11 @@ const BREAKS = [
   { name: "samples that come late start all at once", from: "gap < 0 ? 0 : latest.when + gap", to: "0", fails: [LATE] },
   { name: "a pause loses the sounds still to come", from: "  if (first) {", to: "  if (false) {", fails: [MIDDLE, RATE] },
   { name: "a pause plays the frame it is in again", from: "ringing.find((r) => r.when > t)?.s", to: "ringing[0]?.s", fails: [MIDDLE] },
-  { name: "a pause passes over what the pictures are late with", from: "?? queue[0];", to: "?? queue[0];\n  if (!first) next = { t: Math.max(next.t, endOf(frameAt(base))), n: 0 };", fails: [BEHIND] },
+  { name: "a pause passes over what the pictures are late with", from: "?? queue[0];", to: "?? queue[0];\n  if (!first) next = { t: Math.max(next.t, endOf(frameAt(base))), n: 0 };", fails: [AHEAD] },
   { name: "a round begins with the sounds of the last one played", from: "{ t: next.t - end, n: next.n };", to: "{ t: latest.at + end - 0.5, n: 0 };", fails: [MIDDLE, AGAIN] },
   { name: "the film starts again before its last sounds are here", from: "if (sounds && !said.has(last()) && !frames.has(last())) {", to: "if (false) {", fails: [LAST] },
   { name: "the last frame passes for all the film", from: "  next = { t: endOf(to), n: 0 };", to: "  next = { t: to === last() ? (last() + 1) / fps : endOf(to), n: 0 };", fails: [END] },
+  { name: "a step's sound rings into the next round", from: "source.start(when, 0, left);", to: "source.start(when);", fails: [PAST] },
   { name: "a save plays all of a tick again", from: "(t < next.t + 1e-6 && n < next.n)", to: "false", fails: [TICK] },
   { name: "a sound's tick is worked out from the frame rate", from: "const s = { t: tick + round, n,", to: "const s = { t: k / fps + after - 1 / fps, n,", fails: [RATE] },
   { name: "the sound plays on when paused", from: "  if (!running()) {\n    audio.pause();", to: "  if (!running()) {", fails: ["the soundtrack runs with the picture"] },

@@ -86,6 +86,9 @@ export interface VoiceOptions {
   Hold?: number;
   /** Accepted and ignored: where the sound sits is the caller's mix. */
   Pan?: number;
+  /** Which noise a noise voice is made of: a whole number, 0 (the default,
+   * the voice's own) to 2147483647. */
+  Seed?: number;
 }
 
 export interface Frame {
@@ -170,7 +173,7 @@ export interface Sound {
   /** The sound's name, without the slash. */
   name: string;
   /** Only the keys the movie gave. */
-  opts: { Gain?: number; Pitch?: number; Length?: number; Pan?: number; From?: number; Hold?: number };
+  opts: { Gain?: number; Pitch?: number; Length?: number; Pan?: number; From?: number; Hold?: number; Seed?: number };
   /** The tick ran only to catch up (again after a seek back, or by the
    * first or a backward frame to reach the frame one interval before it):
    * drop it. */

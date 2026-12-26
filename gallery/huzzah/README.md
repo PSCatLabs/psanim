@@ -21,14 +21,15 @@ a `/single` shell, a `/burst` of confetti, the `/finale` and the
 /burst2 /confetti << /Seed 2 /Params << /Style /burst /Message () /Detail () /Backdrop /none >> >> instance
 ```
 
-The bursts are an **event track** the film owns. It passes the finale an
-array of burst times, fires the cannons on two of the same times, and
-reacts to all of them with `sincelast` on the movie's clock:
+The bursts are an **event track** the finale publishes. The film reads it
+from the instance with `componentvalue`, fires the cannons on two of the
+same times, and reacts to all of them with `sincelast`, on the movie's
+clock once the finale's `/At` is given:
 
 ```postscript partial
-/fbursts [0.6 1.1 1.5 1.85 2.15 2.4 2.6 2.8 2.95 3.1 3.25 3.4 3.5] def
-/finale /fireworks << /Params << /Style /finale /Bursts fbursts ... >> >> instance
-/hostbursts [ fbursts { fstart add } forall ] def
+/finale /fireworks << /Params << /Style /finale ... >> >> instance
+/fbursts /finale /Bursts componentvalue def                     % on its own clock
+/hostbursts /finale /Bursts << /At fstart >> componentvalue def  % on the movie's
 /kick hostbursts sincelast -9 mul 2.718281828 exch exp 0.05 mul def
 ```
 

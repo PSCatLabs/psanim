@@ -65,6 +65,7 @@ on:
       - "scripts/build_npm.sh"
       - "scripts/npm_smoke.mjs"
       - "scripts/semver_check.py"
+      - "docs/rust-api-breaks.toml"
       - "npm/**"
       - "cliff.toml"
       # The crates' manifests: what crates.io would get (#4).
@@ -206,16 +207,20 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked --release
-      # The Rust API against the last version on crates.io (#406;
+      # The Rust API against the last version on crates.io (#406, #773;
       # docs/RELEASING.md, "The Rust API check"). A pinned prebuilt with its
       # checksum checked, as ci.yml installs cargo-nextest; `fallback: none`
-      # fails the step when it is missing. Its version has to read the
-      # pinned Rust's rustdoc output (docs/DEVELOPMENT.md, "Moving the
-      # toolchain").
+      # fails the step when it is missing. cargo-public-api has no prebuilt:
+      # built here, from crates.io, with the lock file it was published with.
+      # Both versions have to read the pinned Rust's rustdoc output
+      # (docs/DEVELOPMENT.md, "Moving the toolchain").
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-semver-checks@0.52.0
           fallback: none
+      - name: cargo-public-api
+        timeout-minutes: 10
+        run: cargo install --locked cargo-public-api --version 0.53.0
       - name: The Rust API fits the version
         env:
           REAL: ${{ steps.what.outputs.real }}

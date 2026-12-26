@@ -269,6 +269,42 @@ fn mistakes_are_explained() {
     assert!(e.contains("more than 0"), "{e}");
 }
 
+/// #793: a misspelt option did nothing, and a misspelt /Orientation took the
+/// scene off the list.
+#[test]
+fn misspelt_options_are_named() {
+    for (list, why) in [
+        (
+            "[ [2 { }] ] << /safe 0.1 >>",
+            "unknown option /safe: did you mean /Safe? The options are /Size /Safe",
+        ),
+        (
+            "[ [2 { } << /params << >> >>] ] << >>",
+            "unknown option /params of a scene: did you mean /Params? The options are /Params /Seed",
+        ),
+        (
+            "[ [2 { }] ] << /Clock /sginal >>",
+            "unknown value /sginal for /Clock",
+        ),
+        (
+            "[ [2 { } << /Orientation /landscap >>] ] << >>",
+            "unknown value /landscap for /Orientation: did you mean /landscape?",
+        ),
+    ] {
+        let e = load_err(&format!("/s {list} playlist"));
+        assert!(e.contains("in `playlist`"), "{list}: {e}");
+        assert!(e.contains(why), "{list}: {e}");
+    }
+    // Every option there is.
+    load(
+        "/s [ [2 { } << /Params << >> /Seed 2 /Fill true /Background [0 0 0] /Days /daily
+                        /From 0 /To 24 /Orientation null /Continue false >>] ]
+           << /Size [200 100] /Safe 0.05 /Background [0 0 0] /Transition [0 /cut] /Guides false
+              /Day 0 /Time 0 /Clock /playlist /Duration 604800 /Seed 2 >> playlist
+         /scene { } def",
+    );
+}
+
 #[test]
 fn a_catalog_entry_and_a_procedure_are_scenes() {
     let mut m = load(
@@ -279,6 +315,24 @@ fn a_catalog_entry_and_a_procedure_are_scenes() {
     let a = pixels(&mut m, 1.0);
     let b = pixels(&mut m, 4.0);
     assert_ne!(a, b);
+}
+
+/// A scene's options hold the playlist's own beside `instance`'s two, and
+/// `instance` refuses any other (#788).
+#[test]
+fn a_scenes_own_options_do_not_reach_instance() {
+    let mut m = load(
+        "/named << /Size [20 10] /Scene { /N 0 param == } >> component
+         /show [ [2 /spinner << /Params << /Style /dots >> /Seed 4 /Fill true /Background [0 0 0]
+                    /Days /daily /From 0 /To 24 /Orientation /landscape /Continue true >>]
+                 [2 /named << /Params << /N 7 >> /Days /daily /From 0 /To 24 /Background [0 0 0] >>]
+                 [2 << /Size [20 10] /Scene { /N 0 param == } >> << /Params << /N 8 >> /Continue true /Fill true >>] ]
+           << /Transition [0 /cut] >> playlist
+         /scene { /show << >> place } def",
+    );
+    m.render_at(1.0).unwrap();
+    assert_eq!(printed(&mut m, 3.0), "7");
+    assert_eq!(printed(&mut m, 5.0), "8");
 }
 
 #[test]

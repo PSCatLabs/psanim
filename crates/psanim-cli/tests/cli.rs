@@ -53,6 +53,58 @@ fn frame_json_says_when_output_was_cut() {
     assert_eq!(quiet["printed"], "hi\n");
 }
 
+/// The catalog's terminal types at its seed's pace, and its length is the
+/// session's: every command gives it the length of the seed asked for (#781).
+#[test]
+fn a_length_that_follows_the_seed_is_the_same_in_every_command() {
+    let terminal = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../psanim/catalog/terminal.ps"),
+    )
+    .unwrap();
+    let mut lengths = Vec::new();
+    for seed in ["1", "7"] {
+        let name = format!("terminal_seed_{seed}");
+        let of = |command: &[&str], ext: &str| {
+            let args = [command, &["--seed", seed]].concat();
+            run_json_as(&name, &terminal, &args, ext)
+        };
+        let info = of(&["info"], "png");
+        let check = of(&["check", "--count", "2", "--sweep", "1"], "png");
+        let render = of(&["render", "--width", "32", "--fps", "5"], "gif");
+        let movie = &info["movie"];
+        assert_eq!(movie["seed"].to_string(), seed);
+        assert_eq!(movie["duration"], check["movie"]["duration"], "{seed}");
+        assert_eq!(movie["frames"], check["movie"]["frames"], "{seed}");
+        let duration = movie["duration"].as_f64().unwrap();
+        assert_eq!(
+            render["frames"].as_u64().unwrap(),
+            (duration * 5.0 - 1e-9).ceil() as u64,
+            "{seed}: {render}"
+        );
+        lengths.push(movie["frames"].as_u64().unwrap());
+    }
+    assert_ne!(lengths[0], lengths[1]);
+}
+
+/// `check` says when a declared `/Seed` left the length behind (#781).
+#[test]
+fn check_notes_a_random_length_under_a_declared_seed() {
+    let src = "/len [3] hash01 1 add def
+        << /Size [64 48] /FPS 10 /Seed 7 /Duration len >> animation
+        /scene { 1 setgray now 10 mul 10 20 20 rectfill } def";
+    let noted = |args: &[&str]| {
+        let args = [&["check", "--sweep", "1"], args].concat();
+        let json = run_json("seeded_length", src, &args);
+        assert_eq!(json["ok"], true, "{json}");
+        json["notes"]
+            .to_string()
+            .contains("read at the default seed")
+    };
+    assert!(noted(&[]));
+    assert!(!noted(&["--seed", "7"]));
+    assert!(!noted(&["--seed", "8"]));
+}
+
 #[test]
 fn sheet_and_render_json_report_what_was_printed_and_when_it_was_cut() {
     // Setup's output once, then each frame's, in frame order: the same on any
@@ -152,25 +204,32 @@ fn warnings(result: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-fn preamble_warning(result: &serde_json::Value) -> Option<String> {
-    warnings(result)
-        .into_iter()
-        .find(|w| w.contains("before `animation`"))
+/// What `check` says about the code before `animation`: a note. It is
+/// never a warning, since a computed declaration needs that code (#79).
+fn preamble_note(result: &serde_json::Value) -> Option<String> {
+    let about = |w: &String| w.contains("before `animation`");
+    assert!(!warnings(result).iter().any(about), "{result}");
+    result["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap().to_string())
+        .find(about)
 }
 
 const SCENE: &str = "/scene { 0.5 setgray 0 0 64 48 rectfill } def";
 
 #[test]
-fn check_warns_about_a_slow_preamble() {
+fn check_notes_a_slow_preamble() {
     // Two million iterations: well over the 50 ms threshold.
     let r = run_json(
         "preamble_slow",
         &format!("1 1 2000000 {{ 3 mul pop 1 }} for\n{HEAD}{SCENE}"),
         &["check", "--count", "2"],
     );
-    let w = preamble_warning(&r).expect("a warning about the preamble");
+    let w = preamble_note(&r).expect("a note about the preamble");
     assert!(
-        w.contains("runs twice") && w.contains("after `animation`"),
+        w.contains("runs twice") && w.contains("the rest after `animation`"),
         "{w}"
     );
     assert!(w.contains("takes "), "{w}");
@@ -178,57 +237,87 @@ fn check_warns_about_a_slow_preamble() {
 }
 
 #[test]
-fn check_warns_about_a_printing_preamble_and_shows_the_print_once() {
+fn check_shows_what_a_preamble_prints_once_and_says_nothing_of_it() {
     let r = run_json(
         "preamble_prints",
         &format!("(hello) =\n{HEAD}{SCENE}"),
         &["check", "--count", "2"],
     );
-    let w = preamble_warning(&r).expect("a warning about the preamble");
-    assert!(w.contains("prints") && w.contains("runs twice"), "{w}");
+    assert_eq!(preamble_note(&r), None);
+    assert_eq!(r["movie"]["preamble_printed"], true);
     assert_eq!(r["printed"], "hello\n");
 }
 
 #[test]
-fn check_does_not_warn_about_definitions_before_animation() {
+fn check_does_not_note_definitions_before_animation() {
     let r = run_json(
         "preamble_clean",
         &format!("/dot {{ 2 2 rectfill }} def\n/pi2 {{ 6.2832 }} def\n{HEAD}{SCENE}"),
         &["check", "--count", "2"],
     );
-    assert_eq!(preamble_warning(&r), None);
+    assert_eq!(preamble_note(&r), None);
     // Slow or printing code after `animation` is not the preamble.
     let r = run_json(
         "preamble_after",
         &format!("{HEAD}(hello) =\n1 1 2000000 {{ 3 mul pop 1 }} for\n{SCENE}"),
         &["check", "--count", "2"],
     );
-    assert_eq!(preamble_warning(&r), None);
+    assert_eq!(preamble_note(&r), None);
 }
 
+/// `--at` and `--frame` past the end show the last frame, and say so.
 #[test]
-fn check_does_not_warn_about_a_component_that_prints_in_setup() {
-    // A movie whose length is its component's makes the instance above
-    // `animation`; the instance's debug report is not the preamble's.
-    let component =
-        "/c << /Size [64 48] /Duration 1 /Setup { (report) = } /Scene { } >> component\n";
-    let r = run_json(
-        "preamble_component",
-        &format!(
-            "{component}<< /Size [64 48] /Duration /c componentduration /FPS 10 >> animation\n{SCENE}"
+fn frame_and_sheet_say_when_they_were_asked_for_a_moment_past_the_end() {
+    // 10 frames in 1 s.
+    let src = format!("{HEAD}{SCENE}");
+    let notes = |r: &serde_json::Value| -> Vec<String> {
+        r["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap().to_string())
+            .collect()
+    };
+    for (cmd, args, frame, said) in [
+        (
+            "frame",
+            ["--at", "7.5"],
+            9,
+            "--at 7.5 is past the end (the film is 1.000 s long)",
         ),
-        &["check", "--count", "2"],
-    );
-    assert_eq!(preamble_warning(&r), None);
-    assert_eq!(r["movie"]["preamble_printed"], false);
-    assert_eq!(r["printed"], "report\n");
-    // The movie's own printing above `animation` still warns.
-    let r = run_json(
-        "preamble_component_and_own",
-        &format!("{component}(hello) =\n{HEAD}{SCENE}"),
-        &["check", "--count", "2"],
-    );
-    assert!(preamble_warning(&r).is_some());
+        (
+            "frame",
+            ["--frame", "10"],
+            9,
+            "--frame 10 is past the end (the film has 10 frames)",
+        ),
+        ("sheet", ["--at", "0,7.5"], 9, "--at 7.5 is past the end"),
+        // `frame` shows the first of a list, and speaks of that one only.
+        ("frame", ["--at", "0,7.5"], 0, ""),
+        ("frame", ["--frame", "0,10"], 0, ""),
+        // The end itself is the last frame by any reading.
+        ("frame", ["--at", "1"], 9, ""),
+        ("frame", ["--at", "0.95"], 9, ""),
+        ("frame", ["--frame", "9"], 9, ""),
+        ("sheet", ["--count", "3"], 9, ""),
+    ] {
+        let r = run_json("past_the_end", &src, &[cmd, args[0], args[1]]);
+        let shown = match cmd {
+            "frame" => r["frame"].as_u64(),
+            _ => r["frames"].as_array().unwrap().last().unwrap().as_u64(),
+        };
+        assert_eq!(shown, Some(frame), "{cmd} {args:?}");
+        let n = notes(&r);
+        if said.is_empty() {
+            assert!(n.is_empty(), "{cmd} {args:?}: {n:?}");
+        } else {
+            assert_eq!(n.len(), 1, "{cmd} {args:?}: {n:?}");
+            assert!(
+                n[0].contains(said) && n[0].contains("frame 9, at 0.900 s"),
+                "{n:?}"
+            );
+        }
+    }
 }
 
 /// Run `psanim <args...>` with `--json` and return the exit code, the last
@@ -1327,6 +1416,29 @@ fn render_notes_a_song_of_another_length() {
             assert!(notes[0].as_str().unwrap().contains(says), "{r}");
             assert!(stderr.contains(says), "{stderr}");
         }
+    }
+    // A length is suggested only if a film can have it (#828).
+    let short = dir.join("click_of_no_length.wav");
+    let ps = movie(
+        "length_of_a_sample",
+        &format!("<< /Size [64 48] /Duration 2 /FPS 10 >> animation {SCENE}"),
+    );
+    for (seconds, suggested) in [(0.0001, false), (0.5, true)] {
+        click_wav(&short, seconds);
+        let out = dir.join("length_of_a_sample.mp4");
+        let (code, r, _) = run_raw(&[
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--audio".as_ref(),
+            short.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ]);
+        assert_eq!(code, 0, "{r}");
+        let note = r["notes"][0].as_str().unwrap();
+        assert!(note.contains("have no sound from it"), "{note}");
+        assert_eq!(note.contains("/Duration to 0.50"), suggested, "{note}");
+        assert_eq!(note.contains("/Duration"), suggested, "{note}");
     }
 }
 
@@ -2496,4 +2608,101 @@ fn a_computed_duration_prints_rounded() {
     assert!(say("6.87", &["check"]).contains(" units, 6.87s at"));
     assert!(say("3", &["check"]).contains(" units, 3s at"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Every command that decodes a sound file takes the same ones and counts
+/// from the same sample (#818): one whose header has no length, and one
+/// whose sound starts late in its container, as the soundtrack and in a
+/// sound map.
+#[test]
+fn an_odd_sound_file_is_the_same_to_every_command() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("odd_sounds");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("clicks.wav");
+    click_wav(&wav, 3.0);
+    let ffmpeg = |args: &[&dyn AsRef<std::ffi::OsStr>]| -> Vec<u8> {
+        let mut c = Command::new("ffmpeg");
+        c.args(["-v", "error", "-y"]);
+        for a in args {
+            c.arg(a.as_ref());
+        }
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        o.stdout
+    };
+    // To a pipe, so ffmpeg cannot go back to write the length.
+    let endless = dir.join("endless.flac");
+    let bytes = ffmpeg(&[&"-i", &wav, &"-f", &"flac", &"-"]);
+    std::fs::write(&endless, bytes).unwrap();
+    // Later than the ten seconds a map's file may last.
+    let late = dir.join("late.mkv");
+    ffmpeg(&[
+        &"-f",
+        &"lavfi",
+        &"-i",
+        &"color=s=16x16:r=1:d=14",
+        &"-itsoffset",
+        &"11",
+        &"-i",
+        &wav,
+        &"-c:v",
+        &"ffv1",
+        &"-c:a",
+        &"pcm_s16le",
+        &late,
+    ]);
+    let ps = movie(
+        "odd_song",
+        "<< /Size [16 16] /Duration 4 /FPS 10 >> animation /scene {} def",
+    );
+    let cue = movie(
+        "odd_cue",
+        "<< /Size [16 16] /Duration 4 /FPS 10 /Cues [[0.5 /song]] >> animation /scene {} def",
+    );
+    let out = dir.join("film.mkv");
+    for file in [&endless, &late] {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let (code, r, said) = run_raw(&[
+            "check".as_ref(),
+            ps.as_ref(),
+            "--audio".as_ref(),
+            file.as_ref(),
+        ]);
+        assert_eq!(code, 0, "{name}: {r}\n{said}");
+        let (code, r, said) = render_with(&[
+            &ps,
+            &"--audio",
+            file,
+            &"--audio-offset",
+            &"0.5",
+            &"--format",
+            &"ffv1",
+            &"-o",
+            &out,
+        ]);
+        assert_eq!(code, 0, "{name}: {r}\n{said}");
+        // Of a sound that starts this late ffprobe gives the container's
+        // length (#828).
+        let length = r["audio"]["source_seconds"].as_f64().unwrap();
+        assert!((length - 3.0).abs() < 0.01, "{name}: {length} s long");
+        assert_eq!(r["audio"]["cut"], false, "{name}: {r}");
+        let as_song = click_onsets(&out);
+        let map = dir.join("map.json");
+        std::fs::write(&map, format!(r#"{{"song": "{name}"}}"#)).unwrap();
+        let (code, r, said) =
+            render_with(&[&cue, &"--sounds", &map, &"--format", &"ffv1", &"-o", &out]);
+        assert_eq!(code, 0, "{name}: {r}\n{said}");
+        let as_cue = click_onsets(&out);
+        for got in [&as_song, &as_cue] {
+            assert_eq!(got.len(), 3, "{name}: {as_song:?} {as_cue:?}");
+            for (g, w) in got.iter().zip([0.5, 1.5, 2.5]) {
+                assert!((g - w).abs() < 0.005, "{name}: {as_song:?} {as_cue:?}");
+            }
+        }
+    }
 }

@@ -1,7 +1,7 @@
 //! The state the host operators share with the engine: the clock, the time
 //! scope stack, open layers, parameters and signals.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pscat::Page;
 use pscat::host::Value;
@@ -31,6 +31,25 @@ pub(crate) struct ReelEnd {
     pub end: f64,
     pub length: f64,
     pub clip: String,
+}
+
+/// The end of a transition in the storyboard of a placed component, at `end`
+/// on the movie's clock: how long it is, the beat it leads into, and the
+/// component's name (`/film`).
+#[derive(Clone, Debug)]
+pub(crate) struct PartEnd {
+    pub end: f64,
+    pub length: f64,
+    pub beat: String,
+    pub part: String,
+}
+
+/// What a placement of a component last gave for a beat of it: the end, the
+/// first frame that gave it, and the last moment that drew the placement.
+struct PartClock {
+    last: PartEnd,
+    frame: i64,
+    moment: u64,
 }
 
 impl TimeScope {
@@ -109,12 +128,6 @@ pub(crate) struct Ctx {
     /// True while the program is run only to find its `animation`
     /// declaration: `animation` then stops it.
     pub probing: bool,
-    /// While probing: how deep in a component's setup the program is, and
-    /// whether it had printed anything of its own before one began (a
-    /// component's printing is dropped as its setup ends, so `probe` does
-    /// not count it as the preamble printing; see `.setupbegin`).
-    pub setup_depth: usize,
-    pub own_printed: bool,
     /// The dictionary given to `animation`, once it has run.
     pub decl: Option<Value>,
 
@@ -235,10 +248,31 @@ pub(crate) struct Ctx {
     /// Where the transitions in those reels end, on the same clock and
     /// under the same condition.
     pub reel_ends: Vec<ReelEnd>,
+    /// Where the transitions of a placed component's own storyboard end, in
+    /// the same way, and the clocks they were read on.
+    pub part_ends: Vec<PartEnd>,
+    part_clocks: Vec<PartClock>,
+    /// Counts the moments drawn, for [`PartClock::moment`].
+    part_moment: u64,
     pub record_joins: bool,
     /// Keys where a `keyframes` track stops dead, when
     /// [`Ctx::record_stops`] is on (`psanim check`), each once.
     pub key_stops: Vec<crate::keystops::KeyStop>,
+    /// Names given in a component's /Params that its setup did not read,
+    /// each close to one it did, and the given names some component read,
+    /// in setup or later (#793).
+    pub near_params: Vec<crate::options::NearMiss>,
+    /// Names the movie had defined when a library it loaded put its own words
+    /// in their place, each with that library (#820).
+    pub replaced: std::collections::BTreeMap<String, String>,
+    pub params_read: BTreeSet<String>,
+    /// What the interpreter said of the run that failed (its text in byte
+    /// fonts, its steps), taken before an error's report ran code of its own.
+    pub after_run: Option<(pscat::host::Utf8TextReport, u64)>,
+    /// The tempos set that are none, for `check` (#841).
+    pub tempos: crate::pace::Tempos,
+    /// Pairs of names compared for it so far (`options::MOST_PAIRS`).
+    pub near_pairs: usize,
     pub record_stops: bool,
     /// Reels drawn but not yet confirmed: the offset of each one's clock
     /// from the movie's, its clip starts, its transitions' ends, and the
@@ -312,8 +346,9 @@ pub(crate) struct Ctx {
     /// the names `.libshield` hides from `bind` while a file loads.
     pub natives: Vec<std::rc::Rc<str>>,
     /// How many `run`s are loading a file now (see the prelude's `run`).
-    /// An error inside one can leave it counting; the only effect is that a
-    /// later `bind` hides psanim's operators too, as a library's does.
+    /// An error inside one can leave it counting, unless a word that
+    /// unwinds is around it (`.motionunwind`); the only effect is that a later
+    /// `bind` hides psanim's operators too, as a library's does.
     pub lib_runs: u32,
 }
 
@@ -326,6 +361,9 @@ pub(crate) struct Comp {
     pub seed: i64,
     /// The values its `param` lookups get; a name not here gets the default.
     pub params: Vec<(String, Value)>,
+    /// The names its `param` lookups asked for, kept while it was given any
+    /// (see `options::near_misses`).
+    pub asked: BTreeSet<String>,
     /// How many of the movie's units one of its units is where it is
     /// drawn: blur and glow radii, given in its units, are scaled by this.
     pub scale: f64,
@@ -395,8 +433,6 @@ impl Ctx {
         Ctx {
             running: Running::Setup,
             probing: false,
-            setup_depth: 0,
-            own_printed: false,
             decl: None,
             width: 1280.0,
             height: 720.0,
@@ -433,6 +469,8 @@ impl Ctx {
             sounding: None,
             step_settled: false,
             params_seen: BTreeMap::new(),
+            after_run: None,
+            tempos: Default::default(),
             comps: Vec::new(),
             particles: Vec::new(),
             gust_work: 0.0,
@@ -448,8 +486,15 @@ impl Ctx {
             measured_reels: Vec::new(),
             reel_joins: Vec::new(),
             reel_ends: Vec::new(),
+            part_ends: Vec::new(),
+            part_clocks: Vec::new(),
+            part_moment: 0,
             record_joins: false,
             key_stops: Vec::new(),
+            near_params: Vec::new(),
+            replaced: Default::default(),
+            params_read: BTreeSet::new(),
+            near_pairs: 0,
             record_stops: false,
             reel_offsets: Vec::new(),
             hint: None,
@@ -800,10 +845,63 @@ impl Ctx {
         }
     }
 
+    /// Whether a component's beats are to be noted ([`Ctx::note_part_end`]):
+    /// only for `psanim check`, and only in a frame.
+    pub fn notes_parts(&self) -> bool {
+        self.record_joins && self.running == Running::Frame && !self.comps.is_empty()
+    }
+
+    /// The innermost component drew a beat its storyboard leads into with a
+    /// transition: `e`, its end on the component's own clock. It counts once
+    /// a placement's clock is at the same offset from the movie's in two
+    /// frames running that draw it. A placement is told by its turn among
+    /// those of the frame, so that two whose clocks run at another speed do
+    /// not vouch for each other, and a held clock takes no more room than
+    /// its last offset.
+    pub fn note_part_end(&mut self, e: PartEnd) {
+        let Some(comp) = self.comps.last() else {
+            return;
+        };
+        let end = self.global_t - comp.t + e.end;
+        if !end.is_finite() {
+            return;
+        }
+        let e = PartEnd { end, ..e };
+        let (frame, moment) = (self.frame, self.part_moment);
+        let near = |a: &PartEnd| (a.end - end).abs() < 1e-6;
+        let slot = self
+            .part_clocks
+            .iter_mut()
+            .find(|c| c.moment != moment && c.last.beat == e.beat && c.last.part == e.part);
+        let Some(c) = slot else {
+            if self.part_clocks.len() < 512 {
+                self.part_clocks.push(PartClock {
+                    last: e,
+                    frame,
+                    moment,
+                });
+            }
+            return;
+        };
+        c.moment = moment;
+        if !near(&c.last) {
+            (c.last, c.frame) = (e, frame);
+        } else if c.frame != frame
+            && self.part_ends.len() < 256
+            && !self
+                .part_ends
+                .iter()
+                .any(|a| near(a) && a.beat == e.beat && a.part == e.part)
+        {
+            self.part_ends.push(e);
+        }
+    }
+
     /// Start a moment: global time `t`, the scope stack holding just the
     /// movie's own window.
     pub fn begin_moment(&mut self, frame: i64, t: f64, dt: f64) {
         self.frame = frame;
+        self.part_moment += 1;
         self.global_t = t;
         self.dt = dt;
         self.step = frame;

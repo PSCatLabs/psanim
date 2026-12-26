@@ -28,7 +28,12 @@
 # does (#567: shown, read again after a wait, and the Ubuntu archive added
 # when still missing). When the second attempt still fails (and did not
 # run out of time), the step fails with an error that starts "no Ubuntu
-# apt sources:", which ci-rerun.yml reruns once.
+# apt sources:", which ci-rerun.yml reruns once. When apt's own errors in
+# the last attempt say that a package mirror refused or broke (a 403 or a
+# 5xx, and nothing else wrong: run 49171994568, whose apt got a 403 from
+# packages.microsoft.com twice, #685), the error starts "package mirror
+# refused:", which ci-rerun.yml reruns once too. A 404 is not that: the
+# package list is wrong, and a rerun would fail the same way.
 #
 #   PLAYWRIGHT_DIR=<the playwright package> bash scripts/ci_install_playwright.sh chromium webkit
 #
@@ -67,8 +72,22 @@ no_ubuntu_sources() {
   ! grep -Eq '(^|[ ,])o=Ubuntu(,|$)' <<< "$policy"
 }
 
+# True when every fetch that failed in the last attempt got a 403 or a 5xx
+# from its server, at least one did, and apt reports no error but those and
+# what follows from them. Read from apt's own error lines
+#   E: Failed to fetch URL  403  Forbidden [IP: ...]
+# so a 403 in a size, an address or a warning does not count.
+mirror_refused() {
+  local errors
+  errors=$(grep '^E: ' "$apt_log") || return 1
+  grep -q '^E: Failed to fetch ' <<< "$errors" || return 1
+  ! grep -Evq "^E: (Failed to fetch [^ ]+  (403|5[0-9][0-9])  |The repository '[^']*' is no longer signed\.|Unable to fetch some archives, )" \
+    <<< "$errors"
+}
+
 # 1. The package list.
 fake=$(mktemp -d)
+apt_log="$fake/apt.log"
 trap 'rm -rf "$fake"' EXIT
 cat > "$fake/apt-get" <<'EOF'
 #!/bin/sh
@@ -95,11 +114,14 @@ if [ "${#packages[@]}" = 0 ]; then
 fi
 echo "Playwright ${PLAYWRIGHT_VERSION:-} asks for ${#packages[@]} system packages for ${browsers[*]}"
 
-# A command with a time limit, through sudo when not root.
+# A command with a time limit, through sudo when not root; what it prints is
+# kept for mirror_refused, in English.
 apt_timed() {
   local s=$1
   shift
-  "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive timeout -k 10 "$s" "${apt[@]}" "$@"
+  "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive LC_ALL=C timeout -k 10 "$s" "${apt[@]}" "$@" 2>&1 |
+    tee -a "$apt_log"
+  return "${PIPESTATUS[0]}"
 }
 
 # Mend a runner whose apt reads no Ubuntu archive (#567), as
@@ -160,6 +182,7 @@ fetch() {
 rc=1
 for attempt in 1 2; do
   start=$SECONDS
+  : > "$apt_log"
   fetch
   rc=$?
   if [ "$rc" = 0 ]; then
@@ -179,6 +202,9 @@ if [ "$rc" != 0 ]; then
   elif [ -n "$mended" ]; then
     # Still the runner's sources, for ci-rerun.yml: another runner may work.
     echo "::error::no Ubuntu apt sources: apt on this runner read no Ubuntu archive, and after mending its sources it still could not fetch the system packages"
+  elif mirror_refused; then
+    refused=$(sed -n 's/^E: Failed to fetch \([^ ]*\)  \([0-9]*\)  .*/\2 for \1/p' "$apt_log" | head -1)
+    echo "::error::package mirror refused: apt could not fetch the browsers' system packages in two attempts, the last on the server's answer ($refused)"
   else
     echo "::error::apt could not fetch the browsers' system packages after two attempts"
   fi

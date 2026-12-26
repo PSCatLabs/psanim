@@ -25,7 +25,7 @@ what the engine does about that, and what it does not.
 
 ## What is bounded when the host asks
 
-| Risk | Control | Default (library) | `psanim --untrusted` |
+| Risk | Control | Default (library) | `--untrusted` |
 |---|---|---|---|
 | Reading files | `Options::read_roots` (PSCat read roots: `..` and symlink escapes refused) | open | built-in libraries only |
 | | | CLI default: the program's own directory | |

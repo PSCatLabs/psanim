@@ -17,17 +17,25 @@
 /report (JOB 4471  BANNER RUN  03:12:07\n========================================\nSPOOL     QUEUE 1 OF 1\nFORM      TRACTOR 9.5 X 11 GREENBAR\nPINS      9    MODE DRAFT   70 CPS\nRIBBON    FRESH (CHANGED 03:09)\n\nLOADING BANNER TEXT ......... OK\nSIDEWAYS FEED ............... OK\nPAGES REQUIRED ................ 5\n\nSEE NEXT PAGES. TURN YOUR HEAD LEFT.\n\n----------------------------------------\nEND OF JOB HEADER) def
 /word (HELLO) def
 
-<< /Size [1280 720] /FPS 30 /Duration 41 /Background [0.04 0.03 0.03]
+% The job: its 15 lines and the 3 the printer feeds first make the first page of 18
+% lines. A banner letter is 6 columns of 3 lines, 18 lines, so every letter is a
+% page of its own and each page tears off as it fills.
+/job /dotmatrix << /Seed 4471 /Params << /Window [720 1000] /Text report /Banner word /PageLines 18
+      /Tear /each /Speed 70 /Quality /Draft /Paper /greenbar /Backdrop false >> >> instance
+
+% The camera's times follow the job's own, read from the printer (to a tenth of a second):
+% change the report or the speed and the film keeps step.
+/tenth { 10 mul round 10 div } def
+/tears /job /Tears componentvalue def          % [start end] of each page tearing off
+/turnat tears 0 get 0 get tenth 0.8 add def    % the picture rolls a quarter turn, as the header comes away
+/turnto /job /BannerPrint componentvalue 0 get tenth 1.8 add def   % and is upright soon after the first letter starts
+/leaveat tears dup length 1 sub get 0 get tenth 1.5 add def        % the printer slides out once the last page is off
+
+<< /Size [1280 720] /FPS 30 /Duration leaveat 7 add /Background [0.04 0.03 0.03]
    /Title (Banner)
    /Description (A dot-matrix printer in a dark office prints a job header, tears the page off, then a banner sideways down the paper: the header says to turn your head left, so the picture rolls a quarter turn and the letters stand up as they print, one to a sheet. The five sheets end side by side along their perforations, spelling HELLO. The catalog's dotmatrix entry.)
 >> animation
 
-% The job: its 15 lines and the 3 the printer feeds first make the first page of 18
-% lines. A banner letter is 6 columns of 3 lines, 18 lines, so every letter is a
-% page of its own and each page tears off as it fills. The times in the camera
-% below were read from this job's plan, which these parameters fix.
-/job /dotmatrix << /Seed 4471 /Params << /Window [720 1000] /Text report /Banner word /PageLines 18
-      /Tear /each /Speed 70 /Quality /Draft /Paper /greenbar /Backdrop false >> >> instance
 % The finished pages: the same text and settings, one page each, lying flat.
 /s0 /dotmatrix << /Seed 4471 /Params << /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 0 >> >> instance
 /s1 /dotmatrix << /Seed 4471 /Params << /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 1 >> >> instance
@@ -37,9 +45,7 @@
 /sheets [ /s0 /s1 /s2 /s3 /s4 ] def
 
 % ---- the camera --------------------------------------------------------------------------
-/turnat 10.6 def  /turnto 13.0 def           % the picture rolls a quarter turn, as the first letter starts
-/leaveat 34.0 def                              % the printer slides out of the picture
-/sheetsat 34.3 def  /sheetgap 0.3 def  /sheetfly 1.7 def
+/sheetsat leaveat 0.3 add def  /sheetgap 0.3 def  /sheetfly 1.7 def
 /sheetscale 0.54 def
 
 % ---- the room: a lamp over the desk, dark all round ----------------------------------------
@@ -68,7 +74,7 @@
 % ---- the five sheets arriving, to lie in a row ----------------------------------------------------
 /sheetrow {
   gsave
-    640 360 translate  1 36 41 /sine-inout tween 0.07 mul add dup scale  -640 -360 translate
+    640 360 translate  1 leaveat 2 add leaveat 7 add /sine-inout tween 0.07 mul add dup scale  -640 -360 translate
     /s0 componentsize sheetscale mul /sh exch def sheetscale mul /sw exch def   % a sheet's width and height, scaled
     /spacing sh 0.963 mul def
     0 1 4 { /k exch def
@@ -85,7 +91,7 @@
 } def
 
 /caption {
-  38 40 /smooth tween dup 0 gt {
+  leaveat 4 add leaveat 6 add /smooth tween dup 0 gt {
     gsave
       /Courier-Bold findfont 20 scalefont setfont
       0.95 0.85 0.65 setrgbcolor setalpha

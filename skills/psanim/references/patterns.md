@@ -520,14 +520,14 @@ total from `reelduration`.
   [3 /opening] [0.8 /dissolve] [3 /middle] [0.6 /wipe-left] [3 /ending]
 ] def
 << /Size [640 360] /Duration film reelduration /FPS 30 >> animation
-/card { % r g b (text)
-  4 1 roll backdrop
+/card { % r g b (text) y
+  5 2 roll backdrop
   /Helvetica-Bold findfont 40 scalefont setfont 1 setgray
-  320 170 moveto showcenter
+  320 exch moveto showcenter
 } def
-/opening { 0.10 0.12 0.30 (one)   card } def
-/middle  { 0.30 0.10 0.14 (two)   card } def
-/ending  { 0.08 0.24 0.16 (three) card } def
+/opening { 0.10 0.12 0.30 (one)   230 card } def
+/middle  { 0.30 0.10 0.14 (two)   170 card } def
+/ending  { 0.08 0.24 0.16 (three) 110 card } def
 /scene { film reel } def
 ```
 

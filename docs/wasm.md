@@ -18,11 +18,12 @@ scripts/build_wasm.sh                        # writes web/psanim.wasm
 
 No wasm-bindgen, wasm-pack or bundler: `crates/psanim-wasm` exports a
 small C ABI and the module has **no imports**, so it instantiates with
-`WebAssembly.instantiate(bytes, {})`. Size: about 17.4 MB, 7.4 MB gzipped.
-Measured at `511e12d` (10 December 2026) with Rust 1.100.1 on macOS
+`WebAssembly.instantiate(bytes, {})`. Size: about 17.9 MB, 7.5 MB gzipped.
+Measured at `577a137` (26 December 2026) with Rust 1.100.1 on macOS
 (aarch64), all twelve pk libraries and the catalog compiled in:
-`scripts/build_wasm.sh` wrote 17,440,407 bytes, 7,417,587 by `gzip -9`,
-and `scripts/wasm_smoke.mjs` read 7.50 MB gzipped by Node 24's zlib. The
+`scripts/build_wasm.sh` wrote 17,862,912 bytes, 7,547,707 by `gzip -9`.
+At `511e12d` (10 December) it was 17,440,407 and 7,417,587, and
+`scripts/wasm_smoke.mjs` read 7.50 MB gzipped by Node 24's zlib. The
 `wasm-smoke` job, on Linux with the same Rust and Node 24, built 17,439,574
 bytes at `c9c8b1e` (7.50 MB by Node's zlib). Most of it is PSCat's embedded
 fonts and libraries. The pk libraries are a small part: their sources are
@@ -145,8 +146,9 @@ and `docs/RELEASING.md` says how it is published.
 error panel showing the engine's own message. Serve `psanim.js`,
 `drivers.js`, `widget-core.js`, `widget-worker.js` and `psanim.wasm`
 beside `player.js`: a page with only `player.js` and `psanim.js` does not
-load. Saving a video (below) also needs `export.js`, `export-worker.js`
-and `mux.js` there.
+load. A player with `sound` or `audio` also needs `sound-out.js` and
+`audio-context.js`, and saving a video (below) `export.js`,
+`export-worker.js` and `mux.js`.
 
 The player renders in a Worker of its own where the browser has
 `OffscreenCanvas` and module Workers, so a heavy frame does not hold up
@@ -167,6 +169,7 @@ page's thread, as where Workers are missing; there only the step budget
 | `wasm` | URL of `psanim.wasm` (default: beside `player.js`) |
 | `thread` | `worker` (default) or `main` |
 | `timeout` | milliseconds for an open or a frame in a Worker (default 5000) |
+| `alt` | what a screen reader reads for the picture (default: the movie's `/Title`); `alt=""` marks it decorative |
 | `audio` | URL of the film's soundtrack, whose clock drives the film (below) |
 | `signals` | URL of a signals CSV, the movie's signals and events (below) |
 | `sound` | play the movie's `/Cues` with Web Audio (on with `audio` too) |
@@ -291,8 +294,10 @@ is what the file is tagged (primaries, transfer and matrix: an MP4's
 | `webm` | VP9 (profile 0) | Opus, 128 kb/s | VP9, Opus 128 kb/s; matrix tagged smpte170m, as libvpx converts |
 
 The sound is `render`'s mix (`docs/cli.md`, "Sounds a movie makes"),
-ported line for line from `crates/psanim-cli/src/mix.rs` into
-`web/export.js` (its Node tests follow mix.rs's): the sounds a step makes,
+ported step for step from `crates/psanim-cli/src/mix.rs` into
+`web/export.js` (its Node tests follow mix.rs's), and as there made five
+and a half seconds at a time, each part once the browser's encoder has
+taken most of the one before (#803): the sounds a step makes,
 each one frame after its tick and never before the frame that shows it
 (catch-up ticks left out), and the `/Cues` in the film's span at their own
 times, made by the built-in voices (`engine.voice`, the native samples),
@@ -429,6 +434,17 @@ sample in Chromium and in WebKit's MP4, with the same cut, fade and
 silence. WebKit's WebMs' Opus came 1 to 2 ms early by cross-correlation,
 and a little quieter.
 
+The memory a ten-minute film's sound takes (#803, 25 December 2026, the
+same browsers, headless, on an Apple silicon Mac): the peak footprint of
+the process that exports it, the pictures 64 by 36 at 1 fps, three runs
+each, before the sound was made in parts and after. With six cues at a
+time that pass the limiter's ceiling, 1,062 to 1,101 MB before and 201 to
+226 MB after in Chromium, 1,623 to 1,626 and 203 to 207 in WebKit. With a
+soundtrack under them, 1,770 to 1,779 and 947 to 1,023 (Chromium, WebM),
+2,146 to 2,153 and 1,363 to 1,364 (WebKit, MP4): the soundtrack is decoded
+whole on the page and copied to the export's Worker. The sound's packets
+were the same bytes. The encoded film is held until it is saved.
+
 WebKit's own `decodeAudioData` heeds an MP3's tag in some files only: of 13
 made by ffmpeg and LAME (mono and stereo, 22.05, 44.1 and 48 kHz, constant
 and variable rate), on a Mac, six came 576 of the file's samples late (12 to
@@ -513,6 +529,11 @@ WebKit, and the playground's frames mostly read back inked: in 3 of 30
 runs one example's frame (a different one each time) read back blank
 after 5 s, so Firefox is not a CI step (#462). The release Firefox above
 was run by hand only.
+
+A sound check that finds no `AudioContext` running has checked nothing:
+it passes with "NOT VERIFIED", and the browser's summary counts such
+checks. `--sound-expect` says that the run's browsers have audio, and each
+of them then fails. CI passes it for Chromium and WebKit (#711).
 
 The same run checks `<psanim-widget fill>` (#435): a widget in a 400 by
 100 box gives a program that takes `/Aspect` the shape 4 and, when the
@@ -661,8 +682,8 @@ Native is about 1.5 to 2 times faster per thread and uses every core.
 - **Files.** A program can `run` PSCat's built-in libraries and nothing
   else: no images from disk, no font packs.
 - **Every video format.** `exportVideo` makes MP4 (H.264, AAC) and WebM
-  (VP9, Opus) only: no GIF, APNG, WebP, ProRes, alpha, `--crf` or sound
-  map, which are the CLI's.
+  (VP9, Opus) only: no GIF, APNG, WebP, ProRes, alpha or `--crf`, which
+  are the CLI's.
 - **Stateful and persistent movies** play, but seeking backward replays
   from a checkpoint, and a long replay counts against the player's
   `timeout`: one that runs past it is stopped, and seeking there again

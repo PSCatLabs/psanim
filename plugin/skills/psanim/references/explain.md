@@ -165,6 +165,12 @@ canvasbox 12 vmin inset [0 5] [0 60] plotframe
 << /Grow 0.4 1.8 ramp /Role /accent /Dim [1] /Size 13 >> bars
 ```
 
+The axis numbers have the decimals their ticks need (0.0 0.2 0.4, or 0 20
+40), so leave `/Decimals` and `/XDecimals` out unless you want more or
+fewer: `/Decimals 0` on an axis from 0 to 1 writes 0 0 0 1 1 1. For whole
+days or years on x, choose ticks that fall on them: `/XValues [2017 2020
+2023]` (ticks outside the range are left out), or fewer `/XTicks`.
+
 **A bar made of parts**: give `bars` or `hbars` an array for each bar
 instead of a number. The parts stand side by side, or on top of each
 other with `/Stack true`. `/Parts` names them (no legend to build: beside

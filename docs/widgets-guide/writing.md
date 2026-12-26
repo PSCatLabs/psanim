@@ -230,7 +230,9 @@ in every host: add a new one there too (a test fails until you do).
 ./play-visualizer.sh -v bars ~/Music/x.m4a   # play a song with one (macOS)
 ```
 
-The clone has no music in it: bring a song of your own.
+Bring a song of your own, or take a film's in the clone:
+`gallery/twiddle/sunflower.ogg` or `gallery/fresh/fresh.ogg` (each film's
+first lines give its credit and licence).
 
 `goniometer.ps` (a stereo phase scope: mid up, side across) is the one to read for a visualizer that draws the waveform banks: a trail within the window, a gain that settles slowly, and the rest picture when the banks are absent.
 

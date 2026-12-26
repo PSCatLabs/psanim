@@ -119,3 +119,27 @@ fn the_docs_install_and_import_the_package_by_its_name() {
     }
     assert!(installs > 0, "no doc says `npm install {name}`");
 }
+
+/// The options of `sound` are in the package's types, in both shapes that
+/// carry them: `VoiceOptions` and a `Sound`'s `opts` (#830: `Seed` was in
+/// neither).
+#[test]
+fn the_types_have_every_option_of_a_sound() {
+    let types = std::fs::read_to_string(root().join("npm/index.d.ts")).unwrap();
+    let after = |start: &str, end: &str| {
+        let from = types.find(start).unwrap_or_else(|| panic!("no `{start}`"));
+        let rest = &types[from..];
+        rest[..rest.find(end).unwrap()].to_string()
+    };
+    for shape in [
+        after("export interface VoiceOptions {", "\n}"),
+        after("  opts: { Gain?", "};"),
+    ] {
+        for key in psanim::voice::KEYS {
+            assert!(
+                shape.contains(&format!("{key}?: number")),
+                "npm/index.d.ts lacks {key} in:\n{shape}"
+            );
+        }
+    }
+}

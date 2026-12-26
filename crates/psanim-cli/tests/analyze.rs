@@ -169,6 +169,101 @@ fn a_long_sound_is_analysed_in_little_memory_or_refused() {
     std::fs::remove_file(wav).unwrap();
 }
 
+/// The threads of a render share one copy of the signals (#775): 32 MB here,
+/// which each thread's movie used to hold twice. So eight threads render
+/// under a limit the copies would pass (the limit counts the whole process,
+/// so each thread was charged for the others'), in little more than one.
+#[test]
+fn eight_threads_render_in_the_memory_of_one() {
+    let d = dir("shared");
+    let csv = d.join("s.csv");
+    let mut rows = String::from("t,a,b,c,d,e,f,g,h,i,j\n");
+    for k in 0..200_000 {
+        rows += &format!("{k},1,2,3,4,5,6,7,8,9,{}\n", k % 7);
+    }
+    std::fs::write(&csv, rows).unwrap();
+    let ps = d.join("m.ps");
+    std::fs::write(
+        &ps,
+        "<< /Size [16 16] /Duration 8 /FPS 10 >> animation
+         /scene { /j signal 7 div setgray 0 0 16 16 rectfill } def",
+    )
+    .unwrap();
+    let render = |threads: &str| {
+        let out = d.join(format!("frames-{threads}"));
+        let args = [
+            os("render"),
+            ps.as_os_str(),
+            os("--signals"),
+            csv.as_os_str(),
+            os("--format"),
+            os("png"),
+            os("--threads"),
+            os(threads),
+            os("-o"),
+            out.as_os_str(),
+        ];
+        let (code, said, most) = run_within(&d.join("cache"), "24", &args);
+        assert_eq!(code, 0, "{threads} threads: {said}");
+        let mut frames: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
+        frames.sort();
+        let frames: Vec<Vec<u8>> = frames.iter().map(|f| std::fs::read(f).unwrap()).collect();
+        (frames, most)
+    };
+    let (one, alone) = render("1");
+    let (eight, together) = render("8");
+    assert_eq!(one.len(), 80);
+    assert!(one == eight, "the frames differ");
+    if let (Some(alone), Some(together)) = (alone, together) {
+        assert!(
+            together < alone + (64 << 20),
+            "{} MiB on 8 threads, {} on one",
+            together >> 20,
+            alone >> 20
+        );
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// A film's sound is mixed, limited and put in the film a part at a time
+/// (#704): ten minutes of soundtrack with six cues over it that pass the
+/// ceiling every ten seconds. The mix alone is 230 MB, and with the
+/// limiter's arrays it took over 700.
+#[test]
+fn a_long_films_sound_is_mixed_in_little_memory() {
+    let d = dir("mix");
+    let wav = d.join("long.wav");
+    ten_minutes(&wav);
+    let ps = d.join("m.ps");
+    std::fs::write(
+        &ps,
+        "<< /Size [16 16] /Duration 600 /FPS 1
+            /Cues [ 0 10 590 { /t exch def 6 { [ t /thud ] } repeat } for ] >> animation
+         /scene { 0 0 16 16 rectfill } def",
+    )
+    .unwrap();
+    let film = d.join("m.mkv");
+    let args = [
+        os("render"),
+        ps.as_os_str(),
+        os("--audio"),
+        wav.as_os_str(),
+        os("--format"),
+        os("ffv1"),
+        os("-o"),
+        film.as_os_str(),
+    ];
+    let (code, said, most) = run_within(&d.join("cache"), "256", &args);
+    assert_eq!(code, 0, "{said}");
+    if let Some(most) = most {
+        assert!(most < 160 << 20, "it had {} MiB", most >> 20);
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 /// A round of the analysis is refused before it is made, not after (#734):
 /// a quarter of an hour at 1 kHz comes in one round, and its million rows
 /// of 64 bands would take over 500 MB.

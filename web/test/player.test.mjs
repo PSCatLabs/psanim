@@ -818,6 +818,26 @@ test("a cue at 0 still plays when the page's sound starts a frame or two after p
   p.soundOut = null;
 });
 
+test("a pause while the page's sound is suspended stops the cues already scheduled (#819)", async () => {
+  for (const state of ["running", "suspended"]) {
+    const { p } = await player();
+    const out = await fakeOut(p);
+    let stops = 0;
+    out.stop = () => { stops++; out.playing = []; };
+    p.play();
+    out.playing = [{ when: 0.5, cue: true }];
+    out.state = state;
+    p.pause();
+    assert.equal(stops, 1, state);
+    // With nothing scheduled a context that has not begun is left alone.
+    out.state = "suspended";
+    p.play();
+    p.pause();
+    assert.equal(stops, 1, `${state}, then none scheduled`);
+    p.soundOut = null;
+  }
+});
+
 test("cues are timed at the soundtrack's rate while it drives the film (#722)", () => withFakeAudio(async () => {
   const { p } = await player({ audio: "song.wav" });
   p.meta = { ...p.meta, fps: 2, cues: [{ t: 0.4, name: "tick", opts: {} }, { t: 2.4, name: "tick", opts: {} }] };

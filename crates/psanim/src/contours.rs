@@ -19,14 +19,18 @@
 
 use pscat::host::PathSegment;
 
-use crate::pathmath::{self, Poly};
+use crate::pathmath::{self, Meter, Poly};
 
 /// Every subpath resampled on its own to `n` points (a closed one as a
-/// loop, as [`pathmath::resample`] does it).
-pub fn resample_each(polys: &[Poly], n: usize) -> Vec<Vec<f64>> {
+/// loop, as [`pathmath::resample`] does it), its work counted by `meter`.
+pub fn resample_each<E, F: FnMut(u64) -> Result<(), E>>(
+    polys: &[Poly],
+    n: usize,
+    meter: &mut Meter<F>,
+) -> Result<Vec<Vec<f64>>, E> {
     polys
         .iter()
-        .map(|p| pathmath::resample(std::slice::from_ref(p), n))
+        .map(|p| pathmath::resample_metered(std::slice::from_ref(p), n, meter))
         .collect()
 }
 
@@ -379,7 +383,8 @@ mod tests {
             LineTo(20.0, 10.0),
             Close,
         ];
-        let each = resample_each(&pathmath::flatten(&path, 1.0), 4);
+        let mut meter = Meter::new(|_| Ok::<(), ()>(()));
+        let each = resample_each(&pathmath::flatten(&path, 1.0), 4, &mut meter).unwrap();
         assert_eq!(
             each,
             vec![sq(0.0, 0.0, 10.0, false), sq(20.0, 0.0, 10.0, false)]

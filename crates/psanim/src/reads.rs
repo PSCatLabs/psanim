@@ -126,6 +126,8 @@ pub(crate) enum Probe {
     Phase(String, PhaseRule, Option<f64>),
     /// pkaudio's `quietsince`: the gate.
     QuietSince(f64),
+    /// Where pkaudio's `windphase` stops in a quiet: gate and hold.
+    QuietStop(f64, f64),
     /// pkaudio's `audiorise`: gate, hold and the seconds it rises over.
     Rise(f64, f64, f64),
     /// pkaudio's `bandgains`: n bands, their peaks' rule, the most lift
@@ -275,6 +277,38 @@ impl Answer {
 }
 
 impl Probe {
+    /// Whether it reads the sound: an `audio.*` signal or event track, by
+    /// name or through a word of pkaudio.
+    fn of_song(&self) -> bool {
+        match self {
+            Probe::Signal(name)
+            | Probe::Ago(name, _)
+            | Probe::Floor(name, _)
+            | Probe::Clamp(name, ..)
+            | Probe::At(name, _)
+            | Probe::Series(name, ..)
+            | Probe::Between(name, ..)
+            | Probe::Since(name)
+            | Probe::Count(name)
+            | Probe::EventTime(name, _)
+            | Probe::Tempo(name, ..)
+            | Probe::Has(name)
+            | Probe::Text(name) => name.starts_with("audio."),
+            // The bank `audio` is `audio.0` and on.
+            Probe::Bank(prefix, _) => prefix == "audio" || prefix.starts_with("audio."),
+            // A signal that `audiophase` names is only one of those it reads.
+            Probe::Phase(..)
+            | Probe::Beat(..)
+            | Probe::OnsetPulse(_)
+            | Probe::Quiet(..)
+            | Probe::QuietSince(_)
+            | Probe::QuietStop(..)
+            | Probe::Rise(..)
+            | Probe::Gains(..) => true,
+            Probe::Window(..) | Probe::Place(_) => false,
+        }
+    }
+
     /// Ask: what the word gives the program against `signals` when the
     /// movie's clock reads `g` (signals are read on the movie's own clock,
     /// inside components too). The words themselves call this, so a later
@@ -312,7 +346,7 @@ impl Probe {
             Probe::Count(name) => Answer::Int(signals.last_event(name, g).1 as i64),
             Probe::EventTime(name, k) => Answer::Real(signals.event_time(name, *k)),
             Probe::Tempo(name, beat, read) => Answer::Real(signals.beat_of(name, *beat, g, *read)),
-            Probe::Has(name) => Answer::Bool(signals.tracks.contains_key(name)),
+            Probe::Has(name) => Answer::Bool(signals.data().tracks.contains_key(name)),
             Probe::Bank(prefix, n) => Answer::Reals(signals.bank(prefix, g, *n)),
             Probe::Text(name) => Answer::Text(signals.text(name, g).map(str::to_string)),
             Probe::Beat(rule, read) => {
@@ -339,6 +373,10 @@ impl Probe {
             }
             Probe::QuietSince(gate) => {
                 Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
+            }
+            Probe::QuietStop(gate, hold) => {
+                let t = listen::quiet_stop(signals, *gate, *hold, g);
+                Answer::Real(t.unwrap_or(-1.0e6 + hold))
             }
             Probe::Rise(gate, hold, d) => Answer::Real(listen::rise(signals, *gate, *hold, *d, g)),
             Probe::Gains(n, rule, lift, even, at) => {
@@ -401,7 +439,7 @@ impl Probe {
                 b.hash(h);
             }
             Probe::OnsetPulse(d) | Probe::QuietSince(d) => bits(h, d),
-            Probe::Quiet(a, b) => {
+            Probe::Quiet(a, b) | Probe::QuietStop(a, b) => {
                 bits(h, a);
                 bits(h, b);
             }
@@ -444,7 +482,7 @@ impl Probe {
                 (audio::LEVEL, false),
             ],
             Probe::OnsetPulse(_) => vec![(audio::ONSET, true)],
-            Probe::Quiet(..) | Probe::QuietSince(_) | Probe::Rise(..) => {
+            Probe::Quiet(..) | Probe::QuietSince(_) | Probe::QuietStop(..) | Probe::Rise(..) => {
                 vec![(audio::LEVEL, false)]
             }
             Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
@@ -522,6 +560,8 @@ pub(crate) struct Reads {
     /// Every read of the clock or the inputs ever noted, never reset:
     /// `cachedlayer` compares it around a body to tell one that read either.
     seen: Cell<u64>,
+    /// One of them read the sound (`audio.*`); never reset either.
+    song: Cell<bool>,
 }
 
 impl Reads {
@@ -588,10 +628,16 @@ impl Reads {
         self.seen.get()
     }
 
+    /// Whether any read so far was of the sound (`audio.*`).
+    pub fn song(&self) -> bool {
+        self.song.get()
+    }
+
     /// Ask `probe` against `signals` at movie time `g`, keep it, and give
     /// the answer to the word.
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
         self.seen.set(self.seen.get() + 1);
+        self.song.set(self.song.get() || probe.of_song());
         let answer = probe.ask(signals, g);
         let since = Since::of(&probe, signals, g);
         // Past the cap the frame is never called unchanged: nothing more
@@ -817,8 +863,7 @@ pub struct FrameReads {
 
 #[cfg(test)]
 mod tests {
-    use super::{Answer, Probe};
-    use crate::signals::Signals;
+    use super::*;
 
     /// #420: `signalclamp` is exact inside its window of each step and the
     /// window's edge outside it, bit for bit the same all through the hold;
@@ -864,5 +909,137 @@ mod tests {
         assert!(!a.same(&Answer::Reals(vec![1.0, 2.0, 3.0 + f64::EPSILON * 4.0])));
         assert!(!a.same(&Answer::Reals(vec![1.0, 2.0])));
         assert!(!Answer::Int(1).same(&Answer::Real(1.0)));
+    }
+
+    /// #775: a movie's signals are a view of a shared copy, so a read that
+    /// went to its own empty maps would answer as if there were none. Every
+    /// probe there is answers through the view as it does without.
+    #[test]
+    fn every_read_answers_the_same_through_a_shared_copy() {
+        let rule = BeatRule {
+            level: 0.3,
+            gap: 0.28,
+            quiet: 0.1,
+        };
+        let phase = PhaseRule {
+            base: 0.1,
+            k: 1.0,
+            gate: 0.1,
+            hold: 1.5,
+        };
+        let peak = PeakRule {
+            fall: 0.1,
+            gate: 0.1,
+            hold: 1.5,
+        };
+        let level = || audio::LEVEL.to_string();
+        let mut probes = vec![
+            Probe::Signal(level()),
+            Probe::Ago(level(), 0.3),
+            Probe::Floor(level(), 0.01),
+            Probe::Clamp(level(), 0.1, 0.02, 0.08),
+            Probe::At(level(), 4.0),
+            Probe::Series(level(), 2.0, 9),
+            Probe::Between(level(), 1.0, 5.0, 9),
+            Probe::Since(audio::ONSET.into()),
+            Probe::Count(audio::ONSET.into()),
+            Probe::EventTime(audio::ONSET.into(), 3),
+            Probe::Has(level()),
+            Probe::Bank(audio::BAND.into(), 4),
+            Probe::Text("title".into()),
+            Probe::OnsetPulse(0.4),
+            Probe::Quiet(0.1, 0.5),
+            Probe::Phase(level(), phase, None),
+            Probe::QuietSince(0.1),
+            Probe::QuietStop(0.1, 0.5),
+            Probe::Rise(0.1, 0.5, 1.0),
+            Probe::Gains(4, peak, 4.0, 1.0, None),
+        ];
+        for read in [BeatOf::Length, BeatOf::Count, BeatOf::Kick] {
+            probes.push(Probe::Tempo(audio::ONSET.into(), 0.7, read));
+        }
+        for read in [
+            BeatRead::Count,
+            BeatRead::Since,
+            BeatRead::Pulse(0.4),
+            BeatRead::Tempo,
+            BeatRead::Through,
+            BeatRead::Time(1),
+        ] {
+            probes.push(Probe::Beat(rule, read));
+        }
+        // One new here belongs in the list above, if it reads the signals.
+        let reads_none = |p: &Probe| match p {
+            Probe::Window(..) | Probe::Place(..) => true,
+            Probe::Signal(..)
+            | Probe::Ago(..)
+            | Probe::Floor(..)
+            | Probe::Clamp(..)
+            | Probe::At(..)
+            | Probe::Series(..)
+            | Probe::Between(..)
+            | Probe::Since(..)
+            | Probe::Count(..)
+            | Probe::EventTime(..)
+            | Probe::Tempo(..)
+            | Probe::Has(..)
+            | Probe::Bank(..)
+            | Probe::Text(..)
+            | Probe::Beat(..)
+            | Probe::OnsetPulse(..)
+            | Probe::Quiet(..)
+            | Probe::Phase(..)
+            | Probe::QuietSince(..)
+            | Probe::QuietStop(..)
+            | Probe::Rise(..)
+            | Probe::Gains(..) => false,
+        };
+        assert!(!probes.iter().any(reads_none));
+
+        // A kick every half second, for the live beat rule to find; then
+        // with the producer's own beats; then with the oldest let go.
+        let mut live = Signals::default();
+        live.set_text("title", Some("Song"));
+        for k in 0..1200 {
+            let t = f64::from(k) * 0.01;
+            let v = 0.2 + 0.7 * (-8.0 * (t % 0.5)).exp();
+            // Quiet from 9 s on.
+            let v = if t > 9.0 { 0.0 } else { v };
+            live.record(audio::LEVEL, t, v);
+            live.record_bank(audio::BAND, t, &[v, v * 0.6, v * 0.3, 0.1]);
+            if k % 50 == 0 && t < 9.0 {
+                live.push_event(audio::ONSET, t);
+            }
+        }
+        let mut told = live.clone();
+        for k in 0..18 {
+            told.push_event(audio::BEAT, f64::from(k) * 0.5);
+        }
+        let mut long = told.clone();
+        for name in [audio::ONSET, audio::BEAT] {
+            let gone = crate::signals::Dropped {
+                count: 40,
+                last: -0.5,
+            };
+            long.dropped.insert(name.into(), gone);
+        }
+        let none = Signals::default();
+        let mut heard = vec![false; probes.len()];
+        for own in [&live, &told, &long] {
+            let view = own.view();
+            assert!(view.base().is_some());
+            for t in 0..48 {
+                let g = f64::from(t) * 0.25 + 0.05;
+                for (p, heard) in probes.iter().zip(&mut heard) {
+                    let answer = p.ask(own, g);
+                    assert!(p.ask(&view, g).same(&answer), "{p:?} at {g}");
+                    assert_eq!(Since::of(p, &view, g), Since::of(p, own, g), "{p:?}");
+                    *heard |= !answer.same(&p.ask(&none, g));
+                }
+            }
+        }
+        for (p, heard) in probes.iter().zip(heard) {
+            assert!(heard, "{p:?} never told these signals from none");
+        }
     }
 }

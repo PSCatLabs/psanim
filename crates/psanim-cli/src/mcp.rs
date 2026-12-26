@@ -261,8 +261,12 @@ fn canonical_dir(raw: &str, what: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn parse_config(args: &[String]) -> Result<Config, String> {
-    let mut nums: HashMap<&str, u64> = HashMap::new();
+/// The server's options as given: the numbers, `--out-root` and each
+/// `--allow-read`, the directories not looked at yet.
+type Flags = (HashMap<&'static str, u64>, Option<String>, Vec<String>);
+
+fn parse_flags(args: &[String]) -> Result<Flags, String> {
+    let mut nums = HashMap::new();
     for o in NUM_OPTS {
         let var = env_name(o.flag);
         let v = match std::env::var(&var) {
@@ -300,6 +304,11 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
             },
         }
     }
+    Ok((nums, out_root_arg, allow))
+}
+
+fn parse_config(args: &[String]) -> Result<Config, String> {
+    let (nums, out_root_arg, allow) = parse_flags(args)?;
     let out_root = match out_root_arg {
         Some(raw) => Ok(canonical_dir(&raw, "--out-root")?),
         None => match std::env::current_dir().and_then(canonicalize) {
@@ -349,14 +358,31 @@ fn print(text: &str) {
     let _ = writeln!(out, "{text}");
 }
 
+/// What `--help` or `--version` among `args` prints, in place of serving.
+fn told(args: &[String]) -> Option<String> {
+    let has = |short, long| args.iter().any(|a| a == short || a == long);
+    if has("-h", "--help") {
+        Some(USAGE.to_string())
+    } else if has("-V", "--version") {
+        Some(format!("psanim-mcp {}", env!("CARGO_PKG_VERSION")))
+    } else {
+        None
+    }
+}
+
+/// Whether the server takes `args`, for the test of the docs' commands.
+#[cfg(test)]
+pub fn takes(args: &[String]) -> Result<(), String> {
+    match told(args) {
+        Some(_) => Ok(()),
+        None => parse_flags(args).map(|_| ()),
+    }
+}
+
 /// `psanim mcp [options]`.
 pub fn run(args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        print(USAGE);
-        return ExitCode::SUCCESS;
-    }
-    if args.iter().any(|a| a == "-V" || a == "--version") {
-        print(&format!("psanim-mcp {}", env!("CARGO_PKG_VERSION")));
+    if let Some(text) = told(args) {
+        print(&text);
         return ExitCode::SUCCESS;
     }
     let cfg = match parse_config(args) {
@@ -802,7 +828,7 @@ fn tool_list(cfg: &Config) -> Value {
         {
             "name": "check",
             "title": "Check a movie",
-            "description": format!("Load a psanim movie and render a sample of its frames small. Returns the report as JSON: the movie's facts (size, duration, frames, mode), errors with a PostScript backtrace, blank frames (around each storyboard beat start and reel clip start too), a movie that never moves, abrupt jumps (pops), a loop's seam, text cut off at an edge, too small to read or with no glyph, the heaviest frame's cost, what the program printed, and the sounds a simulation's ticks made (`sound`, counted by name). Run it first on every new or edited movie. {roots}"),
+            "description": format!("Load a psanim movie and render a sample of its frames small. Returns the report as JSON: the movie's facts (size, duration, frames, mode), errors with a PostScript backtrace, blank frames (around each storyboard beat start and reel clip start too), a movie that never moves, abrupt jumps (pops), a loop's seam, text cut off at an edge, too small to read or with no glyph, two texts that show through each other, the heaviest frame's cost, what the program printed, and the sounds a simulation's ticks made (`sound`, counted by name). Run it first on every new or edited movie. {roots}"),
             "inputSchema": schema(json!({
                 "count": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Frames to sample (default 16)."},
                 "from": {"type": "number", "minimum": 0, "description": "Start of the time range, seconds."},
@@ -1201,12 +1227,14 @@ fn capture(mut r: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
 }
 
 /// Run `psanim <args>` in `cwd`, feeding `stdin`, until it exits, the
-/// deadline passes or `cancel` is raised (both kill it).
+/// deadline passes or `cancel` is raised (both kill it). Its temporary
+/// files are in `scratch`, so those of one killed go with that (#818).
 fn run_child(
     cfg: &Config,
     args: &[String],
     stdin: Option<&[u8]>,
     cwd: &Path,
+    scratch: &Path,
     cancel: &AtomicBool,
     limit: Duration,
 ) -> Result<ChildOut, ToolError> {
@@ -1217,6 +1245,9 @@ fn run_child(
     let mut child = cmd
         .args(args)
         .current_dir(cwd)
+        .env("TMPDIR", scratch)
+        .env("TMP", scratch)
+        .env("TEMP", scratch)
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
@@ -1325,6 +1356,7 @@ fn run_json(
         &args,
         prog.stdin.as_deref(),
         child_cwd(cfg, scratch),
+        scratch,
         cancel,
         limit,
     )?)
@@ -1382,7 +1414,15 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // What a killed child had open may be held a moment longer (Windows).
+        for _ in 0..20 {
+            match std::fs::remove_dir_all(&self.0) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => break,
+            }
+        }
     }
 }
 
@@ -1776,7 +1816,7 @@ fn api(cfg: &Config, args: &Value, cancel: &AtomicBool) -> Result<Value, ToolErr
         cli.push("--json".into());
     }
     let scratch = Scratch::new()?;
-    let out = run_child(cfg, &cli, None, &scratch.0, cancel, cfg.timeout)?;
+    let out = run_child(cfg, &cli, None, &scratch.0, &scratch.0, cancel, cfg.timeout)?;
     let body = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.code != Some(0) {
         let msg = if body.trim().is_empty() {

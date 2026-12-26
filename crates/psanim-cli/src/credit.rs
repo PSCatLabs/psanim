@@ -4,11 +4,10 @@
 //! into the film's container as metadata; `info --audio` prints it.
 
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::encode::Format;
+use crate::encode::{Answer, Format, QUIET, tool};
 
 /// What a soundtrack is and whose it is. Every field may be missing.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,11 +66,11 @@ impl Credit {
     /// container's tags, then its first audio stream's (an Ogg file keeps
     /// them on the stream). Empty when ffprobe cannot run or finds none.
     pub fn from_tags(path: &Path) -> Credit {
-        let Ok(out) = Command::new("ffprobe")
+        let Ok(out) = tool("ffprobe")
             .args(["-v", "error", "-select_streams", "a:0"])
             .args(["-show_entries", "format_tags:stream_tags", "-of", "json"])
             .arg(path)
-            .output()
+            .answer(QUIET, &crate::interrupt::caught)
         else {
             return Credit::default();
         };
