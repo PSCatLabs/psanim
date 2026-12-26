@@ -112,7 +112,8 @@ jobs:
   # Whether a pull request can change what `ffi-macos` tests: the FFI crate,
   # the macOS host and the agents hook it tests (hosts/agents/), the engine
   # it wraps (sources, the libraries and catalog compiled in, which the
-  # host's widgets use; its manifest), the workspace
+  # host's widgets use; its manifest and build script), the test that writes
+  # the Swift tests' sound (tests/audio.rs and its fixture), the workspace
   # manifests, the smoke script and this file. And what `wasm-smoke` tests:
   # the wasm crate, the same engine and manifests, the web player (web/,
   # whose modules the smoke imports), the movies it opens (hello.ps, the
@@ -120,7 +121,7 @@ jobs:
   # the playground it opens (scripts/build_site.py, scripts/site/ and docs/img/, and the
   # chapters whose movies it offers, skills/psanim/references/), the two docs
   # besides npm/README.md that give the module's size and this file. And what `msrv` tests: the Rust sources of every crate
-  # (crates/), the visualizers the catalog compiles in (widgets/), the
+  # (crates/ and hosts/linux/), the visualizers the catalog compiles in (widgets/), the
   # workspace manifests and this file. And what `watch-smoke` tests: the
   # command line's crate, the engine and the manifests as above, the
   # script it runs, the two install scripts and this file. `test-macos` and `test-windows` run
@@ -129,7 +130,8 @@ jobs:
   # when every file changed is one no test reads: the Pages and release
   # workflows, SDLC.md, the Swift host (hosts/macos/menubar/, ffi-macos
   # tests it) and .claude/. A pull request that moves the toolchain pin
-  # (SDLC.md's `toolchain`, #454) runs them all. Every other event says
+  # (SDLC.md's `toolchain`, #454) or its reader (scripts/toolchain.py) runs
+  # them all. Every other event says
   # yes to every one.
   # The pull request's checkout is its merge commit with main, so the
   # first parent is the base and the diff is exactly what would merge.
@@ -167,16 +169,18 @@ jobs:
           fi
           printf '%s\n' "$files"
           # A move of the toolchain pin (SDLC.md's `toolchain`, which every
-          # job here installs, #454) builds everything on the new compiler.
-          if git diff HEAD^1 HEAD -- SDLC.md | grep -Eq '^[-+]toolchain:'; then
-            echo "the toolchain pin moved: running every platform job"
+          # job here installs, #454), or of the script that reads it, builds
+          # everything on the compiler it now names.
+          if git diff HEAD^1 HEAD -- SDLC.md | grep -Eq '^[-+]toolchain:' ||
+             printf '%s\n' "$files" | grep -qx 'scripts/toolchain\.py'; then
+            echo "the toolchain pin or its reader moved: running every platform job"
             { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; echo "msrv=true"; echo "watch=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
-          re='^(crates/psanim-ffi/|hosts/macos/|hosts/agents/|widgets/|crates/psanim/(src|lib|catalog|tests/physics|tests/voices)/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|scripts/ffi_smoke\.sh$|\.github/workflows/ci\.yml$)'
+          re='^(crates/psanim-ffi/|hosts/macos/|hosts/agents/|widgets/|crates/psanim/(src|lib|catalog|tests/physics|tests/voices|tests/audio_fixture)/|crates/psanim/(Cargo\.toml|build\.rs|tests/audio\.rs)$|Cargo\.(toml|lock)$|scripts/ffi_smoke\.sh$|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
           echo "ffi-macos needed: $ffi"
           echo "ffi=$ffi" >> "$GITHUB_OUTPUT"
-          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics|tests/voices)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|docs/wasm\.md$|docs/widgets-guide/web\.md$|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py|ci_install_playwright\.sh)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
+          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics|tests/voices)/|widgets/visualizers/|crates/psanim/(Cargo\.toml|build\.rs)$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|docs/wasm\.md$|docs/widgets-guide/web\.md$|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py|ci_install_playwright\.sh|ci_install_ffmpeg\.sh)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then wasm=true; else wasm=false; fi
           echo "wasm-smoke needed: $wasm"
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
@@ -184,7 +188,7 @@ jobs:
           if printf '%s\n' "$files" | grep -Evq "$re"; then platforms=true; else platforms=false; fi
           echo "test-macos and test-windows needed: $platforms"
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
-          re='^(crates/|widgets/|Cargo\.(toml|lock)$|\.github/workflows/ci\.yml$)'
+          re='^(crates/|widgets/|hosts/linux/|Cargo\.(toml|lock)$|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then msrv=true; else msrv=false; fi
           echo "msrv needed: $msrv"
           echo "msrv=$msrv" >> "$GITHUB_OUTPUT"
