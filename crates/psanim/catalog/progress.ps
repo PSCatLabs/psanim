@@ -34,6 +34,10 @@
 /dur timed { tend rest add } { mode /indeterminate eq { 1.6 } { 1 } ifelse } ifelse def
 
 << /Size style /ring eq { [160 160] } { [520 80] } ifelse /Duration dur /Loop timed not /Background /transparent
+   /Publish { <<
+     /Finish timed fails not and { tdone } { null } ifelse   % t: when it is full and goes green; null if it fails first, and when nothing timed fills it
+     /Failure timed fails and { tfail } { null } ifelse      % t: when it reaches /FailAt and goes red; null if it never does
+   >> }
    /Title (Progress)
    /Description (A progress bar, ring or row of blocks. Determinate, driven by time, a value or a signal, with a failure look that stops and turns it red and a finished look that turns it green; or indeterminate, sweeping.)
 >> animation
@@ -72,6 +76,8 @@ timed {
   } if
 } if
 /failing failat 0 ge def
+/failsat { failat 0.0001 sub ge } def                  % v -> bool: whether that much is a failure, when it can fail
+/fails failing 1 failsat and def                       % whether a full run gets that far
 
 % ---- the picture -----------------------------------------------------------------
 /A { /ga exch def } def
@@ -86,7 +92,7 @@ timed {
 
 /scene {
   /v vraw def
-  /failed failing v failat 0.0001 sub ge and def
+  /failed failing v failsat and def
   /vs failed { failat } { v } ifelse def
   /done failed not v 0.9999 ge and def
   /lastfade 1 def

@@ -33,6 +33,10 @@
 /dur timed { given { 0 times { max } forall rest add } { lead secs add rest add } ifelse } { 1 } ifelse def
 
 << /Size [ cols cell mul pad 2 mul add rows cell mul pad add label { 52 } { pad } ifelse add ] /Duration dur /Loop timed not /Background /transparent
+   /Publish { <<
+     /Results results                             % [t ...]: when each test comes in, by position; empty when a value or a signal drives it
+     /Failures [ 0 1 results length 1 sub { dup isfail exch get { results exch get } { pop } ifelse } for ]  % [t ...]: when each failing test comes in, in order
+   >> }
    /Title (Test dots)
    /Description (A grid of test results arriving: dots fill in green or red, each at its own pace, with a failure ringing out and a tally underneath.)
 >> animation
@@ -53,6 +57,7 @@ given {
 } {
   0 1 count 1 sub { /i exch def /acc acc ws i get add def rt i lead acc tot div secs mul add put } for
 } ifelse
+/results timed { rt 0 given { times length count min } { count } ifelse getinterval } { [] } ifelse def  % the tests that do come in
 
 % ---- the picture -----------------------------------------------------------------------
 /lh label { 52 } { pad } ifelse def                    % the tally's strip, or the margin under the grid

@@ -38,8 +38,13 @@
 /ends   paired { [ times { 1 get } forall ] } { [ 1 1 n { bounds exch get } for ] } ifelse def
 /dur paired { ends n 1 sub get } { bounds n get } ifelse rest add def
 /driven value 0 ge signame length 0 gt or def
+/runs driven { [] } { [ 0 1 fail 0 ge fail n lt and { fail } { n 1 sub } ifelse
+  { /i exch def [ starts i get ends i get ] } for ] } ifelse def   % the stages after a failure never run
 
 << /Size vert { [ nw m 2 mul add vh ] } { [ nw n mul gap n 1 sub mul add m 2 mul add 120 ] } ifelse /Duration driven { 1 } { dur } ifelse /Loop driven /Background /transparent
+   /Publish <<
+     /Runs runs                                   % [[start end] ...]: when each stage runs, in order, up to the one that fails: it passes, or fails, at its end; empty when a value or a signal drives it
+   >>
    /Title (Pipeline)
    /Description (A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal. In a row, or a column for a narrow space.)
 >> animation

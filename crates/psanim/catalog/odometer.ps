@@ -48,7 +48,7 @@ nw 1 sub -1 0 { /k exch def
 /tracked { track null eq not } def
 /numat { /nt exch def
   nt {
-    tracked { track keyframes } { start start over add easen tween from to between } ifelse
+    tracked { track keyframes } { start endtime easen tween from to between } ifelse
   } attime
 } def
 /scaled { 10 ndec exp mul } def
@@ -58,14 +58,24 @@ nw 1 sub -1 0 { /k exch def
     dup pw div floor exch pw fmod pw 1 sub sub 0 max add
   } ifelse
 } def
-% the last key's time: keys are t v, each optionally followed by an easing name
-/lastkey { /kl 0 def /ki 0 def
+% the last key's time, and the last one that brings a new number (null if none does):
+% keys are t v, each optionally followed by an easing name and /stop
+/endtime start over add def
+/finish from to ne { endtime } { null } ifelse def
+tracked {
+  /endtime 0 def /finish null def /ki 0 def
   { ki track length ge { exit } if
-    /kl track ki get def /ki ki 2 add def
-    ki track length lt { track ki get type /nametype eq { /ki ki 1 add def } if } if
-  } loop kl } def
-/endtime tracked { lastkey } { start over add } ifelse def
+    /endtime track ki get def
+    ki 0 gt { track ki 1 add get kv ne { /finish endtime def } if } if
+    /kv track ki 1 add get def /ki ki 2 add def
+    { ki track length ge { exit } if
+      track ki get type /nametype ne { exit } if /ki ki 1 add def } loop
+  } loop
+} if
 << /Size [ bw bh ] /Duration endtime tail add /FPS 30 /Loop false
+   /Publish <<
+     /Finish finish                               % t: when the last number is reached and the wheels come to rest; null if it never changes
+   >>
    /Title (Odometer)
    /Description (A number counting up on rolling digit drums: the units wheel spins, each wheel above turns only as the ones below carry, and the digits curve away at the top and bottom of the window.)
 >> animation
