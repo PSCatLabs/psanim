@@ -13,8 +13,8 @@ psanim = "0.3"                           # from crates.io, once published (docs/
 
 The Rust API is **Experimental** ([STABILITY.md](STABILITY.md)): a minor
 release (0.3 to 0.4) may change it, and its `CHANGELOG.md` section says
-what changed. The release pipeline refuses a patch release in which
-`cargo semver-checks` finds a break.
+what changed. The release pipeline refuses a patch release in which it finds
+a break ([RELEASING.md](RELEASING.md#the-rust-api-check)).
 
 ## Load and render
 
