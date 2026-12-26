@@ -90,7 +90,8 @@ string: `--param 'Path=(/tmp/a.png)'`. A literal may be up to 1 MiB, nest
 32 deep and hold 100 000 values.
 `--signals FILE.csv` (repeatable) for `signal`, `sinceevent`,
 `eventcount` and `textsignal`. The CSV's first column is time; other
-columns are signals; a header ending in `!` is an event track; a header
+columns are signals; a header ending in `!` is an event track (one with no
+marked cell is the same as no column); a header
 ending in `$` is a text signal, each cell's text held from its row's time
 until the next (before the first, `textsignal` gives its default). In a
 file with a text column a cell may be quoted, `"Act one, scene two"`,
@@ -514,7 +515,8 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
   music, through changes of tempo, and none where there is no clear beat;
   `/audio.beat tempo` has a movie's tempo words follow it. The command
   prints how many, the tempo and the first one's time (`68 beats at 120.0
-  bpm, the first at 0.00 s`, or `no beat found`). The tempo is the median
+  bpm, the first at 0.00 s`, or `no beat found`: the column is then empty,
+  and pkaudio's words find their beats as they do live). The tempo is the median
   over the piece, and is found between 60 and 200 with 120 favoured, so
   slow music may be counted twice as fast and very fast music half as
   fast; how it is found and how well, in `docs/audio.md`, "Beats".
