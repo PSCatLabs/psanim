@@ -249,6 +249,8 @@ fn a_board_flips_from_the_start_of_a_change_to_its_end() {
         ),
         // The second change is due before the first, and waits for it.
         ("/States [ [0 [(A)]] [1 [(Z)]] [1.01 [(E)]] ]", 1),
+        // The same, and its one flap has had its time by then: a jump.
+        ("/States [ [0 [(A)]] [1 [(B)]] [1.01 [(C)]] ]", 1),
     ];
     for (params, changes) in cases {
         for (on, speed) in PLACES {

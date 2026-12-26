@@ -98,14 +98,16 @@
 
 % when each state's flaps fall: from the first start to the last landing. As `cellat`
 % has it, a cell's change waits for the one before it to start, and is cut short by
-% the next: one the next has overtaken is never seen
+% the next: one the next has overtaken is never seen, and one whose flaps have had
+% their time by then is there at once
 /spans [ states { pop null } forall ] def
 cells { 1 get /tr exch def /from 0 def
   0 1 tr length 1 sub { /ti exch def
     tr ti get aload pop /sk exch def /nn exch def /ss exch def
-    /se ss nn rate div add def /from from ss max def
-    ti 1 add tr length lt { /se se tr ti 1 add get 0 get min def } if
-    se from gt {
+    /from from ss max def
+    /next ti 1 add tr length lt { tr ti 1 add get 0 get } { 1.0e9 } ifelse def
+    next from gt {
+      /se ss nn rate div add next min from max def
       spans sk get dup null eq { pop [ from se ] } { aload pop se max exch from min exch 2 array astore } ifelse
       spans exch sk exch put
     } if
