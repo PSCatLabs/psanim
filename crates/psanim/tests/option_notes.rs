@@ -105,6 +105,8 @@ fn what_a_word_takes_is_not_remarked_on() {
         "(a) [0 0 50 50] /accent node",
         "[0 0 9 9] [50 50 9 9] << /Route [ 20 20 ] >> edge",
         "[0 0 9 9] [50 50 9 9] << /Route [ /s /n ] >> edge",
+        // The bars' options, given to the sounds of the bars too.
+        "[1 2] << /Time [0 1] /Range [0 2] /Grow 1 /Role /accent >> barcues pop",
         // One dictionary for two words, each reading what it knows.
         "/st << /Fill /surface /Thresholds [ /accent ] >> def
          (a) [0 0 50 50] st node 5 [50 0 50 50] st dial",
