@@ -1,0 +1,1724 @@
+%!PS
+% Poster: 52
+% NEW YEAR'S EVE: a widget that counts down to midnight on the 31st of
+% December, and the film of it. The ball comes down the pole, fireworks and
+% confetti go up, Auld Lang Syne plays, and foil balloons rise with the
+% greeting in six languages.
+%
+% One file, because the hosts that run it live (a page, the Mac's menu bar)
+% give a program no other files to read. It has three parts:
+%   1. the movie, down to "APPENDIX A";
+%   2. appendix A, the balloon functor: the first part of PSCat's
+%      lib/fontkit.ps, unchanged (Apache-2.0 or MIT);
+%   3. appendix B, the outlines of the letters used (from faces under the SIL
+%      Open Font License 1.1, OFL.txt), and the last lines of the setup.
+%
+% The film:    psanim render new-years-eve.ps -o new-years-eve.mp4
+% The widget:  <psanim-widget src="new-years-eve.ps" time="run" sound
+%                             params='{"Signal": "clock"}'></psanim-widget>
+% Everything is a function of one number, the seconds since that midnight
+% (below 0 before it), so the two show the same thing at the same moment.
+
+/Start (23:59:45) param /start exch def      % the film: the time of day it opens at
+/Signal null param dup type /stringtype eq { cvn } if /signame exch def   % the widget: (clock), the host's time of day; Start is then ignored
+/Year 2027 param cvi /year exch def          % the year that begins; 0: count to every midnight (a rehearsal)
+/live signame null ne def
+
+% ---- the tune: Auld Lang Syne, verse and chorus, the traditional melody ----
+% [note beats ...] in F, 4/4, from the upbeat. A beat is 16 ticks of 1/30 s, so
+% every note begins on a tick, live as in the film.
+/beatlen 16 30 div def
+/tunestart 1.6 def                           % seconds after midnight, for the upbeat
+/hertz << /C4 261.63 /D4 293.66 /F4 349.23 /G4 392.00 /A4 440.00 /C5 523.25 /D5 587.33
+          /F2 87.31 /A2 110.00 /B2 116.54 /C3 130.81 /D3 146.83 /F3 174.61 /E3 164.81 >> def
+/melody [
+  /C4 1  /F4 1.5 /F4 .5 /F4 1 /A4 1  /G4 1.5 /F4 .5 /G4 1 /A4 1  /F4 1.5 /F4 .5 /A4 1 /C5 1  /D5 3
+  /D5 1  /C5 1.5 /A4 .5 /A4 1 /F4 1  /G4 1.5 /F4 .5 /G4 1 /A4 1  /F4 1.5 /D4 .5 /D4 1 /C4 1  /F4 3
+  /D5 1  /C5 1.5 /A4 .5 /A4 1 /F4 1  /G4 1.5 /F4 .5 /G4 1 /D5 1  /C5 1.5 /A4 .5 /A4 1 /C5 1  /D5 3
+  /D5 1  /C5 1.5 /A4 .5 /A4 1 /F4 1  /G4 1.5 /F4 .5 /G4 1 /A4 1  /F4 1.5 /D4 .5 /D4 1 /C4 1  /F4 3 ] def
+/chorusat 32 def                             % the beat of the chorus's upbeat
+% a plain bass, a note on the first and third beat of each bar
+/bass [ [/F2 /C3] [/C3 /E3] [/F2 /A2] [/B2 /D3]  [/F2 /C3] [/C3 /E3] [/D3 /C3] [/F2 /C3] ] def
+/beatat { beatlen mul tunestart add } def    % beats after the upbeat -> seconds after midnight
+
+% ---- the shells -------------------------------------------------------------
+% [ seconds-after-midnight x y /kind [r g b] size ]. After midnight they burst on
+% the first beat of a bar of the tune.
+/shells [
+  [ 0         1010 560 /willow [1 0.80 0.42]    1.25 ]
+  [ 0.5        215 590 /peony  [1 0.38 0.45]    1 ]
+  [ 1.1        760 600 /ring   [0.45 0.82 1]    1 ]
+  [ 1.75       430 640 /peony  [0.60 1 0.62]    0.9 ]
+  [ 2.5       1130 430 /peony  [0.90 0.55 1]    1.05 ]
+  [ 9 beatat   300 400 /willow [1 0.80 0.42]    1 ]
+  [ 17 beatat  980 250 /ring   [1 0.55 0.80]    1 ]
+  [ 25 beatat  640 220 /peony  [0.45 0.82 1]    1 ]
+  [ 33 beatat  170 330 /peony  [1 0.80 0.42]    1 ]   % the chorus
+  [ 33.5 beatat 1120 330 /peony [1 0.38 0.45]   1 ]
+  [ 41 beatat  640 360 /ring   [0.60 1 0.62]    1.1 ]
+  [ 49 beatat  330 250 /willow [1 0.80 0.42]    1 ]
+  [ 57 beatat  960 300 /peony  [0.90 0.55 1]    1 ]
+  [ 61 beatat  640 330 /willow [1 0.86 0.55]    1.3 ]  % the last chord
+] def
+/bursts [ shells { 0 get } forall ] def
+
+% ---- every sound: [t name options], t in seconds after midnight -------------
+% The film's /Cues and the widget's `step` both read this one table.
+/score [
+  -20 1 -11 { /k exch def [ k /tick << /Gain 0.22 /Pitch 1500 /Seed k neg 8 mod >> ] } for
+  -10 1 -1 { /k exch def                     % the last ten: a knock and a note, higher for the last three
+    [ k /knock << /Gain 0.5 /Pitch k -3 ge { 349.23 } { 261.63 } ifelse >> ]
+    [ k /tone << /Gain 0.16 /Pitch k -3 ge { 698.46 } { 523.25 } ifelse /Length 0.16 >> ] } for
+  [ -1.1 /whoosh << /Gain 0.55 /Pitch 500 /Length 1.1 >> ]
+  0 1 2 { /k exch def                        % midnight: three strokes of a bell
+    [ k 0.5333333 mul /chime << /Gain 0.62 k 0.12 mul sub /Pitch 174.61 /Length 5 >> ]
+    [ k 0.5333333 mul /chime << /Gain 0.3 k 0.06 mul sub /Pitch 349.23 /Length 3.5 >> ] } for
+  0 1 bursts length 1 sub { /k exch def /b bursts k get def   % each shell: a thump and its crackle
+    /pn shells k get 1 get 640 sub 800 div def        % heard where it is seen
+    [ b /thud << /Gain k 5 lt { 0.5 } { 0.3 } ifelse /Pitch 58 k 3 mod 7 mul add /Seed k /Pan pn >> ]
+    [ b 0.05 add /whoosh << /Gain k 5 lt { 0.4 } { 0.2 } ifelse /Pitch 2600 /Length 0.7 /Seed k /Pan pn >> ] } for
+  /bt 0 def
+  0 2 melody length 2 sub { /k exch def      % the tune: a plucked string with a bell over it
+    /hz hertz melody k get get def /len melody k 1 add get def
+    /up bt chorusat ge def
+    [ bt beatat /pluck << /Gain 0.62 /Pitch hz /Length len beatlen mul 1.1 add /Seed 1 >> ]
+    [ bt beatat /chime << /Gain 0.24 /Pitch hz 2 mul /Length len beatlen mul 0.7 add >> ]
+    up { [ bt beatat /tone << /Gain 0.10 /Pitch hz /Length len beatlen mul 0.92 mul >> ] } if   % fuller in the chorus
+    /bt bt len add def } for
+  0 1 15 { /k exch def bass k 8 mod get { /nm exch def
+      [ nm bass k 8 mod get 0 get eq { 0 } { 2 } ifelse k 4 mul add 1 add beatat
+        /pluck << /Gain 0.4 /Pitch hertz nm get /Length 1.7 /Seed 2 >> ] } forall } for
+  [ 61 beatat /chime << /Gain 0.4 /Pitch 698.46 /Length 4 >> ]   % the last chord
+] def
+/theend 41 def                               % the show is over, the balloons at rest
+
+% ---- the time: seconds since the midnight that begins the year --------------
+/dayside { dup 43200 ge { 86400 sub } if } def   % time of day -> from the nearest midnight
+/filmfrom start parseclock dayside def
+% the weekday (Monday 0) of the first of January of a year
+/newyearsday { 1 sub dup 4 idiv add year 1 sub 100 idiv sub year 1 sub 400 idiv add 7 mod } def
+/target year 0 gt { year newyearsday 86400 mul } { 0 } ifelse def
+/untilnow { % step or 0 -> t: a live widget's time, no finer than step (so that it can sleep), or exact
+  /every exch def
+  year 0 gt /weektime hassignal and {
+    /weektime every 0 gt { every signalfloor } { signal } ifelse target sub
+    dup 86400 gt { 604800 sub } if  dup -518400 lt { 604800 add } if
+  } { signame every 0 gt { every signalfloor } { signal } ifelse dayside } ifelse } def
+% Asleep where it can be: once an hour long after midnight, once a minute up to
+% then, once a second while it counts. Awake from 21 s before to the end.
+/livetime {
+  3600 untilnow 3600 ge { 3600 } {
+    60 untilnow 60 ge { 60 } {
+      1 untilnow dup -21 lt { } { theend ge { theend } { 0 untilnow } ifelse } ifelse } ifelse } ifelse } def
+/showtime { live { livetime } { filmfrom { globaltime } globally add } ifelse } def
+
+<< /Size [1280 720]
+   /Duration live { 2678400 } { theend filmfrom sub 1 max } ifelse
+   /FPS 30
+   /Background [0.03 0.03 0.10]
+   /Title (New Year's Eve)
+   /Description (A countdown to midnight, a ball that drops with fireworks, confetti and Auld Lang Syne, and foil balloons that rise with the greeting in six languages. The same program is a live widget.)
+   /Cues live { [] } {
+     [ score { dup 0 get filmfrom sub dup 0 lt { pop pop } { exch dup length array copy dup 0 4 -1 roll put } ifelse } forall ] } ifelse
+   /Cuts live { [] } { [ [ -10 1 0 { } for bursts aload pop ] { filmfrom sub dup 0 lt { pop } if } forall ] } ifelse   % each numeral, each shell's flash
+>> animation
+/pkmotion use
+
+% ---- the places --------------------------------------------------------------
+/polex 1010 def  /polefoot 196 def  /poletop 664 def
+/ballr 46 def  /ballhigh 612 def  /balllow 262 def
+/leftx 432 def                               % the middle of the countdown
+
+% ---- words -------------------------------------------------------------------
+% /outlines: a face's letters as paths (appendix B). A line of text is an
+% array of letters, because in Thai or Korean a letter is more than one byte.
+/lettersof { [ exch { 1 string dup 0 4 -1 roll put } forall ] } def        % (Year!) -> [(Y) (e) ...]
+/widthof { 0 exch { latin exch get 0 get add } forall 1000 div } def       % letters -> width, in ems
+/sayat { % (text) x y size: centred on x, filled
+  gsave /sz exch def translate sz dup scale
+    lettersof dup widthof -2 div 0 translate
+    newpath { latin exch get aload pop gsave 0.001 dup scale outlinewords begin exec end fill grestore 1000 div 0 translate } forall
+  grestore } def
+
+% ---- the night: a sky, a city, a pole. Drawn once and kept -------------------
+/night {
+  0 1 47 { /k exch def /u k 47 div def
+    u 0.35 lt { u 0.35 div [0.26 0.13 0.30] [0.10 0.08 0.25] } { u 0.35 sub 0.65 div [0.10 0.08 0.25] [0.015 0.02 0.075] } ifelse
+    between aload pop setrgbcolor
+    0 k 15 mul 1280 15.5 rectfill } for
+  1 1 0.95 setrgbcolor
+  0 1 130 { /k exch def [k 1] hash01 0.6 mul 0.15 add setalpha
+    [k 2] hash01 1280 mul [k 3] hash01 460 mul 250 add [k 4] hash01 dup mul 1.1 mul 0.5 add 0 360 arc fill } for
+  1 setalpha
+  % three rows of buildings, the nearest darkest
+  [ [ 0 64 150 230 [0.115 0.085 0.215] 0.30 ] [ 1 52 95 165 [0.075 0.060 0.155] 0.5 ] [ 2 74 40 105 [0.035 0.032 0.085] 0.62 ] ] {
+    aload pop /litby exch def /col exch def /hi exch def /lo exch def /bw exch def /row exch def
+    /x -20 def
+    0 1 40 { /k exch def x 1290 lt {
+      /w bw 0.6 [row k 1] hash01 0.8 mul add mul def  /h [row k 2] hash01 hi lo sub mul lo add def
+      col aload pop setrgbcolor x 0 w h rectfill
+      [row k 3] hash01 0.24 lt { x w 0.5 mul add 1.2 sub h 2.4 26 rectfill } if
+      [row k 4] hash01 0.3 lt { x w 0.2 mul add h w 0.6 mul 9 rectfill } if
+      12 10 h 12 sub { /wy exch def 8 9 w 9 sub { /wx exch def
+        [row k wx wy] hash01 litby 0.55 mul lt {
+          [row wx wy k 7] hash01 dup 0.7 lt { pop 1 0.80 0.46 } { 0.88 lt { 1 0.93 0.74 } { 0.62 0.80 1 } ifelse } ifelse setrgbcolor
+          litby 0.95 mul setalpha x wx add wy 4 4.6 rectfill 1 setalpha } if } for } for
+      /x x w add 3 add def } if } for
+  } forall
+  % the tower the pole stands on
+  0.05 0.045 0.11 setrgbcolor polex 64 sub 0 128 150 rectfill polex 46 sub 150 92 28 rectfill polex 28 sub 178 56 20 rectfill
+  0.85 0.88 1 setrgbcolor
+  /px0 polex 2.5 sub def px0 polefoot 5 poletop polefoot sub rectfill
+  0.55 0.6 0.85 setrgbcolor px0 3 add polefoot 2 poletop polefoot sub rectfill
+  1 0.95 0.8 setrgbcolor polex poletop 4 add 5 0 360 arc fill
+} def
+
+/veil { 0.5 mul setalpha 0.02 0.02 0.08 setrgbcolor 0 0 1280 720 rectfill 1 setalpha } def   % how far (0 to 1)
+
+% the year on the tower: dark until midnight, then lit
+/yearsign { % t dim
+  /dm exch def /lit exch 0 ge def
+  year 0 gt {
+    /yr year 8 string cvs def
+    lit { 1 0.80 0.35 setrgbcolor 0.018 dm mul setalpha                       % its light on the wall
+          0 1 19 { /g exch def gsave polex 114 translate 1.5 1 scale newpath 0 0 g 2.6 mul 8 add 0 360 arc fill grestore } for 1 setalpha } if
+    lit { 1 0.90 0.55 } { 0.20 0.18 0.32 } ifelse 3 { dm mul 3 1 roll } repeat setrgbcolor
+    yr polex 98 46 sayat } if } def
+
+% ---- the ball: facets of a turning sphere ------------------------------------
+/ballat { % t -> y
+  -10 div 0 max 1 min dup dup mul 3 2 index 2 mul sub mul 0.35 mul exch 0.65 mul add   % steady, soft at both ends
+  ballhigh balllow sub mul balllow add } def
+/onball { % lat lon -> x y, seen from the side
+  /lo2 exch def /la2 exch def  la2 cos lo2 sin mul ballr mul  la2 sin ballr mul } def
+/ball { % t dim: dim is 1, or less once the greetings are in front
+  /dm exch def /bt2 exch def /party bt2 0 ge def
+  gsave polex bt2 ballat translate
+    % its light in the air
+    party { 1 0.80 0.95 } { 0.62 0.80 1 } ifelse setrgbcolor
+    0 1 23 { /g exch def party { 0.022 } { 0.014 } ifelse dm mul setalpha newpath 0 0 ballr 2 g g mul 0.17 mul add add 0 360 arc fill } for
+    1 setalpha 0.12 0.16 0.34 setrgbcolor newpath 0 0 ballr 0 360 arc fill
+    /tw bt2 4 mul floor cvi def                       % it glitters four times a second
+    /spin bt2 24 mul 30 fmod def /turn bt2 24 mul 30 div floor cvi def
+    -75 25 50 { /la exch def -120 30 90 { /lo exch def
+      0 1 1 { /half exch def
+        /a lo spin add def /b a 30 add def /c la 25 add def
+        b -90 gt a 90 lt and {
+          /a a -90 max 90 min def /b b -90 max 90 min def
+          /key [ la lo 30 idiv turn sub half ] def
+          /facing la 12 sub cos a b add 2 div 25 add cos mul 0 max def            % the light is up and to the left
+          /shine [ key aload pop tw ] hash01 dup mul def
+          party { [key aload pop tw 5 idiv 9] hash01 0.62 } { 0.58 [key aload pop 3] hash01 0.10 mul add 0.42 } ifelse   % hue, colour
+          1 shine 0.75 mul sub mul   facing 0.55 mul shine 0.55 mul add 0.22 add 1 min dm mul   sethsbcolor
+          newpath half 0 eq { la a onball moveto la b onball lineto c b onball lineto }
+                           { la a onball moveto c b onball lineto c a onball lineto } ifelse closepath fill
+        } if } for } for } for
+    0.5 dm mul setalpha 0.9 0.95 1 setrgbcolor 1.6 setlinewidth newpath 0 0 ballr 0 360 arc stroke
+    1 setalpha
+  grestore } def
+
+% ---- the countdown -----------------------------------------------------------
+/two { dup 10 lt { (0) exch 1 string cvs } { () exch 2 string cvs } ifelse strcat } def
+/inkw { 0.93 0.95 1 setrgbcolor } def
+/clockface { % seconds left: H:MM:SS in fixed places, so nothing jitters
+  /left exch cvi def
+  /days left 86400 idiv def /left left 86400 mod def
+  /line left 3600 idiv two (:) strcat left 3600 mod 60 idiv two strcat (:) strcat left 60 mod two strcat def
+  days 0 gt { inkw days 8 string cvs days 1 eq { ( day) } { ( days) } ifelse strcat leftx 470 84 sayat } if
+  inkw
+  /x leftx 6 0.62 mul 2 0.30 mul add 0.5 mul 140 mul sub def
+  line { /c exch def /cell c 58 eq { 0.30 } { 0.62 } ifelse 140 mul def
+    1 string dup 0 c put x cell 2 div add 320 140 sayat /x x cell add def } forall
+  0.72 0.76 0.95 setrgbcolor
+  (until midnight) leftx 246 46 sayat } def
+/lastten { % t: one numeral a second, large; it lands and settles
+  /s2 exch def /n s2 neg ceiling cvi def /f s2 n add def             % f: how far into this second
+  /k 1 f 0.22 div 1 min sub dup mul 0.35 mul 1 add def
+  gsave leftx 350 translate
+    /warm 1 n 10 div sub def
+    1 0.95 warm 0.25 mul sub 0.90 warm 0.55 mul sub setrgbcolor
+    0.5 1 f sub mul dup mul setalpha 5 setlinewidth newpath 0 0 190 f 90 mul add 0 360 arc stroke   % a ring, let go each second
+    1 setalpha k dup scale n 2 string cvs 0 -150 420 sayat
+  grestore } def
+
+% ---- the fireworks -----------------------------------------------------------
+% Of `particles`, as the catalog's are, but with their glow drawn as wide faint
+% strokes: a `glowing` layer over the whole sky was 13 of a frame's 30 ms.
+/streak { % width alpha seconds steps: a star's path just now
+  particletrail 1 particleu sub 1.5 exp mul setalpha setlinewidth stroke } def
+/star { % [r g b]
+  /hue exch def 1 setlinecap
+  hue aload pop setrgbcolor 11 0.10 0.10 3 streak
+  particleage 0.2 div 1 min [1 1 1] hue between aload pop setrgbcolor 2.8 1 0.13 4 streak } def
+/drip { % [r g b]: a willow's
+  aload pop setrgbcolor 1 setlinecap 7 0.08 0.4 5 streak 1.8 0.95 0.5 7 streak } def
+/rocket { 1 0.88 0.65 setrgbcolor 1 setlinecap 2.4 0.35 0.35 5 streak 2.6 0.95 0.1 2 streak } def
+/emitters [ 0 1 shells length 1 sub { /k exch def
+  shells k get aload pop /big exch def /hue exch def /kind exch def /by exch def /bx exch def 100 add /at exch def
+  /up 1.05 def /g by 40 add 2 mul up dup mul div def        % it stops rising as it bursts
+  << /At [bx k 2 mod 0 eq { 30 } { -30 } ifelse sub -40] /Bursts [at up sub] /Count 1 /Life up /Spread 0 /Gravity g
+     /Speed g up mul dup mul 30 up div dup mul add sqrt /Angle g up mul 30 up div k 2 mod 0 ne { neg } if atan /Draw { rocket } >>
+  << /At [bx by] /Bursts [at] /Seed k 10 add
+    kind /ring eq { /Count 56 /Shape /even /Speed 330 big mul /Life [1.4 1.8] /Gravity 60 /Drag 1.3 /Draw [ hue /star cvx ] cvx } if
+    kind /peony eq { /Count 110 /Shape /sphere /Speed [330 big mul 380 big mul] /Life [1.5 2.1] /Gravity 70 /Drag 1.3 /Draw [ hue /star cvx ] cvx } if
+    kind /willow eq { /Count 84 /Shape /sphere /Speed [270 big mul 330 big mul] /Life [2.3 2.9] /Gravity 60 /Drag 1.5 /Draw [ hue /drip cvx ] cvx } if >>
+} for ] def
+/fireworks {
+  shells { aload pop /big exch def /hue exch def pop /by exch def /bx exch def /ago exch now 100 sub exch sub def
+    ago 0 ge ago 0.9 lt and {                                % the flash, and its light on the smoke
+      /f 1 ago 0.9 div sub dup mul def
+      hue aload pop setrgbcolor
+      0 1 23 { /j exch def 0.026 f mul setalpha newpath bx by j j mul 0.36 mul 10 add big mul ago 0.6 mul 0.7 add mul 0 360 arc fill } for
+      1 1 0.95 setrgbcolor ago 0.2 lt { 1 ago 5 mul sub setalpha newpath bx by 26 0 360 arc fill } if
+    } if } forall
+  1 setalpha emitters { pop } particles 1 setalpha } def
+
+% ---- the greetings -----------------------------------------------------------
+% [ face letters size baseline middle /Metal seconds-after-midnight ]: one every other bar
+/greetings [
+  [ /latin   [(H)(a)(p)(p)(y)( )(N)(e)(w)( )(Y)(e)(a)(r)(!)]                      138 578 640 /Gold    5 beatat ]
+  [ /korean  [(새)(해)( )(복)( )(많)(이)( )(받)(으)(세)(요)]                      108 436 640 /Rose    13 beatat ]
+  [ /chinese [(新)(年)(快)(樂)]                                                   112 296 290 /Silver 21 beatat ]
+  [ /thai    [(ส)(วั)(ส)(ดี)(ปี)(ใ)(ห)(ม่)]                                      104 296 868 /Copper 29 beatat ]
+  [ /latin   [(¡)(F)(e)(l)(i)(z)( )(A)(ñ)(o)( )(N)(u)(e)(v)(o)(!)]                72 184 354 /Chrome 37 beatat ]
+  [ /latin   [(B)(o)(n)(n)(e)( )(a)(n)(n)(é)(e)( )(!)]                             72 184 950 /Rose   45 beatat ]
+] def
+/yearballoons year 0 gt { [ /latin year 8 string cvs lettersof 268 250 leftx /Silver 0 ] } { null } ifelse def
+/tracking 0.035 def                          % ems between balloons, which are fatter than their letters
+/rise 2.4 def /apart 0.075 def               % seconds a balloon takes to come up, and between one and the next
+/settled 6.4 def                             % and until it is still
+
+% `cachedlayer` keeps a picture under its key and the state it is called in, so
+% the state is always this one: else a colour left by the ball made it again.
+/plain { 0 setgray 1 setalpha 1 setlinewidth } def
+/balloon { % b: draw one, at rest in its place
+  /bl exch def
+  plain [ bl /id get ] {
+    bl /font get bl /size get scalefont setfont bl /x get bl /y get moveto bl /code get show } cachedlayer } def
+
+motions /aloft { pop pose } put
+/afloat { % b seconds-since-it-set-off: on its way up, then swaying less and less until it is still
+  /ag exch def /bq exch def
+  ag 0 gt {
+    /u ag rise div 1 min def
+    /away 1 u sub 2 exp bq /y get 190 add mul neg def          % from below the picture
+    /amp ag 0.5 div 1 min 1 ag rise sub settled rise sub div 0 max 1 min sub dup mul mul def
+    ag settled ge { bq balloon } {
+      /ph bq /id get 47 mul def
+      /pose << /dx ag 95 mul ph add sin 11 mul amp mul
+               /dy away ag 120 mul ph add sin 7 mul amp mul add
+               /rotate ag 80 mul ph 2 mul add sin 6 mul amp mul >> def
+      u 1 lt {                                                   % its string, until it is in place
+        gsave 0.85 0.88 1 setrgbcolor 0.55 1 u sub 3 mul 1 min mul setalpha 1.4 setlinewidth
+          bq /mid get pose /dx get add bq /y get pose /dy get add 8 sub moveto
+          -14 -40 16 -70 pose /dx get -1.5 mul -120 rcurveto stroke grestore } if
+      0.5 [/aloft 1 /linear] { bq balloon } motion
+    } ifelse
+  } if } def
+
+/yearup { % t: the year in balloons, from midnight, then away over the top
+  /t3 exch def
+  t3 0 ge t3 6.4 lt and {
+    0 1 yearset length 1 sub { /i exch def /bq yearset i get def
+      bq /id get ready {
+        /in t3 i 0.06 mul sub 0.5 div 0 max 1 min def
+        /go t3 3.4 sub i 0.12 mul sub 0 max def
+        /pose << /scale in 1 sub dup dup mul mul 2.7 mul 1 add in 1 sub dup mul 1.7 mul add 0.02 max
+                 /alpha in 4 mul 1 min
+                 /dy go dup mul 175 mul t3 130 mul i 80 mul add sin 8 mul add /dx t3 100 mul i 60 mul add sin 6 mul
+                 /rotate t3 90 mul i 70 mul add sin 4 mul >> def
+        0.5 [/aloft 1 /linear] { bq balloon } motion } if } for } if } def
+
+% ---- which balloons are made --------------------------------------------------
+% Making one takes 50 to 200 ms and showing it again next to nothing, so they
+% are made while the clock counts, one a frame. The film takes them by its
+% clock; the widget counts them in `step`, and shows only those it has.
+/made 0 def
+/ready { live { made lt } { pop true } ifelse } def
+/makeone { % t
+  live { pop made } { filmfrom sub fps mul round cvi } ifelse /nx exch def
+  nx balloons length lt nx 0 ge and { gsave newpath 0 0 moveto clip newpath balloons nx get balloon grestore } if } def
+
+/scene {
+  /t showtime def
+  t makeone
+  /back t 3.5 sub 3 div 0 max 1 min def       % the city steps back for the greetings: 0, then 1
+  [/night back 1 ge] { night back 1 ge { 1 veil } if } cachedlayer
+  back 0 gt back 1 lt and { back veil } if
+  /since 1e6 def  bursts { t exch sub dup 0 ge { /since exch def } { pop } ifelse } forall
+  since 1.5 lt {                              % the sky lights up with each shell
+    0.75 0.55 1 setrgbcolor since -3 mul 2.718 exch exp t 2.5 lt { 0.13 } { 0.06 } ifelse mul setalpha
+    0 0 1280 720 rectfill 1 setalpha } if
+  t 1 back 0.5 mul sub yearsign
+  t 1 back 0.5 mul sub ball
+  t -10 lt { t -0.000001 add neg ceiling clockface } { t 0 lt { t lastten } if } ifelse
+  t -3 gt t theend lt and {                   % the shells, and the catalog's confetti, on this clock
+    t 100 add 1000 { fireworks /paper << /At 100 >> place } timewindow } if
+  yearballoons null ne { t yearup } if
+  greetset { /g2 exch def                     % a greeting in the air, or at rest as one picture
+    /since t g2 0 get sub def /row g2 1 get def /n row length def
+    row n 1 sub get /id get ready since n 1 sub apart mul sub settled ge and {
+      plain [/row row 0 get /id get] { row { balloon } forall } cachedlayer
+    } { since 0 gt { 0 1 n 1 sub { /j exch def /bq row j get def
+        bq /id get ready { bq since j apart mul sub afloat } if } for } if } ifelse } forall
+} def
+
+% ---- live only: the sounds, and the count of balloons made --------------------
+% A tick knows the host's clock only as of the frame it is run for, so the
+% notes go by the movie's own clock, set to the host's: `lead` is the one minus
+% the other, the least seen (the tick nearest its frame).
+live {
+  /heard 1e9 def /lead 1e9 def /clockwas -1 def
+  /step {
+    made balloons length lt {
+      signame signal dup clockwas ne { /clockwas exch def /made made 1 add def } { pop } ifelse
+    } if
+    /tt livetime def
+    tt -21 ge tt theend lt and {
+      /d tt now sub def
+      d lead lt d lead sub 0.5 gt or { /lead d def } if
+      /tn now lead add def
+      tn heard sub dup 0 gt exch 0.35 lt and {
+        score { dup 0 get dup heard gt exch tn le and { dup 1 get exch 2 get sound } { pop } ifelse } forall } if
+      /heard tn def
+    } { made balloons length ge { stepsettled } if } ifelse
+  } def
+} if
+
+% ==============================================================================
+% APPENDIX A: the balloon functor, from PSCat
+%
+% The first 741 lines of lib/fontkit.ps (its core, the metals, ff-inflate and
+% ff-balloon), byte for byte, from https://github.com/PSCatLabs/pscat at commit
+% 05b9c40ebcf24f27c89818ad9c91efbade42a17f. Copyright the PSCat contributors;
+% MIT or Apache-2.0, at your option (LICENSE-MIT and LICENSE-APACHE at the root
+% of this repository have the same texts). It is not in PSCat 0.8.0, which this
+% psanim is built on; once it is, these lines are `(lib/fontkit.ps) run`.
+% ==============================================================================
+(lib/functional.ps) run
+%!PS-Adobe-3.0
+%%Title: Font functors -- font-to-font combinators
+%%EndComments
+% @requires: (lib/functional.ps) run
+% Prerequisite check (#1455): one line per @requires entry, in order, naming the
+% library to load first. It runs before any `//name` below is scanned and
+% defines nothing. tests/lib_requires_check.rs keeps it in step with that line.
+/fp-map where { pop } { (fontkit needs (lib/functional.ps) run first) errordict /undefined get exec } ifelse
+
+% A font functor takes a font and a settings dictionary and returns a new
+% font: an ordinary Type 3 font, so show, stringwidth, kshow, ashow and
+% widthshow all work on it, and the result is valid input to the next
+% functor. Guide: docs/guides/functional.md, "Font functors".
+%
+%   /Times-Roman findfont << /Metal /Silver >> ff-balloon
+%   /Times-Balloon exch definefont pop
+%
+% Why geometry and paint are kept apart: charpath on a Type 3 glyph does
+% not capture what its BuildChar paints (docs/dev/FONTS.md), so a later
+% functor could never recover an earlier one's outline from the painted
+% glyph. Every derived font carries the original outline font instead, and
+% two lists of work:
+%
+%   /FFBase   the outline font the glyphs come from (never Type 3)
+%   /FFGeom   geometry stages { -- }, run in order on the current path
+%             after charpath of the base glyph (warp, jitter)
+%   /FFPaint  the paint procedure { -- }: called inside gsave with the
+%             glyph path as the current path; it makes the marks
+%   /FFParams every functor's settings merged, for introspection
+%
+% Geometry functors append a stage and keep the paint; paint functors
+% replace the core paint (/FFCore), and wrapper functors (shadow, extrude,
+% distress, ink bleed) add to /FFWraps, a list of [params proc] around the
+% core that a later paint functor keeps. /FFPaint is the core inside its
+% wrappers. So any order of geometry and paint stages composes.
+%
+% Glyph space in BuildChar is 1000 units per em whatever the base's own
+% FontMatrix, so every length below is in 1/1000 em, at any point size.
+% Each glyph advances by the base glyph's width (setcharwidth, never
+% setcachedevice: the glyphs are painted in colour), so text metrics never
+% move. Painting outside the outline (shadow, extrude, bleed, inflation)
+% widens /FontBBox; a glyph still paints in string order, so what it paints
+% to the left can overlap the glyph before it.
+%
+% Random functors seed from their /Seed and the character code, so a
+% repeated letter repeats exactly and the same seed gives the same pixels.
+% << /Vary true >> on any functor adds a per-font glyph counter (kept in a
+% writable side dictionary, /FFState, since a font is read-only after
+% definefont) so repeated letters differ; stringwidth advances it too, so
+% call ff-reset before a show whose look must not depend on earlier
+% measuring. The caller's rand stream is saved and restored around every
+% glyph.
+%
+% Public names start ff-; ff-- names are internal. Text must be single-byte
+% (ASCII or the base's Encoding); a Unicode-mode base is not supported.
+
+%%SelfTest: fontkit-guards
+% { << /FontType 3 /FontName /Probe3 /FontMatrix [0.001 0 0 0.001 0 0] /FontBBox [0 0 1 1] /Encoding StandardEncoding /BuildChar { pop pop } >> << >> ff-outline } /ff-base-must-be-an-outline-font (a Type 3 face) mustguard
+% { 5 << >> ff-outline } /ff-font-must-be-a-dictionary (a number for the font) mustguard
+% { /Times-Roman findfont 5 ff-outline } /ff-params-must-be-a-dict (a number for the settings) mustguard
+% { /Times-Roman findfont << >> 5 {} ff-derive } /ff-geometry-must-be-an-array-of-procedures (a number for the stages) mustguard
+% { /Times-Roman findfont << >> [ 5 ] {} ff-derive } /ff-geometry-must-be-an-array-of-procedures (a number in the stages) mustguard
+% { /Times-Roman findfont << >> [] 5 ff-derive } /ff-paint-must-be-a-procedure (a number for the paint) mustguard
+% { /Times-Roman findfont [ 5 ] ff-pipe } /ff-stage-must-be-params-and-functor (a one-element stage) mustguard
+% { /Times-Roman findfont [ [ << >> 5 ] ] ff-pipe } /ff-stage-must-be-params-and-functor (a number as the functor) mustguard
+% { /Times-Roman findfont << /Metal /Tin >> ff-material } /ff-metal-must-be-silver-gold-chrome-rose-or-copper (an unknown metal) mustguard
+% { /Times-Roman findfont << /Mode /twist >> ff-warp } /ff-warp-mode-must-be-arc-wave-bulge-or-shear (an unknown mode) mustguard
+% { /Times-Roman findfont << /Material /glass >> ff-carved } /ff-carved-material-must-be-stone-wood-or-metal (an unknown material) mustguard
+% { /Times-Roman findfont << /Stages 5 >> ff-animate } /ff-stages-must-be-an-array (a number for the stages) mustguard
+%%EndSelfTest
+
+% ---------------------------------------------------------------- core
+
+% Path operators taken from systemdict at load, so a replayed glyph path
+% and a rebuilt warp path never pick up a user redefinition.
+% Order: moveto lineto curveto closepath.
+% @internal
+/ff--ops [ systemdict /moveto get systemdict /lineto get
+  systemdict /curveto get systemdict /closepath get ] def
+
+% ( x -- bool ) a procedure, packed or not
+% @internal
+/ff--proc? {
+  dup type dup /arraytype eq exch /packedarraytype eq or
+  exch xcheck and
+} bind def
+
+% ( font -- font ) checks the operand is a font dictionary
+% @internal
+/ff--font {
+  dup type /dicttype ne { ff-font-must-be-a-dictionary } if
+  dup /FontType known not { ff-font-must-be-a-dictionary } if
+} bind def
+
+% ( defaults params -- dict ) a new dictionary: defaults, then params on top
+% @internal
+/ff--merge {
+  dup type /dicttype ne { ff-params-must-be-a-dict } if
+  1 index length 1 index length add 4 add dict
+  3 -1 roll { 2 index 3 1 roll put } forall
+  exch { 2 index 3 1 roll put } forall
+} bind def
+
+% ( params key default -- value )
+% @internal
+/ff--get {
+  3 1 roll 2 copy known { get exch pop } { pop pop } ifelse
+} bind def
+
+% Writes one line naming a rejected face to %stderr, so the error that
+% follows can be traced to the font (the error name alone cannot carry it).
+% ( font -- font )
+% @internal
+/ff--say-type3 {
+  (%stderr) (w) file
+  dup (fontkit: ) writestring
+  1 index /FontName known
+    { dup 2 index /FontName get 64 string cvs writestring }
+    { dup (this font) writestring } ifelse
+  dup ( is a Type 3 font; font functors need an outline font \(Type 1, TrueType, OpenType\)\n) writestring
+  pop
+} bind def
+
+% ( font -- base unit bbox ) the outline base, the same font at 1000 units
+% per em with an identity FontMatrix (so a pre-scaled or oblique base is
+% normalised), and its FontBBox in those units.
+% @internal
+/ff--base {
+  dup /FontType get 3 eq { //ff--say-type3 exec ff-base-must-be-an-outline-font } if
+  dup dup /FontMatrix get matrix invertmatrix makefont
+  1 index /FontBBox get aload pop 4 array astore
+  % a font with no real box ([0 0 0 0]) gets a generous em box
+  dup aload pop exch 4 -1 roll sub 3 1 roll exch sub mul abs 1 lt
+    { pop [ -200 -300 1200 1000 ] } if
+} bind def
+
+% Remakes the current glyph's final path (after every geometry stage) as
+% the current path, under the current CTM: translate first to draw a
+% shifted copy. Only valid inside a paint or geometry procedure.
+% @kind: Procedure
+% @summary: Remake the glyph's outline as the current path, inside a font functor's paint procedure.
+% @example: /Times-Roman findfont << >> [] { gsave 30 -30 translate 0.7 setgray ff-glyphpath fill grestore ff-glyphpath fill } ff-derive pop
+/ff-glyphpath { newpath ff.path } bind def
+
+% Appends the glyph's path to the current path without clearing it first.
+% @kind: Procedure
+% @summary: Append the glyph's outline to the current path inside a functor's paint procedure.
+% @example: /Times-Roman findfont << >> [] { ff-glyphpath 0 0 moveto 50 0 rlineto 50 setlinewidth stroke } ff-derive pop
+/ff-appendpath { ff.path } bind def
+
+% ( seed -- ) reseeds rand from a functor's /Seed, the character code and,
+% with /Vary, the glyph counter. The caller's stream is restored after
+% the glyph, so this never leaks out of the font.
+% @kind: Procedure
+% @summary: Seed rand for this glyph from a functor's seed, the character code and the per-font counter.
+% @example: /Times-Roman findfont << >> [] { 7 ff-seed rand 100 mod 0 translate fill } ff-derive pop
+/ff-seed {
+  cvi abs 100003 mod 7919 mul ff.code 104729 mul add
+  ff.count 9973 mod 12289 mul add srand
+} bind def
+
+% ( -- r ) a uniform random number in [0, 1)
+% @internal
+/ff--uni { rand 2147483647 div } bind def
+
+% Rebuilds the current path, flattened, with every point passed through
+% a warp ( x y -- x' y' ). Long edges are split first, so they bend too.
+% @kind: Procedure
+% @summary: Map every point of the current path through a ( x y -- x' y' ) warp, splitting long edges so they bend.
+% @example: newpath 0 0 moveto 100 0 lineto { 10 add } ff-pathmap
+/ff-pathmap {
+  dup //ff--proc? exec not { ff-warp-must-be-a-procedure } if
+  12 dict begin
+  /ff.pm.wp exch def /ff.pm.step 12 def
+  flattenpath
+  /ff.pm.recs [ { /m 3 1 roll } { /l 3 1 roll } {} { /z } pathforall ] def
+  newpath
+  /ff.pm.cx 0 def /ff.pm.cy 0 def /ff.pm.sx 0 def /ff.pm.sy 0 def
+  /ff.pm.emit { ff.pm.wp } def
+  /ff.pm.seg { % x y -- line to x y from ff.pm.cx ff.pm.cy in short steps
+    /ff.pm.ty exch def /ff.pm.tx exch def
+    /ff.pm.n ff.pm.tx ff.pm.cx sub dup mul ff.pm.ty ff.pm.cy sub dup mul add sqrt ff.pm.step div ceiling cvi def
+    ff.pm.n 1 lt { /ff.pm.n 1 def } if
+    1 1 ff.pm.n { ff.pm.n div /ff.pm.f exch def
+      ff.pm.cx ff.pm.tx ff.pm.cx sub ff.pm.f mul add ff.pm.cy ff.pm.ty ff.pm.cy sub ff.pm.f mul add ff.pm.emit
+      //ff--ops 1 get exec } for
+    /ff.pm.cx ff.pm.tx def /ff.pm.cy ff.pm.ty def } def
+  0 1 ff.pm.recs length 1 sub {
+    /ff.pm.i exch def ff.pm.recs ff.pm.i get
+    dup /m eq { pop ff.pm.recs ff.pm.i 1 add get ff.pm.recs ff.pm.i 2 add get
+                /ff.pm.cy exch def /ff.pm.cx exch def /ff.pm.sx ff.pm.cx def /ff.pm.sy ff.pm.cy def
+                ff.pm.cx ff.pm.cy ff.pm.emit //ff--ops 0 get exec } {
+    dup /l eq { pop ff.pm.recs ff.pm.i 1 add get ff.pm.recs ff.pm.i 2 add get ff.pm.seg } {
+    dup /z eq { pop ff.pm.sx ff.pm.sy ff.pm.seg //ff--ops 3 get exec } { pop } ifelse } ifelse } ifelse
+  } for
+  end
+} bind def
+
+% ( -- proc ) the current path as a procedure that rebuilds it
+% @internal
+/ff--capture {
+  [ { //ff--ops 0 get } { //ff--ops 1 get } { //ff--ops 2 get }
+    { //ff--ops 3 get } pathforall ] cvx
+} bind def
+
+% BuildChar: the glyph from the base at 1000 units per em, the geometry
+% stages, then the paint in gsave, inside a per-glyph context dictionary
+% that the paint and stages read (ff.code, ff.count, ff.font, ff.path).
+% @internal
+/ff--build {
+  12 dict begin
+  /ff.code exch def /ff.font exch def
+  /ff.str 1 string dup 0 ff.code put def
+  ff.font /FFUnit get setfont
+  ff.str stringwidth setcharwidth
+  /ff.saved rrand def
+  ff.font /FFState get dup /Count get /ff.count exch def
+  ff.font /FFParams get /Vary false //ff--get exec
+    { dup /Count 2 copy get 1 add put } if pop
+  newpath 0 0 //ff--ops 0 get exec ff.str false charpath
+  ff.font /FFGeom get { exec } forall
+  /ff.path //ff--capture exec def
+  gsave ff.font /FFPaint get exec grestore
+  ff.saved srand
+  end
+} bind def
+
+% @internal
+/ff--buildchar { //ff--build exec } bind def
+
+% The plain paint: fill the glyph in the colour current at show.
+% @internal
+/ff--fill { fill } bind def
+
+% Derives a font: base is an outline font or a derived font, params the
+% settings to merge into /FFParams (the keys /FFPad and /FFMaterial are
+% taken by the core: a bbox margin to add and a material to set), geom the
+% complete stage array and paint the complete paint procedure. Functors
+% build both from ff-geom and ff-paint of their input. /FFCore and
+% /FFWraps are reserved too. A paint passed on unchanged (the input's
+% ff-paint, as a geometry functor does) keeps the input's wrappers, so a
+% later paint functor still finds them; any other paint is the new core
+% with no wrappers.
+% @kind: Procedure
+% @summary: Derive a Type 3 font from an outline or derived font, given merged settings, geometry stages and a paint procedure.
+% @example: /Times-Roman findfont << >> [] { 0.8 0 0 setrgbcolor fill } ff-derive /RedTimes exch definefont pop
+/ff-derive {
+  dup //ff--proc? exec not { ff-paint-must-be-a-procedure } if
+  1 index dup type dup /arraytype ne exch /packedarraytype ne and
+    { ff-geometry-must-be-an-array-of-procedures } if
+  dup xcheck { ff-geometry-must-be-an-array-of-procedures } if
+  { //ff--proc? exec not { ff-geometry-must-be-an-array-of-procedures } if } forall
+  2 index type /dicttype ne { ff-params-must-be-a-dict } if
+  3 index //ff--font exec pop
+  16 dict begin
+  /paint exch def /geom exch def /params exch def /src exch def
+  src /FFBase known {
+    /base src /FFBase get def /unit src /FFUnit get def
+    /bbox src /FFBaseBBox get def /pad src /FFPad get def
+    /mat src /FFMaterial known { src /FFMaterial get } { null } ifelse def
+    /old src /FFParams get def
+  } {
+    src //ff--base exec /bbox exch def /unit exch def /base exch def
+    /pad 0 def /mat null def /old 0 dict def
+  } ifelse
+  /merged old params //ff--merge exec def
+  params /FFPad known { /pad pad params /FFPad get add def } if
+  params /FFMaterial known { /mat params /FFMaterial get def } if
+  % a paint passed through unchanged (a user's geometry functor) keeps the
+  % source's core and wrappers; any other paint becomes the whole core
+  /inh params /FFCore known not
+    src /FFPaint known { src /FFPaint get /paint load eq } { false } ifelse and def
+  /core params /FFCore known { params /FFCore get }
+    { inh { src /FFCore known { src /FFCore get } { src /FFPaint get } ifelse }
+          { /paint load } ifelse } ifelse def
+  /wraps params /FFWraps known { params /FFWraps get }
+    { inh { src /FFWraps known { src /FFWraps get } { [] } ifelse } { [] } ifelse } ifelse def
+  [ /FFPad /FFMaterial /FFCore /FFWraps ]
+    { merged 1 index known { merged exch undef } { pop } ifelse } forall
+  /font 24 dict def
+  font begin
+    /FontType 3 def
+    /FontMatrix [0.001 0 0 0.001 0 0] def
+    /FontBBox [ bbox 0 get pad sub bbox 1 get pad sub
+                bbox 2 get pad add bbox 3 get pad add ] def
+    /Encoding base /Encoding get def
+    /FFBase base def /FFUnit unit def /FFBaseBBox bbox def
+    /FFGeom geom def /FFPaint /paint load def /FFParams merged def /FFPad pad def
+    /FFCore /core load def /FFWraps wraps def
+    mat null ne { /FFMaterial mat def } if
+    /FFState 2 dict dup /Count 0 put def
+    /BuildChar //ff--buildchar def
+  end
+  font
+  end
+} bind def
+
+% ( font -- array ) the geometry stages of a derived font; [] for an outline font
+% @kind: Procedure
+% @summary: The geometry stage array of a font, empty for a plain outline font.
+% @example: /Times-Roman findfont ff-geom length
+/ff-geom {
+  //ff--font exec dup /FFGeom known { /FFGeom get } { pop [] } ifelse
+} bind def
+
+% ( font -- proc ) the paint procedure of a derived font; fill for an outline font
+% @kind: Procedure
+% @summary: The paint procedure of a font, a plain fill for an outline font.
+% @example: /Times-Roman findfont ff-paint pop
+/ff-paint {
+  //ff--font exec dup /FFPaint known { /FFPaint get } { pop //ff--fill } ifelse
+} bind def
+
+% ( font -- proc ) the core paint, inside every wrapper (shadow, extrude,
+% distress, ink bleed); fill for an outline font
+% @internal
+/ff--core {
+  //ff--font exec dup /FFCore known { /FFCore get } { //ff-paint exec } ifelse
+} bind def
+
+% ( font -- array ) the wrappers around the core paint, innermost first,
+% each [ params proc ]; the proc takes ( params inner -- )
+% @internal
+/ff--wraps {
+  //ff--font exec dup /FFWraps known { /FFWraps get } { pop [] } ifelse
+} bind def
+
+% ( core wraps -- paint ) wraps the core paint, innermost first
+% @internal
+/ff--wrapall {
+  { aload pop 3 -1 roll exch //fp-curry exec //fp-curry exec } forall
+} bind def
+
+% ( font -- ) sets a derived font's glyph counter (for /Vary) back to 0
+% @kind: Procedure
+% @summary: Reset a derived font's per-glyph counter, so a /Vary font repeats its looks from the start.
+% @example: /Times-Roman findfont << /Vary true >> ff-geom-only ff-reset
+/ff-reset {
+  dup /FFState known { /FFState get /Count 0 put } { pop } ifelse
+} bind def
+
+% ( array value -- array' ) a new array with value appended
+% @internal
+/ff--append {
+  exch dup length 1 add array
+  dup 0 3 index putinterval exch pop
+  dup dup length 1 sub 4 -1 roll put
+} bind def
+
+% ( font params defaults -- font P ) checks and merges a functor's settings
+% @internal
+/ff--setup {
+  exch //ff--merge exec exch //ff--font exec exch
+} bind def
+
+% ( font P stage -- font' ) a geometry functor's result
+% @internal
+/ff--add-geom {
+  exch dup length 2 add dict copy exch
+  1 index /FFCore 4 index //ff--core exec put
+  1 index /FFWraps 4 index //ff--wraps exec put
+  2 index //ff-geom exec exch //ff--append exec
+  2 index //ff-paint exec //ff-derive exec
+} bind def
+
+% ( font P newpaint -- font' ) a paint functor's result
+% @internal
+/ff--set-paint {
+  1 index /FFShaded known not { 1 index /FFShaded false put } if
+  exch dup length 2 add dict copy exch
+  1 index /FFCore 2 index put
+  1 index /FFWraps 4 index //ff--wraps exec put
+  2 index //ff--wraps exec //ff--wrapall exec
+  2 index //ff-geom exec exch //ff-derive exec
+} bind def
+
+% ( font P newpaint -- font' ) a wrapper functor's result: the inner paint
+% is still there, so /FFShaded (a material-aware paint) is kept
+% @internal
+/ff--wrap-paint {
+  1 index 1 index 2 array astore
+  3 index //ff--wraps exec exch //ff--append exec
+  3 -1 roll dup length 2 add dict copy
+  dup /FFWraps 3 index put
+  dup /FFCore 5 index //ff--core exec put
+  3 1 roll exch pop
+  2 index //ff--core exec exch //ff--wrapall exec
+  2 index //ff-geom exec exch //ff-derive exec
+} bind def
+
+% Returns a font that only fills the (transformed) outline in the colour
+% current at show. Over an outline font it looks like the font itself;
+% over a derived font it drops the paint and keeps the geometry. Takes
+% ( font -- font ) or, like every other functor, ( font params -- font ),
+% so it can be a pipe stage; the settings are ignored.
+% @kind: Procedure
+% @summary: Derive a font that fills the transformed outline in the current colour, dropping any paint.
+% @example: /Times-Roman findfont ff-geom-only /PlainTimes exch definefont pop
+/ff-geom-only {
+  dup type /dicttype eq { dup /FontType known not { pop } if } if
+  //ff--font exec dup //ff-geom exec 0 dict exch //ff--fill //ff-derive exec
+} bind def
+
+% Folds a stage array over a font: each stage is [params /functor] or
+% [params {procedure}], and runs as  font params functor -> font.
+% @kind: Procedure
+% @summary: Apply a pipeline of [params /functor] stages to a font, left to right, with fp-fold.
+% @example: /Times-Roman findfont [ [ << /Amount 0.1 >> /ff-distress ] [ << /Offset [40 -40] >> /ff-shadow ] ] ff-pipe pop
+/ff-pipe {
+  dup type dup /arraytype ne exch /packedarraytype ne and
+    { ff-stages-must-be-an-array } if
+  exch {
+    dup type dup /arraytype ne exch /packedarraytype ne and
+      { ff-stage-must-be-params-and-functor } if
+    dup length 2 ne { ff-stage-must-be-params-and-functor } if
+    aload pop
+    dup type /nametype eq { load } if
+    dup //ff--proc? exec not { ff-stage-must-be-params-and-functor } if
+    exec
+  } //fp-fold exec
+} bind def
+
+% ----------------------------------------------------------- helpers
+
+% ( a b -- clip ) clips to the glyph shifted by a minus the glyph shifted
+% by b, both along (sx, sy): a crescent along the edges facing -(sx, sy).
+% Built from two copies of the glyph path, which even-odd clips cleanly.
+% Needs sx sy defined.
+% @internal
+/ff--cres {
+  2 dict begin /cb exch def /ca exch def
+  newpath
+  sx ca mul sy ca mul translate //ff-appendpath exec sx ca mul neg sy ca mul neg translate
+  clip newpath
+  sx ca mul sy ca mul translate //ff-appendpath exec sx ca mul neg sy ca mul neg translate
+  sx cb mul sy cb mul translate //ff-appendpath exec sx cb mul neg sy cb mul neg translate
+  eoclip newpath
+  end
+} bind def
+
+% true when setalpha exists (pscat); Ghostscript gets opaque fallbacks
+% @internal
+/ff--alpha? { /setalpha where { pop true } { false } ifelse } bind def
+
+% ( a0 a1 n r g b peak sx sy -- ) a soft streak along the glyph's edges
+% facing -(sx, sy): n nested crescents shrinking to the middle of [a0, a1],
+% each adding a little alpha (a bell-shaped band). Without setalpha the
+% nested bands are opaque blends toward the colour over a light grey.
+% @internal
+/ff--streak {
+  16 dict begin
+  /sy exch def /sx exch def /pk exch def /cb3 exch def /cg3 exch def /cr3 exch def
+  /sn exch def /sa1 exch def /sa0 exch def
+  /mid sa0 sa1 add 2 div def /hw sa1 sa0 sub 2 div def
+  0 1 sn 1 sub { /j exch def /f 1 j sn div sub def
+    gsave //ff-glyphpath exec clip
+      mid hw f mul sub mid hw f mul add //ff--cres exec
+      //ff--alpha? exec
+        { cr3 cg3 cb3 setrgbcolor pk sn div 1.6 mul setalpha }
+        { /w j 1 add sn div pk mul def
+          0.80 1 w sub mul cr3 w mul add 0.82 1 w sub mul cg3 w mul add
+          0.86 1 w sub mul cb3 w mul add setrgbcolor } ifelse
+      clippath fill
+    grestore } for
+  end
+} bind def
+
+% ----------------------------------------------------------- material
+
+% Each metal: the mid tone, the darkest reflection, the brightest
+% highlight, and a warm multiplier for what the lower half reflects.
+% @internal
+/ff--metals <<
+  /Silver << /Base [0.76 0.78 0.82] /Dark [0.12 0.14 0.20] /Hi [1 1 1] /Floor [1.0 0.97 0.92] >>
+  /Gold   << /Base [0.86 0.66 0.24] /Dark [0.30 0.17 0.03] /Hi [1 0.97 0.80] /Floor [1.0 0.92 0.84] >>
+  /Chrome << /Base [0.68 0.72 0.80] /Dark [0.04 0.06 0.12] /Hi [1 1 1] /Floor [0.98 0.95 0.90] >>
+  /Rose   << /Base [0.90 0.64 0.62] /Dark [0.36 0.16 0.18] /Hi [1 0.95 0.93] /Floor [1.0 0.95 0.92] >>
+  /Copper << /Base [0.80 0.46 0.28] /Dark [0.26 0.09 0.03] /Hi [1 0.88 0.74] /Floor [1.0 0.93 0.88] >>
+>> def
+
+% ( L mat -- r g b ) a lightness 0..1 through a material's ramp:
+% Dark at 0, Base at 0.5, Hi at 1. Reflectivity stretches the contrast.
+% @internal
+/ff--col {
+  6 dict begin /m exch def
+  0.5 sub m /Reflectivity get 0.6 mul 0.4 add mul 0.5 add
+  dup 0 lt { pop 0 } if dup 1 gt { pop 1 } if /L exch def
+  0 1 2 { /k exch def
+    L 0.5 lt
+      { m /Dark get k get m /Base get k get m /Dark get k get sub L 2 mul mul add }
+      { m /Base get k get m /Hi get k get m /Base get k get sub L 0.5 sub 2 mul mul add }
+    ifelse } for
+  end
+} bind def
+
+% ( L t mat -- ) fills the clip with a vertical environment reflection at
+% lightness L: a warm floor below, a soft dark horizon whose height
+% follows depth t (so the horizon bends along the tubes), sky above.
+% @internal
+/ff--env {
+  12 dict begin /m exch def /t exch def /Lt exch def
+  /c3 { 3 array astore } def
+  /flr { aload pop m /Floor get aload pop 4 -1 roll mul 5 1 roll
+           3 -1 roll mul 4 1 roll mul 3 1 roll c3 } def
+  /hz 170 t 0.9 mul add 1020 div 0.22 add def
+  /cG Lt 0.92 mul m //ff--col exec c3 flr def
+  /cD Lt 0.62 mul m //ff--col exec c3 def
+  /cB Lt 0.12 add dup 1 gt { pop 1 } if m //ff--col exec c3 def
+  /cS Lt 0.96 mul 0.04 add m //ff--col exec c3 def
+  /hz hz 0.11 lt { 0.11 } { hz } ifelse 0.94 2 copy gt { exch } if pop def
+  << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 -220 0 800] /Extend [true true]
+     /Function << /FunctionType 3 /Domain [0 1]
+        /Bounds [ hz 0.10 sub hz hz 0.05 add ] /Encode [0 1 0 1 0 1 0 1]
+        /Functions [
+          << /FunctionType 2 /Domain [0 1] /N 1 /C0 cG /C1 cD >>
+          << /FunctionType 2 /Domain [0 1] /N 1 /C0 cD /C1 cD >>
+          << /FunctionType 2 /Domain [0 1] /N 1 /C0 cD /C1 cB >>
+          << /FunctionType 2 /Domain [0 1] /N 1 /C0 cB /C1 cS >> ] >> >> shfill
+  end
+} bind def
+
+% ( -- mat ) the material in force for this glyph: the font's /FFMaterial,
+% else a silver one
+% @internal
+/ff--mat {
+  ff.font /FFMaterial known { ff.font /FFMaterial get }
+    { //ff--metals /Silver get dup length 1 add dict copy dup /Reflectivity 0.8 put } ifelse
+} bind def
+
+% Flat metal paint: the glyph filled with the environment reflection,
+% a specular streak on the lit edges and a dark one on the far edges.
+% @internal
+/ff--metal-paint {
+  4 dict begin /m //ff--mat exec def
+  gsave clip 0.78 140 m //ff--env exec grestore
+  4 40 8 1 1 1 0.9 0.55 -0.83 //ff--streak exec
+  8 50 8 m /Dark get aload pop 0.5 -0.55 0.83 //ff--streak exec
+  end
+} bind def
+
+% @internal
+/ff--material-defaults << /Metal /Silver /Reflectivity 0.8 >> def
+
+% Sets a font's material: a metal ramp with environment-band reflections
+% (light, dark, light, as in a mirror foil). Over a plain or flat font it
+% paints the glyph as polished metal; over ff-inflate (in either order)
+% the inflation reads it at draw time, so both orders give the same font.
+% @kind: Procedure
+% @summary: Paint a font as polished metal (silver, gold, chrome, rose or copper) with mirror-like reflection bands.
+% @example: /Times-Roman findfont << /Metal /Gold >> ff-material /GoldTimes exch definefont pop
+% @param: /Metal [name] /Silver, /Gold, /Chrome, /Rose or /Copper (default /Silver)
+% @param: /Reflectivity [0..1] How mirror-like: contrast between the dark and bright reflections (default 0.8)
+/ff-material {
+  //ff--material-defaults //ff--setup exec
+  8 dict begin /P exch def /src exch def
+  //ff--metals P /Metal get known not
+    { ff-metal-must-be-silver-gold-chrome-rose-or-copper } if
+  /m //ff--metals P /Metal get get dup length 1 add dict copy def
+  m /Reflectivity P /Reflectivity get cvr put
+  /Q P dup length 1 add dict copy def Q /FFMaterial m put
+  src /FFParams known { src /FFParams get /FFShaded false //ff--get exec } { false } ifelse
+    { Q /FFShaded true put src Q src //ff--core exec //ff--set-paint exec }
+    { src Q //ff--metal-paint //ff--set-paint exec } ifelse
+  end
+} bind def
+
+% ----------------------------------------------------------- inflate
+
+% Concave corners of the glyph: [x y dx dy] with (dx, dy) the unit
+% direction into the material. Found on the flattened path; the contour
+% with the largest area gives the winding, so it works for Type 1 and
+% TrueType orientation alike.
+% @internal
+/ff--corners {
+  24 dict begin
+  //ff-glyphpath exec flattenpath /pts [] def /cl [] def
+  /flushc { pts length 3 ge { /cl [ cl aload pop pts ] def } if /pts [] def } def
+  { flushc 2 array astore 1 array astore /pts exch def }
+  { 2 array astore /pt exch def /pts [ pts aload pop pt ] def }
+  {} {} pathforall flushc newpath
+  /best 0 def
+  cl { /c exch def /ar 0 def
+       0 1 c length 1 sub { /i exch def /p c i get def /q c i 1 add c length mod get def
+         /ar ar p 0 get q 1 get mul q 0 get p 1 get mul sub add def } for
+       ar abs best abs gt { /best ar def } if } forall
+  /osg best 0 lt { -1 } { 1 } ifelse def
+  [ cl { /c exch def /n c length def
+     0 1 n 1 sub { /i exch def
+       /p c i get def /q c i 1 sub n add n mod get def /r c i 1 add n mod get def
+       /ax p 0 get q 0 get sub def /ay p 1 get q 1 get sub def
+       /bx r 0 get p 0 get sub def /by r 1 get p 1 get sub def
+       /la ax dup mul ay dup mul add sqrt def /lb bx dup mul by dup mul add sqrt def
+       la 0.5 gt lb 0.5 gt and {
+         /ax ax la div def /ay ay la div def /bx bx lb div def /by by lb div def
+         ax bx mul ay by mul add 0.6 lt  ax by mul ay bx mul sub osg mul 0 lt and {
+           /dx ax bx sub def /dy ay by sub def /dl dx dup mul dy dup mul add sqrt def
+           dl 0.01 gt { [ p 0 get p 1 get dx dl div dy dl div ] } if } if } if
+     } for } forall ]
+  end
+} bind def
+
+% Lightness over depth t (1/1000 em from the inflated outline): a thin
+% light seam, a dark side, a bright crest, a softer middle.
+% @internal
+/ff--profile [ 0 0.40  3 0.62  6 0.66  10 0.30  20 0.17  34 0.48  48 0.95
+  72 1.0  92 0.70  112 0.40  134 0.72  170 0.92 ] def
+
+% ( t -- L )
+% @internal
+/ff--prof {
+  8 dict begin /tt exch def /pr //ff--profile def
+  /i 0 def
+  0 2 pr length 4 sub { /i exch def tt pr i 2 add get le { exit } if } for
+  /t0 pr i get def /L0 pr i 1 add get def /t1 pr i 2 add get def /L1 pr i 3 add get def
+  tt t0 sub t1 t0 sub div dup 0 lt { pop 0 } if dup 1 gt { pop 1 } if
+  L1 L0 sub mul L0 add
+  end
+} bind def
+
+% @internal
+/ff--inflate-defaults << /Inflation 0.7 /Light [-0.55 0.83] /Seams true /Shadow true
+  /ShadowColor [0.80 0.78 0.76] >> def
+
+% The inflation paint: P is the merged settings.
+% The depth below the inflated outline is painted by stroking the glyph
+% outline: outside the outline (the grown rim) from the edge inward, each
+% layer shifted toward the light so the lit side brightens sooner; inside,
+% deepest first with narrowing strokes. Each band is a strokepath clip
+% filled with the material's environment reflection at that depth.
+% @internal
+/ff--inflate-paint {
+  40 dict begin /P exch def
+  /m //ff--mat exec def
+  /G P /Inflation get 100 mul def
+  P /Light get aload pop 2 copy dup mul exch dup mul add sqrt
+    dup 0 eq { pop pop pop -0.55 0.83 } { dup 3 1 roll div 3 1 roll div exch } ifelse
+  /LY exch def /LX exch def
+  % band step: about 1.5 device pixels, never finer than 3 units
+  1.5 0 idtransform dup mul exch dup mul add sqrt
+  dup 3 lt { pop 3 } if dup 24 gt { pop 24 } if /DT exch def
+  /K 0.8 def
+  /ug { //ff-glyphpath exec G 2 mul setlinewidth strokepath //ff-appendpath exec } def
+  /band { /tb exch def clip tb //ff--prof exec tb m //ff--env exec newpath } def
+  1 setlinejoin 1 setlinecap
+  % soft cast shadow, down and to the right of the light
+  P /Shadow get G 0 gt and {
+    /sc P /ShadowColor get def
+    0 1 5 { /j exch def
+      gsave LX -40 mul LY -40 mul translate
+        sc aload pop 3 { 1 j 0.04 mul sub mul 3 1 roll } repeat setrgbcolor
+        //ff-glyphpath exec G 2 mul 30 add j 10 mul sub dup 0 gt
+          { setlinewidth gsave stroke grestore } { pop } ifelse
+        newpath //ff-glyphpath exec fill
+      grestore } for
+  } if
+  G 0 gt {
+    gsave ug clip
+    G DT neg DT 0.01 add { /r exch def /t G r sub def
+      /sh K t mul 1 t G div sub mul 2 mul def
+      gsave LX sh mul LY sh mul translate
+        //ff-glyphpath exec r 2 mul setlinewidth strokepath //ff-appendpath exec t band grestore
+      P /Seams get r G 12 sub le and r G 12 sub DT sub gt and {
+        gsave //ff-glyphpath exec G 2 mul setlinewidth [3 10 2 14 4 9 2 12] 0 setdash 0 setlinecap
+          m /Base get aload pop 3 { 0.78 mul 3 1 roll } repeat setrgbcolor stroke grestore } if
+    } for
+    grestore
+  } if
+  gsave //ff-glyphpath exec clip
+    gsave clippath G 130 add band grestore
+    130 DT neg DT { /s exch def
+      gsave //ff-glyphpath exec s 2 mul setlinewidth strokepath G s add band grestore } for
+  grestore
+  P /Seams get G 0 gt and {
+    gsave ug clip
+    //ff--corners exec { aload pop /dy exch def /dx exch def /py exch def /px exch def
+      [ -0.45 0.5 ] { /da exch def
+        /ex dx dy da mul sub def /ey dy dx da mul add def
+        /crl G 0.8 mul da abs 20 mul sub def
+        /cx px ex crl 0.5 mul mul add ey 6 mul add def
+        /cy py ey crl 0.5 mul mul add ex 6 mul sub def
+        /qx px ex crl mul add def /qy py ey crl mul add def
+        gsave //ff--alpha? exec
+          { 0.12 setalpha m /Dark get aload pop setrgbcolor }
+          { m /Base get aload pop 3 { 0.85 mul 3 1 roll } repeat setrgbcolor } ifelse
+          9 setlinewidth newpath px py moveto cx cy cx cy qx qy curveto stroke grestore
+        gsave //ff--alpha? exec { 0.45 setalpha } if m /Hi get aload pop setrgbcolor 3 setlinewidth
+          newpath px 4 add py 4 add moveto cx 4 add cy 4 add cx 4 add cy 4 add qx 4 add qy 4 add curveto
+          stroke grestore
+      } forall
+    } forall
+    grestore
+  } if
+  2 46 10 m /Hi get aload pop 0.95 LX neg LY neg //ff--streak exec
+  10 70 12 m /Dark get aload pop 0.55 LX LY //ff--streak exec
+  end
+} bind def
+
+% Inflates the letters into foil-balloon pillows: the outline grows and
+% rounds, then is shaded by depth with the font's material (silver when
+% none is set): a crimped seam round the edge, a dark side band and a
+% bright crest offset toward the light, specular streaks, pinch creases
+% at inner corners (/Seams) and a soft cast shadow. Slow: about 60 bands
+% per glyph at gallery resolution (notes/1773-font-functors.md).
+% @kind: Procedure
+% @summary: Inflate letters into puffy foil-balloon pillows shaded with the font's material, with crimped seams and a soft shadow.
+% @example: /Times-Roman findfont << /Inflation 0.7 >> ff-inflate /PuffyTimes exch definefont pop
+% @param: /Inflation [ratio] How far the outline grows and rounds, 0 to 1.5; 1 is a tenth of the em (default 0.7)
+% @param: /Light [array] Direction toward the light as [dx dy] in glyph space (default [-0.55 0.83], upper left)
+% @param: /Seams [boolean] Crimped seam round the edge and pinch creases at inner corners (default true)
+% @param: /Shadow [boolean] A soft cast shadow below the letter (default true)
+% @param: /ShadowColor [rgb array] Colour of the cast shadow on its darkest step (default [0.80 0.78 0.76])
+/ff-inflate {
+  //ff--inflate-defaults //ff--setup exec
+  dup /Inflation get dup 0 lt exch 1.5 gt or { ff-inflation-must-be-0-to-1.5 } if
+  dup length 2 add dict copy dup /FFShaded true put
+  dup /FFPad 1 index /Inflation get 100 mul 60 add put
+  dup { //ff--inflate-paint exec } //fp-curry exec
+  //ff--set-paint exec
+} bind def
+
+% @internal
+/ff--balloon-defaults << /Metal /Silver /Reflectivity 0.8 /Inflation 0.7
+  /Light [-0.55 0.83] /Seams true /Shadow true /ShadowColor [0.80 0.78 0.76] >> def
+
+% A metallic foil balloon: ff-material then ff-inflate with one settings
+% dictionary.
+% @kind: Procedure
+% @summary: Turn letters into metallic foil balloons: ff-material composed with ff-inflate.
+% @example: /Times-Roman findfont << /Metal /Silver /Inflation 0.8 /Seams true >> ff-balloon /Times-Balloon exch definefont pop
+% @param: /Metal [name] /Silver, /Gold, /Chrome, /Rose or /Copper (default /Silver)
+% @param: /Reflectivity [0..1] How mirror-like the foil is (default 0.8)
+% @param: /Inflation [ratio] How far the outline grows and rounds, 0 to 1.5 (default 0.7)
+% @param: /Light [array] Direction toward the light as [dx dy] in glyph space (default [-0.55 0.83])
+% @param: /Seams [boolean] Crimped seams and pinch creases (default true)
+% @param: /Shadow [boolean] A soft cast shadow (default true)
+% @param: /ShadowColor [rgb array] Colour of the cast shadow on its darkest step (default [0.80 0.78 0.76])
+/ff-balloon {
+  //ff--balloon-defaults //ff--setup exec
+  dup 3 1 roll //ff-material exec exch //ff-inflate exec
+} bind def
+
+
+% ==============================================================================
+% APPENDIX B: the outlines of the letters used
+%
+% Recorded by outlines.py, in thousandths of an em: (letter) [ advance { path } ].
+% From four faces, each under the SIL Open Font License 1.1 (OFL.txt here):
+%   Fredoka         Copyright 2016 The Fredoka Project Authors
+%   Jua             Copyright 2018 The Jua Project Authors
+%   Zen Maru Gothic Copyright 2021 The Zen Maru Gothic Project Authors
+%   Mali            Copyright 2018 The Mali Project Authors
+% ==============================================================================
+% fredoka/Fredoka[wdth,wght].ttf, sha256 2ba02e68b152868a, weight 600
+/latin <<
+  (H) [ 662 { 543 -9 m 580 -9 596 2 q 612 13 616 30 q 619 48 619 67 q 619 613 l 619 634 616 651 q 612 668 596 679 q 581
+    690 544 690 q 506 690 491 679 q 475 668 471 651 q 467 634 467 614 q 467 409 l 195 409 l 195 613 l 195 634 191 651 q
+    188 668 172 679 q 157 690 120 690 q 82 690 66 679 q 50 668 47 651 q 43 634 43 614 q 43 68 l 43 49 47 31 q 50 13 66
+    2 q 82 -9 118 -9 q 156 -9 172 2 q 188 13 191 30 q 195 48 195 67 q 195 277 l 467 277 l 467 68 l 467 49 471 31 q 474
+    13 490 2 q 506 -9 543 -9 q h } ]
+  (a) [ 563 { 449 -8 m 486 -8 501 3 q 517 13 520 31 q 524 48 524 68 q 524 413 l 524 433 520 451 q 517 469 502 480 q 486
+    491 450 491 q 412 491 394 478 q 377 466 378 442 q 386 428 l 377 440 360 455 q 342 469 316 480 q 290 490 253 490 q
+    207 490 166 470 q 125 450 92 415 q 60 380 41 336 q 22 292 22 243 q 22 192 41 148 q 60 102 92 67 q 124 32 166 12 q
+    207 -8 253 -8 q 292 -8 320 4 q 347 15 364 30 q 381 44 387 54 q 377 37 l 376 18 394 5 q 412 -8 449 -8 q h 274 141 m
+    246 141 222 154 q 199 168 186 190 q 172 213 172 240 q 172 269 185 292 q 198 315 221 329 q 244 342 272 342 q 299 342
+    321 329 q 343 316 356 293 q 369 271 369 242 q 369 214 356 191 q 344 168 322 154 q 301 141 274 141 q h } ]
+  (p) [ 552 { 302 0 m 348 0 389 18 q 430 37 462 70 q 494 103 512 147 q 531 192 531 242 q 531 292 512 337 q 494 382 462
+    416 q 430 451 388 471 q 347 491 302 491 q 254 491 218 471 q 200 461 185 448 q 185 454 l 177 473 158 482 q 140 491
+    109 491 q 73 491 58 480 q 42 469 39 452 q 36 436 36 416 q 36 -143 l 36 -162 39 -179 q 42 -195 58 -206 q 74 -216 110
+    -216 q 146 -216 162 -206 q 178 -195 182 -178 q 186 -161 185 -142 q 185 40 l 199 28 216 19 q 254 0 302 0 q h 282 141
+    m 256 141 234 154 q 212 168 199 190 q 186 214 186 242 q 186 270 198 293 q 211 315 234 328 q 256 342 283 342 q 310
+    342 333 329 q 355 316 368 293 q 381 270 381 242 q 381 214 368 190 q 354 168 332 154 q 310 141 282 141 q h } ]
+  (y) [ 559 { 182 -211 m 224 -229 244 -221 q 264 -214 281 -174 q 533 391 l 549 426 542 447 q 536 468 496 486 q 454 503
+    434 496 q 414 488 397 448 q 304 240 l 161 458 l 139 493 117 498 q 96 504 57 480 q 22 457 17 435 q 13 413 35 380 q
+    232 79 l 146 -112 l 129 -149 135 -171 q 142 -193 182 -211 q h } ]
+  ( ) [ 241 {  } ]
+  (N) [ 683 { 115 -9 m 152 -9 168 2 q 184 13 188 30 q 192 48 192 66 q 192 419 l 490 15 l 501 0 516 -4 q 532 -9 560 -9 q
+    596 -9 613 2 q 629 13 633 30 q 637 48 637 66 q 637 612 l 637 632 634 650 q 630 667 614 678 q 599 689 562 689 q 526
+    689 510 679 q 494 668 490 652 q 485 636 485 617 q 485 256 l 193 657 l 182 672 168 681 q 154 689 118 689 q 81 689 65
+    679 q 48 668 44 652 q 40 636 40 617 q 40 68 l 40 48 44 30 q 48 13 64 2 q 80 -9 115 -9 q h } ]
+  (e) [ 507 { 289 -18 m 352 -18 396 -7 q 441 4 466 23 q 490 42 490 66 q 490 76 487 86 q 484 96 478 107 q 468 126 455
+    135 q 442 144 428 144 q 420 143 411 140 q 402 137 392 132 q 381 128 368 124 q 355 119 337 117 q 318 114 295 114 q
+    267 114 242 124 q 217 134 200 152 q 184 170 182 196 q 420 196 l 461 196 488 222 q 514 249 514 304 q 514 335 501 369
+    q 487 403 459 432 q 432 462 389 480 q 347 498 289 498 q 211 498 151 465 q 90 432 56 374 q 22 316 22 241 q 22 195 38
+    149 q 54 103 86 65 q 118 28 169 5 q 219 -18 289 -18 q h 182 278 m 182 301 195 321 q 209 341 233 353 q 257 365 288
+    365 q 312 365 331 357 q 349 350 360 336 q 371 322 371 304 q 371 289 363 284 q 356 278 340 278 q h } ]
+  (w) [ 746 { 234 -10 m 261 -10 274 -3 q 288 4 294 17 q 300 31 307 48 q 373 233 l 440 48 l 445 34 452 21 q 460 7 474 -2
+    q 488 -10 514 -10 q 539 -10 553 -1 q 567 9 574 23 q 581 37 585 48 q 726 396 l 742 430 728 452 q 716 474 680 489 q
+    642 505 620 492 q 597 479 582 442 q 513 252 l 447 438 l 444 447 436 460 q 429 473 414 483 q 399 493 372 493 q 347
+    493 332 483 q 318 473 311 460 q 304 448 300 438 q 234 253 l 160 454 l 148 488 124 495 q 100 502 62 486 q 37 477 26
+    465 q 14 454 14 437 q 13 421 20 397 q 160 48 l 165 38 172 24 q 178 10 193 0 q 207 -10 234 -10 q h } ]
+  (Y) [ 638 { 585 679 m 559 696 541 699 q 522 702 508 692 q 494 682 478 659 q 317 409 l 160 659 l 146 682 131 692 q 116
+    702 98 699 q 80 696 54 678 q 19 655 14 632 q 8 609 31 577 q 243 260 l 243 67 l 243 46 246 29 q 250 11 266 0 q 282
+    -11 319 -11 q 356 -11 372 0 q 388 11 392 28 q 396 46 396 65 q 396 260 l 607 577 l 628 608 625 631 q 621 654 585 679
+    q h } ]
+  (r) [ 423 { 116 -10 m 153 -10 169 1 q 185 11 188 29 q 192 46 192 65 q 192 284 l 192 300 198 312 q 205 325 216 333 q
+    228 342 241 346 q 255 350 270 350 q 286 350 292 348 q 298 345 302 342 q 306 338 314 336 q 321 333 338 333 q 367 333
+    386 362 q 404 390 404 431 q 404 446 397 458 q 390 469 378 476 q 366 484 351 488 q 336 492 323 494 q 310 496 299 496
+    q 271 496 250 488 q 228 480 213 468 q 198 457 190 447 q 189 452 187 459 q 183 472 168 481 q 152 491 116 491 q 80
+    491 64 480 q 48 470 45 453 q 41 436 41 416 q 41 67 l 41 48 44 30 q 48 12 64 1 q 79 -10 116 -10 q h } ]
+  (!) [ 242 { 121 220 m 158 220 174 229 q 190 238 194 254 q 197 270 197 287 q 197 623 l 197 640 194 657 q 190 673 174
+    683 q 159 693 122 693 q 85 693 69 683 q 53 673 49 657 q 46 641 46 623 q 46 288 l 46 270 49 254 q 53 239 69 229 q 85
+    220 121 220 q h 121 -10 m 161 -10 178 2 q 195 14 199 32 q 202 51 202 71 q 202 116 187 134 q 172 153 122 153 q 82
+    153 65 141 q 48 129 44 111 q 40 92 40 72 q 40 28 56 9 q 72 -10 121 -10 q h } ]
+  (¡) [ 243 { 121 259 m 85 259 69 250 q 53 240 49 224 q 46 209 46 191 q 46 -144 l 46 -162 49 -178 q 53 -194 69 -204 q
+    85 -214 122 -214 q 159 -214 174 -204 q 190 -194 194 -178 q 197 -162 197 -144 q 197 192 l 197 210 194 225 q 190 240
+    174 250 q 158 259 121 259 q h 121 489 m 72 489 56 470 q 40 452 40 407 q 40 387 44 368 q 48 350 65 338 q 82 326 122
+    326 q 172 326 187 344 q 202 363 202 408 q 202 429 199 447 q 195 465 178 477 q 161 489 121 489 q h } ]
+  (F) [ 529 { 126 -10 m 164 -10 179 1 q 195 12 199 30 q 203 47 203 66 q 203 277 l 407 277 l 428 277 443 280 q 458 283
+    468 297 q 476 310 476 342 q 476 374 468 388 q 459 402 444 406 q 428 409 408 409 q 203 409 l 203 538 l 505 538 l 525
+    538 543 541 q 560 545 571 561 q 582 577 582 613 q 582 651 571 667 q 561 682 544 686 q 527 690 507 690 q 129 690 l
+    85 690 68 674 q 51 658 51 614 q 51 67 l 51 48 54 30 q 58 12 74 1 q 90 -10 126 -10 q h } ]
+  (l) [ 301 { 233 -10 m 246 -10 258 -6 q 271 -3 280 13 q 288 29 288 65 q 288 100 280 115 q 271 130 259 133 q 246 136
+    234 136 q 221 136 213 138 q 205 140 200 146 q 196 152 194 162 q 193 172 193 189 q 193 644 l 193 664 189 681 q 185
+    698 170 709 q 154 720 118 720 q 82 720 66 709 q 50 698 46 681 q 42 664 42 644 q 42 182 l 42 133 49 100 q 56 66 70
+    45 q 84 24 106 12 q 128 0 160 -5 q 192 -10 233 -10 q h } ]
+  (i) [ 242 { 120 -10 m 158 -10 173 1 q 189 11 192 29 q 196 46 196 65 q 196 413 l 196 434 192 451 q 189 468 173 479 q
+    158 490 122 490 q 85 490 69 479 q 53 468 50 452 q 46 434 46 415 q 46 66 l 46 47 49 30 q 52 12 68 1 q 84 -10 120 -10
+    q h 120 563 m 159 563 175 573 q 190 584 194 602 q 198 620 198 640 q 198 660 194 678 q 190 696 175 707 q 159 718 122
+    718 q 84 718 68 707 q 52 696 48 679 q 44 662 44 641 q 44 621 47 603 q 51 585 67 574 q 83 563 120 563 q h } ]
+  (z) [ 540 { 96 -10 m 443 -10 l 463 -10 480 -6 q 497 -3 508 13 q 519 29 519 65 q 519 102 508 118 q 498 134 481 138 q
+    464 142 444 142 q 263 142 l 485 364 l 495 372 501 387 q 506 401 506 417 q 506 449 485 470 q 464 491 432 491 q 119
+    491 l 100 491 82 487 q 65 484 54 468 q 42 452 42 416 q 42 380 54 364 q 65 348 82 344 q 100 340 119 340 q 271 340 l
+    44 120 l 33 109 27 95 q 22 81 22 66 q 22 34 43 12 q 64 -10 96 -10 q h } ]
+  (A) [ 709 { 688 96 m 424 645 l 417 659 406 669 q 396 679 383 685 q 370 690 355 690 q 334 690 314 678 q 295 666 285
+    646 q 22 99 l 9 74 8 55 q 6 37 18 23 q 30 10 56 -2 q 96 -21 117 -14 q 139 -6 159 33 q 216 154 l 492 154 l 550 33 l
+    569 -7 591 -15 q 613 -22 653 -4 q 679 10 690 23 q 702 36 701 54 q 700 72 688 96 q h 430 283 m 278 283 l 354 443 l
+    430 283 l h } ]
+  (ñ) [ 563 { 116 -8 m 153 -8 168 2 q 184 12 187 30 q 191 47 191 66 q 191 248 l 191 277 202 298 q 214 319 235 331 q 256
+    342 285 342 q 314 342 334 331 q 354 320 364 299 q 374 278 374 248 q 374 67 l 374 48 378 31 q 382 13 397 2 q 413 -8
+    450 -8 q 488 -8 503 2 q 518 12 522 30 q 526 47 526 66 q 526 248 l 526 301 512 346 q 499 390 473 423 q 447 456 409
+    473 q 372 491 324 491 q 300 491 277 484 q 254 476 233 464 q 213 452 200 436 q 192 428 188 419 q 190 425 l 188 429
+    188 440 q 188 450 184 462 q 179 474 164 482 q 149 491 116 491 q 80 491 64 481 q 48 471 45 454 q 41 438 41 419 q 41
+    67 l 41 48 44 31 q 48 13 64 2 q 79 -8 116 -8 q h 230 709 m 210 709 188 699 q 165 688 145 672 q 125 655 113 636 q 98
+    613 102 596 q 106 580 131 560 q 155 543 164 547 q 174 550 183 562 q 190 572 203 582 q 216 592 239 592 q 252 592 264
+    579 q 276 567 291 555 q 306 543 330 543 q 353 543 377 554 q 401 565 420 583 q 439 602 448 622 q 462 644 455 661 q
+    449 678 422 695 q 412 703 402 705 q 391 707 383 705 q 368 703 358 692 q 349 682 340 672 q 332 662 318 662 q 307 662
+    296 674 q 285 686 270 697 q 256 709 230 709 q h } ]
+  (o) [ 559 { 281 -17 m 327 -17 372 0 q 418 18 455 52 q 493 86 515 134 q 538 181 538 242 q 538 314 503 373 q 468 432
+    410 466 q 351 500 279 500 q 226 500 179 480 q 133 460 97 424 q 61 388 41 341 q 20 294 20 240 q 20 183 43 136 q 65
+    88 103 54 q 141 20 188 1 q 234 -17 281 -17 q h 279 134 m 254 134 230 145 q 205 157 188 182 q 172 206 172 242 q 172
+    273 186 297 q 200 322 224 336 q 248 350 278 350 q 310 350 334 336 q 359 323 373 299 q 387 275 387 243 q 387 206 370
+    182 q 353 158 328 146 q 303 134 279 134 q h } ]
+  (u) [ 560 { 256 -8 m 284 -8 307 1 q 329 10 345 22 q 362 34 372 46 q 372 46 372 46 q 373 40 374 32 q 375 22 382 13 q
+    389 4 404 -2 q 419 -8 446 -8 q 482 -8 498 2 q 514 12 517 29 q 521 45 521 64 q 521 416 l 521 435 517 452 q 514 470
+    498 481 q 483 492 446 492 q 409 492 393 481 q 378 471 374 454 q 370 437 370 417 q 370 235 l 370 206 359 185 q 347
+    164 326 152 q 306 140 277 140 q 248 140 228 152 q 208 163 197 184 q 187 206 187 235 q 187 415 l 187 435 183 452 q
+    180 470 164 481 q 149 492 112 492 q 75 492 59 481 q 44 470 40 453 q 36 436 36 416 q 36 235 l 36 182 53 137 q 69 93
+    99 60 q 129 28 169 10 q 210 -8 256 -8 q h } ]
+  (v) [ 532 { 281 -13 m 306 -13 324 -4 q 340 5 350 24 q 529 381 l 546 414 541 439 q 537 464 496 484 q 456 504 434 497 q
+    412 490 393 447 q 281 190 l 169 450 l 151 492 128 497 q 106 503 68 484 q 30 466 22 443 q 15 419 33 383 q 213 24 l
+    222 5 240 -4 q 257 -13 281 -13 q h } ]
+  (B) [ 617 { 114 -9 m 374 -9 l 418 -9 457 8 q 496 25 526 55 q 556 84 572 124 q 589 164 590 211 q 590 240 583 268 q 575
+    296 561 322 q 546 347 526 366 q 540 383 550 402 q 559 422 564 443 q 568 464 568 486 q 568 541 542 588 q 515 634 469
+    663 q 423 691 364 691 q 114 691 l 78 691 62 680 q 46 668 42 650 q 38 633 38 613 q 38 71 l 38 50 42 32 q 46 14 62 2
+    q 78 -9 114 -9 q h 190 142 m 190 540 l 340 540 l 383 540 400 526 q 417 511 417 477 q 417 456 412 445 q 406 434 398
+    429 q 389 424 378 422 q 367 422 357 422 q 328 422 l 294 422 278 408 q 262 394 262 359 q 262 323 277 309 q 291 294
+    324 294 q 354 294 l 365 294 377 293 q 389 292 400 289 q 411 286 420 278 q 428 270 434 257 q 438 243 438 222 q 438
+    190 427 173 q 416 155 399 149 q 381 142 364 142 q h } ]
+  (n) [ 563 { 116 -8 m 153 -8 168 2 q 184 12 187 30 q 191 47 191 66 q 191 248 l 191 277 202 298 q 214 319 235 331 q 256
+    342 285 342 q 314 342 334 331 q 354 320 364 299 q 374 278 374 248 q 374 67 l 374 48 378 31 q 382 13 397 2 q 413 -8
+    450 -8 q 488 -8 503 2 q 518 12 522 30 q 526 47 526 66 q 526 248 l 526 301 512 346 q 499 390 473 423 q 447 456 409
+    473 q 372 491 324 491 q 300 491 277 484 q 254 476 233 464 q 213 452 200 436 q 192 428 188 419 q 190 425 l 188 429
+    188 440 q 188 450 184 462 q 179 474 164 482 q 149 491 116 491 q 80 491 64 481 q 48 471 45 454 q 41 438 41 419 q 41
+    67 l 41 48 44 31 q 48 13 64 2 q 79 -8 116 -8 q h } ]
+  (é) [ 537 { 289 -18 m 352 -18 396 -7 q 441 4 466 23 q 490 42 490 66 q 490 76 487 86 q 484 96 478 107 q 468 126 455
+    135 q 442 144 428 144 q 420 143 411 140 q 402 137 392 132 q 381 128 368 124 q 355 119 337 117 q 318 114 295 114 q
+    267 114 242 124 q 217 134 200 152 q 184 170 182 196 q 420 196 l 461 196 488 222 q 514 249 514 304 q 514 335 501 369
+    q 487 403 459 432 q 432 462 389 480 q 347 498 289 498 q 211 498 151 465 q 90 432 56 374 q 22 316 22 241 q 22 195 38
+    149 q 54 103 86 65 q 118 28 169 5 q 219 -18 289 -18 q h 229 527 m 404 581 l 433 590 441 608 q 449 626 437 659 q 429
+    686 418 698 q 406 711 389 710 q 213 656 l 182 646 176 629 q 169 612 180 576 q 188 550 200 538 q 212 526 229 527 q h
+    182 278 m 182 301 195 321 q 209 341 233 353 q 257 365 288 365 q 312 365 331 357 q 349 350 360 336 q 371 322 371 304
+    q 371 289 363 284 q 356 278 340 278 q h } ]
+  (0) [ 572 { 290 -20 m 352 -20 396 2 q 440 24 469 61 q 499 98 516 145 q 533 192 541 242 q 548 292 548 339 q 548 385
+    541 435 q 534 484 517 532 q 499 579 470 616 q 440 654 395 677 q 350 699 288 699 q 224 699 177 676 q 131 654 101 615
+    q 72 576 55 530 q 38 482 31 433 q 24 384 24 340 q 24 293 31 243 q 38 192 56 146 q 73 99 103 62 q 133 24 179 2 q 225
+    -20 290 -20 q h 286 133 m 250 133 225 157 q 201 181 188 227 q 176 273 176 339 q 176 407 188 454 q 200 500 224 524 q
+    249 547 287 547 q 324 547 348 523 q 372 499 384 453 q 396 407 396 340 q 396 335 l 396 318 395 292 q 394 267 388 239
+    q 383 212 372 188 q 360 164 339 148 q 319 133 286 133 q h } ]
+  (1) [ 383 { 272 -11 m 315 -11 331 6 q 348 22 348 64 q 348 613 l 348 656 331 673 q 315 690 273 690 q 257 690 245 688 q
+    239 687 232 684 q 223 681 217 676 q 210 671 203 665 q 54 532 l 21 504 19 478 q 17 452 44 423 q 71 394 94 394 q 117
+    393 146 418 q 198 464 l 198 65 l 198 22 214 6 q 231 -11 272 -11 q h } ]
+  (2) [ 577 { 100 -8 m 480 -8 l 500 -8 518 -5 q 536 -1 547 15 q 558 32 558 67 q 558 105 547 121 q 537 137 519 141 q 502
+    145 482 145 q 261 145 l 275 147 l 292 156 317 169 q 342 182 371 201 q 400 219 428 243 q 457 267 480 298 q 504 328
+    518 365 q 532 402 532 446 q 532 520 498 577 q 465 634 408 667 q 350 699 278 699 q 218 699 171 678 q 124 657 92 621
+    q 58 586 42 540 q 24 495 24 447 q 24 428 28 409 q 31 391 47 380 q 62 368 100 368 q 138 368 154 378 q 170 388 173
+    405 q 176 421 176 440 q 176 466 183 486 q 189 506 202 519 q 214 533 233 540 q 252 547 278 547 q 318 547 340 534 q
+    362 520 370 500 q 378 479 378 459 q 378 423 357 392 q 336 362 300 336 q 265 309 222 282 q 180 256 137 226 q 94 197
+    58 161 q 46 148 38 134 q 31 119 28 103 q 24 87 24 69 q 24 38 47 15 q 70 -8 100 -8 q h } ]
+  (3) [ 572 { 285 -19 m 362 -19 421 11 q 480 42 514 94 q 548 146 548 212 q 548 240 539 264 q 530 288 516 307 q 502 327
+    486 341 q 470 354 455 362 q 470 369 488 386 q 506 402 518 428 q 531 454 531 490 q 531 528 515 565 q 499 602 468 632
+    q 436 662 391 681 q 346 700 286 700 q 236 700 199 688 q 162 676 138 658 q 113 640 98 622 q 82 603 75 590 q 68 576
+    66 574 q 50 542 56 519 q 62 496 96 475 q 133 454 158 461 q 184 468 201 503 q 210 517 222 529 q 233 541 250 548 q
+    268 554 294 554 q 320 554 338 546 q 357 538 368 522 q 378 506 378 486 q 378 469 368 458 q 359 446 341 440 q 323 434
+    296 434 q 275 434 257 432 q 239 429 228 414 q 217 400 217 362 q 217 326 228 311 q 239 296 257 293 q 274 290 295 290
+    q 324 290 347 281 q 370 272 383 254 q 396 236 396 210 q 396 186 382 168 q 369 150 344 139 q 320 129 286 129 q 250
+    129 227 142 q 204 154 193 170 q 181 186 178 196 q 170 216 163 228 q 156 240 143 244 q 131 249 107 249 q 24 249 24
+    195 q 25 153 46 115 q 66 76 102 46 q 138 16 185 -2 q 232 -19 285 -19 q h } ]
+  (4) [ 549 { 436 -9 m 474 -9 490 2 q 506 12 510 29 q 514 47 514 66 q 514 614 l 514 634 510 652 q 507 669 491 680 q 475
+    691 438 691 q 401 691 385 680 q 368 670 365 654 q 361 638 361 620 q 361 338 l 186 338 l 262 625 l 268 649 250 665 q
+    234 681 202 689 q 160 698 140 689 q 120 680 108 634 q 20 301 l 19 294 18 288 q 18 282 18 272 q 18 253 21 236 q 25
+    218 41 207 q 57 196 93 196 q 361 196 l 361 68 l 361 48 365 31 q 368 13 384 2 q 400 -9 436 -9 q h } ]
+  (5) [ 501 { 242 -20 m 308 -20 361 12 q 414 44 446 99 q 476 154 476 223 q 476 269 458 310 q 439 351 406 383 q 374 415
+    333 433 q 291 451 246 451 q 240 451 l 233 451 226 449 q 219 448 212 446 q 205 444 198 440 q 213 541 l 389 541 l 407
+    541 424 544 q 440 547 450 563 q 460 578 460 613 q 460 651 449 667 q 438 683 422 687 q 405 691 385 691 q 146 692 l
+    113 692 98 678 q 82 665 77 647 q 72 629 70 615 q 30 324 l 30 309 42 298 q 53 287 80 273 q 97 264 111 260 q 125 257
+    138 258 q 154 258 164 264 q 174 271 184 279 q 188 283 195 288 q 202 292 214 296 q 225 299 238 299 q 263 299 282 288
+    q 301 278 312 259 q 324 240 324 216 q 324 190 313 172 q 302 153 282 143 q 263 133 235 133 q 209 133 194 138 q 178
+    143 170 149 q 161 154 157 158 q 138 174 125 180 q 112 186 100 186 q 87 186 74 178 q 61 171 48 156 q 32 140 25 126 q
+    18 112 18 99 q 18 83 27 71 q 37 59 51 48 q 56 44 70 33 q 84 23 108 10 q 132 -2 166 -11 q 199 -20 242 -20 q h } ]
+  (6) [ 526 { 270 -18 m 336 -18 389 11 q 442 40 472 92 q 502 142 502 206 q 502 264 472 310 q 442 357 391 385 q 340 413
+    277 413 q 252 413 230 406 q 208 400 194 390 q 193 389 193 389 q 194 397 198 406 q 205 428 221 451 q 237 474 262 494
+    q 287 514 323 527 q 358 539 405 539 q 425 539 443 543 q 460 546 471 562 q 482 578 482 615 q 482 652 471 668 q 461
+    684 445 688 q 428 691 410 691 q 340 691 281 671 q 222 652 174 614 q 127 577 94 525 q 60 472 42 407 q 24 342 24 265
+    q 24 176 54 112 q 83 48 138 15 q 193 -18 270 -18 q h 266 123 m 237 123 218 132 q 200 142 191 160 q 182 178 182 204
+    q 182 225 192 241 q 203 258 224 267 q 244 276 272 276 q 296 276 315 267 q 333 257 342 240 q 352 224 352 201 q 352
+    176 342 159 q 333 141 314 132 q 294 123 266 123 q h } ]
+  (7) [ 533 { 195 -10 m 231 -10 247 -2 q 263 6 267 20 q 272 35 272 52 q 272 98 289 146 q 307 194 334 242 q 362 291 393
+    339 q 425 387 452 434 q 480 481 497 525 q 515 570 515 610 q 515 631 511 649 q 508 666 492 678 q 477 689 440 689 q
+    88 689 l 70 689 54 686 q 38 682 28 666 q 18 650 18 614 q 18 578 28 562 q 39 546 56 542 q 74 538 93 538 q 334 538 l
+    331 520 314 492 q 298 465 273 429 q 249 394 222 351 q 195 308 172 260 q 148 212 133 161 q 118 109 118 54 q 118 36
+    123 21 q 127 6 143 -2 q 158 -10 195 -10 q h } ]
+  (8) [ 547 { 276 -20 m 322 -20 366 -4 q 409 12 445 41 q 480 71 502 114 q 523 157 523 211 q 523 241 514 267 q 504 293
+    491 313 q 478 334 465 347 q 452 360 446 366 q 445 366 444 367 q 449 371 458 382 q 468 394 478 410 q 488 427 495 447
+    q 502 468 502 490 q 502 551 472 599 q 442 648 391 676 q 340 703 276 703 q 211 703 159 676 q 106 648 76 600 q 45 553
+    45 493 q 45 461 56 435 q 67 409 81 392 q 95 375 104 368 q 105 368 105 367 q 105 366 104 366 q 97 360 84 348 q 71
+    334 57 314 q 44 294 34 268 q 24 242 24 211 q 24 144 57 92 q 90 40 147 10 q 204 -20 276 -20 q h 275 124 m 244 124
+    222 134 q 200 144 188 164 q 176 183 176 208 q 176 234 188 253 q 200 272 221 282 q 243 292 273 292 q 304 292 326 282
+    q 348 272 359 253 q 371 234 371 208 q 371 183 359 164 q 348 144 326 134 q 305 124 275 124 q h 275 429 m 252 429 235
+    437 q 218 445 209 460 q 199 474 199 494 q 199 514 208 528 q 217 542 234 550 q 251 558 274 558 q 298 558 314 550 q
+    331 542 340 528 q 350 514 350 494 q 350 474 341 460 q 332 445 315 437 q 298 429 275 429 q h 106 367 m 109 365 109
+    365 q 108 365 106 366 q 106 367 106 367 q h } ]
+  (9) [ 526 { 114 -10 m 184 -10 244 10 q 304 29 351 66 q 399 104 432 156 q 466 208 484 274 q 502 340 502 416 q 502 506
+    472 570 q 443 633 388 666 q 332 700 256 700 q 189 700 137 670 q 84 641 54 590 q 24 539 24 474 q 24 418 54 372 q 84
+    325 135 297 q 186 269 248 269 q 273 269 295 276 q 318 283 332 292 q 332 293 333 293 q 331 285 328 276 q 320 254 305
+    230 q 289 207 264 187 q 239 167 203 155 q 168 142 121 142 q 101 142 83 139 q 65 135 54 120 q 44 104 44 67 q 44 30
+    54 14 q 64 -2 80 -6 q 96 -10 114 -10 q h 254 406 m 230 406 211 415 q 193 424 183 442 q 173 459 173 480 q 173 506
+    183 523 q 192 540 212 549 q 231 558 260 558 q 288 558 307 549 q 326 540 335 522 q 344 504 344 478 q 344 457 334 440
+    q 323 423 303 414 q 282 406 254 406 q h } ]
+  (:) [ 225 { 111 304 m 142 304 159 312 q 177 320 185 338 q 192 356 192 386 q 192 432 175 450 q 157 468 112 468 q 81
+    468 63 460 q 45 452 37 434 q 29 416 29 384 q 29 340 47 322 q 66 304 111 304 q h 110 -10 m 141 -10 159 -3 q 176 5
+    184 23 q 192 41 192 71 q 192 117 174 135 q 156 153 111 153 q 80 153 62 145 q 44 137 36 119 q 28 101 28 70 q 28 26
+    46 8 q 65 -10 110 -10 q h } ]
+  (t) [ 411 { 298 -10 m 317 -10 334 -6 q 352 -3 363 13 q 374 28 374 65 q 374 98 365 112 q 355 126 338 130 q 321 134 299
+    134 q 286 134 277 136 q 268 138 263 143 q 258 148 256 158 q 253 169 253 185 q 253 338 l 320 336 l 340 336 357 341 q
+    374 345 384 361 q 395 377 395 411 q 395 448 384 464 q 373 480 356 483 q 339 487 320 487 q 253 485 l 253 582 l 253
+    602 249 619 q 246 636 230 647 q 214 658 178 658 q 142 658 126 647 q 110 637 107 621 q 103 605 103 584 q 103 483 l
+    72 483 l 44 483 30 465 q 16 448 16 412 q 16 373 28 357 q 39 340 68 338 q 103 339 l 103 178 l 103 130 114 94 q 126
+    58 150 36 q 174 12 210 2 q 247 -10 298 -10 q h } ]
+  (m) [ 803 { 114 -9 m 151 -9 167 1 q 183 12 187 29 q 190 46 190 66 q 190 246 l 190 273 198 294 q 205 316 221 329 q 236
+    342 262 342 q 285 342 299 331 q 313 320 320 298 q 327 276 327 246 q 327 67 l 327 49 330 32 q 333 14 348 3 q 363 -8
+    398 -9 q 435 -10 452 0 q 468 11 473 29 q 478 46 478 66 q 478 245 l 478 278 486 299 q 494 320 510 331 q 526 342 549
+    342 q 571 342 585 330 q 600 319 607 298 q 614 276 614 246 q 614 67 l 614 48 617 31 q 620 13 636 2 q 652 -9 689 -9 q
+    726 -9 742 2 q 758 12 761 30 q 765 47 765 66 q 765 245 l 765 322 744 378 q 723 433 682 462 q 642 492 584 492 q 550
+    492 522 479 q 495 466 475 447 q 455 428 441 408 q 425 436 403 454 q 382 473 355 482 q 328 492 296 492 q 271 492 249
+    483 q 228 473 212 460 q 196 447 187 435 q 185 463 170 476 q 153 491 116 491 q 79 491 63 480 q 47 470 43 453 q 40
+    436 40 417 q 40 66 l 40 47 43 30 q 46 12 62 2 q 78 -9 114 -9 q h } ]
+  (d) [ 565 { 255 -8 m 304 -8 341 12 q 361 23 377 38 q 377 36 l 382 13 399 2 q 416 -9 450 -9 q 486 -9 501 2 q 517 13
+    520 30 q 524 48 524 67 q 524 643 l 524 663 520 680 q 516 697 501 707 q 486 718 448 718 q 412 718 397 707 q 382 696
+    380 679 q 377 661 377 642 q 377 444 l 360 460 340 471 q 303 490 255 490 q 210 490 169 470 q 128 450 96 416 q 63 381
+    45 337 q 26 292 26 243 q 26 192 45 146 q 63 100 95 66 q 127 31 168 12 q 210 -8 255 -8 q h 275 140 m 248 140 226 154
+    q 203 167 190 190 q 176 212 176 240 q 176 270 189 292 q 202 315 225 328 q 247 341 274 341 q 302 341 324 328 q 346
+    314 359 292 q 372 270 372 240 q 372 212 358 190 q 345 167 324 154 q 302 140 275 140 q h } ]
+  (g) [ 552 { 266 -215 m 312 -215 355 -199 q 398 -183 433 -153 q 468 -122 489 -78 q 510 -33 510 24 q 510 419 l 510 438
+    506 455 q 503 472 488 482 q 474 492 438 492 q 402 492 384 481 q 367 470 364 444 q 364 436 l 347 459 323 473 q 292
+    490 248 490 q 203 490 162 471 q 122 451 90 418 q 59 384 41 340 q 23 297 23 248 q 23 198 41 154 q 59 110 90 76 q 122
+    42 162 23 q 202 4 248 4 q 307 4 343 34 q 355 43 364 56 q 364 30 l 364 6 357 -14 q 350 -33 337 -48 q 324 -62 307 -70
+    q 290 -78 269 -78 q 240 -78 221 -70 q 202 -62 189 -53 q 176 -44 166 -36 q 154 -29 141 -29 q 126 -29 117 -37 q 107
+    -45 93 -60 q 81 -73 75 -86 q 69 -100 69 -116 q 69 -133 86 -150 q 103 -167 132 -182 q 161 -197 196 -206 q 230 -215
+    266 -215 q h 266 149 m 239 149 217 162 q 196 176 183 198 q 170 220 170 247 q 170 275 182 297 q 195 320 216 333 q
+    237 346 264 346 q 291 346 312 333 q 334 320 346 298 q 359 276 359 248 q 359 220 346 198 q 334 176 313 162 q 292 149
+    266 149 q h } ]
+  (h) [ 548 { 112 -10 m 149 -10 165 1 q 180 12 184 29 q 188 46 188 66 q 188 265 l 192 297 220 320 q 247 342 284 342 q
+    312 342 332 330 q 351 318 361 298 q 371 277 371 248 q 371 67 l 371 46 374 29 q 378 12 394 1 q 410 -9 446 -9 q 484
+    -9 499 2 q 514 12 518 29 q 522 46 522 66 q 522 247 l 522 318 492 373 q 463 428 414 459 q 364 490 302 490 q 262 490
+    234 474 q 206 456 188 438 q 188 642 l 188 662 184 679 q 180 696 165 707 q 150 718 113 718 q 76 718 61 707 q 45 697
+    41 680 q 37 663 37 643 q 37 66 l 37 47 40 30 q 44 12 60 1 q 76 -10 112 -10 q h } ]
+  (s) [ 458 { 221 -17 m 323 -17 378 25 q 433 67 433 146 q 433 190 418 217 q 404 244 380 260 q 356 276 328 284 q 300 293
+    273 298 q 253 302 236 306 q 219 310 206 314 q 193 320 186 327 q 178 335 178 348 q 178 358 184 366 q 190 373 202 378
+    q 214 382 230 382 q 251 382 272 374 q 292 366 311 357 q 329 348 345 344 q 358 341 370 348 q 382 356 393 372 q 411
+    398 410 422 q 409 446 378 460 q 362 470 345 477 q 328 484 310 489 q 293 494 275 496 q 257 498 239 498 q 176 498 132
+    481 q 88 463 65 430 q 42 397 42 348 q 42 311 53 285 q 64 260 83 242 q 102 225 125 214 q 148 203 172 196 q 191 190
+    208 186 q 226 182 241 178 q 256 174 267 168 q 279 163 286 156 q 292 148 292 138 q 292 122 277 114 q 261 106 233 106
+    q 214 106 196 112 q 178 118 161 127 q 144 136 128 144 q 112 151 96 154 q 82 158 73 155 q 63 152 55 141 q 44 127 38
+    114 q 31 102 29 90 q 26 79 28 69 q 30 49 51 34 q 71 18 101 6 q 130 -5 162 -11 q 194 -17 221 -17 q h } ]
+>> def
+% jua/Jua-Regular.ttf, sha256 769677aef240bfc3
+/korean <<
+  (새) [ 817 { 762 71 m 762 649 l 762 670 760 691 q 758 712 752 730 q 747 749 735 761 q 722 776 700 774 q 679 772 668
+    760 q 658 747 654 730 q 651 712 651 694 q 651 456 l 583 456 l 583 622 l 583 667 580 704 q 577 740 554 763 q 540 779
+    517 774 q 500 770 490 758 q 480 747 474 732 q 469 717 468 700 q 466 684 466 670 q 466 79 l 466 56 470 32 q 475 8
+    492 -9 q 500 -17 510 -22 q 521 -27 532 -27 q 553 -27 565 -10 q 575 4 580 28 q 585 53 583 76 q 583 335 l 651 335 l
+    651 72 l 651 58 652 40 q 654 21 660 4 q 665 -13 676 -25 q 686 -37 703 -37 q 716 -37 733 -27 q 755 -12 759 16 q 763
+    44 762 71 q h 239 204 m 240 202 252 186 q 264 171 287 133 q 297 119 310 98 q 323 77 337 61 q 351 44 363 32 q 375 20
+    391 20 q 392 20 l 418 22 432 53 q 439 67 438 80 q 437 93 434 104 q 431 116 425 127 q 422 133 l 420 141 l 419 144
+    414 154 q 408 165 402 178 q 395 190 389 201 q 383 212 382 215 q 371 236 360 259 q 349 282 339 304 q 329 323 320 342
+    q 310 361 309 383 q 307 408 307 434 q 307 459 306 485 q 306 527 305 580 q 304 632 300 674 q 299 688 296 700 q 294
+    713 290 723 q 287 731 284 738 q 281 745 277 749 q 271 755 263 758 q 255 761 250 762 q 245 762 237 760 q 235 759 l
+    225 757 216 753 q 208 749 203 741 q 196 728 l 193 721 191 715 q 189 706 187 695 q 185 684 185 673 q 184 663 184 654
+    q 184 424 l 184 409 182 393 q 181 382 178 372 q 174 362 168 351 q 164 347 154 330 q 144 313 130 290 q 117 268 102
+    242 q 88 217 75 195 q 62 173 52 158 q 43 143 41 141 q 33 127 26 111 q 18 95 17 77 q 17 53 33 35 q 41 27 48 22 q 54
+    17 64 17 q 74 17 82 21 q 102 29 117 45 q 132 61 146 78 q 148 80 150 83 q 151 86 153 88 q 161 98 168 108 q 176 119
+    184 130 q 185 131 194 142 q 202 153 212 166 q 221 180 230 192 q 238 203 239 204 q h } ]
+  (해) [ 819 { 755 80 m 755 601 l 755 609 756 618 q 756 627 758 637 q 758 650 756 662 q 755 673 755 684 q 753 696 751
+    706 q 749 717 747 727 q 745 738 740 746 q 734 754 728 759 q 722 767 714 770 q 705 773 693 773 q 673 768 664 756 q
+    651 745 648 727 q 646 719 646 710 q 645 700 645 692 q 645 433 l 580 433 l 580 637 l 580 650 580 662 q 579 674 577
+    687 q 577 699 576 710 q 574 720 572 730 q 567 740 563 748 q 559 755 553 762 q 547 770 538 772 q 528 775 515 773 q
+    500 769 492 756 q 484 747 475 730 q 470 713 470 698 q 470 53 l 470 41 472 28 q 474 10 484 -6 q 495 -21 513 -28 q
+    529 -32 540 -28 q 552 -25 560 -18 q 569 -10 574 2 q 578 13 580 25 q 580 38 581 50 q 582 62 580 75 q 580 312 l 645
+    312 l 645 80 l 645 72 646 64 q 646 55 648 47 q 648 30 653 13 q 661 -11 676 -21 q 692 -31 708 -28 q 724 -26 737 -12
+    q 750 1 753 23 q 755 37 756 52 q 757 66 755 80 q h 256 549 m 179 553 130 512 q 81 472 63 401 q 58 384 55 368 q 52
+    352 52 336 q 50 319 50 304 q 49 289 49 272 q 49 255 51 237 q 55 201 l 59 165 71 134 q 83 103 103 75 q 127 40 165 28
+    q 206 12 246 15 q 286 19 321 39 q 340 50 352 64 q 365 79 376 99 q 384 117 390 138 q 395 158 399 182 q 405 204 407
+    228 q 409 252 409 277 q 409 302 408 326 q 406 349 401 374 q 393 426 379 460 q 368 480 356 495 q 343 510 329 522 q
+    312 534 294 540 q 277 547 256 549 q h 359 692 m 275 692 l 273 698 273 702 q 273 711 l 276 720 273 727 q 273 731 272
+    735 q 272 739 270 741 q 270 748 264 756 q 260 764 252 768 q 245 773 236 774 q 226 776 216 774 q 207 773 200 770 q
+    192 765 186 760 q 180 754 176 749 q 174 743 171 735 q 168 727 168 717 q 168 706 l 168 704 166 702 q 165 699 165 695
+    q 165 692 154 692 q 82 692 l 71 692 62 690 q 54 687 46 679 q 30 663 30 646 q 32 632 36 622 q 41 612 49 604 q 57 598
+    71 594 q 85 590 105 590 q 294 587 l 326 587 l 337 585 344 585 q 351 585 359 587 q 367 587 375 589 q 383 591 389 593
+    q 394 597 400 602 q 405 606 409 611 q 423 636 415 662 q 406 682 392 687 q 374 692 359 692 q h 249 126 m 224 126 l
+    220 128 216 128 q 211 128 l 206 130 204 131 q 202 132 200 134 q 192 140 186 150 q 180 159 176 169 q 172 181 168 192
+    q 164 204 162 214 q 158 237 158 258 q 157 279 157 302 q 157 340 171 382 q 179 399 189 407 q 197 413 204 415 q 211
+    417 219 419 q 227 421 235 422 q 243 424 251 422 q 259 420 266 418 q 272 416 278 412 q 284 406 288 398 q 296 382 l
+    301 374 303 364 q 307 344 l 309 333 310 323 q 311 313 313 302 q 313 263 l 313 253 312 242 q 312 232 310 220 q 308
+    210 306 199 q 304 188 299 177 q 295 167 290 158 q 284 150 278 142 q 265 129 249 126 q h } ]
+  ( ) [ 300 {  } ]
+  (복) [ 773 { 673 382 m 630 384 572 383 q 513 382 457 382 q 457 409 l 457 425 456 440 q 470 440 484 440 q 498 441 515
+    441 q 531 441 540 440 q 548 440 554 440 q 570 440 l 578 440 594 441 q 621 441 l 636 441 651 443 q 666 445 679 450 q
+    692 456 700 467 q 708 479 712 488 q 716 497 718 511 q 722 557 720 610 q 719 663 720 708 q 721 744 700 761 q 679 778
+    644 771 q 626 767 619 752 q 612 738 611 720 q 611 699 l 611 686 609 678 q 594 675 l 589 674 578 675 q 573 676 564
+    676 q 288 676 l 264 676 240 674 q 217 673 194 675 q 189 676 181 676 q 173 675 171 680 q 167 689 168 706 q 170 722
+    168 731 q 166 743 158 752 q 151 760 140 764 q 130 769 118 770 q 106 772 96 771 q 74 768 64 750 q 55 731 55 712 q 55
+    542 l 55 541 56 531 q 57 521 60 508 q 63 494 70 480 q 76 467 87 458 q 104 445 126 442 q 147 439 168 439 q 192 440
+    225 440 q 258 440 282 439 q 298 439 l 307 439 315 440 q 315 382 l 290 382 269 382 q 248 383 228 383 q 188 383 l 167
+    383 143 382 q 120 381 98 382 q 76 382 55 375 q 39 370 30 356 q 20 341 20 327 q 20 305 43 288 q 60 274 84 273 q 109
+    272 132 273 q 665 274 l 674 274 l 683 274 695 276 q 707 277 720 280 q 732 284 740 292 q 746 297 750 309 q 753 321
+    753 331 q 753 351 739 362 q 725 373 708 377 q 690 381 673 382 q h 614 229 m 113 228 l 112 228 98 226 q 84 223 72
+    209 q 54 186 60 149 q 61 138 68 131 q 75 124 83 120 q 91 116 98 114 q 104 112 105 112 q 461 112 l 472 112 485 112 q
+    498 113 515 113 q 552 113 566 112 q 579 111 582 110 q 583 106 584 96 q 584 86 584 75 q 585 64 586 54 q 586 43 586
+    39 q 586 28 588 16 q 589 5 592 -5 q 596 -15 604 -23 q 611 -31 625 -35 q 635 -38 646 -38 q 669 -38 684 -25 q 698 -12
+    700 9 q 701 15 701 30 q 701 62 l 701 78 700 92 q 700 107 700 112 q 700 180 l 700 203 678 216 q 655 229 614 229 q h
+    171 548 m 170 551 170 552 q 169 552 169 557 q 169 572 180 578 q 192 584 208 585 q 224 586 241 584 q 258 583 267 583
+    q 293 583 l 316 583 343 582 q 370 582 393 582 q 569 582 l 579 583 588 582 q 597 581 605 573 q 611 566 610 560 q 609
+    554 609 546 q 609 538 605 534 q 601 530 595 530 q 589 529 582 530 q 575 530 570 531 q 562 531 554 530 q 545 530 537
+    532 q 529 533 522 532 q 514 531 506 531 q 495 531 485 532 q 475 532 465 531 q 446 531 432 530 q 417 530 404 530 q
+    343 530 l 316 530 288 530 q 261 531 233 531 q 227 531 217 530 q 207 530 198 531 q 188 532 180 536 q 173 539 171 548
+    q h } ]
+  (많) [ 856 { 344 339 m 371 339 400 338 q 428 338 454 349 q 466 353 474 363 q 481 373 486 386 q 490 398 492 410 q 493
+    423 493 434 q 493 448 492 460 q 491 473 493 486 q 493 492 492 498 q 492 504 493 509 q 493 564 l 492 580 492 596 q
+    493 611 493 627 q 493 641 494 658 q 495 674 493 690 q 491 706 485 720 q 479 734 464 743 q 445 755 420 758 q 396 762
+    374 762 q 148 762 l 136 762 125 761 q 116 760 106 760 q 96 759 91 758 q 76 755 66 748 q 57 742 48 728 q 44 722 42
+    712 q 40 703 39 694 q 38 684 38 676 q 38 633 l 38 619 38 602 q 37 584 37 566 q 36 549 36 535 q 36 488 l 36 487 36
+    473 q 35 459 36 440 q 38 422 42 402 q 45 382 54 369 q 62 357 75 351 q 88 345 104 342 q 120 340 138 340 q 155 339
+    173 339 q 207 339 l 232 339 260 338 q 288 338 312 338 q 337 338 344 339 q h 743 76 m 743 99 737 118 q 731 137 720
+    152 q 728 152 l 751 152 766 166 q 782 181 782 201 q 782 221 766 236 q 751 250 728 250 q 647 250 l 647 262 l 647 279
+    632 292 q 616 304 594 304 q 572 304 556 292 q 541 279 541 262 q 541 250 l 467 250 l 444 250 428 236 q 413 221 413
+    201 q 413 181 428 166 q 444 152 467 152 q 474 152 l 451 121 451 76 q 451 50 460 28 q 470 7 486 -10 q 503 -26 525
+    -38 q 547 -49 571 -53 q 602 -59 634 -53 q 665 -47 691 -28 q 716 -9 730 18 q 743 46 743 76 q h 738 480 m 761 480 l
+    790 481 814 484 q 838 486 850 506 q 856 516 856 530 q 856 545 853 556 q 851 567 843 574 q 835 582 815 586 q 810 587
+    799 588 q 788 589 776 590 q 764 590 753 590 q 742 591 738 591 q 738 672 l 739 682 738 699 q 738 716 735 725 q 733
+    733 730 740 q 728 748 722 756 q 704 776 667 771 q 637 768 627 747 q 621 735 619 717 q 617 699 618 695 q 618 396 l
+    618 388 624 370 q 629 353 649 341 q 660 334 677 334 q 708 334 723 354 q 738 373 738 399 q h 386 90 m 361 90 l 360
+    90 352 89 q 345 88 313 88 q 275 88 262 90 q 249 91 246 92 q 245 95 244 109 q 243 123 242 139 q 242 155 242 169 q
+    242 188 l 241 199 240 210 q 239 222 235 232 q 231 242 223 250 q 215 258 202 262 q 197 264 184 264 q 172 265 167 265
+    q 144 265 130 252 q 115 239 113 218 q 111 195 113 174 q 113 22 l 113 -1 142 -14 q 172 -27 214 -27 q 364 -27 l 370
+    -26 l 377 -26 386 -24 q 395 -22 404 -18 q 413 -14 419 -7 q 437 14 431 53 q 429 63 422 70 q 416 77 408 82 q 400 86
+    394 88 q 387 90 386 90 q h 216 637 m 339 635 l 348 635 357 634 q 366 632 370 621 q 372 613 372 605 q 371 597 372
+    589 q 373 573 372 557 q 372 541 372 525 q 372 501 368 482 q 368 477 366 469 q 364 463 361 459 q 358 455 350 454 q
+    342 452 334 452 q 325 453 317 453 q 290 453 273 454 q 256 454 230 453 q 229 453 l 211 453 193 454 q 175 456 167 466
+    q 162 472 160 480 q 158 488 158 496 q 157 504 157 510 q 157 540 l 157 546 158 554 q 158 596 l 158 598 158 608 q 159
+    618 163 623 q 172 634 186 635 q 192 637 200 637 q h 608 29 m 585 24 565 36 q 545 47 545 76 q 545 101 562 113 q 578
+    125 598 125 q 617 125 634 112 q 650 100 650 76 q 650 56 638 44 q 625 32 608 29 q h } ]
+  (이) [ 797 { 247 772 m 241 771 234 771 q 228 771 222 770 q 193 766 166 754 q 139 742 117 720 q 104 708 94 693 q 85 678
+    77 661 q 69 644 66 628 q 63 612 59 594 q 55 572 53 550 q 51 527 49 504 q 43 448 43 392 q 43 350 44 308 q 46 266 50
+    224 q 53 173 73 125 q 87 93 106 69 q 124 45 151 29 q 180 12 212 8 q 244 4 275 10 q 309 17 340 38 q 371 58 392 90 q
+    417 128 426 176 q 436 223 441 270 q 446 315 447 361 q 448 407 446 453 q 444 489 440 528 q 436 566 427 603 q 418 640
+    402 674 q 387 707 363 733 q 334 762 296 768 q 284 770 272 771 q 260 772 247 772 q h 732 56 m 733 65 732 74 q 732 83
+    732 92 q 732 332 l 732 404 733 485 q 734 566 732 643 q 732 648 l 730 694 l 729 717 720 738 q 714 755 700 764 q 685
+    774 668 774 q 654 774 642 772 q 630 769 619 758 q 612 751 608 739 q 604 727 602 713 q 600 699 600 685 q 600 44 l
+    600 35 602 23 q 605 11 610 -2 q 614 -14 623 -22 q 633 -31 649 -34 q 677 -41 700 -27 q 711 -19 718 -5 q 720 -1 721 2
+    q 722 5 724 9 q 728 21 729 32 q 730 44 732 56 q h 244 143 m 219 143 204 160 q 189 178 181 204 q 173 231 170 261 q
+    166 291 164 317 q 162 337 164 356 q 165 375 164 395 q 164 415 165 436 q 166 457 168 477 q 170 497 173 518 q 176 538
+    182 557 q 191 578 l 200 598 214 608 q 228 618 245 620 q 261 622 275 613 q 289 604 299 587 q 308 572 313 552 q 318
+    533 320 512 q 323 491 324 470 q 325 448 325 429 q 327 381 326 329 q 325 277 317 231 q 312 207 305 187 q 298 167 281
+    155 q 263 143 244 143 q h } ]
+  (받) [ 830 { 464 375 m 464 665 l 464 686 461 704 q 459 720 454 736 q 448 751 437 759 q 426 767 407 766 q 388 766 377
+    758 q 362 748 356 726 q 351 705 351 688 q 351 669 352 652 q 353 635 351 613 q 174 613 l 175 645 174 680 q 174 716
+    158 743 q 150 756 136 761 q 123 766 109 764 q 95 763 82 755 q 69 747 62 734 q 56 723 54 708 q 51 694 50 679 q 49
+    664 50 649 q 50 634 49 621 q 48 600 48 574 q 48 547 48 520 q 49 493 50 467 q 50 441 50 420 q 50 407 52 390 q 54 374
+    60 359 q 66 344 76 334 q 87 323 103 322 q 157 320 212 319 q 266 318 321 318 q 346 318 364 316 q 382 314 408 318 q
+    417 319 427 324 q 437 330 445 338 q 453 345 458 355 q 464 365 464 375 q h 65 154 m 65 132 l 66 110 64 85 q 63 60 65
+    38 q 66 24 70 6 q 75 -13 91 -18 q 96 -20 103 -21 q 110 -22 117 -24 q 125 -26 133 -27 q 437 -27 l 492 -26 538 -26 q
+    614 -26 l 630 -26 642 -26 q 655 -25 660 -25 q 682 -24 700 -21 q 719 -18 735 2 q 750 22 744 47 q 742 59 735 64 q 728
+    69 717 74 q 700 82 680 82 q 660 83 635 83 q 490 83 l 474 81 455 83 q 265 83 l 254 83 244 82 q 233 82 222 83 q 217
+    83 205 85 q 193 87 189 89 q 186 91 185 100 q 184 108 184 118 q 185 128 187 137 q 189 146 191 149 q 194 156 202 158
+    q 211 160 221 160 q 231 160 241 159 q 251 158 257 158 q 622 158 l 623 158 632 158 q 640 157 653 157 q 694 157 710
+    161 q 727 166 738 178 q 748 190 750 207 q 751 225 742 236 q 732 247 715 254 q 695 262 676 264 q 657 265 636 265 q
+    159 265 l 156 265 146 266 q 136 266 123 264 q 110 263 98 258 q 86 253 79 243 q 66 223 64 199 q 63 175 65 154 q h
+    714 682 m 715 693 714 704 q 714 715 711 725 q 709 733 706 740 q 704 748 698 756 q 680 776 643 771 q 613 768 603 747
+    q 597 735 595 717 q 593 699 594 695 q 594 377 l 595 370 l 596 364 600 356 q 603 347 609 338 q 615 329 625 323 q 636
+    316 653 316 q 672 316 686 326 q 697 334 703 346 q 709 357 711 368 q 713 380 714 391 q 714 470 l 737 470 l 766 471
+    790 474 q 814 476 826 496 q 832 506 832 520 q 832 535 829 546 q 827 557 819 564 q 811 572 791 576 q 786 577 775 578
+    q 764 579 752 580 q 740 580 729 580 q 718 581 714 581 q h 351 440 m 351 434 l 232 434 l 221 434 210 434 q 198 433
+    187 434 q 176 435 175 439 q 174 443 174 454 q 173 471 172 488 q 170 504 172 521 q 181 523 194 524 q 208 524 220 523
+    q 234 522 250 521 q 351 521 l 351 504 l 353 490 353 480 q 353 469 351 455 q 350 450 350 446 q 351 443 351 440 q h } ]
+  (으) [ 789 { 439 750 m 389 754 340 748 q 290 742 242 726 q 206 714 178 692 q 149 670 129 640 q 109 610 98 574 q 87 539
+    87 500 q 87 462 94 420 q 102 379 125 348 q 153 308 192 288 q 232 269 276 261 q 321 253 367 253 q 454 253 l 503 253
+    550 266 q 596 280 632 308 q 669 335 692 377 q 716 419 720 476 q 724 526 711 578 q 698 631 663 669 q 641 693 616 708
+    q 591 722 563 730 q 535 739 504 743 q 473 747 439 750 q h 106 33 m 128 32 159 32 q 224 32 l 259 32 296 32 q 334 33
+    370 33 q 437 33 508 32 q 579 31 652 34 q 673 35 694 38 q 716 41 736 49 q 751 54 760 66 q 769 79 769 94 q 769 118
+    748 137 q 731 151 710 152 q 688 152 662 152 q 105 153 l 96 153 l 87 153 76 151 q 65 149 53 145 q 41 141 33 133 q 20
+    118 20 98 q 20 78 28 66 q 35 54 47 48 q 59 41 74 38 q 90 34 106 33 q h 578 461 m 570 429 550 410 q 531 391 506 381
+    q 481 371 452 368 q 424 366 399 368 q 383 369 368 370 q 352 372 337 374 q 301 377 278 391 q 255 405 242 424 q 229
+    444 226 468 q 222 492 225 516 q 229 545 247 564 q 265 582 290 592 q 315 603 344 608 q 374 612 403 612 q 425 612 442
+    611 q 460 610 476 608 q 524 602 551 570 q 578 538 580 486 q 581 474 578 461 q h } ]
+  (세) [ 830 { 248 204 m 249 202 261 186 q 273 171 296 133 q 306 119 319 98 q 332 77 346 61 q 360 44 372 32 q 384 20 400
+    20 q 401 20 l 427 22 441 53 q 448 67 447 80 q 446 93 443 104 q 440 116 434 127 q 431 133 l 429 141 l 428 144 422
+    154 q 417 165 410 178 q 404 190 398 201 q 392 212 391 215 q 380 236 369 259 q 358 282 348 304 q 338 323 328 342 q
+    319 361 318 383 q 316 408 316 434 q 316 459 315 485 q 315 527 314 580 q 313 632 309 674 q 308 688 306 700 q 303 713
+    299 723 q 296 731 293 738 q 290 745 286 749 q 280 755 272 758 q 264 761 259 762 q 254 762 246 760 q 244 759 l 234
+    757 226 753 q 217 749 212 741 q 206 728 l 202 721 200 715 q 198 706 196 695 q 194 684 194 673 q 193 663 193 654 q
+    193 424 l 193 409 191 393 q 190 382 186 372 q 183 362 177 351 q 173 347 163 330 q 153 313 140 290 q 126 268 112 242
+    q 97 217 84 195 q 71 173 62 158 q 52 143 50 141 q 42 127 34 111 q 27 95 26 77 q 26 53 42 35 q 50 27 56 22 q 63 17
+    73 17 q 83 17 91 21 q 111 29 126 45 q 141 61 155 78 q 157 80 158 83 q 160 86 162 88 q 170 98 178 108 q 185 119 193
+    130 q 194 131 202 142 q 211 153 220 166 q 230 180 238 192 q 247 203 248 204 q h 609 97 m 609 680 l 609 688 608 700
+    q 607 711 606 722 q 604 733 600 739 q 583 769 550 769 q 545 769 540 768 q 534 768 529 766 q 509 759 498 741 q 496
+    736 494 732 q 493 728 491 723 q 488 710 488 696 q 488 488 l 441 488 l 431 489 418 488 q 404 487 395 482 q 372 471
+    368 450 q 363 430 365 412 q 366 397 372 387 q 378 377 386 371 q 395 365 404 362 q 414 360 423 360 q 488 357 l 488
+    90 l 488 82 488 68 q 489 54 492 39 q 495 24 500 10 q 506 -3 516 -9 q 521 -13 531 -14 q 541 -16 547 -16 q 569 -16
+    581 -6 q 593 4 598 19 q 606 42 608 57 q 609 72 609 97 q h 768 12 m 778 33 780 57 q 781 81 781 107 q 781 357 l 781
+    428 782 498 q 783 568 781 644 q 781 649 l 780 672 779 694 q 778 716 769 737 q 763 753 752 762 q 741 772 724 772 q
+    710 772 700 770 q 690 767 679 757 q 672 750 668 738 q 665 726 663 712 q 661 699 661 684 q 661 70 l 661 57 662 43 q
+    663 29 668 17 q 672 5 681 -4 q 690 -14 705 -17 q 729 -23 749 -10 q 762 -1 768 12 q h } ]
+  (요) [ 812 { 706 147 m 690 149 668 148 q 647 146 629 147 q 589 147 l 589 188 588 222 q 588 255 587 271 q 586 285 579
+    295 q 572 305 561 311 q 621 332 661 378 q 701 425 707 503 q 711 553 698 597 q 685 641 650 679 q 636 694 620 705 q
+    604 716 587 724 q 549 741 508 746 q 467 751 426 754 q 376 758 326 754 q 277 749 229 733 q 157 710 116 658 q 74 605
+    74 527 q 74 489 82 454 q 89 419 112 388 q 136 353 168 334 q 201 315 238 306 q 229 298 224 290 q 219 281 217 273 q
+    214 264 214 255 q 214 158 l 214 152 215 148 q 199 148 178 148 q 158 147 143 147 q 138 147 l 116 146 94 146 q 73 146
+    53 138 q 38 132 29 116 q 20 100 20 85 q 20 61 41 42 q 58 28 82 26 q 106 25 128 26 q 133 26 143 26 q 153 27 158 27 q
+    716 27 l 725 27 736 28 q 748 30 760 34 q 771 38 779 46 q 785 53 788 66 q 792 78 792 89 q 792 111 778 123 q 764 136
+    750 140 q 735 145 718 147 q 715 147 712 146 q 709 146 706 147 q h 576 488 m 571 470 560 456 q 549 443 534 434 q 519
+    425 502 420 q 484 414 467 411 q 432 404 396 407 q 359 410 324 414 q 288 417 265 429 q 242 441 229 458 q 216 475 212
+    497 q 209 519 212 543 q 218 583 248 602 q 278 620 318 626 q 357 632 398 628 q 439 625 467 622 q 515 616 546 590 q
+    576 565 578 513 q 579 501 576 488 q h 441 293 m 459 293 l 468 293 477 294 q 472 287 470 280 q 468 273 466 268 q 464
+    261 464 255 q 464 158 l 464 151 465 147 q 339 147 l 339 188 338 222 q 338 255 337 271 q 336 282 329 294 q 358 292
+    386 292 q 415 293 441 293 q h } ]
+>> def
+% zenmarugothic/ZenMaruGothic-Bold.ttf, sha256 fe24426b9c8b5523
+/chinese <<
+  (新) [ 1000 { 288 -91 m 311 -91 327 -76 q 343 -60 343 -35 q 343 153 l 379 116 403 93 q 419 79 439 80 q 459 80 474 96 q
+    488 111 486 132 q 485 153 469 166 q 455 176 432 194 q 410 213 388 233 q 367 253 354 267 q 456 267 l 479 267 492 281
+    q 506 295 506 316 q 506 336 492 350 q 479 365 456 365 q 343 365 l 343 433 l 481 433 l 503 433 515 446 q 527 460 527
+    479 q 527 499 515 512 q 503 526 481 526 q 413 526 l 421 543 428 560 q 434 577 438 587 q 445 607 438 624 q 430 640
+    410 646 q 466 646 l 488 646 500 660 q 512 673 512 692 q 512 711 500 724 q 488 738 466 738 q 346 738 l 346 797 l 346
+    820 330 835 q 313 850 287 850 q 262 850 246 835 q 229 820 229 797 q 229 738 l 107 738 l 86 738 74 724 q 61 711 61
+    692 q 61 673 74 660 q 86 646 107 646 q 168 646 l 165 645 l 146 640 138 624 q 130 607 137 587 q 140 578 146 560 q
+    153 543 160 526 q 86 526 l 64 526 52 512 q 39 499 39 479 q 39 460 52 446 q 64 433 86 433 q 232 433 l 232 365 l 107
+    365 l 85 365 71 350 q 57 336 57 316 q 57 295 71 281 q 85 267 107 267 q 196 267 l 178 242 152 208 q 125 175 96 143 q
+    68 111 45 89 q 31 76 32 56 q 33 37 48 23 q 65 7 87 10 q 109 13 125 29 q 148 52 177 88 q 206 124 232 161 q 232 -35 l
+    232 -60 248 -76 q 265 -91 288 -91 q h 798 -88 m 822 -88 839 -72 q 856 -56 856 -30 q 856 418 l 913 418 l 938 418 952
+    434 q 967 450 967 472 q 967 495 952 511 q 938 527 913 527 q 658 527 l 658 590 l 658 631 673 647 q 688 663 729 673 q
+    773 683 818 694 q 863 705 906 716 q 930 723 938 744 q 946 766 938 790 q 931 810 910 820 q 889 829 862 820 q 822 808
+    772 794 q 721 779 682 771 q 632 760 602 742 q 571 723 558 690 q 544 656 544 600 q 544 445 l 544 342 533 262 q 522
+    183 496 122 q 471 60 429 10 q 415 -6 418 -28 q 422 -51 440 -64 q 461 -78 486 -74 q 512 -69 528 -49 q 595 40 626 150
+    q 657 261 658 418 q 741 418 l 741 -30 l 741 -56 758 -72 q 775 -88 798 -88 q h 261 526 m 257 539 250 558 q 243 576
+    237 594 q 231 611 227 619 q 223 630 216 636 q 208 643 200 646 q 372 646 l 355 639 348 620 q 341 602 330 574 q 319
+    546 311 526 q h } ]
+  (年) [ 1000 { 555 -90 m 581 -90 599 -73 q 617 -56 617 -28 q 617 138 l 913 138 l 935 138 950 153 q 965 168 965 190 q
+    965 212 950 227 q 935 242 913 242 q 617 242 l 617 385 l 806 385 l 828 385 843 400 q 858 416 858 438 q 858 460 843
+    476 q 828 491 806 491 q 617 491 l 617 605 l 869 605 l 891 605 906 621 q 922 637 922 659 q 922 681 906 696 q 891 712
+    869 712 q 352 712 l 369 742 382 772 q 393 794 385 814 q 377 835 355 845 q 334 856 310 848 q 287 840 276 818 q 255
+    773 222 720 q 189 667 150 616 q 112 565 71 525 q 52 506 53 482 q 54 459 73 443 q 93 425 118 428 q 144 431 163 450 q
+    195 483 227 522 q 259 562 288 605 q 493 605 l 493 491 l 404 491 l 330 491 288 476 q 247 460 230 424 q 213 388 213
+    326 q 213 242 l 83 242 l 61 242 46 227 q 31 212 31 190 q 31 168 46 153 q 61 138 83 138 q 493 138 l 493 -28 l 493
+    -56 512 -73 q 530 -90 555 -90 q h 336 242 m 336 326 l 336 364 349 374 q 362 385 404 385 q 493 385 l 493 242 l h } ]
+  (快) [ 1000 { 231 -90 m 255 -90 270 -76 q 286 -61 286 -36 q 286 581 l 293 568 303 548 q 313 529 322 510 q 332 491 337
+    478 q 346 456 366 450 q 387 443 408 453 q 427 463 434 482 q 442 502 431 524 q 427 532 422 542 q 416 553 410 565 q
+    421 559 436 559 q 548 559 l 548 394 l 369 394 l 345 394 330 379 q 316 364 316 341 q 316 319 330 304 q 345 289 369
+    289 q 535 289 l 495 128 335 28 q 313 15 310 -8 q 306 -32 320 -52 q 336 -74 362 -75 q 389 -76 410 -62 q 557 34 619
+    191 q 663 107 726 40 q 789 -26 850 -63 q 874 -78 902 -72 q 931 -67 944 -43 q 957 -21 951 3 q 945 27 921 41 q 846 85
+    786 147 q 726 209 684 289 q 921 289 l 946 289 960 304 q 974 319 974 341 q 974 364 960 379 q 946 394 921 394 q 871
+    394 l 871 492 l 871 587 830 626 q 790 664 693 664 q 660 664 l 660 782 l 660 808 644 822 q 628 837 604 837 q 580 837
+    564 822 q 548 808 548 782 q 548 664 l 436 664 l 413 664 398 650 q 384 636 382 616 q 377 626 l 366 646 346 652 q 327
+    658 307 648 q 294 642 286 629 q 286 790 l 286 816 270 830 q 255 844 231 844 q 208 844 192 830 q 177 816 177 790 q
+    177 -36 l 177 -61 192 -76 q 208 -90 231 -90 q h 56 320 m 81 316 98 326 q 115 336 120 359 q 131 403 141 463 q 151
+    523 156 573 q 161 622 112 630 q 90 633 73 620 q 56 608 54 585 q 51 557 45 520 q 39 482 32 446 q 25 409 19 382 q 14
+    358 24 342 q 35 325 56 320 q h 659 394 m 660 406 l 660 559 l 688 559 l 732 559 746 546 q 759 532 759 491 q 759 394
+    l h } ]
+  (樂) [ 1000 { 499 -95 m 522 -95 538 -80 q 554 -66 554 -41 q 554 135 l 591 104 642 70 q 692 36 750 4 q 807 -27 864 -50
+    q 890 -60 914 -54 q 937 -47 945 -24 q 954 1 946 20 q 939 40 913 49 q 849 72 776 109 q 702 146 642 187 q 896 187 l
+    916 187 930 201 q 943 215 943 234 q 943 254 930 268 q 916 281 896 281 q 554 281 l 554 342 l 624 352 641 399 q 640
+    396 640 392 q 640 384 l 642 363 657 352 q 672 341 697 345 q 722 349 756 354 q 791 359 827 364 q 863 370 890 374 q
+    894 366 l 896 362 897 359 q 904 342 922 336 q 939 331 956 339 q 974 347 980 364 q 987 380 979 398 q 974 411 964 432
+    q 954 454 944 475 q 934 496 927 509 q 918 526 902 530 q 886 534 869 526 q 851 518 846 501 q 842 484 849 468 q 857
+    450 l 786 443 l 809 474 834 509 q 858 544 880 577 q 903 610 920 635 q 931 651 927 670 q 923 688 907 698 q 891 709
+    870 704 q 850 698 840 681 q 833 668 822 652 q 812 636 801 617 q 794 623 786 630 q 770 644 l 789 672 812 706 q 835
+    740 848 760 q 859 777 854 796 q 849 814 832 824 q 813 835 793 830 q 773 825 763 806 q 753 788 734 756 q 716 725 700
+    699 q 697 701 l 682 713 664 711 q 646 709 633 693 q 609 731 530 735 q 546 766 l 553 781 555 788 q 563 807 556 825 q
+    548 843 526 850 q 504 858 484 850 q 465 841 457 819 q 456 814 450 798 q 444 781 437 762 q 430 744 425 730 q 381 720
+    364 692 q 347 665 347 612 q 347 463 l 347 436 351 419 q 344 439 336 460 q 327 481 322 495 q 315 514 299 520 q 283
+    526 265 520 q 248 514 240 499 q 233 484 240 465 q 246 449 l 231 448 214 446 q 180 442 l 214 486 250 536 q 287 586
+    313 622 q 324 638 320 656 q 317 675 301 686 q 285 697 265 693 q 245 689 234 672 q 227 659 217 644 q 207 629 196 612
+    q 189 619 182 626 q 174 632 166 639 q 186 666 210 700 q 233 735 247 756 q 258 773 254 792 q 249 811 232 821 q 213
+    832 193 827 q 173 822 162 804 q 152 785 133 754 q 114 722 98 696 q 92 700 l 76 713 58 712 q 39 710 25 694 q 13 680
+    14 662 q 16 643 30 631 q 41 623 61 606 q 81 588 104 568 q 126 549 143 533 q 124 505 106 478 q 87 451 72 431 q 59
+    430 l 35 429 24 414 q 12 400 13 381 q 15 359 30 348 q 46 338 70 341 q 94 345 130 350 q 167 356 205 362 q 243 368
+    272 373 q 274 369 275 364 q 276 360 277 356 q 282 339 299 332 q 316 324 334 331 q 352 338 360 353 q 367 368 362 386
+    q 382 351 444 342 q 444 281 l 103 281 l 84 281 70 268 q 55 254 55 234 q 55 215 70 201 q 84 187 103 187 q 360 187 l
+    322 162 274 135 q 225 108 176 85 q 127 62 85 47 q 63 39 54 18 q 44 -3 53 -23 q 64 -49 86 -56 q 107 -62 130 -53 q
+    184 -31 241 -1 q 298 29 350 64 q 403 98 444 132 q 444 -41 l 444 -66 460 -80 q 476 -95 499 -95 q h 644 407 m 650 430
+    650 463 q 650 621 l 670 605 699 580 q 728 555 750 536 q 731 507 713 480 q 695 453 681 433 q 652 428 644 407 q h 498
+    426 m 469 426 458 436 q 448 446 448 471 q 448 498 l 549 498 l 549 471 l 549 446 538 436 q 528 426 498 426 q h 448
+    584 m 448 604 l 448 630 458 640 q 469 649 498 649 q 528 649 538 640 q 549 630 549 604 q 549 584 l h } ]
+>> def
+% mali/Mali-Bold.ttf, sha256 3e2f421036c3f91e
+/thai <<
+  (ส) [ 747 { 669 268 m 669 337 656 395 q 643 453 601 495 q 652 524 688 576 q 724 628 724 698 q 724 731 712 746 q 701
+    762 670 762 q 643 762 630 751 q 617 740 613 718 q 611 704 611 697 q 610 673 604 654 q 599 636 580 614 q 560 592 520
+    569 q 490 592 442 602 q 395 611 345 611 q 260 611 195 580 q 130 550 95 500 q 60 450 60 391 q 60 360 74 344 q 87 329
+    123 329 q 153 329 170 341 q 186 353 186 366 q 186 393 198 423 q 210 453 246 476 q 281 500 345 500 q 515 500 523 295
+    q 526 241 526 199 q 526 162 522 162 q 518 162 510 189 q 484 266 442 324 q 400 381 319 381 q 261 381 214 346 q 168
+    312 142 256 q 115 200 115 141 q 115 69 154 32 q 192 -6 254 -6 q 309 -6 343 24 q 377 53 377 103 q 377 148 348 176 q
+    319 205 276 205 q 265 205 256 202 q 266 273 313 273 q 344 273 361 246 q 378 220 400 162 q 418 112 434 80 q 451 48
+    480 26 q 508 3 551 3 q 589 3 615 26 q 641 48 655 106 q 669 164 669 268 q h 257 136 m 274 136 286 125 q 297 114 297
+    96 q 297 79 286 68 q 275 58 257 58 q 238 58 228 69 q 218 80 218 96 q 218 113 228 124 q 238 136 257 136 q h } ]
+  (วั) [ 568 { 510 356 m 510 466 456 539 q 403 612 271 612 q 200 612 148 585 q 95 558 68 514 q 40 470 40 418 q 40 379
+    56 362 q 71 344 107 344 q 175 344 175 400 q 175 449 204 474 q 232 500 271 500 q 308 500 328 488 q 348 476 356 446 q
+    365 417 365 360 q 365 239 l 355 242 341 242 q 311 242 282 228 q 252 215 233 186 q 214 158 214 118 q 214 64 248 31 q
+    282 -2 352 -2 q 432 -2 471 39 q 510 80 510 151 q h 590 988 m 590 1012 575 1026 q 560 1041 536 1041 q 512 1041 498
+    1026 q 484 1010 484 984 q 484 936 480 910 q 476 884 466 869 q 453 850 432 838 q 412 827 375 825 q 398 860 398 901 q
+    398 950 363 982 q 328 1015 276 1015 q 245 1015 218 999 q 190 983 174 957 q 157 931 157 901 q 157 823 214 776 q 271
+    730 366 730 q 429 730 476 750 q 523 770 551 808 q 572 837 581 878 q 590 919 590 988 q h 397 118 m 397 98 385 86 q
+    373 73 352 73 q 330 73 318 86 q 305 99 305 119 q 305 139 318 151 q 330 163 352 163 q 373 163 385 150 q 397 138 397
+    118 q h 239 896 m 239 910 250 921 q 261 932 278 932 q 298 932 309 922 q 320 912 320 896 q 320 879 310 867 q 299 855
+    279 855 q 259 855 249 866 q 239 877 239 896 q h } ]
+  (ดี) [ 719 { 653 269 m 653 428 578 515 q 502 602 358 602 q 212 602 136 514 q 60 425 60 261 q 60 220 63 167 q 66 114
+    71 85 q 86 -5 169 -5 q 209 -5 260 20 q 311 45 356 87 q 412 138 442 184 q 472 230 472 286 q 472 334 442 364 q 411
+    395 359 395 q 306 395 274 364 q 243 334 243 286 q 243 247 268 221 q 294 195 326 193 q 330 193 l 312 172 281 150 q
+    259 133 238 122 q 218 111 213 111 q 199 111 199 234 q 199 362 238 427 q 278 492 353 492 q 430 492 468 434 q 507 376
+    507 265 q 507 48 l 507 25 528 12 q 549 -2 581 -2 q 615 -2 634 12 q 653 25 653 48 q h 119 815 m 119 762 167 741 q
+    215 720 327 720 q 387 720 464 726 q 541 731 576 735 q 613 740 634 758 q 654 775 653 804 q 650 848 646 957 q 643
+    1030 l 642 1047 622 1058 q 603 1070 578 1070 q 554 1070 536 1060 q 519 1049 519 1029 q 519 961 523 933 q 515 948
+    490 967 q 466 986 430 1000 q 393 1013 351 1013 q 296 1013 242 984 q 188 955 154 909 q 119 863 119 815 q h 462 813 m
+    392 807 332 807 q 293 807 260 812 q 227 816 227 823 q 227 850 267 870 q 307 891 353 894 q 360 895 373 895 q 420 895
+    456 878 q 492 860 531 825 q 508 821 l 482 814 462 813 q h 358 248 m 341 248 328 259 q 316 270 316 289 q 316 305 328
+    316 q 339 328 358 328 q 375 328 388 316 q 400 305 400 289 q 400 248 358 248 q h } ]
+  (ปี) [ 756 { 687 250 m 685 358 685 429 q 683 655 l 681 816 l 681 842 660 856 q 639 871 605 871 q 575 871 556 855 q
+    536 839 536 814 q 538 653 l 541 529 541 429 q 542 147 l 542 126 537 118 q 532 109 517 109 q 370 109 l 357 109 352
+    116 q 347 124 347 140 q 347 198 348 235 q 349 444 l 349 510 307 553 q 265 596 194 596 q 152 596 116 578 q 81 559 60
+    527 q 40 495 40 456 q 40 393 81 354 q 122 315 189 315 q 199 315 204 316 q 204 240 203 204 q 202 79 l 202 45 221 24
+    q 240 3 281 2 q 377 -2 430 -2 q 548 -1 l 566 0 596 0 q 638 0 664 19 q 689 38 689 72 q 689 142 687 250 q h -41 815 m
+    -41 762 7 741 q 55 720 167 720 q 227 720 304 726 q 381 731 416 735 q 453 740 474 758 q 494 775 493 804 q 490 848
+    486 957 q 483 1030 l 482 1047 462 1058 q 443 1070 418 1070 q 394 1070 376 1060 q 359 1049 359 1029 q 359 961 363
+    933 q 355 948 330 967 q 306 986 270 1000 q 233 1013 191 1013 q 136 1013 82 984 q 28 955 -6 909 q -41 863 -41 815 q
+    h 302 823 m 232 817 172 817 q 133 817 100 822 q 67 826 67 833 q 67 860 107 880 q 147 901 193 904 q 200 905 213 905
+    q 260 905 296 888 q 332 870 371 835 q 348 831 l 322 824 302 823 q h 190 406 m 166 406 152 420 q 139 435 139 460 q
+    139 482 154 495 q 168 508 192 508 q 217 508 232 493 q 246 478 246 457 q 246 433 231 420 q 216 406 190 406 q h } ]
+  (ใ) [ 561 { 400 0 m 459 0 497 32 q 535 64 535 115 q 535 165 504 198 q 473 232 421 232 q 416 232 l 416 255 417 268 q
+    419 358 419 439 q 419 500 421 588 q 423 660 423 690 q 423 821 368 885 q 312 949 210 949 q 113 949 60 898 q 8 848 8
+    752 q 8 675 45 637 q 82 599 136 599 q 191 599 222 629 q 253 659 253 708 q 253 750 226 778 q 198 807 156 807 q 143
+    807 127 803 q 135 824 156 835 q 176 846 199 846 q 237 846 256 812 q 276 777 276 694 q 275 567 l 274 530 274 442 q
+    274 395 272 307 q 270 205 270 122 q 270 66 304 33 q 339 0 400 0 q h 442 114 m 442 96 431 84 q 420 73 400 73 q 379
+    73 368 85 q 358 97 358 115 q 358 132 370 144 q 382 155 402 155 q 422 155 432 143 q 442 131 442 114 q h 98 704 m 98
+    723 110 734 q 121 745 138 745 q 157 745 168 733 q 179 721 179 702 q 179 684 168 674 q 157 664 140 664 q 119 664 108
+    676 q 98 687 98 704 q h } ]
+  (ห) [ 777 { 647 335 m 717 378 717 454 q 717 519 672 559 q 627 599 558 599 q 489 599 444 558 q 400 518 400 456 q 400
+    385 465 339 q 437 313 404 271 q 385 245 343 186 q 332 171 324 159 q 315 147 311 143 q 311 143 311 143 q 310 143 318
+    170 q 325 196 343 282 q 361 368 361 422 q 361 504 319 548 q 277 591 204 591 q 131 591 86 548 q 40 506 40 439 q 40
+    375 81 334 q 122 293 185 293 q 196 293 201 294 q 198 274 196 258 q 193 243 191 231 q 186 197 180 158 q 174 120 168
+    75 q 167 65 l 167 36 190 16 q 212 -3 258 -3 q 313 -3 352 34 q 388 68 480 192 q 508 229 536 259 q 540 221 540 177 q
+    540 127 536 79 q 535 52 l 535 21 555 8 q 575 -5 607 -5 q 641 -5 660 8 q 680 21 681 42 q 682 68 l 684 116 684 149 q
+    684 223 676 266 q 667 309 647 335 q h 199 390 m 178 390 163 403 q 148 416 148 439 q 148 463 164 478 q 179 492 200
+    492 q 220 492 235 478 q 250 464 250 439 q 250 413 234 402 q 218 390 199 390 q h 514 455 m 514 476 526 487 q 538 498
+    556 498 q 575 498 588 488 q 600 477 600 458 q 600 440 588 427 q 577 414 556 402 q 534 415 524 426 q 514 437 514 455
+    q h } ]
+  (ม่) [ 718 { 650 519 m 650 550 632 566 q 615 583 582 583 q 547 583 527 566 q 507 549 507 520 q 507 443 505 303 q 504
+    126 l 451 179 374 214 q 377 433 l 377 477 355 512 q 333 548 294 568 q 256 587 210 587 q 128 587 84 547 q 40 507 40
+    443 q 40 381 80 342 q 121 304 191 304 q 212 304 234 309 q 232 258 l 210 261 192 261 q 125 261 84 222 q 44 182 44
+    122 q 44 64 85 28 q 126 -8 194 -8 q 260 -8 304 20 q 348 48 364 104 q 428 65 488 15 q 498 6 521 0 q 544 -5 563 -5 q
+    599 -5 624 13 q 648 31 648 60 q 649 354 l 650 421 650 519 q h 519 748 m 519 726 534 714 q 550 701 579 701 q 608 701
+    625 714 q 642 726 642 748 q 642 937 l 642 959 625 972 q 608 986 580 986 q 551 986 535 972 q 519 959 519 937 q h 244
+    444 m 244 421 230 404 q 215 388 188 388 q 166 388 150 403 q 134 418 134 442 q 134 467 148 484 q 163 500 187 500 q
+    214 500 229 484 q 244 468 244 444 q h 229 164 m 229 150 l 228 108 214 94 q 199 81 175 81 q 156 81 146 94 q 136 107
+    136 123 q 136 143 148 156 q 161 169 188 169 q 206 169 229 164 q h } ]
+>> def
+
+% ---- the last of the setup: the outlines made into balloon fonts ---------------
+% The words the outlines are written in; q is TrueType's quadratic curve.
+/outlinewords << /m { moveto } /l { lineto } /c { curveto } /h { closepath }
+  /q { 8 dict begin /y2 exch def /x2 exch def /y1 exch def /x1 exch def currentpoint /y0 exch def /x0 exch def
+    x0 x1 2 mul add 3 div  y0 y1 2 mul add 3 div  x2 x1 2 mul add 3 div  y2 y1 2 mul add 3 div  x2 y2 curveto end } >> def
+
+% A font functor of our own: outlines [ {path} ... ] -> a font whose code i draws
+% outline i. It is a derived font like any of fontkit's (the first stage throws
+% away the letter of the font it stands on), so ff-balloon takes it as it takes
+% Helvetica: a balloon font from any font there is.
+/ff-recorded { % [ {path} ... ] -> font
+  /paths exch def
+  /Helvetica-Bold findfont 0 dict
+  [ [ /newpath cvx outlinewords /begin cvx paths /ff.code cvx /get cvx /exec cvx /end cvx ] cvx ]
+  { fill } ff-derive } def
+
+/balloons [] def
+/inflated { % a greeting's row -> [ t [ balloon ... ] ], and its balloons added to /balloons
+  aload pop /t0 exch def /metal exch def /mx exch def /by exch def /sz exch def /ls exch def /face exch load def
+  /gaps tracking 1000 mul def
+  /wide 0 ls { face exch get 0 get add gaps add } forall gaps sub 1000 div sz mul def
+  wide 1240 gt { (a greeting is wider than the picture) raise } if
+  /nmf (NewYear-) balloons length 4 string cvs strcat cvn def
+  /codes [ /spare 35 def ls { dup length 1 eq { 0 get } { pop spare /spare spare 1 add def } ifelse } forall ] def
+  /pathof 256 array def
+    0 1 ls length 1 sub { /i exch def pathof codes i get face ls i get get 1 get put } for
+  /fnt pathof ff-recorded
+    << /Metal metal /Reflectivity 0.85 /Inflation face latin eq { 0.5 } { 0.3 } ifelse /Shadow false >> ff-balloon
+    nmf exch definefont def
+  /x mx wide 2 div sub def
+  [ t0 [ 0 1 ls length 1 sub { /i exch def /adv face ls i get get 0 get def
+    ls i get ( ) ne {
+      /one << /id balloons length /font fnt /size sz /x x /y by /mid x adv sz mul 2000 div add
+         /code 1 string dup 0 codes i get put >> def
+      one /balloons [ balloons aload pop one ] def } if
+    /x x adv gaps add sz mul 1000 div add def } for ] ]
+} def
+/yearset yearballoons null ne { yearballoons inflated 1 get } { [] } ifelse def
+/greetset [ greetings { inflated } forall ] def
+
+/paper /confetti << /Params << /Message () /Detail () /Backdrop /none /Bursts [ 0.05 1.5 34 beatat ] >> >> instance
