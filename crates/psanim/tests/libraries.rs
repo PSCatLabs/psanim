@@ -1323,8 +1323,11 @@ fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_cl
 fn a_nested_paint_plan_that_ends_early_leaves_the_outer_check_alone() {
     let path = "/Path { 0 0 moveto 9 9 lineto }";
     let failed = "/Path { 0 0 moveto 9 9 lineto 1 0 div }";
-    // Each inner plan ends early at t = 0.5 in every word that paints it.
+    // Each inner plan ends early at t = 0.5 in every word that paints it,
+    // but the first two, which end as they should.
     let inners = [
+        (format!("{path} /Paint {{ pop newpath }}"), false),
+        (format!("{path} /Reveal 3 /Paint {{ pop newpath }}"), false),
         (format!("{path} /Paint {{ pop 1 0 div }}"), true),
         (format!("{failed} /Paint {{ pop }}"), true),
         (format!("{path} /Reveal 3 /Paint {{ pop 1 0 div }}"), true),
