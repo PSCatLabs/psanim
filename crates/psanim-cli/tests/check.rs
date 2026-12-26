@@ -1569,6 +1569,18 @@ fn a_blank_frame_where_a_component_s_transition_ends_is_found_without_all() {
             );
         }
     }
+    // Over before its transition ends: past the film's end there is no look,
+    // and where the film goes on without it nothing is said.
+    let shown = "/scene { 0 2 { /part << >> place } during now 2 ge { still } if } def";
+    for (name, seconds, scene, ends) in [
+        ("short", "2.9", "/scene { /part << >> place } def", 0),
+        ("gone", "6", shown, 1),
+    ] {
+        let src = gap_in_a_part(seconds, false, scene);
+        let json = run(&format!("part_end_{name}"), &src, &[]);
+        assert_eq!(warned(&json), Vec::<String>::new(), "{name}: {json}");
+        assert_eq!(json["beat_scan"]["transition_ends"], ends, "{name}: {json}");
+    }
     // First drawn after its transition has ended: a pure movie goes back to
     // the end, one with history cannot and says so.
     for step in [false, true] {
