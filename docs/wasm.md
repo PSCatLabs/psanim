@@ -18,11 +18,12 @@ scripts/build_wasm.sh                        # writes web/psanim.wasm
 
 No wasm-bindgen, wasm-pack or bundler: `crates/psanim-wasm` exports a
 small C ABI and the module has **no imports**, so it instantiates with
-`WebAssembly.instantiate(bytes, {})`. Size: about 17.4 MB, 7.4 MB gzipped.
-Measured at `511e12d` (10 December 2026) with Rust 1.100.1 on macOS
+`WebAssembly.instantiate(bytes, {})`. Size: about 17.9 MB, 7.5 MB gzipped.
+Measured at `577a137` (26 December 2026) with Rust 1.100.1 on macOS
 (aarch64), all twelve pk libraries and the catalog compiled in:
-`scripts/build_wasm.sh` wrote 17,440,407 bytes, 7,417,587 by `gzip -9`,
-and `scripts/wasm_smoke.mjs` read 7.50 MB gzipped by Node 24's zlib. The
+`scripts/build_wasm.sh` wrote 17,862,912 bytes, 7,547,707 by `gzip -9`.
+At `511e12d` (10 December) it was 17,440,407 and 7,417,587, and
+`scripts/wasm_smoke.mjs` read 7.50 MB gzipped by Node 24's zlib. The
 `wasm-smoke` job, on Linux with the same Rust and Node 24, built 17,439,574
 bytes at `c9c8b1e` (7.50 MB by Node's zlib). Most of it is PSCat's embedded
 fonts and libraries. The pk libraries are a small part: their sources are
