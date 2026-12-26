@@ -71,6 +71,11 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   is meant: `/Bleed [t0 t1]` for a crop by the framing, `/TypeFloor size`
   for a miniature's or a device's tiny labels (`/TypeFloor [t0 t1 size]`
   when only those seconds draw them).
+- `check` has a note when two different texts show through each other for
+  more than a few frames (headings that cross-fade in one place), with the
+  frames and the `sheet` command to look at. It is a note because a
+  dissolve may be meant; "Carry something across the beats" in
+  `references/storytelling.md` has the ways round it.
 - `check` warns on a `keyframes` key the motion stops dead at: reached
   still moving (no easing, an `-in`) and left from rest (an `-in` or
   `-inout`), going on the same way. Fix the easings (an `-out` to leave,

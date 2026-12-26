@@ -2397,3 +2397,176 @@ fn what_is_said_of_made_up_tracks_is_bounded() {
     assert!(w.len() == 1 && w[0].contains("`/snare`"), "{w:?}");
     assert_eq!(n.len(), 8, "{n:?}");
 }
+
+/// `check`'s notes of two texts that show through each other (#745), in a
+/// movie of 6 s whose `head` is a font set and whose scene is `scene`.
+fn through(name: &str, fps: u32, defs: &str, scene: &str, extra: &[&str]) -> Vec<String> {
+    let source = format!(
+        "<< /Size [640 360] /Duration 6 /FPS {fps} /Background [0 0 0] >> animation
+/head {{ /Helvetica-Bold 44 selectfont 1 setgray }} def
+{defs}
+/scene {{ head {scene} }} def"
+    );
+    let json = run(name, &source, extra);
+    // (Some of these scenes stand still, which `check` says too.)
+    assert!(
+        warned(&json).iter().all(|w| w.starts_with("nothing moves")),
+        "{name}: {json}"
+    );
+    strings(&json, "notes")
+        .into_iter()
+        .filter(|n| n.contains("show through each other"))
+        .collect()
+}
+
+/// Two headings in one place, the second coming as the first goes, over
+/// `secs` seconds from 2 s.
+fn cross_fade(secs: f64) -> String {
+    format!(
+        "/u now 2 sub {secs} div 0 max 1 min def
+  1 u sub {{ 60 160 moveto (Rain falls) show }} faded
+  u {{ 60 160 moveto (Sand filters) show }} faded"
+    )
+}
+
+#[test]
+fn two_headings_that_cross_fade_are_noted_and_a_fade_of_a_few_frames_is_not() {
+    for fps in [24, 30, 60] {
+        for extra in [&[][..], &["--all"]] {
+            let slow = through("fade_slow", fps, "", &cross_fade(0.5), extra);
+            assert_eq!(slow.len(), 1, "{fps} fps {extra:?}: {slow:?}");
+            assert!(
+                slow[0].contains("(Rain falls) and (Sand filters)"),
+                "{slow:?}"
+            );
+            assert!(slow[0].contains("psanim sheet --frame"), "{slow:?}");
+            let quick = through("fade_quick", fps, "", &cross_fade(0.3), extra);
+            assert!(quick.is_empty(), "{fps} fps {extra:?}: {quick:?}");
+        }
+    }
+    // The span is where both read, about the middle of the fade.
+    let slow = through("fade_span", 30, "", &cross_fade(1.0), &[]);
+    assert!(
+        slow[0].contains("frames 69 to 81 (t=2.30s to 2.70s)"),
+        "{slow:?}"
+    );
+}
+
+#[test]
+fn texts_left_over_each_other_are_noted_however_they_are_drawn() {
+    let cases = [
+        (
+            "show",
+            "",
+            "60 160 moveto (Rain falls) show 90 170 moveto (Sand filters) show",
+        ),
+        (
+            "centred and spaced",
+            "",
+            "320 160 moveto (Rain falls) showcenter 170 165 moveto 2 0 (Sand filters) ashow",
+        ),
+        // A placed component draws with words of its own.
+        (
+            "component",
+            "/part << /Size [640 360] /Duration 6 /Scene { /Helvetica-Bold 44 selectfont 1 setgray
+               60 160 moveto (Rain falls) show } >> component",
+            "/part << >> place 90 170 moveto (Sand filters) show",
+        ),
+        (
+            "library",
+            "/pktype use /in << /Motion /rise /Seconds 1 >> def
+             /line { /title 40 face /fg ink [40 120 560 80] /w showin } def",
+            "0 6 in << /Motion /fade /Seconds 1 >> { (Rain falls) line } onstage
+             0 6 in << /Motion /fade /Seconds 1 >> { (Sand filters) line } onstage",
+        ),
+    ];
+    for (name, defs, scene) in cases {
+        let notes = through("left", 30, defs, scene, &[]);
+        assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+    }
+}
+
+#[test]
+fn texts_that_read_are_not_noted_as_showing_through() {
+    let cases = [
+        // One string twice: a shadow, a glow, an outline; in parts too.
+        (
+            "shadow",
+            "0.5 setgray 63 157 moveto (Rain falls) show 1 setgray 60 160 moveto (Rain falls) show",
+        ),
+        (
+            "glow",
+            "1 1 5 { /i exch def 0.3 { 60 i add 160 moveto (Rain falls) show } faded } for 60 160 moveto (Rain) show",
+        ),
+        (
+            "shadow of a line set in words",
+            "0.6 setgray 62 158 moveto (Rain falls) show 1 setgray 60 160 moveto (Rain ) show (falls) show",
+        ),
+        // A plate covers the text under it, whole or nearly.
+        (
+            "plate",
+            "60 160 moveto (Rain falls) show 0.2 setgray 40 140 400 70 rectfill 1 setgray 60 160 moveto (Sand filters) show",
+        ),
+        (
+            "dimming plate",
+            "60 160 moveto (Rain falls) show 0.85 { 0 setgray 40 140 400 70 rectfill } faded 1 setgray 60 160 moveto (Sand filters) show",
+        ),
+        // Boxes that meet where no glyphs do.
+        (
+            "close lines",
+            "60 160 moveto (Rain falls) show 60 126 moveto (Sand filters) show",
+        ),
+        (
+            "in a gap",
+            "60 160 moveto (Rain                  falls) show 190 160 moveto (Sand) show",
+        ),
+        // A faint text behind: a watermark; and a word many times larger.
+        (
+            "watermark",
+            "0.15 setgray 60 160 moveto (CONFIDENTIAL) show 1 setgray 70 165 moveto (Sand filters) show",
+        ),
+        (
+            "display word",
+            "0.5 setgray /Helvetica-Bold 190 selectfont 40 110 moveto (Rain) show head 1 0.6 0 setrgbcolor 70 165 moveto (Sand filters) show",
+        ),
+        // A glyph at a time, and text that changes in place.
+        (
+            "letters",
+            "/x 60 def [ (R) (A) (I) (N) (F) (A) (L) (L) ] { x 160 moveto dup show stringwidth pop 0.5 mul /x exch x add def } forall",
+        ),
+        (
+            "counter",
+            "60 160 moveto (10:41:07) show 0.8 { 60 160 moveto (10:41:28) show } faded",
+        ),
+        (
+            "clipped away",
+            "60 160 moveto (Rain falls) show gsave 0 0 640 100 rectclip 60 160 moveto (Sand filters) show grestore",
+        ),
+    ];
+    for (name, scene) in cases {
+        let notes = through("reads", 30, "", scene, &["--all"]);
+        assert!(notes.is_empty(), "{name}: {notes:?}");
+    }
+    // The controls of the two that hang on one number: a plate and a word
+    // behind that do let the other text be read.
+    for (name, scene) in [
+        (
+            "thin plate",
+            "60 160 moveto (Rain falls) show 0.3 { 0 setgray 40 140 400 70 rectfill } faded 1 setgray 60 160 moveto (Sand filters) show",
+        ),
+        (
+            "word behind",
+            "0.6 setgray 60 160 moveto (CONFIDENTIAL) show 1 setgray 70 165 moveto (Sand filters) show",
+        ),
+    ] {
+        let notes = through("controls", 30, "", scene, &[]);
+        assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+    }
+}
+
+#[test]
+fn a_movie_that_keeps_state_says_nothing_of_texts_over_each_other() {
+    let scene = "60 160 moveto (Rain falls) show 90 170 moveto (Sand filters) show";
+    let notes = through("stateful", 30, "/step { } def", scene, &["--count", "4"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}

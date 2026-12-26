@@ -19,6 +19,7 @@ mod loudness;
 mod mcp;
 mod mix;
 mod moving;
+mod overlap;
 mod scan;
 mod strip;
 mod sync;
@@ -82,8 +83,9 @@ COMMANDS
   check    Load the program and render a sample of frames small. Reports errors,
            blank frames (around each storyboard beat start and reel clip start
            too), a movie that never moves, abrupt jumps, text cut off, too small
-           or with no glyph, and the cost of the heaviest frame. The first thing
-           to run on a new or edited program.
+           or with no glyph, two texts that show through each other, and the cost
+           of the heaviest frame. The first thing to run on a new or edited
+           program.
   frame    Render one frame to a PNG:  psanim frame a.ps --at 2.5 -o still.png
   watch    Show the movie in a page on this machine that follows the file: save, and
            the new version is drawn where the old one was; an error is shown over
@@ -2901,6 +2903,26 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // Text the sampled frames drew: a character with no glyph, a string
     // cut off at an edge, type too small to read.
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
+    // Two texts that show through each other. A suspicious frame is drawn
+    // again, for half a second at most and in what the scan for pops left of its
+    // time (as long as that scan may take with `--all`; `--sweep N` has no
+    // limit).
+    let overlap_started = Instant::now();
+    let overlap_until = if c.has("all") {
+        overlap_started + scan::SWEEP_CEILING
+    } else {
+        (sweep_started + scan::SWEEP_CEILING).min(overlap_started + overlap::BUDGET)
+    };
+    let overlaps = overlap::look(
+        &source,
+        &opts,
+        &scan.suspects,
+        (first, last),
+        matte,
+        fixed.is_none().then_some(overlap_until),
+    );
+    notes.extend(overlaps.notes(&meta));
+    let overlap_ms = overlap_started.elapsed().as_secs_f64() * 1e3;
     warnings.extend(movie.key_warnings());
     warnings.extend(movie.setup_warnings());
     events::silent(&movie, &opts.signals, &mut warnings, &mut notes);
@@ -2943,6 +2965,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 "pop_scan": {"pairs_judged": covered, "pairs_possible": possible, "stretches": if c.has("all") || meta.mode != psanim::Mode::Pure { serde_json::Value::Null } else { chunks.into() }, "sized_by": if c.has("all") { "all" } else if fixed.is_some() { "flag" } else { "time" }, "ms": (sweep_ms * 10.0).round() / 10.0},
                 "beat_scan": {"beats": beat_starts.len(), "skipped": beats_skipped, "transition_ends": ends_found, "ends_skipped": ends_found - ends_looked as usize, "ms": (beat_ms * 10.0).round() / 10.0},
                 "reel_scan": {"clip_starts": joins.len() + joins_passed + joins_over, "looked_at": joins.iter().filter(|j| !j.frames.is_empty()).count(), "ms": (join_ms * 10.0).round() / 10.0},
+                "overlap_scan": {"pairs": overlaps.pairs, "looked_at": overlaps.looked_at, "ms": (overlap_ms * 10.0).round() / 10.0},
                 "warnings": warnings, "notes": notes, "printed": printed.text,
                 "sounds": sounds,
                 "output_truncated": printed.truncated,
