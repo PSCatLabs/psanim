@@ -112,15 +112,17 @@ def path_of(line):
 def changes(old, new, deprecated=()):
     """{item: (what happened to it, whether it was deprecated)} for each item
     of the listing `old` that `new` has no more, or has otherwise. A function
-    that only became `const` is no break. An item listed twice (a type that
-    can be reached by two paths) is one."""
-    old, new = collections.Counter(old), collections.Counter(new)
+    that only became `const` is no break. How often a line is listed says
+    nothing: a type that a `pub use` also gives another path has its methods
+    twice, both by one path, and itself once by each."""
+    old, new = dict.fromkeys(old), dict.fromkeys(new)
     now = collections.defaultdict(list)
-    for line in new - old:
-        now[path_of(line)].append(line)
+    for line in new:
+        if line not in old:
+            now[path_of(line)].append(line)
     found = {}
-    for line in old - new:
-        if line.startswith("pub fn ") and line.replace("pub fn ", "pub const fn ", 1) in new:
+    for line in old:
+        if line in new or line.startswith("pub fn ") and line.replace("pub fn ", "pub const fn ", 1) in new:
             continue
         item = path_of(line)
         after = " and ".join(now.get(item, []))
@@ -135,8 +137,9 @@ def findings(output):
     where in which file."""
     found, lint, listing = [], None, False
     for line in output.splitlines():
-        if m := re.match(r"--- failure (\w+):", line):
-            lint, listing = m.group(1), False
+        if m := re.match(r"--- (\w+) (\w+):", line):
+            # A `--- warning` is no break, and has a list of its own.
+            lint, listing = m.group(2) if m.group(1) == "failure" else None, False
         elif lint and line.startswith("Failed in:"):
             listing = True
         elif listing and line.startswith("  "):
@@ -374,9 +377,22 @@ def lasting(doc):
     return {**doc, "index": {k: v for k, v in doc["index"].items() if not v["deprecation"]}}
 
 
-def requirements(deps, name_of):
-    """{the crate's name in the code: the version asked for}."""
-    return {name_of(d).replace("-", "_"): d["req"] for d in deps if d["kind"] in (None, "normal")}
+def requirements(deps, package_of):
+    """{crate: the versions asked for}, by the name of the package itself: the
+    listing prints that one, whatever the manifest calls the dependency."""
+    found = collections.defaultdict(set)
+    for d in deps:
+        if d["kind"] in (None, "normal"):
+            found[package_of(d).replace("-", "_")].add(d["req"])
+    return found
+
+
+def moves(used, was, now):
+    """The breaks of `moved` for the crates in `used`. For one asked for in
+    several versions each new one is held against each old one: which of them
+    the API's types come from is not known."""
+    pairs = [(n, a, b) for n in sorted(used & set(was)) for a in sorted(was[n]) for b in sorted(now.get(n, ()))]
+    return list({m[0]: m for p in pairs if (m := moved(*p))}.values())
 
 
 def compare(package, crate, source, line, folder):
@@ -385,10 +401,11 @@ def compare(package, crate, source, line, folder):
     old_doc = rustdoc(package["name"], crate, source, folder / "target")
     old = listing(old_doc, folder)
     going = deprecated_lines(old, listing(lasting(old_doc), folder))
-    was = requirements(line["deps"], lambda d: d["name"])
-    now = requirements(package["dependencies"], lambda d: d["rename"] or d["name"])
+    # A renamed one: crates.io's `name` is the alias, cargo metadata's is not.
+    was = requirements(line["deps"], lambda d: d.get("package") or d["name"])
+    now = requirements(package["dependencies"], lambda d: d["name"])
     used = {m for text in old for m in re.findall(r"(?<![\w:])(\w+)::", text)}
-    breaks = [b for n in sorted(used & set(was)) if n in now and (b := moved(n, was[n], now[n]))]
+    breaks = moves(used, was, now)
     try:
         new = listing(rustdoc(package["name"], crate, ROOT, folder / "target"), folder)
         listed = changes(old, new, going)
@@ -485,6 +502,7 @@ def self_test():
     assert {k: v[1] for k, v in got.items()} == {"a::S::bytes": False, "a::S::old": True}, got
     assert "Vec<u8>" in got["a::S::bytes"][0] and "Box<[u8]>" in got["a::S::bytes"][0], got
     assert changes(after, after) == {}
+    assert changes(["impl a::S", "impl a::S", "pub fn a::S::m()", "pub fn a::S::m()"], ["impl a::S", "pub fn a::S::m()"]) == {}
     assert path_of("pub fn a::W<T>::get(&self) -> b::C") == "a::W<T>::get"
     assert path_of("#[non_exhaustive] pub enum a::E") == "a::E"
     # cargo semver-checks' own words, and that both say one thing once.
@@ -503,6 +521,11 @@ Failed in:
 Failed in:
   a::S::old, previously in file /tmp/a/src/lib.rs:11
   a::inner::S::old, previously at /tmp/a/src/lib.rs:11
+
+--- warning function_must_use_added: now warns ---
+
+Failed in:
+  function a::f in /tmp/a/src/lib.rs:20
 
      Summary semver requires new major version: 2 major and 0 minor checks failed
 """
@@ -538,6 +561,13 @@ Failed in:
                            ("^1.2.0", "^1.9.0", False), ("^1", "^2", True), (">=0.8, <0.10", ">=0.8, <0.10", False),
                            ("^0.8.0", ">=0.8", True)]:
         assert bool(moved("pscat", old, new)) == want, f"pscat {old} to {new}"
+    # A dependency under another name in the manifest is the same crate.
+    old_deps = requirements([{"name": "cat", "package": "ps-cat", "req": "^0.8.0", "kind": "normal"},
+                             {"name": "tests", "req": "^1", "kind": "dev"}], lambda d: d.get("package") or d["name"])
+    for deps, want in [([("ps-cat", "^0.9.0")], 1), ([("ps-cat", "^0.8.4")], 0), ([], 0),
+                       ([("ps-cat", "^0.8.0"), ("ps-cat", "^0.9.0")], 1)]:
+        new_deps = requirements([{"name": n, "req": v, "kind": None} for n, v in deps], lambda d: d["name"])
+        assert len(moves({"ps_cat", "core"}, old_deps, new_deps)) == want, deps
     gone, sure, soon = ("a::x", "gone", False, False), ("a::y", "gone", False, True), ("a::z", "gone", True, True)
     book = record("""
 [[break]]

@@ -656,6 +656,8 @@ What it does not see, so a pass is not a proof:
   entry;
 - derived and automatic trait impls (`Clone`, `Send`), beyond what `cargo
   semver-checks` follows;
+- the types of a dependency whose library is named otherwise than its
+  package (none today);
 - code for another target: it reads the API of the Linux runner's build;
 - from 1.0, an addition in a patch release: it looks for breaks only.
 
