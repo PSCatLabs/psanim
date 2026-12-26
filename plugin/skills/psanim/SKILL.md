@@ -331,6 +331,7 @@ number still passes `check`). So:
 | animate a number | `a b /cubic-out tween v0 v1 between` (inside a step, a and b count from the step's start) |
 | type that moves | `(TEXT) box /c placetext (TEXT) /glyphs 0.05 /mask-up kinetic` |
 | a title of several lines | `/title [ (BIG) (WORDS) ] box << /Gap 4 vmin >> textflow def`; then `title { showline } forall`, or `title 0 get /glyphs 0.05 /mask-up kinetic` |
+| type up the side; outline type that fills | `[ (TIME) ] box << /Turn 90 /Outline 0.02 >> textflow 0 get`, then `/whole 0 << /Motion /fade /Fill 1 2 ramp >> kinetic` |
 | a diagram | `(label) box /surface node`, `boxA boxB << /Draw u /Label (x) /Pulse u >> edge` |
 | a chart | `box [x0 x1] [y0 y1] plotframe`, `<< >> plotaxes`, `[v ...] << /Grow u >> bars`, `[[a b] ...] << /Stack true /Parts [(a) (b)] >> bars`, `[37] box << >> waffle`, `pts plotline 0 u trimpath stroke`, `lines names << /Draw u >> serieslabels`, `pts x << >> tracer`, `x y << /Label (x) >> plotmark`; a log axis: `[1 1e6 /log]` as the range |
 | a dashboard | the `/dashboard` grid of catalog panels `/stat` `/gauge` `/horizon` `/timeseries` `/status` `/counter` reading `/Signal /cpu` from `--signals day.csv`; by hand `v box << /Thresholds [/good 70 /warn 90 /bad] >> stattile`, `/cpu 3 60 signalseries` |

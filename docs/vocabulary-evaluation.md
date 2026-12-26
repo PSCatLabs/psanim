@@ -99,7 +99,7 @@ column is what was done about it the same day.
 | a stroke scheduler for a persistent canvas (about 60 lines) | heron | built later: pkink's `paintplan` |
 | a camera inside a region under fixed furniture | how-it-works | documented: `lookat` inside `within` |
 | transitions between storyboard beats | birthday, circle-area, how-it-works | built later: `[seconds /transition]` between two beats of a `storyboard` (how-it-works now uses it) |
-| tracking, cap-height fitting, vertical text | fresh | built later: `fitface`, then tracking and lines that stack by their own heights (`/Track`, `capheight`, `textflow`, #34); vertical text **not built** |
+| tracking, cap-height fitting, vertical text | fresh | built later: `fitface`, then tracking and lines that stack by their own heights (`/Track`, `capheight`, `textflow`, #34), then a stack turned up the side (`textflow`'s `/Turn`, #34) |
 | a tracer on a series, unit charts, cross-fading ticks | birthday | tracer and ticks built later: `tracer`, `plotaxes /Fade`; unit charts **not built** |
 
 The films were first left as their authors wrote them, hand-built
@@ -159,7 +159,7 @@ a replacement for it.
   the muted role and the theme's widths; the film's marks at 23 and 57 are
   a two-tone dot with one drop line, so they stay hand-drawn.
 - **fresh.** `barkick` (a kick once a bar), the letterspaced `tracked`,
-  `noun` (three words at one size) and `sideways` (vertical text) have no
+  `noun` (three words at one size) and `sideways` (vertical text; `/Turn` since #34) have no
   word.
 - **heron.** `revealband` paints only the stretch a pen covered since the
   last frame. On the film's opaque pen strokes that leaves a seam at every

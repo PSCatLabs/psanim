@@ -4130,6 +4130,11 @@ fn library_words_draw_at_the_callers_opacity_and_leave_it_alone() {
         ("", "[ [ 1 2 ] [ 3 4 ] ] [ 20 20 160 80 ] << /Draw 0.5 >> heatmap"),
         ("", "60 [ 20 20 160 80 ] << /Unit (%) /Label (x) >> dial"),
         ("", "100 60 20 /good statuslight"),
+        ("", "0.9 setgray [ (HO) ] [ 20 20 160 80 ] << /Outline 0.05 >> textflow 0 get showline"),
+        (
+            "",
+            "0.9 setgray [ (HO) ] [ 20 20 160 80 ] << /Fill 0.4 /Turn 90 /Track 0.1 >> textflow 0 get showline",
+        ),
         ("", "[ 20 20 160 80 ] << /Title (x) /Status /good >> panel pop"),
         ("", "60 [ 20 20 160 80 ] << /Title (x) /Delta 3 /Spark [ 1 2 3 2 ] >> stattile"),
         ("CODE", "code [ 20 20 160 80 ] << /Title (a.rs) /Numbers true /Focus [ 1 ] /Reveal 0.8 >> codeblock"),
@@ -6718,6 +6723,26 @@ fn the_flow_words_check_their_operands_and_leave_no_dictionary_open() {
             "[ [ (A) << /OneSize true >> ] ] canvasbox /display textflow".into(),
             3,
         ),
+        (
+            "[ [ (A) << /Turn 90 >> ] ] canvasbox /display textflow".into(),
+            3,
+        ),
+        ("[ (A) ] canvasbox << /Turn 45 >> textflow".into(), 3),
+        ("[ (A) ] canvasbox << /Turn /up >> textflow".into(), 3),
+        ("[ (A) ] canvasbox << /Outline true >> textflow".into(), 3),
+        ("[ (A) ] canvasbox << /Fill (x) >> textflow".into(), 3),
+        (
+            "(A) /glyphs 0.1 << /Motion /rise /Outline true >> kinetic".into(),
+            4,
+        ),
+        (
+            format!("{line} /glyphs 0.1 << /Motion /rise /Fill (x) >> kinetic"),
+            4,
+        ),
+        (
+            "(A) canvasbox /left /lines 0.1 << /Motion /rise /Fill (x) >> kineticparagraph".into(),
+            6,
+        ),
         ("(A) showline".into(), 1),
         ("1 dict showline".into(), 1),
         ("1 dict placeline".into(), 1),
@@ -6773,6 +6798,507 @@ fn a_flow_is_pure_and_leaves_the_graphics_state_alone() {
     for k in 4..7 {
         assert!(near(&v[k], &v[k + 3]), "{out}");
     }
+}
+
+// --- a stack turned to read up or down its box, and outline type (#34) ---
+
+#[test]
+fn a_turned_lines_box_is_the_ink_on_the_page() {
+    // The box is 200 by 640 on the page; the lines run along its height.
+    for (font, text, track) in [
+        ("Helvetica-Bold", "OTTO", "0"),
+        ("Palatino-Italic", "off.", "-0.06"),
+        ("Times-Italic", "Wolf!", "0.2"),
+        ("Phosphor", "READY", "0.1"),
+    ] {
+        for turn in [90, -90] {
+            for align in ["left", "center", "right"] {
+                for size in ["", "/Size 60"] {
+                    let flow = format!(
+                        "/pkpixel use /Phosphor pixelface pop
+                         /f [ ({text}) 10 (HH) ] [ 100 50 200 640 ] << /Role /{font} /Track {track} /Align /{align} /Turn {turn} {size} >> textflow def"
+                    );
+                    let b = nums(&printed(
+                        500,
+                        800,
+                        &format!("{flow} f {{ /Box get == }} forall"),
+                    ));
+                    let (l, slot, second) = (&b[0..4], &b[4..8], &b[8..12]);
+                    let mut m = sized(
+                        500,
+                        800,
+                        &format!("{flow} /scene {{ f 0 get showline }} def"),
+                    );
+                    let i = ink_box(&mut m, 0.0);
+                    let why = format!("{font} {turn} {align} {size}: {b:?}, ink {i:?}");
+                    let near = if font == "Phosphor" {
+                        0.2 * l[2] + 1.0
+                    } else {
+                        2.0
+                    };
+                    assert!((l[1] - i[1]).abs() <= near, "{why}");
+                    assert!((l[1] + l[3] - i[3]).abs() <= near, "{why}");
+                    // The capitals stand on the side away from the turn.
+                    if font == "Helvetica-Bold" {
+                        assert!((l[0] - i[0]).abs() <= 3.0, "{why}");
+                        assert!((l[0] + l[2] - i[2]).abs() <= 3.0, "{why}");
+                    }
+                    // Where a line starts: the bottom reading up, the top down.
+                    let (low, high) = (l[1] - 50.0, 690.0 - l[1] - l[3]);
+                    let (start, end) = if turn == 90 { (low, high) } else { (high, low) };
+                    match align {
+                        "left" => assert!(start.abs() < 0.01, "{why}"),
+                        "right" => assert!(end.abs() < 0.01, "{why}"),
+                        _ => assert!((start - end).abs() < 0.01, "{why}"),
+                    }
+                    // The first line is the left one reading up, the right one down.
+                    let order = [l[0], slot[0], second[0]];
+                    assert!(
+                        if turn == 90 {
+                            order[0] < order[1] && order[1] < order[2]
+                        } else {
+                            order[0] > order[1] && order[1] > order[2]
+                        },
+                        "{why}"
+                    );
+                    assert!((slot[2] - 10.0).abs() < 0.01, "{why}");
+                    for c in [l, slot, second] {
+                        assert!(c[0] > 99.99 && c[0] + c[2] < 300.01, "{why}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_turned_stack_is_the_same_stack_on_a_turned_page() {
+    // What an author wrote by hand: turn the page, and set the stack in the
+    // box as it lies there.
+    let items = "[ (Joy) 6 [ (of type) << /Track 0.1 /Outline 0.03 >> ] ]";
+    for (turn, by_hand) in [
+        (90, "250 40 translate 90 rotate"),
+        (-90, "50 340 translate -90 rotate"),
+    ] {
+        for show in [
+            "{ showline } forall",
+            "0.2 { pop /glyphs 0.1 << /Motion /rise /Vector true /Fill 0 2 ramp >> kinetic } cascade",
+            "{ /words 0.1 /pop kinetic } forall",
+        ] {
+            let mut a = sized(
+                300,
+                400,
+                &format!(
+                    "/f {items} [ 50 40 200 300 ] << /VAlign /middle /Align /center /Turn {turn} >> textflow def /scene {{ f {show} }} def"
+                ),
+            );
+            let mut b = sized(
+                300,
+                400,
+                &format!(
+                    "/f {items} [ 0 0 300 200 ] << /VAlign /middle /Align /center >> textflow def /scene {{ {by_hand} f {show} }} def"
+                ),
+            );
+            for t in [0.3, 0.6, 3.0] {
+                let (a, b) = (pixels(&mut a, t), pixels(&mut b, t));
+                assert!(a.iter().any(|v| *v > 0), "{turn} {show} {t}");
+                let far = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).max();
+                // A clip's edge has 16 levels, and a tie can fall either way.
+                assert!(far <= Some(48), "{turn} {show} {t}: {far:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_turned_line_turns_the_coordinates_back() {
+    let flow = "/l [ (AB) ] [ 20 20 60 100 ] << /Turn 90 >> textflow 0 get def
+        /m1 matrix currentmatrix def
+        /same { true matrix currentmatrix m1 2 copy length exch length eq pop
+          0 1 5 { dup 3 index exch get exch 2 index exch get sub abs 1e-6 lt 4 -1 roll and 3 1 roll } for pop pop } def
+        motions /broken { pop /oops load } put";
+    for call in [
+        "l showline",
+        "l /glyphs 0.1 /rise kinetic",
+        "l /whole 0 << /Motion /pop /Vector true >> kinetic",
+        "{ l /glyphs 0.1 /broken kinetic } stopped not { (no error) = } if clear",
+    ] {
+        let out = eval_at(
+            flow,
+            &format!(
+                "/m1 matrix currentmatrix def /open countdictstack def /Courier 9 face
+                 {call} same == countdictstack open sub == fontsize 20 gt =="
+            ),
+            0.05,
+        );
+        // The line's own font stays selected, as for one that is not turned.
+        assert_eq!(out, "true\n0\ntrue", "{call}");
+    }
+    // `placeline` leaves them turned, for what is drawn with the text.
+    let out = eval_at(
+        flow,
+        "/m1 matrix currentmatrix def gsave l placeline = same == 0 0 transform grestore
+         [ 3 1 roll ] == l /Box get aload pop pop 3 -1 roll add exch transform [ 3 1 roll ] ==",
+        0.0,
+    );
+    let v: Vec<&str> = out.lines().collect();
+    assert_eq!(v[..2], ["AB", "false"]);
+    let (a, b) = (nums(v[2]), nums(v[3]));
+    assert!(
+        (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01,
+        "{out}"
+    );
+    // The current point ends where the text does, on the page.
+    let p = nums(&eval_at(
+        flow,
+        "l showline currentpoint exch == == l /Box get aload pop == == == ==",
+        0.0,
+    ));
+    let (x, y, bh, bw, by, bx) = (p[0], p[1], p[2], p[3], p[4], p[5]);
+    assert!((x - bx - bw).abs() < 0.01, "{p:?}");
+    assert!((y - by - bh).abs() < 0.1 * bh, "{p:?}");
+}
+
+#[test]
+fn letters_stacked_upright_are_a_flow_of_letters() {
+    for (w, h) in [(1280, 720), (720, 720), (720, 1280)] {
+        for list in [
+            "[ (T) (I) (M) (E) ]",
+            "/Courier 9 face [ 0 0 moveto (TIME) { pop } eachglyph ]",
+        ] {
+            let b: Vec<Vec<f64>> = flow_boxes(
+                w,
+                h,
+                &format!(
+                    "{list} canvasbox 40 40 insetxy << /Align /center /OneSize true /Gap 12 >> textflow"
+                ),
+            );
+            assert_eq!(b.len(), 4);
+            let mid = f64::from(w) / 2.0;
+            for c in &b {
+                assert!((c[0] + c[2] / 2.0 - mid).abs() < 0.01, "{b:?}");
+                assert!((c[3] - b[0][3]).abs() < 0.01, "one size: {b:?}");
+            }
+            for p in b.windows(2) {
+                assert!((p[0][1] - p[1][1] - p[1][3] - 12.0).abs() < 0.01, "{b:?}");
+            }
+        }
+    }
+}
+
+/// A line in white, from its options, drawn by `draw`, at time `t`.
+fn set_line(face: &str, opts: &str, draw: &str, t: f64) -> Vec<u8> {
+    let mut m = sized(
+        420,
+        200,
+        &format!(
+            "/pkpixel use /Phosphor pixelface pop
+             /l [ (Roga 8&) ] [ 20 40 380 130 ] << /Role /{face} {opts} >> textflow 0 get def /scene {{ l {draw} }} def"
+        ),
+    );
+    pixels(&mut m, t)
+}
+
+#[test]
+fn outline_type_has_the_filled_types_edge_and_becomes_it() {
+    for face in ["Helvetica-Bold", "Palatino-Italic", "Times-Roman"] {
+        for track in ["", "/Track -0.04", "/Track 0.1"] {
+            let at = |o: &str| set_line(face, &format!("{track} {o}"), "showline", 0.0);
+            let plain = at("");
+            // Plain type, to the byte, at either end of the numbers.
+            for o in [
+                "/Outline 0",
+                "/Fill 1",
+                "/Outline 0.03 /Fill 1",
+                "/Outline 0.03 /Fill 1.2",
+                "/Outline 0 /Fill 0.3",
+            ] {
+                assert!(at(o) == plain, "{face} {track} {o}");
+            }
+            let sum = |f: &[u8]| f.chunks(4).map(|p| u64::from(p[0])).sum::<u64>();
+            let hollow = at("/Outline 0.02");
+            assert!(at("/Fill 0") == hollow, "0.02 is the outline by default");
+            assert!(at("/Outline 0.02 /Fill -0.3") == hollow, "{face}");
+            // Never outside the letter (a clip's edge has 16 levels, the
+            // letter's more); hollow inside.
+            for (h, p) in hollow.iter().zip(&plain) {
+                assert!(*h <= p.saturating_add(48), "{face} {track}: {h} over {p}");
+            }
+            assert!(sum(&hollow) * 10 < sum(&plain) * 7, "{face} {track}");
+            assert!(sum(&hollow) * 20 > sum(&plain), "{face} {track}");
+            // It fills steadily, and is not a step away from plain at the end.
+            let mut last = sum(&hollow);
+            for u in ["0.25", "0.5", "0.75", "0.95"] {
+                let s = sum(&at(&format!("/Outline 0.02 /Fill {u}")));
+                assert!(s > last, "{face} {track} {u}");
+                last = s;
+            }
+            let end = at("/Outline 0.02 /Fill 0.995");
+            let far = end.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(far <= Some(24), "{face} {track}: {far:?}");
+        }
+    }
+}
+
+#[test]
+fn the_corners_of_an_outline_come_to_a_point() {
+    // Up the middle of a W: how far the outline runs from the counter's
+    // corner into the letter, in thicknesses. A cut join stops at about 1.
+    let frame = |look: &str| {
+        let mut m = sized(
+            700,
+            600,
+            &format!(
+                "/l [ (W) ] [ 20 20 660 560 ] << /Role /AvantGarde-Demi {look} >> textflow 0 get def /scene {{ l showline }} def"
+            ),
+        );
+        let b = ink_box(&mut m, 0.0);
+        let f = m.render_at(0.0).unwrap();
+        let mid = ((b[0] + b[2]) / 2.0) as u32;
+        // The shortest way down from the top of the letter to a change.
+        let runs = |from_ink: bool| {
+            (mid - 12..mid + 12)
+                .filter_map(|x| {
+                    let lit = |y: &u32| f.premultiplied[((*y * f.width + x) * 4) as usize] > 128;
+                    let top = (0..f.height).find(lit)?;
+                    let gap = (top..f.height).find(|y| !lit(y))?;
+                    if from_ink {
+                        Some(gap)
+                    } else {
+                        (gap..f.height).find(lit)
+                    }
+                })
+                .min()
+        };
+        (runs(true), runs(false))
+    };
+    let corner = frame("").0.unwrap();
+    let tip = frame("/Outline 0.022").1.unwrap();
+    let em = nums(&printed(
+        700,
+        600,
+        "[ (W) ] [ 20 20 660 560 ] /AvantGarde-Demi textflow 0 get /Size get ==",
+    ))[0];
+    let long = (f64::from(corner) - f64::from(tip)) / (0.022 * em);
+    assert!(long > 3.0, "{long} thicknesses");
+}
+
+#[test]
+fn an_outlined_line_in_kinetic_ends_as_showline_and_takes_its_own_numbers() {
+    let far = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+    let line = "/Outline 0.03 /Track 0.05";
+    let rest = set_line("Helvetica-Bold", line, "showline", 0.0);
+    for unit in ["glyphs", "words", "whole"] {
+        for spec in ["/pop", "<< /Motion /rise /Vector true >>"] {
+            let k = set_line(
+                "Helvetica-Bold",
+                line,
+                &format!("/{unit} 0.05 {spec} kinetic"),
+                3.0,
+            );
+            assert!(far(&k, &rest) <= Some(1), "{unit} {spec}");
+        }
+    }
+    // The spec's numbers win over the line's, each on its own.
+    for (own, spec, same) in [
+        ("", "/Outline 0.03", "/Outline 0.03"),
+        ("/Outline 0.03", "/Fill 0.5", "/Outline 0.03 /Fill 0.5"),
+        ("/Fill 0.5", "/Outline 0.04", "/Outline 0.04 /Fill 0.5"),
+        ("/Outline 0.03", "/Outline 0", ""),
+        ("/Outline 0.03 /Track 0.05", "/Fill 1", "/Track 0.05"),
+    ] {
+        let k = set_line(
+            "Palatino-Italic",
+            own,
+            &format!("/whole 0 << /Motion /fade {spec} >> kinetic"),
+            3.0,
+        );
+        let s = set_line("Palatino-Italic", same, "showline", 0.0);
+        assert!(far(&k, &s) <= Some(1), "{own} with {spec}");
+    }
+    // Strings and paragraphs too, and a paragraph keeps its lines.
+    let para = |spec: &str| {
+        let mut m = sized(
+            400,
+            240,
+            &format!(
+                "/scene {{ /Helvetica-Bold 40 face (type in an outline) [ 20 20 360 200 ] /left /lines 0.1 {spec} kineticparagraph }} def"
+            ),
+        );
+        ink_box(&mut m, 3.0)
+    };
+    let (a, b) = (para("/fade"), para("<< /Motion /fade /Outline 0.03 >>"));
+    assert!(
+        a.iter().zip(&b).all(|(a, b)| (a - b).abs() <= 1.0),
+        "{a:?} {b:?}"
+    );
+}
+
+#[test]
+fn a_face_with_no_outlines_is_shown_as_it_is_and_the_state_is_kept() {
+    // A pixel face is made of dots, not outlines.
+    let plain = set_line("Phosphor", "", "showline", 0.0);
+    assert!(set_line("Phosphor", "/Outline 0.05", "showline", 0.0) == plain);
+    let line = |opts: &str| {
+        eval_at(
+            &format!("/l [ (ab ) ] [ 10 10 80 60 ] << {opts} >> textflow 0 get def"),
+            "0.2 0.4 0.6 setrgbcolor 0.5 setalpha 7 setlinewidth 1 setlinejoin [ 3 ] 1 setdash
+             l showline currentpoint exch == == fontsize ==
+             currentrgbcolor == == == currentalpha == currentlinewidth == currentlinejoin == currentdash == == count ==",
+            0.0,
+        )
+    };
+    let was = line("");
+    assert_eq!(line("/Outline 0.05"), was);
+    assert_eq!(line("/Outline 0.05 /Fill 0.5"), was);
+    // An emoji is hollow too, and its outline is gone by the time it is full.
+    let at = |fill: &str| {
+        let mut m = sized(
+            420,
+            160,
+            &format!(
+                "/l [ (A\u{1F389}\u{26A1}\u{2764}\u{FE0F}) ] [ 20 20 380 120 ] << /Outline 0.04 /Fill {fill} >> textflow 0 get def /scene {{ l showline }} def"
+            ),
+        );
+        pixels(&mut m, 0.0)
+    };
+    let (hollow, end, full) = (at("0"), at("0.99"), at("1"));
+    let far = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(far(&hollow, &full) > Some(100));
+    assert!(far(&end, &full) <= Some(24), "{:?}", far(&end, &full));
+    // So for one that needs no U+FE0F, whatever block it is in; a sign that a
+    // text face draws keeps the ink's own strength all the way, as letters do.
+    for (sign, face, picture) in [
+        ("⌚", "Helvetica", true),
+        ("⏰", "Helvetica", true),
+        ("↖", "Helvetica", true),
+        ("↖", "Palatino-Roman", false),
+        ("✓", "Helvetica", false),
+        ("★", "Helvetica", false),
+    ] {
+        let at = |fill: &str| {
+            let mut m = sized(
+                160,
+                160,
+                &format!(
+                    "/l [ ({sign}) ] [ 20 20 120 120 ] << /Role /{face} /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0 setgray 0 0 160 160 rectfill 1 setgray l showline }} def"
+                ),
+            );
+            pixels(&mut m, 0.0)
+        };
+        let (hollow, half, full) = (at("0"), at("0.5"), at("1"));
+        // (The edge of a clip has 16 levels, the edge of type more.)
+        let step = far(&at("0.99"), &full);
+        assert!(
+            step <= Some(if picture { 8 } else { 32 }),
+            "{sign} {face}: {step:?}"
+        );
+        if !picture {
+            let on = |p: &[u8]| p.chunks(4).filter(|p| p[0] > 250).count();
+            assert!(on(&hollow) > 50, "{sign} {face}: {}", on(&hollow));
+            assert!(on(&half) >= on(&hollow), "{sign} {face}: {}", on(&half));
+        }
+    }
+    // At the caller's opacity all through: outline and inside do not add up.
+    for fill in ["0", "0.5", "0.9"] {
+        let mut m = sized(
+            300,
+            160,
+            &format!(
+                "/l [ (HO) ] [ 20 20 260 120 ] << /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0.5 setalpha l showline }} def"
+            ),
+        );
+        let f = m.render_at(0.0).unwrap();
+        let top = f.premultiplied.chunks(4).map(|p| p[0]).max().unwrap();
+        assert!((120..=130).contains(&top), "{fill}: {top}");
+    }
+}
+
+/// Which characters pktype takes for colour emoji, against what PSCat draws:
+/// each in red, alone and with what can follow it. A picture has green or
+/// blue in it. If a new PSCat fails this, `.pictures` is what to change.
+#[test]
+fn the_characters_drawn_as_emoji_are_the_ones_pktype_takes_for_emoji() {
+    let (mut pictures, mut wrong) = (0, Vec::new());
+    // Palatino and AvantGarde have arrows of their own, so there `↖` is type.
+    for face in [
+        "Helvetica",
+        "Palatino-Roman",
+        "AvantGarde-Book",
+        "Bookman-Light",
+        "Courier",
+        "title",
+        "body",
+        "mono",
+    ] {
+        let mut all = Vec::new();
+        // One face is enough for the letters and for what is always a picture.
+        let (first, last) = if face == "Helvetica" {
+            (0x21, 0x1F5FF)
+        } else {
+            (0x2000, 0x33FF)
+        };
+        for c in first..=last {
+            if matches!(c, 0x3400..=0xFF00 | 0xFF61..=0x1F2FF) {
+                continue;
+            }
+            // Not controls, and not what a string would have to escape.
+            if matches!(c, 0x28 | 0x29 | 0x5C | 0x7F..=0xA0)
+                || matches!(c, 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F)
+            {
+                continue;
+            }
+            let c = char::from_u32(c).unwrap();
+            for after in ["", "\u{FE0E}", "\u{FE0F}", "\u{FE0F}\u{20E3}"] {
+                all.push(format!("{c}{after}"));
+            }
+        }
+        const COLS: usize = 40;
+        const ROWS: usize = 25;
+        const CELL: usize = 32;
+        for page in all.chunks(COLS * ROWS) {
+            let mut body = String::new();
+            for (i, s) in page.iter().enumerate() {
+                let (x, y) = (i % COLS * CELL + 4, i / COLS * CELL + 8);
+                body += &format!("{x} {y} moveto ({s}) dup show .picture? =\n");
+            }
+            let (w, h) = (COLS * CELL, ROWS * CELL);
+            let mut m = sized(
+                w as u32,
+                h as u32,
+                &format!(
+                    "/scene {{ 0 setgray 0 0 {w} {h} rectfill 1 0 0 setrgbcolor /{face} 16 face\n{body} }} def"
+                ),
+            );
+            m.take_output();
+            let f = m.render_at(0.0).unwrap().premultiplied.to_vec();
+            let said = m.take_output();
+            let said: Vec<bool> = said.lines().map(|l| l == "true").collect();
+            assert_eq!(said.len(), page.len());
+            for (i, s) in page.iter().enumerate() {
+                let (col, row) = (i % COLS, ROWS - 1 - i / COLS);
+                let drawn = (row * CELL..(row + 1) * CELL).any(|y| {
+                    let at = (y * w + col * CELL) * 4;
+                    f[at..at + CELL * 4].chunks(4).any(|p| p[1] > 8 || p[2] > 8)
+                });
+                // What no face has is a box in the ink's colour, up there too.
+                if s.starts_with(|c| c >= '\u{1F000}') && !drawn && !s.contains('\u{FE0E}') {
+                    continue;
+                }
+                pictures += drawn as u32;
+                if drawn != said[i] {
+                    wrong.push(format!("{face} {} drawn {drawn}", s.escape_unicode()));
+                }
+            }
+        }
+    }
+    assert!(pictures > 500, "{pictures}");
+    assert!(
+        wrong.is_empty(),
+        "{} wrong: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(20)]
+    );
 }
 
 // --- log scales (#35) --------------------------------------------------------

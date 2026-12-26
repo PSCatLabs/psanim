@@ -12,9 +12,11 @@ Scene bodies below run on a 640x360 canvas, 4 seconds, libraries loaded.
 
 - [Text in a box](#text-in-a-box)
 - [A stack of lines](#a-stack-of-lines)
+- [Type up the side: turned lines and stacked letters](#type-up-the-side-turned-lines-and-stacked-letters)
 - [Paragraphs](#paragraphs)
 - [Kinetic type](#kinetic-type)
 - [Tracking](#tracking)
+- [Outline type](#outline-type)
 - [Marking a word](#marking-a-word)
 - [Numbers that count](#numbers-that-count)
 - [Typing](#typing)
@@ -108,8 +110,10 @@ a gap of its own). The options:
 | `/Align` | `/left` | or `/center`, `/right` |
 | `/VAlign` | `/top` | or `/middle`, `/bottom`: the stack in the box |
 | `/OneSize` | `false` | `true`: all the fitted lines at the size of the widest |
+| `/Turn` | 0 | `90` or `-90`: the stack reads up or down the box ([turned lines](#type-up-the-side-turned-lines-and-stacked-letters)) |
+| `/Outline`, `/Fill` | plain type | type as an outline, and how far it has filled ([Outline type](#outline-type)) |
 
-`/VAlign` and `/OneSize` are the stack's; the others can be a line's own.
+`/VAlign`, `/OneSize` and `/Turn` are the stack's; the others can be a line's own.
 When the stack is too tall, the fitted lines shrink together, so their
 edges still line up, inside the box's sides; a line with a `/Size` keeps
 it until the fitted ones are no larger than it. The one fitted line that
@@ -139,6 +143,64 @@ rows 0 get /glyphs 0.05 /mask-up kinetic
 
 The same for a list of any length: `title 0.3 { pop /glyphs 0.03 /rise
 kinetic } cascade`.
+
+## Type up the side: turned lines and stacked letters
+
+Two different things are called vertical type.
+
+**A turned line** runs up or down the side of the frame, its letters
+lying on their side. That is `/Turn` on a `textflow`: 90 reads up, -90
+reads down. The box is the one on the page, tall and narrow, and the
+lines are as long as it is high:
+
+```postscript
+ground
+canvasbox 6 vmin inset 0.3 splitx /rest exch def /side exch def
+/up [ (SIDEWAYS) 0.8 vmin [ (reads upward) << /Role /body /Size 4 vmin >> ] ]
+    side << /Turn 90 >> textflow def
+/fg ink up 0 get /glyphs 0.05 << /Motion /rise /Vector true >> kinetic
+0.4 [/unfold 0.5] { /accent ink up 1 get /Box get boxpath fill } enters
+/muted ink 0.7 { up 2 get showline } after
+/fg ink (THE REST) rest /display fitface (THE REST) rest /nw showin
+```
+
+`/Align` and `/VAlign` go by the turned type: `/left` is where a line
+starts (the bottom reading up, the top reading down), and the first line
+is the left one reading up, the right one reading down. `line /Box get`
+is still a box on the page, so what hangs on it is drawn as for any other
+line. A motion moves in the frame's directions, so `/mask-up` slides a
+turned letter along its line; with `/Vector true` it rises from its own
+baseline. `placeline` leaves the coordinates turned, so that a caret or a
+marker drawn with the text lies along it: put it between `gsave` and
+`grestore`.
+
+**Letters stacked upright**, one over the other, are a `textflow` of
+letters, centred and at one size:
+
+```postscript
+ground
+/letters [ (T) (I) (M) (E) ] canvasbox 8 vmin inset
+         << /Align /center /OneSize true /Gap 2 vmin >> textflow def
+/fg ink letters 0.12 { pop /whole 0 /pop kinetic } cascade
+```
+
+Capitals and few of them: a tall word is read letter by letter. For a
+string known only when the film runs, `[ 0 0 moveto str { pop } eachglyph ]`
+is its list of letters (with a face selected).
+
+To turn any other drawing in a box, turn the canvas inside it. `width`,
+`height` and `canvasbox` are then those of the turned page:
+
+```postscript
+ground
+[ 40 40 120 280 ] {
+  width 0 translate 90 rotate
+  [ 0 0 height width ] {
+    /surface ink canvasbox boxpath fill
+    /body 22 face /fg ink (a paragraph that reads up the page) canvasbox 12 inset /left paragraph
+  } within
+} within
+```
 
 ## Paragraphs
 
@@ -240,6 +302,44 @@ than it takes to read should do it slowly: 0.1 em a second is a drift.
 
 In your own loops, `(text) track { ... } eachspaced` and `spacedwidth`
 do the same in canvas units.
+
+## Outline type
+
+`/Outline` draws type as its outline, so many ems thick, and `/Fill` says
+how far the inside has filled, from 0 (hollow) to 1 (plain type). They go
+where `/Track` goes: on a `textflow` line, or in `kinetic`'s dictionary,
+which also takes a line's own:
+
+```postscript
+ground
+/title [ (MAKE IT) [ (HOLLOW) << /Outline 0.02 >> ] ] canvasbox 8 vmin inset
+       << /VAlign /middle >> textflow def
+/fg ink title 0 get showline
+title 1 get /glyphs 0.05 << /Motion /rise /Fill 1.5 2.5 /cubic-inout tween >> kinetic
+```
+
+The outline lies inside the letter's edge, so the word is exactly as
+large as when it is filled: it does not touch its neighbours or outgrow
+its box, and at `/Fill 1` it is the plain line. 0.015 to 0.03 em is a
+fine line, 0.05 a heavy one; keep it above a pixel (0.02 of a 30-unit
+size is a grey haze). It needs large, bold type: in a light face the two
+sides of a stroke meet. A pixel face has no outlines and is shown as it
+is; an emoji becomes a line drawing, and takes its colours as it fills.
+
+**Filling letter by letter**, or by any motion, is the filled line
+entering over the hollow one. A second colour works the same way, with
+the outline drawn last:
+
+```postscript
+/l [ (IGNITE) ] canvasbox 10 vmin inset
+   << /Outline 0.025 /Align /center /VAlign /middle >> textflow 0 get def
+ground
+/fg ink 0.8 { l /glyphs 0.12 << /Motion /wipe-up /Seconds 0.6 /Fill 1 >> kinetic } after
+/accent ink l showline
+```
+
+To draw the outline on like a pen, use its path:
+`line placeline false charpath 0 u trimpath stroke` (untracked).
 
 ## Marking a word
 

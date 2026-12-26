@@ -142,7 +142,11 @@ What psanim does not do today, stated plainly, and what would come next.
   `showin`, `placetext` and `textlayout` take a capital as 0.72 of the
   size in every face (`capheight` and `textflow` measure it). A tracked
   line (`/Track`) goes to `showline` and `kinetic`; `typewrite` and
-  `charpath`, after `placeline`, set it untracked.
+  `charpath`, after `placeline`, set it untracked. So does an outlined one
+  (`/Outline`, also for `kineticparagraph`); a pixel face has no outlines
+  and stays filled, and the outline's outer edge is a clip's, which PSCat
+  draws with 16 levels, so it is a little coarser than a filled letter's.
+  `/Turn` is 90 or -90.
 - pkchart's ticks jump between round steps while a range animates unless
   `plotaxes` is given `/Fade true`. A log axis takes values above zero only,
   and there is no scale that passes through zero (symlog); `dial`
@@ -192,10 +196,12 @@ agent with the report it came from (summarised in
    `/softwipe-*` transitions. Still missing: a front whose progress
    varies along its length (a stroke, not a band), and a pooled, darker
    wet edge.
-4. **Typography**: vertical and rotated text in a box; outline type as a
-   state. Done (#34): tracking in `kinetic`, a number that can change
-   (`/Track`); `capheight`; and `textflow`, a stack of fitted lines that
-   place their neighbours, each with the box its capitals cover.
+4. **Typography**: done (#34). Tracking in `kinetic`, a number that can
+   change (`/Track`); `capheight`; `textflow`, a stack of fitted lines that
+   place their neighbours, each with the box its capitals cover; the same
+   stack turned to read up or down its box (`/Turn`), and letters stacked
+   upright as a list of letters; outline type as a state between hollow and
+   filled (`/Outline`, `/Fill`).
 5. **Charts**: done. Names at line ends kept clear of each
    other (`serieslabels`) and a tracer with its readout (`tracer`,
    `lineat`), #105; cross-fading ticks (`plotaxes /Fade`); stacked and
