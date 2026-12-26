@@ -351,6 +351,18 @@
   2 copy /Dim [] .opt .among 3 1 roll
   dup /Accent known { /Accent get .among not or } { pop pop } ifelse
 } bind def
+% /x0 /x1 .barbase -> base rev?     the value bars stand on: zero, or the end of
+%   the value axis nearest it; and whether larger values are left, or down
+/.barbase {
+  /.plot .mine exch get exch /.plot .mine exch get exch         % v0 v1
+  2 copy gt 3 1 roll 2 copy min 3 1 roll max 0 3 1 roll clamp exch
+} bind def
+% v sign base .barside -> v'     v no nearer zero than the base, on its side of
+%   zero; an axis that stops short of zero has no other side
+/.barside {
+  exch 0 ge { dup 0 lt { exch pop } { max } ifelse }
+            { dup 0 gt { exch pop } { min } ifelse } ifelse
+} bind def
 % [v ...] opts bars -     columns across the plot frame
 %   << /Grow u /Stagger 0.6 /Role /accent  (or /Roles [ ... ], one per bar)
 %      /Ease /cubic-out   how each bar rises over its window: any `ease` name;
@@ -371,21 +383,22 @@
     plotbox aload pop /bs-h exch def /bs-w exch def /bs-y exch def /bs-x exch def
     /bs-slot bs-w bs-n 1 max div def
     /bs-bw bs-slot 1 bs-o /Gap 0.3 .opt sub mul def
-    /bs-base 0 /.plot .mine /y0 get max .ploty def
+    /y0 /y1 .barbase /bs-rev exch def /bs-zero exch def
+    /bs-base bs-zero .ploty def
     /bs-size bs-o /Size 2.2 vmin .opt def
     gsave
       0 1 bs-n 1 sub { /bs-i exch def
         /bs-ui bs-i bs-n bs-u bs-o /Stagger 0.6 .opt bs-o /Ease /cubic-out .opt .growth def
         bs-ui 0 gt {
           /bs-val bs-v bs-i get def
-          /bs-top bs-val bs-ui mul .ploty def
+          /bs-top bs-val bs-ui mul bs-val bs-zero .barside .ploty def
           /bs-bx bs-x bs-i bs-slot mul add bs-slot bs-bw sub 2 div add def
           bs-o /Roles known { bs-o /Roles get } { bs-o /Role /accent .opt } ifelse bs-i .pickrole
           bs-i bs-o .dimmed { pop /line } if
           ink bs-bx bs-base bs-bw bs-top bs-base sub rectfill
           bs-o /Values true .opt {
             /fg ink bs-ui 0 1 clamp bs-al mul setalpha /title bs-size face
-            bs-bx bs-bw 2 div add  bs-top bs-base ge { bs-top bs-size 0.5 mul add } { bs-top bs-size 1.2 mul sub } ifelse moveto
+            bs-bx bs-bw 2 div add  bs-val 0 ge bs-rev xor { bs-top bs-size 0.5 mul add } { bs-top bs-size 1.2 mul sub } ifelse moveto
             bs-o /Prefix () .opt bs-val bs-o /Count false .opt { bs-ui mul } if bs-o /Decimals 0 .opt fmtnum strcat bs-o /Suffix () .opt strcat showcenter
             bs-al setalpha
           } if
@@ -468,14 +481,15 @@
     /bs-bh bs-slot 1 bs-o /Gap 0.3 .opt sub mul def
     /bs-size bs-o /Size bs-bh 0.5 mul 3 vmin min .opt def
     /bs-ranks bs-o /Ranks [ 0 1 bs-n 1 sub { } for ] .opt def
-    /bs-base 0 /.plot .mine /x0 get max .plotx def
+    /x0 /x1 .barbase /bs-rev exch def /bs-zero exch def
+    /bs-base bs-zero .plotx def
     gsave
       newpath bs-x bs-size 40 mul sub bs-y bs-w bs-size 80 mul add bs-h rectclip
       0 1 bs-n 1 sub { /bs-i exch def
         /bs-ui bs-i bs-n bs-u bs-o /Stagger 0.6 .opt bs-o /Ease /cubic-out .opt .growth def
         bs-ui 0 gt {
           /bs-val bs-v bs-i get def
-          /bs-end bs-val bs-ui mul .plotx def
+          /bs-end bs-val bs-ui mul bs-val bs-zero .barside .plotx def
           /bs-by bs-y bs-h add bs-ranks bs-i get 1 add bs-slot mul sub bs-slot bs-bh sub 2 div add def
           bs-o /Roles known { bs-o /Roles get } { bs-o /Role /accent .opt } ifelse bs-i .pickrole
           bs-i bs-o .dimmed { pop /line } if
@@ -488,9 +502,12 @@
           } if
           bs-o /Values true .opt {
             /fg ink /title bs-size face
-            bs-end bs-size bs-end bs-base ge { 0.4 } { -0.4 } ifelse mul add bs-by bs-bh bs-size 0.72 mul sub 2 div add moveto
+            % past its end; of a bar that runs left, toward the names, past its start
+            /bs-right bs-val 0 ge bs-rev xor def
+            bs-right not bs-o /Names known and { /bs-right true def bs-base } { bs-end } ifelse
+            bs-size bs-right { 0.4 } { -0.4 } ifelse mul add bs-by bs-bh bs-size 0.72 mul sub 2 div add moveto
             bs-o /Prefix () .opt bs-val bs-o /Count false .opt { bs-ui mul } if bs-o /Decimals 0 .opt fmtnum strcat bs-o /Suffix () .opt strcat
-            bs-end bs-base ge { show } { showright } ifelse
+            bs-right { show } { showright } ifelse
           } if
           bs-al setalpha
         } if
@@ -623,17 +640,11 @@
     /pb-slot pb-hz { pb-h pb-o /Rows pb-n .opt } { pb-w pb-n } ifelse 1 max div def
     /pb-bt pb-slot 1 pb-o /Gap 0.3 .opt sub mul def             % a bar's thickness
     /pb-hair 0.3 vmin def                                       % between two parts
-    % bars start at zero, or at the end of the value axis nearest it
-    pb-hz { /.plot .mine /x0 get /.plot .mine /x1 get } { /.plot .mine /y0 get /.plot .mine /y1 get } ifelse
-    2 copy gt /pb-rev exch def                                  % larger values left, or down
-    2 copy min /pb-lo exch def max /pb-hi exch def
-    /pb-base 0 pb-lo pb-hi clamp def
-    % v sign .. v'      v no nearer zero than the base, on its side of zero; an axis
-    % that stops short of zero has no other side
-    /pb-side {
-      0 ge { pb-base 0 lt { pop pb-base } { pb-base max } ifelse }
-           { pb-base 0 gt { pop pb-base } { pb-base min } ifelse } ifelse
-    } def
+    pb-hz { /x0 /x1 } { /y0 /y1 } ifelse
+    2 copy /.plot .mine exch get /pb-hi exch def /.plot .mine exch get /pb-lo exch def
+    .barbase /pb-rev exch def /pb-base exch def
+    pb-rev { /pb-lo pb-hi /pb-hi pb-lo def def } if
+    /pb-side { pb-base .barside } def                           % v sign .. v'
     /pb-at pb-hz { { .plotx } } { { .ploty } } ifelse def
     /pb-text { pb-o /Prefix () .opt exch pb-o /Decimals 0 .opt fmtnum strcat pb-o /Suffix () .opt strcat } def
     /pb-size pb-o /Size pb-hz { pb-bt 0.5 mul 3 vmin min } { 2.2 vmin } ifelse .opt def
@@ -739,7 +750,10 @@
               pb-q pb-base pb-at ne { [ pb-rgb aload pop 1 pb-base pb-at pb-q pb-cj pb-pt pb-rect ] } if
               pb-values {
                 /pb-s pb-val pb-num def
-                [ pb-fg aload pop pb-al pb-nal mul pb-font pb-s pb-q pb-val 0 ge pb-cj pb-pt 2 div add pb-past pb-s ]
+                [ pb-fg aload pop pb-al pb-nal mul pb-font pb-s
+                  % (a flat row's number keeps clear of the names in the same way)
+                  pb-hz pb-o /Names known and pb-val 0 ge pb-rev xor not and { pb-base pb-at pb-val 0 lt } { pb-q pb-val 0 ge } ifelse
+                  pb-cj pb-pt 2 div add pb-past pb-s ]
               } if
             } ifelse
           } for
