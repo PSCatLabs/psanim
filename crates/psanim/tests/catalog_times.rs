@@ -220,6 +220,14 @@ fn an_odometer_comes_to_rest_at_its_finish() {
             );
         }
     }
+    // A key's /stop is not taken for the next key.
+    let mut m = Movie::load(
+        "/x /odometer << /Params << /Track [0 5 1 50 /cubic-in /stop 3 90] >> >> instance
+         /x componentduration == << /Size [64 64] >> animation /scene { } def",
+        &Options::default(),
+    )
+    .unwrap();
+    assert_eq!(m.take_output().trim(), "4.5");
     for params in ["/From 7 /To 7", "/Track [0 7 2 7]"] {
         assert_eq!(film("odometer", params, "", &["Finish"]).printed, ["null"]);
     }
