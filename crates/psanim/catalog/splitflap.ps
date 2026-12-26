@@ -96,16 +96,19 @@
 >> animation
 /cells true plan def                                  % again, with the seed the movie ended up with
 
-% when each state's flaps fall: from the first start to the last landing. A cell's
-% next change cuts a fall short
+% when each state's flaps fall: from the first start to the last landing. As `cellat`
+% has it, a cell's change waits for the one before it to start, and is cut short by
+% the next: one the next has overtaken is never seen
 /spans [ states { pop null } forall ] def
-cells { 1 get /tr exch def
+cells { 1 get /tr exch def /from 0 def
   0 1 tr length 1 sub { /ti exch def
     tr ti get aload pop /sk exch def /nn exch def /ss exch def
-    /se ss nn rate div add def
-    ti 1 add tr length lt { /se se tr ti 1 add get 0 get min ss max def } if
-    spans sk get dup null eq { pop [ ss se ] } { aload pop se max exch ss min exch 2 array astore } ifelse
-    spans exch sk exch put
+    /se ss nn rate div add def /from from ss max def
+    ti 1 add tr length lt { /se se tr ti 1 add get 0 get min def } if
+    se from gt {
+      spans sk get dup null eq { pop [ from se ] } { aload pop se max exch from min exch 2 array astore } ifelse
+      spans exch sk exch put
+    } if
   } for
 } forall
 /changes [ spans { dup null eq { pop } if } forall ] def

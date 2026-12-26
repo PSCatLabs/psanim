@@ -59,15 +59,17 @@ nw 1 sub -1 0 { /k exch def
   } ifelse
 } def
 % the last key's time, and the last one that brings a new number (null if none does):
-% keys are t v, each optionally followed by an easing name and /stop
+% keys are t v, each optionally followed by an easing name and /stop. Of the keys
+% at one time only the first and the last are seen: a jump from one to the other
 /endtime start over add def
 /finish from to ne { endtime } { null } ifelse def
 tracked {
-  /endtime 0 def /finish null def /ki 0 def
+  /endtime null def /finish null def /ki 0 def /kv track 1 get def
   { ki track length ge { exit } if
-    /endtime track ki get def
-    ki 0 gt { track ki 1 add get kv ne { /finish endtime def } if } if
-    /kv track ki 1 add get def /ki ki 2 add def
+    /kt track ki get def /kn track ki 1 add get def
+    kt endtime ne { /was finish def /came kn kv ne def /first kn def } if
+    /finish came kn first ne or { kt } { was } ifelse def
+    /endtime kt def /kv kn def /ki ki 2 add def
     { ki track length ge { exit } if
       track ki get type /nametype ne { exit } if /ki ki 1 add def } loop
   } loop

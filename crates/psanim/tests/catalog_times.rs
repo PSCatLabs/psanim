@@ -21,7 +21,7 @@ fn film(entry: &str, params: &str, on: &str, keys: &[&str]) -> Film {
         .map(|k| format!("/x /{k} on componentvalue ==\n"))
         .collect();
     let src = format!(
-        "/x /{entry} << /Params << {params} >> >> instance
+        "/x /{entry} << /Seed 2 /Params << {params} >> >> instance
          /on << {on} /Before /hold /After /hold >> def
          << /Size /x componentsize 2 array astore /Duration 60 /FPS 30 /Background [0 0 0] >> animation
          {reads}
@@ -206,6 +206,9 @@ fn an_odometer_comes_to_rest_at_its_finish() {
         "/From 90 /To 20 /Start 1 /Over 0.8 /Ease /linear /Digits 3",
         // It stops at 50, goes on, and holds its last number to the end.
         "/Track [0 5 1 50 /quad-out 1.5 50 2.5 90 /linear /stop 4 90]",
+        // Of the keys at one time the ones between are never seen; a jump is.
+        "/Track [0 0 1 100 /linear 2 100 2 200 2 100 3 100]",
+        "/Track [0 0 1 100 /linear 2 100 2 200 2 150 3 150]",
     ];
     for params in cases {
         for (on, speed) in PLACES {
@@ -244,6 +247,8 @@ fn a_board_flips_from_the_start_of_a_change_to_its_end() {
             "/States [ [0 [(AB)]] [1 [(AB)]] [2 [(ZB)]] [2.6 [(DB)]] ]",
             2,
         ),
+        // The second change is due before the first, and waits for it.
+        ("/States [ [0 [(A)]] [1 [(Z)]] [1.01 [(E)]] ]", 1),
     ];
     for (params, changes) in cases {
         for (on, speed) in PLACES {
