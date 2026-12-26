@@ -395,10 +395,19 @@ pub(crate) fn eval_keys(ctx: &Shared, items: &[Value], t: f64) -> Result<Value, 
 }
 
 /// The current path, flattened, with a tolerance of about a device pixel.
-pub(crate) fn flat_path(i: &Interp, ctx: &Shared) -> Result<Vec<pathmath::Poly>, PsError> {
+pub(crate) fn flat_path(i: &mut Interp, ctx: &Shared) -> Result<Vec<pathmath::Poly>, PsError> {
     let path = i.current_path()?;
     let px = ctx.borrow().px_scale.max(1e-6);
-    Ok(pathmath::flatten(&path, 1.5 / px))
+    pathmath::flatten_metered(&path, 1.5 / px, &mut path_meter(i))
+}
+
+/// Chords, edges or points of a path the native words walk for one
+/// interpreter step.
+const PATH_ITEMS_PER_STEP: u64 = 16;
+
+/// Counts a walk over a path against the program's limits (#674).
+fn path_meter(i: &mut Interp) -> pathmath::Meter<impl FnMut(u64) -> OpResult> {
+    pathmath::Meter::new(|items| i.check_limits(items / PATH_ITEMS_PER_STEP))
 }
 
 /// A plane's dictionary as `onplane`, `projectpath` and `planepoint` take
@@ -1676,7 +1685,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "resamplepath: there is no current path",
             );
         }
-        i.push_numbers(&pathmath::resample(&polys, n as usize));
+        let out = pathmath::resample_metered(&polys, n as usize, &mut path_meter(i))?;
+        i.push_numbers(&out);
         Ok(())
     });
     reg(interp, ctx, "resampleeach", |i, ctx| {
@@ -1706,7 +1716,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 ),
             );
         }
-        let each = contours::resample_each(&polys, n as usize);
+        let each = contours::resample_each(&polys, n as usize, &mut path_meter(i))?;
         i.push_value(&contour_value(&each))
     });
     reg(interp, ctx, "morphpath", |i, ctx| {
