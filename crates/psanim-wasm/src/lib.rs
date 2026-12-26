@@ -763,6 +763,32 @@ mod tests {
         assert_eq!(load(src), 0);
         assert_eq!(pa_render(0.5), 0);
         assert_eq!(red(), 255, "no signal: 0 plus the setup's 1");
+        // An event column with no marked cell is the same as no column, for
+        // pkaudio's beats too, which are then its own (#827): four hits.
+        let src = "<< /Size [4 4] /Duration 3 >> animation /pkaudio use
+                   /scene { audiobeats 20 mul 255 div /audio.onset eventcount 20 mul 255 div
+                            /audio.beat eventcount 20 mul 255 div setrgbcolor
+                            0 0 4 4 rectfill } def";
+        let drawn = |tracks: &str, cells: [&str; 2]| {
+            let mut csv = format!("t,audio.level{tracks}\n0,0{}\n", cells[1]);
+            for k in 0..20 {
+                let (t, level) = (0.5 + f64::from(k) * 0.1, 0.9 - 0.15 * f64::from(k % 5));
+                csv += &format!("{t:.1},{level}{}\n", cells[usize::from(k % 5 != 0)]);
+            }
+            // SAFETY: a live string.
+            assert_eq!(unsafe { pa_load_signals(csv.as_ptr(), csv.len()) }, 0);
+            assert_eq!(load(src), 0);
+            assert_eq!(pa_render(2.9), 0);
+            // SAFETY: a 4x4 frame's pixels.
+            unsafe { std::slice::from_raw_parts(pa_pixels_ptr(), 3) }.to_vec()
+        };
+        assert_eq!(drawn(",audio.onset!", [",x", ","]), [80, 80, 0]);
+        let empty = drawn(",audio.onset!,audio.beat!", [",x,", ",,"]);
+        assert_eq!(empty, [80, 80, 0], "its own beats");
+        let given = drawn(",audio.onset!,audio.beat!", [",x,x", ",,"]);
+        assert_eq!(given, [80, 80, 80], "the file's");
+        assert_eq!(drawn("", ["", ""]), [0, 0, 0], "no onsets, no accents");
+        assert_eq!(drawn(",audio.onset!", [",", ","]), [0, 0, 0]);
         // A CSV that does not read is an error, and drops the parameters
         // given so far as well.
         let (k, v) = ("Level", "0.5");

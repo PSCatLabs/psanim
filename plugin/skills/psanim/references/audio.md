@@ -277,7 +277,8 @@ A widget that listens (`<psanim-widget audio="#song">` in a page, the `audio`
 feed of the Mac's menu-bar host) gets the levels and bands as they are heard
 and no `audio.beat`, since a beat to come is not known yet. Ask pkaudio for
 the beat: it follows the tempo live, and uses `audio.beat` where a file has
-one, so the same movie renders to a film.
+beats in it, so the same movie renders to a film. Where `analyze` found no
+beat (speech, a held chord) its column is empty, and pkaudio goes on as live.
 
 ```postscript
 %!PS
@@ -312,7 +313,8 @@ one, so the same movie renders to a film.
 - **The off-beat.** In syncopated music the beats can sit half way between
   the ones people tap. On the map, the bass row should rise at the lines.
 - **A beat that is not there.** In a break the count goes on; in speech or a
-  held chord there is none; random clicks may be given one.
+  held chord there is none (pkaudio's `beatpulse` still moves, on loud onsets
+  or a tempo of its own); random clicks may be given one.
 - **No bars.** Find the strong beat yourself and count from it:
   `countnow 3 sub 4 fmod` starts again from 0 on beats 3, 7, 11.
 - **Onsets are not beats.** `/audio.onset` marks every note and hat, hundreds
