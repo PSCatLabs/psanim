@@ -29,6 +29,28 @@ ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
 PSANIM = ROOT / "target/release/psanim"
 
+def in_ci():
+    """Whether this is a CI run (GitHub sets both), whose site may be published."""
+    return any(os.environ.get(v, "").lower() not in ("", "0", "false") for v in ("CI", "GITHUB_ACTIONS"))
+
+NO_FILM = "the page says the film was not rendered"
+
+def draw(what, args, out, without):
+    """Run `psanim ARGS -q -o OUT`, one picture or film of a page. What it
+    printed, or None if it failed. In CI a failure stops the build with
+    psanim's error, so a page without it is never deployed (#711, #806).
+    Elsewhere the build goes on, says so and says what is missing (`without`),
+    and an OUT left by an earlier build is removed, not shown as today's."""
+    done = subprocess.run([str(PSANIM), *map(str, args), "-q", "-o", str(out)], capture_output=True, text=True)
+    if done.returncode == 0:
+        return done.stdout
+    why = (done.stderr.strip() or done.stdout.strip())[:2000]   # with --json the error is on stdout
+    if in_ci():
+        sys.exit(f"{what} did not render: `psanim {args[0]}` exited {done.returncode}\n{why}")
+    out.unlink(missing_ok=True)
+    print(f"  ({what} did not render, {without}: {why[:200]})")
+    return None
+
 # --------------------------------------------------------------------------
 # PostScript highlighting
 # --------------------------------------------------------------------------
@@ -235,9 +257,8 @@ def with_films(text, stem):
             continue                      # same example, same engine, since the last build
         stamp.unlink(missing_ok=True)
         ps.write_text(body)
-        done = subprocess.run([str(PSANIM), "render", str(ps), "-o", str(mp4), "-q"], capture_output=True, text=True)
-        if done.returncode != 0:
-            print(f"  (cookbook: {name} failed: {done.stderr.strip()[:200]})")
+        what = f"the cookbook film {name} (the example at line {name.rsplit('-', 1)[1]} of {stem}.md)"
+        if draw(what, ["render", ps], mp4, NO_FILM) is None:
             ps.unlink()
         else:
             stamp.write_text(engine)
@@ -284,7 +305,11 @@ def source_dialog(page):
 </dialog>
 <script src="{rel(page, 'source-viewer.js')}" defer></script>"""
 
+NOT_RENDERED = '<p class="missing">The film was not rendered in this build.</p>'
+
 def film_tag(page, name):
+    if not (SITE / "cookbook" / f"{name}.mp4").exists():
+        return NOT_RENDERED
     src = rel(page, f"cookbook/{name}.mp4")
     return (f'<figure class="film"><video src="{src}" autoplay loop muted playsinline '
             f'preload="metadata" style="width:100%;max-width:640px;height:auto;display:block;border-radius:6px"></video></figure>')
@@ -425,8 +450,8 @@ def build_reference():
             body.append(f'<p>Load with <code>/{cat} use</code>.</p>')
         if cat == "pkmotion":
             film = SITE / "motions.mp4"
-            done = subprocess.run([str(PSANIM), "render", str(ROOT / "scripts/site/motions.ps"), "-o", str(film), "-q"])
-            if done.returncode == 0:
+            if draw("motions.mp4 (scripts/site/motions.ps)", ["render", ROOT / "scripts/site/motions.ps"], film,
+                    "the vocabulary page has no film of the motions") is not None:
                 body.append('<figure class="diagram"><video src="motions.mp4" autoplay loop muted playsinline '
                             'style="width:100%;height:auto;display:block;border-radius:6px"></video>'
                             '<figcaption>Every built-in motion on the same card: entrances arrive and leave by the '
@@ -438,8 +463,8 @@ def build_reference():
     body.append('<h2 id="easings">Easings</h2><p>For <code>ease</code>, <code>tween</code> and <code>keyframes</code>.</p>')
     # The chart is a psanim program: the engine draws its own curves.
     chart = SITE / "easings.png"
-    done = subprocess.run([str(PSANIM), "frame", str(ROOT / "scripts/site/easings.ps"), "-o", str(chart), "-q", "--scale", "2"])
-    if done.returncode == 0:
+    if draw("easings.png (scripts/site/easings.ps)", ["frame", ROOT / "scripts/site/easings.ps", "--scale", "2"], chart,
+            "the vocabulary page has no chart of the easings") is not None:
         body.append('<figure class="diagram"><img src="easings.png" alt="Eighteen easing curves plotted from 0 to 1" '
                     'style="width:100%;height:auto;display:block;border-radius:6px">'
                     '<figcaption>Input left to right, output bottom to top; the lines mark 0 and 1. '
@@ -708,18 +733,13 @@ PACHINKO_GAMES = [
      "A recorded session of Abyss: the Lantern King beaten, then the Kraken"),
 ]
 
-def in_ci():
-    """Whether this is a CI run (GitHub sets both), whose site may be published."""
-    return any(os.environ.get(v, "").lower() not in ("", "0", "false") for v in ("CI", "GITHUB_ACTIONS"))
-
 def pachinko_film(name, program, session, poster_at):
     """Render a game's session into site/pachinko/NAME.mp4 (and .png) when
     the widget, the session or the engine changed since the last build (a
     few seconds; CI keeps no copy of site/pachinko, so a published build
     renders it every time). The render's report (`--json`) is kept beside
     it, as the gallery keeps render.json. The report, or None if a render
-    failed: the page then says so. In CI that stops the build, so a page
-    without these films is never deployed (#711)."""
+    failed (`draw`): the page then says so."""
     dest = SITE / "pachinko"
     dest.mkdir(exist_ok=True)
     mp4, poster, stamp = dest / f"{name}.mp4", dest / f"{name}.png", dest / f".{name}.key"
@@ -733,18 +753,13 @@ def pachinko_film(name, program, session, poster_at):
     if mp4.exists() and poster.exists() and report.exists() and stamp.exists() and stamp.read_text() == key:
         return json.loads(report.read_text())
     stamp.unlink(missing_ok=True)
-    common = [str(ROOT / program), "--signals", str(ROOT / session), *PACHINKO_ARGS, "-q"]
-    for cmd in ([str(PSANIM), "render", *common, "--json", "-o", str(mp4)],
-                [str(PSANIM), "frame", *common, "--at", poster_at, "-o", str(poster)]):
-        done = subprocess.run(cmd, capture_output=True, text=True)
-        if done.returncode != 0:
-            why = (done.stderr.strip() or done.stdout.strip())[:2000]   # with --json the error is on stdout
-            if in_ci():
-                sys.exit(f"the pachinko page's {name} did not render: psanim {cmd[1]} {program} exited {done.returncode}\n{why}")
-            print(f"  (pachinko film {name} failed: {why[:200]})")
+    common = [ROOT / program, "--signals", ROOT / session, *PACHINKO_ARGS]
+    for what, args, out in [("film", ["render", *common, "--json"], mp4), ("poster", ["frame", *common, "--at", poster_at], poster)]:
+        printed = draw(f"the {what} of the pachinko page's {name} ({program})", args, out, NO_FILM)
+        if printed is None:
             return None
-        if cmd[1] == "render":
-            report.write_text(done.stdout)
+        if what == "film":
+            report.write_text(printed)
     stamp.write_text(key)
     return json.loads(report.read_text())
 
@@ -760,7 +775,7 @@ def build_pachinko():
         muted = "" if ((rendered or {}).get("sounds") or {}).get("mixed") else " muted"
         film = (f'<video controls loop{muted} playsinline preload="none" poster="pachinko/{name}.png" src="pachinko/{name}.mp4" '
                 f'aria-label="{html.escape(label)}"></video>') if rendered is not None else \
-            '<p class="missing">The film was not rendered in this build.</p>'
+            NOT_RENDERED
         cmd = f"psanim render {program} --signals {session} {' '.join(PACHINKO_ARGS)} -o {name}.mp4"
         tag = name.upper()
         body = (body.replace(f"{{{{SOURCE_{tag}}}}}", source_link("pachinko.html", program, program, text="view the source"))
