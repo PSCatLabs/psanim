@@ -419,7 +419,8 @@ jobs:
       # and tries each once more (#547: once the apt mirror held this step
       # to the job's limit); at most about 15 minutes before it fails, so
       # it, not this step's limit, says why. ci-rerun.yml reruns a run once
-      # when this step's last attempt ran out of time. Keep the step's name.
+      # when this step's last attempt ran out of time, or a package mirror
+      # answered it with a 403 or a 5xx (#685). Keep the step's name.
       - name: Browsers and their system libraries
         timeout-minutes: 20
         run: bash scripts/ci_install_playwright.sh chromium webkit
