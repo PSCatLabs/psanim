@@ -7339,3 +7339,86 @@ fn ticks_given_outside_the_range_are_left_out() {
             == axes_pixels("[0 0.3]", "[0 1]", "/XValues [0 0.3]")
     );
 }
+
+/// #820: a name defined above `use` is the library's after it. `check` and
+/// any error in such a movie say so; a movie in another order hears nothing.
+#[test]
+fn a_word_that_use_took_from_the_movie_is_named() {
+    let movie = |above: &str, setup: &str, scene: &str| {
+        let head = "<< /Size [40 40] /Duration 1 /FPS 4 >> animation";
+        let source = format!("{above} {head} {setup} /scene {{ {scene} }} def");
+        Movie::load(&source, &Options::default()).map_err(Box::new)
+    };
+    let took = |name: &str, lib: &str| {
+        format!(
+            "`{name}` was already defined when `/{lib} use` ran, and the library's word of that name took its place. To keep your own, define it after `use`, or under another name (/{name}-x)"
+        )
+    };
+    // The library the movie loads is named, not one that one loads (`ink`).
+    for (name, lib) in [
+        ("ruler", "pkchart"),
+        ("ink", "pkchart"),
+        ("capture", "pkink"),
+    ] {
+        let mut m = movie(
+            &format!("/{name} {{ 0 0 9 9 rectfill }} def"),
+            &format!("/{lib} use"),
+            name,
+        )
+        .unwrap();
+        assert_eq!(m.setup_warnings(), [took(name, lib)]);
+        let e = m.render_frame(0).unwrap_err();
+        let hint = e.hint.unwrap();
+        assert!(
+            hint.ends_with(&format!(" Also: {}", took(name, lib))),
+            "{hint}"
+        );
+        // In setup there is no movie to ask.
+        let e = movie(
+            &format!("/{name} {{ }} def"),
+            &format!("/{lib} use {name} pop pop"),
+            "",
+        );
+        let hint = e.err().unwrap().hint.unwrap();
+        assert!(hint.ends_with(&took(name, lib)), "{hint}");
+    }
+    let m = movie(
+        "/ruler 1 def /ink 2 def /bars 3 def /dots 4 def /note 5 def",
+        "/pkchart use",
+        "",
+    )
+    .unwrap();
+    assert_eq!(
+        m.setup_warnings(),
+        [
+            "names already defined when `use` loaded a library now have the library's words in their place: `bars` (pkchart), `dots` (pkchart), `ink` (pkchart), `note` (pkchart) and 1 more. To keep your own, define them after `use`, or under another name (/bars-x)"
+        ]
+    );
+    // Every library after every other, names defined after `use`, and a
+    // component that loads one, whose own words win.
+    let all: String = psanim::LIBRARIES
+        .iter()
+        .map(|l| format!("/{} use ", l.0))
+        .collect();
+    let back: String = psanim::LIBRARIES
+        .iter()
+        .rev()
+        .map(|l| format!("/{} use ", l.0))
+        .collect();
+    let part = "/c << /Setup { /ruler 1 def /pkchart use } /Scene { ruler pop } >> component";
+    for (above, setup, scene) in [
+        ("", &*all, ""),
+        ("", &*back, ""),
+        (
+            "/mine 1 def",
+            "/pkchart use /ruler { } def /pktype use",
+            "ruler",
+        ),
+        ("/ruler { } def", part, "ruler /c << >> place"),
+        ("/ruler { } def", &format!("{part} /pkchart use"), "ruler"),
+    ] {
+        let mut m = movie(above, setup, scene).unwrap();
+        assert_eq!(m.setup_warnings(), Vec::<String>::new(), "{above} {setup}");
+        m.render_frame(0).unwrap();
+    }
+}
