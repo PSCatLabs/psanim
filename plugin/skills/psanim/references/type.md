@@ -318,17 +318,20 @@ ground
 title 1 get /glyphs 0.05 << /Motion /rise /Fill 1.5 2.5 /cubic-inout tween >> kinetic
 ```
 
-The outline lies inside the letter's edge, so the word is exactly as
-large as when it is filled: it does not touch its neighbours or outgrow
-its box, and at `/Fill 1` it is the plain line. 0.015 to 0.03 em is a
-fine line, 0.05 a heavy one; keep it above a pixel (0.02 of a 30-unit
+The outline is centred on the letter's edge, half of its thickness inside
+and half outside, and it thins to nothing as the letter fills: at `/Fill 1`
+it is the plain line. The box is the filled line's, so hollow type reaches
+half a thickness past it, a hundredth of its size at 0.02; tight letters
+(`/Track` below 0) can touch. 0.015 to 0.03 em is a fine line, 0.05 a
+heavy one; keep it above a pixel (0.02 of a 30-unit
 size is a grey haze). It needs large, bold type: in a light face the two
 sides of a stroke meet. A pixel face has no outlines and is shown as it
 is; an emoji becomes a line drawing, and takes its colours as it fills.
 
 **Filling letter by letter**, or by any motion, is the filled line
-entering over the hollow one. A second colour works the same way, with
-the outline drawn last:
+entering over the hollow one. The outline stays there, so the letters end
+half its thickness larger all round. A second colour works the same way,
+with the outline drawn last:
 
 ```postscript
 /l [ (IGNITE) ] canvasbox 10 vmin inset

@@ -318,14 +318,16 @@ other angles (what fits a box at 8 degrees is a different question, and
 
 **Outline type is a state of the letter, not another drawing.** `/Outline`
 is the thickness and `/Fill` how far the inside has filled, both numbers
-the caller computes. The outline is drawn inside the letter's edge, which
-is what lets it be a state: hollow and filled type have the same edge, so
-the same box, spacing and motion, and nothing thickens or steps when plain
-type takes over at 1. The price is a clip for each letter (about 0.1 ms a
-letter at 1080p), whose edge is a little coarser than a filled letter's.
-The inside fills by opacity. Rejected: a stroke centred on the edge (type
-that is bolder hollow than filled, and tight letters that cut into each
-other); a word `showoutline` (it would need the tracking, the place and
+the caller computes. The outline is centred on the letter's edge and thins
+to nothing as the inside fills by opacity, which is what lets it be a
+state: hollow and filled type have the same box, spacing and motion, and
+nothing thickens or steps when plain type takes over at 1. It thins late
+(by 1 - u²), or a light face would dim before it filled. The price is that
+hollow type reaches half a thickness past the filled letter. Rejected: an
+outline inside the edge, which has the filled letter's size (in two blind
+reviews the reviewer preferred the centred one at every shape: inside a
+heavy M or W the points of its corners run into the letter's far edge, and
+cut short they look chopped); a word `showoutline` (it would need the tracking, the place and
 the motion that a line and `kinetic` have); a motion (as with tracking, it
 cannot reach the letters, and the outline is where type rests, not how it
 arrives); and one number, the outline growing inward until the letter is

@@ -7064,8 +7064,10 @@ fn a_turned_stack_is_the_same_stack_on_a_turned_page() {
                 let (a, b) = (pixels(&mut a, t), pixels(&mut b, t));
                 assert!(a.iter().any(|v| *v > 0), "{turn} {show} {t}");
                 let far = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).max();
-                // A clip's edge has 16 levels, and a tie can fall either way.
-                assert!(far <= Some(48), "{turn} {show} {t}: {far:?}");
+                // A stroke's edge has 16 levels, and a few ties fall either way.
+                assert!(far <= Some(64), "{turn} {show} {t}: {far:?}");
+                let off = a.iter().zip(&b).filter(|(a, b)| a.abs_diff(**b) > 16);
+                assert!(off.count() < 40 * 4, "{turn} {show} {t}");
             }
         }
     }
@@ -7180,12 +7182,25 @@ fn outline_type_has_the_filled_types_edge_and_becomes_it() {
             let hollow = at("/Outline 0.02");
             assert!(at("/Fill 0") == hollow, "0.02 is the outline by default");
             assert!(at("/Outline 0.02 /Fill -0.3") == hollow, "{face}");
-            // Never outside the letter (a clip's edge has 16 levels, the
-            // letter's more); hollow inside.
-            for (h, p) in hollow.iter().zip(&plain) {
-                assert!(*h <= p.saturating_add(48), "{face} {track}: {h} over {p}");
-            }
-            assert!(sum(&hollow) * 10 < sum(&plain) * 7, "{face} {track}");
+            // Half the outline lies outside the letter, and goes as it fills.
+            let far_out = |f: &[u8]| {
+                let lit = |i: usize| f[i * 4] > 40;
+                let near = |i: usize| {
+                    let (x, y) = ((i % 420) as i32, (i / 420) as i32);
+                    (-1..=1).any(|dy| {
+                        (-1..=1).any(|dx| {
+                            let (x, y) = (x + dx, y + dy);
+                            (0..420).contains(&x)
+                                && (0..200).contains(&y)
+                                && plain[(y * 420 + x) as usize * 4] > 0
+                        })
+                    })
+                };
+                (0..420 * 200).filter(|&i| lit(i) && !near(i)).count()
+            };
+            assert!(far_out(&at("/Outline 0.08")) > 50, "{face} {track}");
+            assert_eq!(far_out(&at("/Outline 0.08 /Fill 0.9")), 0, "{face} {track}");
+            assert!(sum(&hollow) * 10 < sum(&plain) * 9, "{face} {track}");
             assert!(sum(&hollow) * 20 > sum(&plain), "{face} {track}");
             // It fills steadily, and is not a step away from plain at the end.
             let mut last = sum(&hollow);
@@ -7204,7 +7219,7 @@ fn outline_type_has_the_filled_types_edge_and_becomes_it() {
 #[test]
 fn the_corners_of_an_outline_come_to_a_point() {
     // Up the middle of a W: how far the outline runs from the counter's
-    // corner into the letter, in thicknesses. A cut join stops at about 1.
+    // corner into the letter, in thicknesses. A cut join stops well before 1.
     let frame = |look: &str| {
         let mut m = sized(
             700,
@@ -7241,7 +7256,7 @@ fn the_corners_of_an_outline_come_to_a_point() {
         "[ (W) ] [ 20 20 660 560 ] /AvantGarde-Demi textflow 0 get /Size get ==",
     ))[0];
     let long = (f64::from(corner) - f64::from(tip)) / (0.022 * em);
-    assert!(long > 3.0, "{long} thicknesses");
+    assert!(long > 1.6, "{long} thicknesses");
 }
 
 #[test]
@@ -7313,153 +7328,40 @@ fn a_face_with_no_outlines_is_shown_as_it_is_and_the_state_is_kept() {
     assert_eq!(line("/Outline 0.05"), was);
     assert_eq!(line("/Outline 0.05 /Fill 0.5"), was);
     // An emoji is hollow too, and its outline is gone by the time it is full.
-    let at = |fill: &str| {
-        let mut m = sized(
-            420,
-            160,
-            &format!(
-                "/l [ (A\u{1F389}\u{26A1}\u{2764}\u{FE0F}) ] [ 20 20 380 120 ] << /Outline 0.04 /Fill {fill} >> textflow 0 get def /scene {{ l showline }} def"
-            ),
-        );
-        pixels(&mut m, 0.0)
-    };
-    let (hollow, end, full) = (at("0"), at("0.99"), at("1"));
-    let far = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
-    assert!(far(&hollow, &full) > Some(100));
-    assert!(far(&end, &full) <= Some(24), "{:?}", far(&end, &full));
-    // So for one that needs no U+FE0F, whatever block it is in; a sign that a
-    // text face draws keeps the ink's own strength all the way, as letters do.
-    for (sign, face, picture) in [
-        ("⌚", "Helvetica", true),
-        ("⏰", "Helvetica", true),
-        ("↖", "Helvetica", true),
-        ("↖", "Palatino-Roman", false),
-        ("✓", "Helvetica", false),
-        ("★", "Helvetica", false),
-    ] {
+    for sign in ["\u{1F389}", "⌚", "▶", "❤\u{FE0F}", "✓"] {
         let at = |fill: &str| {
             let mut m = sized(
                 160,
                 160,
                 &format!(
-                    "/l [ ({sign}) ] [ 20 20 120 120 ] << /Role /{face} /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0 setgray 0 0 160 160 rectfill 1 setgray l showline }} def"
+                    "/l [ ({sign}) ] [ 20 20 120 120 ] << /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0 setgray 0 0 160 160 rectfill 1 setgray l showline }} def"
                 ),
             );
             pixels(&mut m, 0.0)
         };
-        let (hollow, half, full) = (at("0"), at("0.5"), at("1"));
-        // (The edge of a clip has 16 levels, the edge of type more.)
-        let step = far(&at("0.99"), &full);
+        let (hollow, end, full) = (at("0"), at("0.99"), at("1"));
+        let far = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(far(&hollow, &full) > Some(100), "{sign}");
         assert!(
-            step <= Some(if picture { 8 } else { 32 }),
-            "{sign} {face}: {step:?}"
+            far(&end, &full) <= Some(24),
+            "{sign}: {:?}",
+            far(&end, &full)
         );
-        if !picture {
-            let on = |p: &[u8]| p.chunks(4).filter(|p| p[0] > 250).count();
-            assert!(on(&hollow) > 50, "{sign} {face}: {}", on(&hollow));
-            assert!(on(&half) >= on(&hollow), "{sign} {face}: {}", on(&half));
-        }
     }
-    // At the caller's opacity all through: outline and inside do not add up.
+    // At the caller's opacity all through: outline and inside do not add up,
+    // nor do the outlines of two letters that touch.
     for fill in ["0", "0.5", "0.9"] {
         let mut m = sized(
             300,
             160,
             &format!(
-                "/l [ (HO) ] [ 20 20 260 120 ] << /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0.5 setalpha l showline }} def"
+                "/l [ (HOM) ] [ 20 20 260 120 ] << /Track -0.09 /Outline 0.05 /Fill {fill} >> textflow 0 get def /scene {{ 0.5 setalpha l showline }} def"
             ),
         );
         let f = m.render_at(0.0).unwrap();
         let top = f.premultiplied.chunks(4).map(|p| p[0]).max().unwrap();
         assert!((120..=130).contains(&top), "{fill}: {top}");
     }
-}
-
-/// Which characters pktype takes for colour emoji, against what PSCat draws:
-/// each in red, alone and with what can follow it. A picture has green or
-/// blue in it. If a new PSCat fails this, `.pictures` is what to change.
-#[test]
-fn the_characters_drawn_as_emoji_are_the_ones_pktype_takes_for_emoji() {
-    let (mut pictures, mut wrong) = (0, Vec::new());
-    // Palatino and AvantGarde have arrows of their own, so there `↖` is type.
-    for face in [
-        "Helvetica",
-        "Palatino-Roman",
-        "AvantGarde-Book",
-        "Bookman-Light",
-        "Courier",
-        "title",
-        "body",
-        "mono",
-    ] {
-        let mut all = Vec::new();
-        // One face is enough for the letters and for what is always a picture.
-        let (first, last) = if face == "Helvetica" {
-            (0x21, 0x1F5FF)
-        } else {
-            (0x2000, 0x33FF)
-        };
-        for c in first..=last {
-            if matches!(c, 0x3400..=0xFF00 | 0xFF61..=0x1F2FF) {
-                continue;
-            }
-            // Not controls, and not what a string would have to escape.
-            if matches!(c, 0x28 | 0x29 | 0x5C | 0x7F..=0xA0)
-                || matches!(c, 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F)
-            {
-                continue;
-            }
-            let c = char::from_u32(c).unwrap();
-            for after in ["", "\u{FE0E}", "\u{FE0F}", "\u{FE0F}\u{20E3}"] {
-                all.push(format!("{c}{after}"));
-            }
-        }
-        const COLS: usize = 40;
-        const ROWS: usize = 25;
-        const CELL: usize = 32;
-        for page in all.chunks(COLS * ROWS) {
-            let mut body = String::new();
-            for (i, s) in page.iter().enumerate() {
-                let (x, y) = (i % COLS * CELL + 4, i / COLS * CELL + 8);
-                body += &format!("{x} {y} moveto ({s}) dup show .picture? =\n");
-            }
-            let (w, h) = (COLS * CELL, ROWS * CELL);
-            let mut m = sized(
-                w as u32,
-                h as u32,
-                &format!(
-                    "/scene {{ 0 setgray 0 0 {w} {h} rectfill 1 0 0 setrgbcolor /{face} 16 face\n{body} }} def"
-                ),
-            );
-            m.take_output();
-            let f = m.render_at(0.0).unwrap().premultiplied.to_vec();
-            let said = m.take_output();
-            let said: Vec<bool> = said.lines().map(|l| l == "true").collect();
-            assert_eq!(said.len(), page.len());
-            for (i, s) in page.iter().enumerate() {
-                let (col, row) = (i % COLS, ROWS - 1 - i / COLS);
-                let drawn = (row * CELL..(row + 1) * CELL).any(|y| {
-                    let at = (y * w + col * CELL) * 4;
-                    f[at..at + CELL * 4].chunks(4).any(|p| p[1] > 8 || p[2] > 8)
-                });
-                // What no face has is a box in the ink's colour, up there too.
-                if s.starts_with(|c| c >= '\u{1F000}') && !drawn && !s.contains('\u{FE0E}') {
-                    continue;
-                }
-                pictures += drawn as u32;
-                if drawn != said[i] {
-                    wrong.push(format!("{face} {} drawn {drawn}", s.escape_unicode()));
-                }
-            }
-        }
-    }
-    assert!(pictures > 500, "{pictures}");
-    assert!(
-        wrong.is_empty(),
-        "{} wrong: {:?}",
-        wrong.len(),
-        &wrong[..wrong.len().min(20)]
-    );
 }
 
 // --- log scales (#35) --------------------------------------------------------

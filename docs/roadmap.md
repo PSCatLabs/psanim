@@ -142,8 +142,9 @@ What psanim does not do today, stated plainly, and what would come next.
   line (`/Track`) goes to `showline` and `kinetic`; `typewrite` and
   `charpath`, after `placeline`, set it untracked. So does an outlined one
   (`/Outline`, also for `kineticparagraph`); a pixel face has no outlines
-  and stays filled, and the outline's outer edge is a clip's, which PSCat
-  draws with 16 levels, so it is a little coarser than a filled letter's.
+  and stays filled. Hollow type reaches half its outline's thickness past
+  its box, and PSCat draws the edge of a stroke with 16 levels, so it is a
+  little coarser than a filled letter's.
   `/Turn` is 90 or -90.
 - pkchart's ticks jump between round steps while a range animates unless
   `plotaxes` is given `/Fade true`. A log axis takes values above zero only,
