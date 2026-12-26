@@ -271,8 +271,9 @@ A template image has no colour, only how solid each point is.
   clock or a meter. A picture that is dimmer all over looks the same.
 - `"drawn"`: as bright as the program draws it, so white is solid and
   half-bright is half solid. Right for the visualizers, which draw their
-  menu-bar view in white and dim it when the music is soft. A widget
-  drawn in a colour would look faint.
+  menu-bar view in white and dim it when the music is soft. (`ridgelines`
+  is the exception: its lines read better with `"relative"`, and their
+  height shows the loudness.) A widget drawn in a colour would look faint.
 
 **Sizes.** Heights are in points, as macOS measures windows. The width
 follows from the program's own shape.
