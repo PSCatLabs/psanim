@@ -2959,4 +2959,11 @@ fn component_transitions_are_listed_with_their_ends() {
     assert_eq!(ends("/At 1 /After /hold"), at(1.0));
     assert_eq!(ends("/After /loop"), [at(0.0), at(8.0)].concat());
     assert_eq!(ends("/At 0 /Speed 2"), []);
+    // Two at another speed, a frame apart, do not vouch for each other.
+    assert_eq!(
+        ends("/At 0 /Speed 2 >> place /part << /At 0.05 /Speed 2"),
+        []
+    );
+    // The scene goes on past the component's length.
+    assert_eq!(ends("/At -9 /After /run"), at(-9.0));
 }

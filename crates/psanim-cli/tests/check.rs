@@ -1581,6 +1581,28 @@ fn a_blank_frame_where_a_component_s_transition_ends_is_found_without_all() {
         assert_eq!(warned(&json), Vec::<String>::new(), "{name}: {json}");
         assert_eq!(json["beat_scan"]["transition_ends"], ends, "{name}: {json}");
     }
+    // Held for more frames than are kept, in a film that draws them all, and
+    // drawn past the component's own length.
+    let run_on = "/scene { /part << /After /run >> place } def";
+    let waits = "/scene { /part << /At 40 /Before /hold >> place } def";
+    for (name, seconds, scene, length, frame) in [
+        ("run", "5.5", run_on, "/Duration 2.5", 90),
+        ("waits", "45.5", waits, "/Duration 5.5", 1290),
+    ] {
+        let src = gap_in_a_part(seconds, false, scene)
+            .replace(
+                "/part << /Size [640 360] /Duration 5.5",
+                &format!("/part << /Size [640 360] {length}"),
+            )
+            .replace("/FPS 30", "/FPS 30 /Persist true");
+        let json = run(&format!("part_end_{name}"), &src, &["--sweep", "0"]);
+        let warnings = warned(&json);
+        assert_eq!(warnings.len(), 1, "{name}: {json}");
+        assert!(
+            warnings[0].starts_with(&format!("blank frame [{frame}] ")),
+            "{name}: {warnings:?}"
+        );
+    }
     // First drawn after its transition has ended: a pure movie goes back to
     // the end, one with history cannot and says so.
     for step in [false, true] {
