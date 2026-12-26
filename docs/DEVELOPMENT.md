@@ -638,7 +638,8 @@ built; `docs/roadmap.md` ranks it.
   (#37).
 - Cuts between storyboard beats that fade out and in leave a blank frame
   unless a transition joins them or something persists across them; `check`
-  looks around each beat start, and the end of each transition, for it.
+  looks around each beat start, and the end of each transition, for it
+  (inside a placed component, only the transitions' ends, #771).
 - `reelduration` cannot tell an undefined clip from an undefined
   transition when called before they are defined, so it takes built-in
   names and `t-...` for transitions. A custom transition with another name,

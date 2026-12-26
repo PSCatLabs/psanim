@@ -1460,6 +1460,177 @@ fn a_reel_s_transition_end_before_the_first_frame_that_draws_it() {
     }
 }
 
+/// `/part`, 5.5 s long, whose own storyboard ends a transition into `/b`
+/// at 3 s, where `/b` draws nothing for one frame; and the film's `scene`.
+fn gap_in_a_part(seconds: &str, step: bool, scene: &str) -> String {
+    let (key, word) = if step {
+        ("/Step /step", "/step { } def")
+    } else {
+        ("", "")
+    };
+    format!(
+        "<< /Size [640 360] /Duration {seconds} /FPS 30 {key} >> animation {word}
+        /part << /Size [640 360] /Duration 5.5
+          /Setup {{
+            [ /a 3 [0.5 /dissolve] /b 2 /c 1 ] storyboard
+            /paper {{ 0.05 0.05 0.1 setrgbcolor 0 0 640 360 rectfill 1 setgray }} def }}
+          /Scene {{
+            /a {{ paper 40 40 now 40 mul 60 add 100 rectfill }} inbeat
+            /b {{ paper 0 0.499 {{ 40 200 100 100 rectfill }} during
+                 0.53 {{ 100 100 now 60 mul 60 add 100 rectfill }} after }} inbeat
+            /c {{ paper 200 100 now 60 mul 60 add 100 rectfill }} inbeat }} >> component
+        /still {{ 0.05 0.05 0.1 setrgbcolor 0 0 640 360 rectfill
+                 1 setgray 200 100 now 60 mul 60 add 100 rectfill }} def
+        {scene}"
+    )
+}
+
+/// The same gap inside a placed component's own storyboard, in the film's
+/// time (#771).
+#[test]
+fn a_blank_frame_where_a_component_s_transition_ends_is_found_without_all() {
+    // (name, length, scene, the blank frames, transition ends)
+    let films: [(&str, &str, &str, &[u64], u64); 6] = [
+        (
+            "placed",
+            "5.5",
+            "/scene { /part << >> place } def",
+            &[90],
+            1,
+        ),
+        // Later, in a scope of its own, and held at its end.
+        (
+            "later",
+            "9",
+            "/scene { now 2 lt { still } if 1 { /part << /At 1 /After /hold >> place } after } def",
+            &[150],
+            1,
+        ),
+        (
+            "reel_clip",
+            "9",
+            "/scene { [ [2 /still] [0.5 /dissolve] [5.5 { /part << >> place }] [2 /still] ] reel } def",
+            &[135],
+            2,
+        ),
+        // Twice, and each time counts.
+        (
+            "twice",
+            "11",
+            "/scene { /part << >> place /part << /At 5.5 >> place } def",
+            &[90, 255],
+            2,
+        ),
+        (
+            "loops",
+            "11",
+            "/scene { /part << /After /loop >> place } def",
+            &[90, 255],
+            2,
+        ),
+        // A component of a component.
+        (
+            "nested",
+            "7",
+            "/outer << /Size [640 360] /Duration 7 /Setup { }
+               /Scene { /part << /At 1 /Before /hold /After /hold >> place } >> component
+             /scene { /outer << >> place } def",
+            &[120],
+            1,
+        ),
+    ];
+    for (name, seconds, scene, frames, ends) in films {
+        // A component defined by the film is not known inside another.
+        let nested = name == "nested";
+        for step in [false, true] {
+            let mut src = gap_in_a_part(seconds, step, scene);
+            if nested {
+                let (from, to) = (src.find("/part <<").unwrap(), src.find("/still").unwrap());
+                let part = src[from..to].to_string();
+                src = src
+                    .replacen(&part, "", 1)
+                    .replace("/Setup { }", &format!("/Setup {{ {part} }}"));
+            }
+            let json = run(&format!("part_end_{name}_{step}"), &src, &[]);
+            let warnings = warned(&json);
+            assert_eq!(warnings.len(), frames.len(), "{name} {step}: {json}");
+            for (w, k) in warnings.iter().zip(frames) {
+                assert!(
+                    w.starts_with(&format!("blank frame [{k}] "))
+                        && w.contains(
+                            "where the transition into storyboard beat /b of component /part ends, at "
+                        ),
+                    "{name} {step}: {warnings:?}"
+                );
+            }
+            assert_eq!(
+                json["beat_scan"]["transition_ends"], ends,
+                "{name} {step}: {json}"
+            );
+        }
+    }
+    // Over before its transition ends: past the film's end there is no look,
+    // and where the film goes on without it nothing is said.
+    let shown = "/scene { 0 2 { /part << >> place } during now 2 ge { still } if } def";
+    for (name, seconds, scene, ends) in [
+        ("short", "2.9", "/scene { /part << >> place } def", 0),
+        ("gone", "6", shown, 1),
+    ] {
+        let src = gap_in_a_part(seconds, false, scene);
+        let json = run(&format!("part_end_{name}"), &src, &[]);
+        assert_eq!(warned(&json), Vec::<String>::new(), "{name}: {json}");
+        assert_eq!(json["beat_scan"]["transition_ends"], ends, "{name}: {json}");
+    }
+    // Held for more frames than are kept, in a film that draws them all, and
+    // drawn past the component's own length.
+    let run_on = "/scene { /part << /After /run >> place } def";
+    let waits = "/scene { /part << /At 40 /Before /hold >> place } def";
+    for (name, seconds, scene, length, frame) in [
+        ("run", "5.5", run_on, "/Duration 2.5", 90),
+        ("waits", "45.5", waits, "/Duration 5.5", 1290),
+    ] {
+        let src = gap_in_a_part(seconds, false, scene)
+            .replace(
+                "/part << /Size [640 360] /Duration 5.5",
+                &format!("/part << /Size [640 360] {length}"),
+            )
+            .replace("/FPS 30", "/FPS 30 /Persist true");
+        let json = run(&format!("part_end_{name}"), &src, &["--sweep", "0"]);
+        let warnings = warned(&json);
+        assert_eq!(warnings.len(), 1, "{name}: {json}");
+        assert!(
+            warnings[0].starts_with(&format!("blank frame [{frame}] ")),
+            "{name}: {warnings:?}"
+        );
+    }
+    // First drawn after its transition has ended: a pure movie goes back to
+    // the end, one with history cannot and says so.
+    for step in [false, true] {
+        let scene = "/scene { now 2.6 lt { still } { /part << >> place } ifelse } def";
+        // Samples every 1.1 s: 3.3 s is the first that draws it.
+        let src = gap_in_a_part("5.5", step, scene);
+        let json = run(
+            &format!("part_end_late_{step}"),
+            &src,
+            &["--count", "6", "--sweep", "0"],
+        );
+        assert_eq!(json["beat_scan"]["transition_ends"], 1, "{json}");
+        assert_eq!(json["beat_scan"]["ends_skipped"], u64::from(step), "{json}");
+        assert_eq!(warned(&json).len(), usize::from(!step), "{json}");
+        assert_eq!(
+            strings(&json, "notes").iter().any(|n| n.starts_with(
+                "1 of the components' transitions ended before the first sampled frame that drew its component"
+            )),
+            step,
+            "{json}"
+        );
+    }
+    // Declared, it is a dip.
+    let src = gap_in_a_part("5.5", false, "/scene { /part << >> place } def")
+        .replace("/FPS 30", "/FPS 30 /Cuts [3]");
+    assert_eq!(check("part_end_dip", &src, &[]), Vec::<String>::new());
+}
+
 /// Slow frames: the ends of a storyboard's transitions and of a reel's take
 /// what the beat starts leave of one limit, and one note counts them.
 #[test]

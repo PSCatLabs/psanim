@@ -779,6 +779,38 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_int(c.story_ids);
         Ok(())
     });
+    // - .beatnote -    in `.beatplay`: keep where the transition into the beat
+    //                  bp-n ends, for `psanim check`, when a placed component's
+    //                  storyboard has it. A render leaves this off.
+    reg(interp, ctx, ".beatnote", |i, ctx| {
+        if !ctx.borrow().notes_parts() {
+            return Ok(());
+        }
+        let name = |v: Option<Value>| match v {
+            Some(Value::Name(n)) => Some(n),
+            _ => None,
+        };
+        // bp-x's /in: [start end length /kind id /from /to].
+        let into = i.lookup("bp-x").and_then(|x| x.get("in").cloned());
+        let Some(Value::Array(into)) = into else {
+            return Ok(());
+        };
+        let at = |k: usize| into.get(k).and_then(Value::as_f64);
+        if let (Some(start), Some(end), Some(beat), Some(part)) = (
+            at(0),
+            at(1),
+            name(i.lookup("bp-n")),
+            name(i.lookup(".instwho")),
+        ) {
+            ctx.borrow_mut().note_part_end(crate::ctx::PartEnd {
+                end,
+                length: end - start,
+                beat,
+                part,
+            });
+        }
+        Ok(())
+    });
     // /from /to /kind id outgoing? .beatside -    a side of a transition
     // between beats is about to be drawn. The incoming side must be drawn
     // over the outgoing one, so drawing the outgoing side when this frame

@@ -57,7 +57,7 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   a film with `psanim bench`.
 - `check` samples 16 frames, and the frames around each storyboard beat
   start, each `reel` clip start and the end of each transition between
-  either, so a blank frame where one beat or clip ends and the next has not
+  either (in a placed component's own storyboard too), so a blank frame where one beat or clip ends and the next has not
   begun is a warning (declare an intended dip with `/Cuts [t]`). A beat with no transition into it is a cut the
   storyboard means: not reported. A blank between sections that are
   neither, or an error in a branch taken only at t = 31, needs

@@ -33,6 +33,25 @@ pub(crate) struct ReelEnd {
     pub clip: String,
 }
 
+/// The end of a transition in the storyboard of a placed component, at `end`
+/// on the movie's clock: how long it is, the beat it leads into, and the
+/// component's name (`/film`).
+#[derive(Clone, Debug)]
+pub(crate) struct PartEnd {
+    pub end: f64,
+    pub length: f64,
+    pub beat: String,
+    pub part: String,
+}
+
+/// What a placement of a component last gave for a beat of it: the end, the
+/// first frame that gave it, and the last moment that drew the placement.
+struct PartClock {
+    last: PartEnd,
+    frame: i64,
+    moment: u64,
+}
+
 impl TimeScope {
     /// A scope whose loop is its window, on the movie's clock.
     pub fn window(t: f64, dur: f64) -> Self {
@@ -229,6 +248,12 @@ pub(crate) struct Ctx {
     /// Where the transitions in those reels end, on the same clock and
     /// under the same condition.
     pub reel_ends: Vec<ReelEnd>,
+    /// Where the transitions of a placed component's own storyboard end, in
+    /// the same way, and the clocks they were read on.
+    pub part_ends: Vec<PartEnd>,
+    part_clocks: Vec<PartClock>,
+    /// Counts the moments drawn, for [`PartClock::moment`].
+    part_moment: u64,
     pub record_joins: bool,
     /// Keys where a `keyframes` track stops dead, when
     /// [`Ctx::record_stops`] is on (`psanim check`), each once.
@@ -450,6 +475,9 @@ impl Ctx {
             measured_reels: Vec::new(),
             reel_joins: Vec::new(),
             reel_ends: Vec::new(),
+            part_ends: Vec::new(),
+            part_clocks: Vec::new(),
+            part_moment: 0,
             record_joins: false,
             key_stops: Vec::new(),
             near_params: Vec::new(),
@@ -805,10 +833,63 @@ impl Ctx {
         }
     }
 
+    /// Whether a component's beats are to be noted ([`Ctx::note_part_end`]):
+    /// only for `psanim check`, and only in a frame.
+    pub fn notes_parts(&self) -> bool {
+        self.record_joins && self.running == Running::Frame && !self.comps.is_empty()
+    }
+
+    /// The innermost component drew a beat its storyboard leads into with a
+    /// transition: `e`, its end on the component's own clock. It counts once
+    /// a placement's clock is at the same offset from the movie's in two
+    /// frames running that draw it. A placement is told by its turn among
+    /// those of the frame, so that two whose clocks run at another speed do
+    /// not vouch for each other, and a held clock takes no more room than
+    /// its last offset.
+    pub fn note_part_end(&mut self, e: PartEnd) {
+        let Some(comp) = self.comps.last() else {
+            return;
+        };
+        let end = self.global_t - comp.t + e.end;
+        if !end.is_finite() {
+            return;
+        }
+        let e = PartEnd { end, ..e };
+        let (frame, moment) = (self.frame, self.part_moment);
+        let near = |a: &PartEnd| (a.end - end).abs() < 1e-6;
+        let slot = self
+            .part_clocks
+            .iter_mut()
+            .find(|c| c.moment != moment && c.last.beat == e.beat && c.last.part == e.part);
+        let Some(c) = slot else {
+            if self.part_clocks.len() < 512 {
+                self.part_clocks.push(PartClock {
+                    last: e,
+                    frame,
+                    moment,
+                });
+            }
+            return;
+        };
+        c.moment = moment;
+        if !near(&c.last) {
+            (c.last, c.frame) = (e, frame);
+        } else if c.frame != frame
+            && self.part_ends.len() < 256
+            && !self
+                .part_ends
+                .iter()
+                .any(|a| near(a) && a.beat == e.beat && a.part == e.part)
+        {
+            self.part_ends.push(e);
+        }
+    }
+
     /// Start a moment: global time `t`, the scope stack holding just the
     /// movie's own window.
     pub fn begin_moment(&mut self, frame: i64, t: f64, dt: f64) {
         self.frame = frame;
+        self.part_moment += 1;
         self.global_t = t;
         self.dt = dt;
         self.step = frame;

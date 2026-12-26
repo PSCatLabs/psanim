@@ -1077,20 +1077,28 @@ starts were looked at; `--json` has it as `beat_scan` (`beats`, `skipped`,
 **Around the ends of transitions.** A transition into a beat starts where
 the beat does and ends where the beat before it ends, away from any beat's
 start; a `reel`'s own (`[dur /transition]` in its list) ends inside the clip
-it leads into. A body timed from there (a `during` for the length of the
-transition, an `after` that comes a frame late) can leave its gap on that
-frame, so `check` renders the five frames around the end of each transition
-as well, a storyboard's and a reel's (at most 64 in all; one on a beat
-start's frame, or on another's end, is looked at there, and one that ends
-where the next clip starts, at that start), and warns in the same way, naming
-the beat or the clip (`/name`, or its place in the reel) the transition goes
-into. These looks share the beat starts' 2 seconds and go last: one is left
-out when the time left is needed for the beat starts still to come, and a
-note says how many were. The summary line counts them, and `beat_scan` has
-them as `transition_ends` and `ends_skipped`. A reel's are learnt from the
-frames, as its clip starts are (next), so a movie with history misses one
-before the first sampled frame that draws the reel, and a note says so. A
-gap of one or two frames is found; a longer one needs `--all`.
+it leads into; one in the storyboard of a placed component does as the
+film's own does, at that time of the component's clock. A body timed from
+there (a `during` for the length of the transition, an `after` that comes a
+frame late) can leave its gap on that frame, so `check` renders the five frames around the end of each transition
+as well, a storyboard's, a reel's and a placed component's (at most 64 in
+all; one on a beat start's frame, or on another's end, is looked at there,
+and one that ends where a reel's next clip starts, at that start), and warns
+in the same way, naming the beat, the clip (`/name`, or its place in the
+reel) or the beat and its component the transition goes into. These looks
+share the beat starts' 2 seconds and go last: one is left out when the time
+left is needed for the beat starts still to come, and a note says how many
+were. The summary line counts them, and `beat_scan` has
+them as `transition_ends` and `ends_skipped`. A reel's and a component's are
+learnt from the frames, as a reel's clip starts are (next), so a movie with
+history misses one before the first sampled frame that draws the reel or
+the component, and a note says so. A component's are found once two of the
+frames drawn show it, with its clock at the movie's pace. So one on screen
+for less than the distance between two samples can be missed (`--count N`
+takes more of them), and one placed with a `/Speed` other than 1 always is.
+The starts of a component's beats that have no transition are not looked at.
+Use `--all` for those. A gap of one or two frames is found; a longer one
+needs `--all`.
 
 **Around the reel clip starts.** A `reel`'s clips meet in the same way, and
 a clip whose procedure draws nothing for its first frame or two leaves a

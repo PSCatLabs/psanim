@@ -2917,3 +2917,53 @@ fn reel_transitions_are_listed_with_their_ends() {
     let meet = "[2 /one] [0.5 /dissolve] [1 /two] [0.5 /dissolve] [2 { one }]";
     assert_eq!(ends(meet, "20"), [(3.5, 0.5, "3".to_string())]);
 }
+
+/// Those in the storyboard of a placed component too, in the movie's time:
+/// not one of the movie's own storyboard, nor of a component whose clock is
+/// held or runs at another speed. Recording changes no pixel.
+#[test]
+fn component_transitions_are_listed_with_their_ends() {
+    let ends = |opts: &str| {
+        let source = format!(
+            "[ /x 3 [1 /dissolve] /y 18 ] storyboard
+            << /Size [64 48] /Duration 20 /FPS 10 >> animation
+            /part << /Size [64 48] /Duration 8
+              /Setup {{ [ /one 2 [0.5 /dissolve] /two 3 [1 /wipe-left] /three 4.5 ] storyboard }}
+              /Scene {{
+                /one {{ 1 setgray 0 0 now 9 mul 9 rectfill }} inbeat
+                /two {{ 0.5 setgray 9 9 now 9 mul 9 rectfill }} inbeat
+                /three {{ 0.7 setgray 9 20 now 9 mul 9 rectfill }} inbeat }} >> component
+            /scene {{ /x {{ }} inbeat /y {{ }} inbeat /part << {opts} >> place }} def"
+        );
+        let load = || Movie::load(&source, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        let (mut plain, mut m) = (load(), load());
+        m.set_join_check(true);
+        for k in [30, 31, 150, 151] {
+            let off = plain.render_frame(k).unwrap().premultiplied.to_vec();
+            assert!(off == m.render_frame(k).unwrap().premultiplied, "frame {k}");
+        }
+        assert!(plain.component_transitions().is_empty(), "off by default");
+        let round = |v: f64| (v * 1e6).round() / 1e6;
+        m.component_transitions()
+            .into_iter()
+            .map(|(end, length, beat, part)| (round(end), round(length), beat, part))
+            .collect::<Vec<_>>()
+    };
+    let at = |t: f64| {
+        [
+            (t + 2.0, 0.5, "two".to_string(), "part".to_string()),
+            (t + 4.5, 1.0, "three".to_string(), "part".to_string()),
+        ]
+    };
+    assert_eq!(ends("/At 0 /After /hold"), at(0.0));
+    assert_eq!(ends("/At 1 /After /hold"), at(1.0));
+    assert_eq!(ends("/After /loop"), [at(0.0), at(8.0)].concat());
+    assert_eq!(ends("/At 0 /Speed 2"), []);
+    // Two at another speed, a frame apart, do not vouch for each other.
+    assert_eq!(
+        ends("/At 0 /Speed 2 >> place /part << /At 0.05 /Speed 2"),
+        []
+    );
+    // The scene goes on past the component's length.
+    assert_eq!(ends("/At -9 /After /run"), at(-9.0));
+}

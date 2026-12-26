@@ -1850,11 +1850,13 @@ enum Job {
     Join(usize),
 }
 
-/// What a transition leads into, and when: a storyboard's beat, or a clip of
-/// a reel (its name, or its place in the reel).
+/// What a transition leads into, and when: a storyboard's beat, a clip of a
+/// reel (its name, or its place in the reel), or a beat of a placed
+/// component's own storyboard (and the component).
 enum Leads {
     Beat(String),
     Clip(String),
+    Part(String, String),
 }
 
 /// The end of a transition, in a storyboard or in a reel, where what it leads
@@ -1877,6 +1879,12 @@ fn end_warning(e: &End, blank: &[(u64, f64)], hint: &str) -> String {
     let (into, name, body, own) = match &e.into {
         Leads::Beat(n) => (
             format!("storyboard beat /{n}"),
+            format!("/{n}"),
+            "its `inbeat` body",
+            "the beat's",
+        ),
+        Leads::Part(n, part) => (
+            format!("storyboard beat /{n} of component /{part}"),
             format!("/{n}"),
             "its `inbeat` body",
             "the beat's",
@@ -2094,9 +2102,11 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     };
     // The new frames the looks timed by `beat_ms` drew.
     let mut look_frames = 0;
-    let mut ends_seen = 0;
-    let mut ends_passed = 0;
-    let mut ends_over = 0;
+    // Of a reel's ends and of a component's: how many were found so far,
+    // how many had passed, and how many were over the most looked at.
+    let mut ends_seen = [0; 2];
+    let mut ends_passed = [0; 2];
+    let mut ends_over = [0; 2];
     // Where a reel starts a clip, found as the frames that draw it are
     // rendered (`Movie::reel_joins`): the frame, the time it starts, and the
     // frames around it. A clip start on a beat start's frame is looked at
@@ -2283,9 +2293,21 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             jobs.push(Reverse((from, Job::Join(joins.len() - 1), from)));
         }
         joins_seen = found.len();
-        // And where their transitions end, as a storyboard's do.
-        let found = movie.reel_transitions();
-        for (t, length, clip) in found.iter().skip(ends_seen) {
+        // And where their transitions end, as a storyboard's do, and those
+        // of the storyboards inside placed components.
+        let (reels, parts) = (movie.reel_transitions(), movie.component_transitions());
+        let counts = [reels.len(), parts.len()];
+        let found = reels
+            .into_iter()
+            .skip(ends_seen[0])
+            .map(|(t, length, clip)| (0, t, length, Leads::Clip(clip)))
+            .chain(
+                parts
+                    .into_iter()
+                    .skip(ends_seen[1])
+                    .map(|(t, length, beat, part)| (1, t, length, Leads::Part(beat, part))),
+            );
+        for (of, t, length, into) in found {
             let f = (t * meta.fps - 1e-6).ceil().max(0.0) as u64;
             let new = looked_around(f)
                 && !beat_starts.iter().any(|(b, _)| *b == f)
@@ -2294,24 +2316,24 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 continue;
             }
             if ends.len() >= MAX_BEATS {
-                ends_over += 1;
+                ends_over[of] += 1;
                 continue;
             }
             let from = window_from(f);
             if meta.mode != psanim::Mode::Pure && from < at {
-                ends_passed += 1;
+                ends_passed[of] += 1;
                 continue;
             }
             jobs.push(Reverse((from, Job::End(ends.len()), from)));
             ends.push(End {
                 frame: f,
-                time: *t,
-                into: Leads::Clip(clip.clone()),
-                after: *length,
+                time: t,
+                into,
+                after: length,
                 frames: Vec::new(),
             });
         }
-        ends_seen = found.len();
+        ends_seen = counts;
     }
     // Pops anywhere else: a pure movie renders in any order, so a fixed
     // set of stretches of consecutive frames spread over it is scanned
@@ -2478,7 +2500,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         ));
     }
     // Those at a storyboard's transitions' ends, the clip starts', then those
-    // at the ends of a reel's transitions.
+    // at the ends of the transitions of a reel or a component's storyboard.
     let (story, reel): (Vec<&End>, Vec<&End>) =
         ends.iter().partition(|e| matches!(e.into, Leads::Beat(_)));
     let report_ends = |list: Vec<&End>, warnings: &mut Vec<String>, known: &mut Vec<u64>| {
@@ -2664,7 +2686,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         ));
     }
     let ends_skipped = ends.len() - ends_looked as usize;
-    let ends_found = ends.len() + ends_passed + ends_over;
+    let ends_found =
+        ends.len() + ends_passed.iter().sum::<usize>() + ends_over.iter().sum::<usize>();
     if ends_skipped > 0 {
         notes.push(format!(
             "frames this slow left the frames around {ends_skipped} of {} transition ends unchecked (they take what the beat starts leave of about {:.0} s); `--all` checks every frame",
@@ -2672,16 +2695,23 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             BEAT_BUDGET_MS / 1e3
         ));
     }
-    if ends_over > 0 {
-        notes.push(format!(
-            "there are more than {MAX_BEATS} transitions: the frames around the ends of {ends_over} more in the reels were not looked at; `--all` checks every frame"
-        ));
-    }
-    if ends_passed > 0 {
-        notes.push(format!(
-            "{ends_passed} of the reels' transitions ended before the first sampled frame that drew {}, and a movie with history cannot go back: not looked at; `--all` checks every frame",
-            if ends_passed == 1 { "its reel" } else { "their reels" }
-        ));
+    for (of, whose, one, many) in [
+        (0, "reels", "its reel", "their reels"),
+        (1, "components", "its component", "their components"),
+    ] {
+        if ends_over[of] > 0 {
+            notes.push(format!(
+                "there are more than {MAX_BEATS} transitions: the frames around the ends of {} more in the {whose} were not looked at; `--all` checks every frame",
+                ends_over[of]
+            ));
+        }
+        if ends_passed[of] > 0 {
+            notes.push(format!(
+                "{} of the {whose}' transitions ended before the first sampled frame that drew {}, and a movie with history cannot go back: not looked at; `--all` checks every frame",
+                ends_passed[of],
+                if ends_passed[of] == 1 { one } else { many }
+            ));
+        }
     }
     if joins_over > 0 {
         notes.push(format!(
