@@ -107,7 +107,7 @@ fn the_time_is_counted_to_the_years_first_midnight() {
     );
     near(&[live()], 9.0 * 3600.0, NEW_YEAR_2027, 3600.0);
     // A day after that midnight it counts to the next, from the first minute.
-    near(&[live()], DAY - 10.0, NEW_YEAR_2027, 82800.0);
+    near(&[live()], DAY - 10.0, NEW_YEAR_2027, 3600.0);
     near(&[live()], DAY + 600.0, NEW_YEAR_2027, 600.0 - 6.0 * DAY);
     // Other years begin on other days: 2028 on a Saturday, 2029 on a Monday
     // (its midnight is the week's own turn).
