@@ -354,7 +354,7 @@ mod tests {
                 sounding: Arc::default(),
                 steps: None,
             };
-            let f = Arc::new(Film::new(1, &mut m, source, o, made, stop, 0));
+            let f = Arc::new(Film::new(1, &mut m, source, Arc::new(o), made, stop, 0));
             tx.send(f.clone()).unwrap();
             f.serve(m);
         });
