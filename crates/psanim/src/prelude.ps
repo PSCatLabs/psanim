@@ -926,6 +926,7 @@ end
     bp-n beatspan /bp-e exch def /bp-s exch def
     /bp-x bp-n .beatx def
     /bp-t globaltime def
+    .beatnote                          % for `psanim check` alone
     % the body as plain `inbeat` or `frombeat` runs it
     bp-in { [ bp-s bp-e /bp-p load /during cvx ] } { [ bp-s /bp-p load /after cvx ] } ifelse cvx /bp-c exch def
     /bp-r null def
@@ -1108,6 +1109,7 @@ end
     dup /.isinst true put
     .compst /ids 2 copy get 1 add put
     dup /.instid .compst /ids get put    % which instance, for cachedlayer's key
+    dup /.instwho 3 index /who get put   % and its name, for `.beatnote`
     dup /.comps 8 dict put            % the components it defines are its own
     dup /.pls 4 dict put              % and so are its playlists
     dup /.pk << /used .pk /used get /cur 32 array /depth 0 /beats 1 dict /beatx 1 dict /storylen 0 /bpm 120 /track null >>

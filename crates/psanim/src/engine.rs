@@ -2184,6 +2184,19 @@ impl Movie {
             .collect()
     }
 
+    /// For `psanim check`: where the transitions in the storyboards of placed
+    /// components end, in the movie's time, each with its length, the beat it
+    /// leads into and the component's name, found as [`Movie::reel_joins`]
+    /// are. A component on a clock of another speed is not listed.
+    #[doc(hidden)]
+    pub fn component_transitions(&self) -> Vec<(f64, f64, String, String)> {
+        let c = self.ctx.borrow();
+        c.part_ends
+            .iter()
+            .map(|e| (e.end, e.length, e.beat.clone(), e.part.clone()))
+            .collect()
+    }
+
     /// The text the last frame drew, in drawing order, when
     /// [`Movie::set_text_check`] is on (empty otherwise): each string with
     /// its font, size and box in canvas units. For a stateful or persistent

@@ -33,6 +33,17 @@ pub(crate) struct ReelEnd {
     pub clip: String,
 }
 
+/// The end of a transition in the storyboard of a placed component, at `end`
+/// on the movie's clock: how long it is, the beat it leads into, and the
+/// component's name (`/film`).
+#[derive(Clone, Debug)]
+pub(crate) struct PartEnd {
+    pub end: f64,
+    pub length: f64,
+    pub beat: String,
+    pub part: String,
+}
+
 impl TimeScope {
     /// A scope whose loop is its window, on the movie's clock.
     pub fn window(t: f64, dur: f64) -> Self {
@@ -229,6 +240,10 @@ pub(crate) struct Ctx {
     /// Where the transitions in those reels end, on the same clock and
     /// under the same condition.
     pub reel_ends: Vec<ReelEnd>,
+    /// Where the transitions of a placed component's own storyboard end, in
+    /// the same way, and the clocks they were read on.
+    pub part_ends: Vec<PartEnd>,
+    part_clocks: Vec<(PartEnd, i64)>,
     pub record_joins: bool,
     /// Keys where a `keyframes` track stops dead, when
     /// [`Ctx::record_stops`] is on (`psanim check`), each once.
@@ -450,6 +465,8 @@ impl Ctx {
             measured_reels: Vec::new(),
             reel_joins: Vec::new(),
             reel_ends: Vec::new(),
+            part_ends: Vec::new(),
+            part_clocks: Vec::new(),
             record_joins: false,
             key_stops: Vec::new(),
             near_params: Vec::new(),
@@ -801,6 +818,42 @@ impl Ctx {
             None if self.reel_offsets.len() < 256 => {
                 self.reel_offsets.push((offset, starts, ends, self.frame));
             }
+            None => {}
+        }
+    }
+
+    /// Whether a component's beats are to be noted ([`Ctx::note_part_end`]):
+    /// only for `psanim check`, and only in a frame.
+    pub fn notes_parts(&self) -> bool {
+        self.record_joins && self.running == Running::Frame && !self.comps.is_empty()
+    }
+
+    /// The innermost component drew a beat its storyboard leads into with a
+    /// transition: `e`, its end on the component's own clock. As for a reel
+    /// ([`Ctx::note_reel_joins`]), it counts once two frames have found that
+    /// clock at one offset from the movie's.
+    pub fn note_part_end(&mut self, e: PartEnd) {
+        let Some(comp) = self.comps.last() else {
+            return;
+        };
+        let end = self.global_t - comp.t + e.end;
+        // One past the component's length is never drawn.
+        if !end.is_finite() || e.end + 1e-9 >= comp.dur {
+            return;
+        }
+        let e = PartEnd { end, ..e };
+        let same = |a: &PartEnd| (a.end - end).abs() < 1e-6 && a.beat == e.beat && a.part == e.part;
+        if self.part_ends.iter().any(same) {
+            return;
+        }
+        match self.part_clocks.iter().find(|(a, _)| same(a)) {
+            Some((_, frame)) if *frame != self.frame => {
+                if self.part_ends.len() < 256 {
+                    self.part_ends.push(e);
+                }
+            }
+            Some(_) => {}
+            None if self.part_clocks.len() < 1024 => self.part_clocks.push((e, self.frame)),
             None => {}
         }
     }
