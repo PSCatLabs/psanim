@@ -266,6 +266,11 @@ pub(crate) struct Ctx {
     /// in their place, each with that library (#820).
     pub replaced: std::collections::BTreeMap<String, String>,
     pub params_read: BTreeSet<String>,
+    /// What the interpreter said of the run that failed (its text in byte
+    /// fonts, its steps), taken before an error's report ran code of its own.
+    pub after_run: Option<(pscat::host::Utf8TextReport, u64)>,
+    /// The tempos set that are none, for `check` (#841).
+    pub tempos: crate::pace::Tempos,
     /// Pairs of names compared for it so far (`options::MOST_PAIRS`).
     pub near_pairs: usize,
     pub record_stops: bool,
@@ -341,8 +346,9 @@ pub(crate) struct Ctx {
     /// the names `.libshield` hides from `bind` while a file loads.
     pub natives: Vec<std::rc::Rc<str>>,
     /// How many `run`s are loading a file now (see the prelude's `run`).
-    /// An error inside one can leave it counting; the only effect is that a
-    /// later `bind` hides psanim's operators too, as a library's does.
+    /// An error inside one can leave it counting, unless a word that
+    /// unwinds is around it (`.motionunwind`); the only effect is that a later
+    /// `bind` hides psanim's operators too, as a library's does.
     pub lib_runs: u32,
 }
 
@@ -463,6 +469,8 @@ impl Ctx {
             sounding: None,
             step_settled: false,
             params_seen: BTreeMap::new(),
+            after_run: None,
+            tempos: Default::default(),
             comps: Vec::new(),
             particles: Vec::new(),
             gust_work: 0.0,

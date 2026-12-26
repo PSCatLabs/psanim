@@ -1596,6 +1596,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     reg(interp, ctx, "sincelast", |i, ctx| {
+        if i.operand_count() == 0 {
+            return Err(PsError::StackUnderflow);
+        }
         let Ok(times) = i.pop_numbers() else {
             return fail(
                 ctx,
@@ -2764,6 +2767,27 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let c = ctx.borrow();
         c.silent.note(&probe, &c.signals, false);
         push_answer(i, c.ask(probe))
+    });
+    // bpm who .temponote -   the tempo in force in the component who, or in
+    //                        the movie (null), when setup ends: kept for
+    //                        `check` if it is none
+    reg(interp, ctx, ".temponote", |i, ctx| {
+        let who = match i.pop_value()? {
+            Value::Null => String::new(),
+            v => crate::engine::short_repr(&v),
+        };
+        let v = i.pop_value()?;
+        ctx.borrow_mut().tempos.note(who, &v);
+        Ok(())
+    });
+    // bpm .tempook bpm       the tempo about to be used, if it is a number
+    reg(interp, ctx, ".tempook", |i, ctx| {
+        let v = i.pop_value()?;
+        i.push_value(&v)?;
+        if v.as_f64().is_some() {
+            return Ok(());
+        }
+        crate::options::fail_as(ctx, "tempo", PsError::Typecheck, crate::pace::no_tempo(&v))
     });
     // /name bpm .trackcount -> n    countnow, kick and one counts on an event
     // track (/name tempo); bpm is the tempo where the track does not say.
