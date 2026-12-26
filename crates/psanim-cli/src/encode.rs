@@ -360,10 +360,11 @@ pub struct Soundtrack {
 const FADE: f64 = 0.05;
 
 impl Soundtrack {
-    /// The file's length in seconds, from `ffprobe`. `Err(Ok(..))` when the
+    /// The file's length in seconds, from `ffprobe`, or counted where its
+    /// header has none (polling `stopped`, Ctrl-C). `Err(Ok(..))` when the
     /// file holds no audio it can read (the caller's mistake);
     /// `Err(Err(..))` when ffprobe itself cannot run (the machine's).
-    pub fn probe(path: &Path) -> Result<f64, Result<String, String>> {
+    pub fn probe(path: &Path, stopped: &dyn Fn() -> bool) -> Result<f64, Result<String, String>> {
         let out = Command::new("ffprobe")
             .args(["-v", "error", "-select_streams", "a:0"])
             .args([
@@ -398,15 +399,28 @@ impl Soundtrack {
         // The container's length counts from its own zero; the sound starts
         // at the audio stream's start time.
         let start = field("start_time=").unwrap_or(0.0).max(0.0);
-        field("duration=")
-            .filter(|d| *d >= 0.0)
-            .map(|d| (d - start).max(0.0))
-            .ok_or_else(|| {
+        if let Some(d) = field("duration=").filter(|d| *d >= 0.0) {
+            return Ok((d - start).max(0.0));
+        }
+        // A file written as it was made (a browser's recording, a pipe)
+        // does not say: its samples are counted (#818).
+        const RATE: u32 = 48_000;
+        let mut samples = 0usize;
+        decode_blocks(path, 1, RATE, 1e7, stopped, &mut |block| {
+            samples += block.len();
+            true
+        })
+        .map_err(|e| {
+            if stopped() {
+                Err(e)
+            } else {
                 Ok(format!(
-                    "--audio: cannot tell how long {} is",
+                    "--audio: cannot tell how long {} is: {e}",
                     path.display()
                 ))
-            })
+            }
+        })?;
+        Ok(samples as f64 / f64::from(RATE))
     }
 
     /// Whether the file runs past the end of the render, so it is cut there
@@ -569,7 +583,9 @@ pub fn decode_mono(
 /// [`decode_mono`] of a file with `channels` channels, given to `take` as
 /// ffmpeg writes it, in blocks of any length: the sound is never all in
 /// memory. Once `take` says no (false), ffmpeg is stopped and this is an
-/// error; so is an ffmpeg that fails after some of the blocks.
+/// error; so is an ffmpeg that fails after some of the blocks. Time counts
+/// from the file's first sample, whatever its container starts it at (as
+/// in [`Soundtrack::filter_on`]): `max_seconds` of sound are read (#818).
 pub fn decode_blocks(
     path: &Path,
     channels: u32,
@@ -581,7 +597,8 @@ pub fn decode_blocks(
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(path)
-        .args(["-map", "0:a:0", "-t", &max_seconds.to_string()])
+        .args(["-map", "0:a:0", "-af", "asetpts=PTS-STARTPTS"])
+        .args(["-t", &max_seconds.to_string()])
         .args(["-f", "f32le", "-ac", &channels.to_string()])
         .args(["-ar", &rate.to_string(), "-"]);
     let interrupted = || format!("interrupted while ffmpeg read {}", path.display());

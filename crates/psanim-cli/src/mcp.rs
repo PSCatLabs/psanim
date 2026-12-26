@@ -1227,12 +1227,14 @@ fn capture(mut r: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
 }
 
 /// Run `psanim <args>` in `cwd`, feeding `stdin`, until it exits, the
-/// deadline passes or `cancel` is raised (both kill it).
+/// deadline passes or `cancel` is raised (both kill it). Its temporary
+/// files are in `scratch`, so those of one killed go with that (#818).
 fn run_child(
     cfg: &Config,
     args: &[String],
     stdin: Option<&[u8]>,
     cwd: &Path,
+    scratch: &Path,
     cancel: &AtomicBool,
     limit: Duration,
 ) -> Result<ChildOut, ToolError> {
@@ -1243,6 +1245,9 @@ fn run_child(
     let mut child = cmd
         .args(args)
         .current_dir(cwd)
+        .env("TMPDIR", scratch)
+        .env("TMP", scratch)
+        .env("TEMP", scratch)
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
@@ -1351,6 +1356,7 @@ fn run_json(
         &args,
         prog.stdin.as_deref(),
         child_cwd(cfg, scratch),
+        scratch,
         cancel,
         limit,
     )?)
@@ -1408,7 +1414,15 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // What a killed child had open may be held a moment longer (Windows).
+        for _ in 0..20 {
+            match std::fs::remove_dir_all(&self.0) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => break,
+            }
+        }
     }
 }
 
@@ -1802,7 +1816,7 @@ fn api(cfg: &Config, args: &Value, cancel: &AtomicBool) -> Result<Value, ToolErr
         cli.push("--json".into());
     }
     let scratch = Scratch::new()?;
-    let out = run_child(cfg, &cli, None, &scratch.0, cancel, cfg.timeout)?;
+    let out = run_child(cfg, &cli, None, &scratch.0, &scratch.0, cancel, cfg.timeout)?;
     let body = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.code != Some(0) {
         let msg = if body.trim().is_empty() {

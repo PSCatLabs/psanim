@@ -312,7 +312,8 @@ psanim info film.ps --audio song.ogg                                   # prints 
   -9, reached -12.0 LUFS after three passes (and its MP4's true peak
   went to +1.0 dBTP, which is warned about too). It is
   off unless asked for (D6 in #189): `-14` is the usual figure for
-  streaming. A silent film is left as it is. A loudness is the whole
+  streaming. A film that is silent, or too quiet or
+  too short to have a loudness, is left as it is, with a warning. A loudness is the whole
   film's, so the mix and what `loudnorm` makes of it go through files in
   the system's temporary directory, removed when the render ends: 1.4 GB
   for each hour of film and each file, and at most three files at once.
@@ -869,8 +870,10 @@ become shorter goes to its last frame. Ctrl-C ends it.
   printed are at the top right; `check` still looks for the rest.
 - **The sound** is the one `render` would mix: `--audio` with
   `--audio-offset` and `--audio-gain`, and the declaration's `/Cues`
-  (`--sounds`, `--no-sounds`). The picture follows its clock. A soundtrack
-  needs ffmpeg, as for `render`: without it a WAV file's film plays silent
+  (`--sounds`, `--no-sounds`). The picture follows its clock. A
+  soundtrack always plays through the mix's limiter here, at -1 dBFS at
+  most: a `render` with no sounds, `--audio-gain` or `--loudness` leaves a
+  louder one as it is. It needs ffmpeg, as for `render`: without it a WAV file's film plays silent
   and the page says why, and another format is an error. A film over 20
   minutes long plays silent too.
 - **What a step sounds** (`sound`) is played as the film comes to it, where
@@ -883,7 +886,8 @@ become shorter goes to its last frame. Ctrl-C ends it.
   another as in the film, about a quarter of a second late at most; at the
   film's end it waits for the last ones before it starts again. Only when
   the page was held up for half a second or more, or was out of sight, are
-  the sounds it missed left out. At most 32 ring at once.
+  the sounds it missed left out. At most 32 ring at once,
+  each for as long as the film has left, as in a `render`.
   `render` turns the mix down where it would clip, and the page does not:
   many loud sounds at once may crackle here and not in the film. A name
   that nothing is called stops a `render`; here it is a warning.
