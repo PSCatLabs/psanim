@@ -20,6 +20,8 @@ use psanim::sound::{Cue, Sound, SoundOpts, Sounds};
 use psanim::voice::{self, VoiceOptions};
 use serde_json::json;
 
+use crate::encode::Soundtrack;
+
 /// The mix's sample rate: Opus's own, and AAC's usual one.
 pub const RATE: u32 = 48_000;
 
@@ -30,9 +32,11 @@ pub const CEILING: f32 = voice::PEAK as f32;
 /// What the mix says when Ctrl-C stops it (#576).
 const INTERRUPTED: &str = "interrupted while the sounds were mixed";
 
-/// How many samples the limiter goes between looks at Ctrl-C: about a
-/// second and a half at 48 kHz.
-const POLL: usize = 1 << 16;
+/// How many frames are mixed at a time: about five and a half seconds,
+/// 2 MB. A sound lasts at most ten ([`voice::MAX_SECONDS`],
+/// [`FILE_SECONDS`]), so one the full cache lost ([`CACHE_SAMPLES`]) is
+/// made again at most twice.
+const BLOCK: usize = 1 << 18;
 
 /// How fast the limiter turns down before a peak, in seconds.
 const ATTACK: f64 = 0.005;
@@ -433,64 +437,185 @@ impl Mix {
             .join(", ")
     }
 
-    /// The mix, `seconds` long: interleaved stereo at [`RATE`], the
-    /// sounds over `bed` (the soundtrack, interleaved stereo at the same
-    /// rate, padded or cut to the length), then limited to [`CEILING`]. A
-    /// sound still playing at the end fades out over its last 50 ms.
-    /// Polls `stopped` (Ctrl-C) as it goes, and stops once it is up (#576).
-    pub fn render(
+    /// The mix, `seconds` long, given to `sink` a part at a time:
+    /// interleaved stereo at [`RATE`], the sounds over `bed` (the
+    /// soundtrack, padded or cut to the length), then limited to
+    /// [`CEILING`]. A sound still playing at the end fades out over its
+    /// last 50 ms. Neither the soundtrack nor the mix is ever all in
+    /// memory (#704). Polls `stopped` (Ctrl-C) as it goes, and stops once
+    /// it is up (#576), or once `sink` says no.
+    pub fn stream(
         &self,
         seconds: f64,
-        bed: Option<Vec<f32>>,
+        bed: Option<&Soundtrack>,
         stopped: &dyn Fn() -> bool,
-    ) -> Result<Vec<f32>, String> {
-        let n = (seconds * f64::from(RATE)).round().max(0.0) as usize;
-        let mut out = bed.unwrap_or_default();
-        out.resize(2 * n, 0.0);
-        let fade = ((FADE * f64::from(RATE)).round() as usize).clamp(1, n.max(1));
-        // Waveforms made once for each name and options, made as they are
-        // needed, the cache bounded (`CACHE_SAMPLES`).
-        let mut made: HashMap<Key, Vec<f32>> = HashMap::new();
-        let mut held = 0usize;
-        for p in &self.placed {
+        sink: &mut Sink,
+    ) -> Result<(), String> {
+        let mut mixer = Mixer::new(self, frames(seconds), BLOCK);
+        if let Some(bed) = bed {
+            bed.stream(RATE, stopped, &mut |x| mixer.bed(x, stopped, sink))?;
+        }
+        mixer.finish(stopped, sink)
+    }
+}
+
+/// Where a mix goes, a part at a time: interleaved stereo at [`RATE`].
+pub type Sink<'a> = dyn FnMut(&[f32]) -> Result<(), String> + 'a;
+
+/// What gives a whole mix to a [`Sink`].
+pub type Feed<'a> = dyn FnMut(&mut Sink) -> Result<(), String> + 'a;
+
+/// How many frames (one sample a side) a mix `seconds` long has.
+pub fn frames(seconds: f64) -> usize {
+    (seconds * f64::from(RATE)).round().max(0.0) as usize
+}
+
+/// [`Mix::stream`]'s state: the block being filled, and what the next
+/// ones need of the past.
+///
+/// The samples do not depend on where the blocks end. A float sum does
+/// depend on its order, so in each block every sample is the bed's, then
+/// each sound's in the order they were placed, and the limiter carries
+/// its state from block to block.
+struct Mixer<'a> {
+    mix: &'a Mix,
+    /// The mix's length, and a block's, in frames.
+    frames: usize,
+    block: usize,
+    fade: usize,
+    /// The sounds not reached yet, last first: the frame each starts at
+    /// and its place in `mix.placed`.
+    coming: Vec<(usize, usize)>,
+    /// The sounds reached and not over: place in `mix.placed`, first frame.
+    sounding: Vec<(usize, usize)>,
+    /// Waveforms made once for each name and options, made as they are
+    /// needed, the cache bounded ([`CACHE_SAMPLES`]).
+    made: HashMap<Key, Vec<f32>>,
+    held: usize,
+    /// Frames mixed so far: where `buf` starts.
+    at: usize,
+    /// The block being filled, the bed's samples in it so far.
+    buf: Vec<f32>,
+    limiter: Limiter,
+    /// What the limiter let go of the last block.
+    out: Vec<f32>,
+}
+
+impl<'a> Mixer<'a> {
+    fn new(mix: &'a Mix, frames: usize, block: usize) -> Mixer<'a> {
+        let mut coming: Vec<(usize, usize)> = mix
+            .placed
+            .iter()
+            .enumerate()
+            .map(|(k, p)| ((p.at * f64::from(RATE)).round() as usize, k))
+            .filter(|(first, _)| *first < frames)
+            .collect();
+        coming.sort_unstable_by(|a, b| b.cmp(a));
+        Mixer {
+            mix,
+            frames,
+            block,
+            fade: ((FADE * f64::from(RATE)).round() as usize).clamp(1, frames.max(1)),
+            coming,
+            sounding: Vec::new(),
+            made: HashMap::new(),
+            held: 0,
+            at: 0,
+            buf: Vec::new(),
+            limiter: Limiter::new(CEILING, RATE),
+            out: Vec::new(),
+        }
+    }
+
+    /// How many samples the block being filled has when it is full: none
+    /// once the mix is as long as it should be.
+    fn full(&self) -> usize {
+        2 * self.block.min(self.frames - self.at)
+    }
+
+    /// The bed's next samples. Those past the mix's end are left out.
+    fn bed(
+        &mut self,
+        mut samples: &[f32],
+        stopped: &dyn Fn() -> bool,
+        sink: &mut Sink,
+    ) -> Result<(), String> {
+        while !samples.is_empty() && self.full() > 0 {
+            let room = self.full() - self.buf.len();
+            let (now, later) = samples.split_at(room.min(samples.len()));
+            self.buf.extend_from_slice(now);
+            samples = later;
+            if now.len() == room {
+                self.flush(stopped, sink)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The rest of the mix, once the bed has ended.
+    fn finish(mut self, stopped: &dyn Fn() -> bool, sink: &mut Sink) -> Result<(), String> {
+        while self.full() > 0 {
+            self.buf.resize(self.full(), 0.0);
+            self.flush(stopped, sink)?;
+        }
+        self.limiter.finish(&mut self.out);
+        sink(&self.out)
+    }
+
+    /// Add the sounds to the full block, limit it, and give it on.
+    fn flush(&mut self, stopped: &dyn Fn() -> bool, sink: &mut Sink) -> Result<(), String> {
+        if stopped() {
+            return Err(INTERRUPTED.into());
+        }
+        let (mix, n, fade) = (self.mix, self.frames, self.fade);
+        let (start, end) = (self.at, self.at + self.buf.len() / 2);
+        while let Some((first, k)) = self.coming.pop_if(|(first, _)| *first < end) {
+            self.sounding.push((k, first));
+        }
+        // In the order they were placed, whenever each began.
+        self.sounding.sort_unstable();
+        for (k, first) in std::mem::take(&mut self.sounding) {
             if stopped() {
                 return Err(INTERRUPTED.into());
             }
-            let first = (p.at * f64::from(RATE)).round() as usize;
-            if first >= n {
-                continue;
-            }
-            let file = self.files.get(&p.name);
-            if file.is_none() && self.map.entries.contains_key(&p.name) {
+            let p = &mix.placed[k];
+            let file = mix.files.get(&p.name);
+            if file.is_none() && mix.map.entries.contains_key(&p.name) {
                 return Err(format!("/{}: its file was not read", p.name));
             }
-            let k = key(&p.name, &p.opts);
-            if file.is_none() && !made.contains_key(&k) {
+            let key = key(&p.name, &p.opts);
+            if file.is_none() && !self.made.contains_key(&key) {
                 let samples = synthesize(&p.name, &p.opts, RATE)?;
-                if held + samples.len() > CACHE_SAMPLES {
-                    made.clear();
-                    held = 0;
+                if self.held + samples.len() > CACHE_SAMPLES {
+                    self.made.clear();
+                    self.held = 0;
                 }
-                held += samples.len();
-                made.insert(k.clone(), samples);
+                self.held += samples.len();
+                self.made.insert(key.clone(), samples);
             }
-            let s = file.unwrap_or_else(|| &made[&k]);
-            let cut = first + s.len() > n;
+            let s = file.unwrap_or_else(|| &self.made[&key]);
+            let over = first + s.len();
+            let cut = over > n;
             let gain = p.opts.gain.unwrap_or(1.0);
             let (left, right) = pan_gains(p.opts.pan.unwrap_or(0.0));
             let (left, right) = (left * gain, right * gain);
-            for (i, &v) in s.iter().take(n - first).enumerate() {
-                let at = first + i;
-                let mut v = f64::from(v);
+            for at in first.max(start)..over.min(end) {
+                let mut v = f64::from(s[at - first]);
                 if cut && at >= n - fade {
                     v *= (n - at) as f64 / fade as f64;
                 }
-                out[2 * at] += (v * left) as f32;
-                out[2 * at + 1] += (v * right) as f32;
+                self.buf[2 * (at - start)] += (v * left) as f32;
+                self.buf[2 * (at - start) + 1] += (v * right) as f32;
+            }
+            if over > end {
+                self.sounding.push((k, first));
             }
         }
-        limit(&mut out, CEILING, RATE, stopped)?;
-        Ok(out)
+        self.out.clear();
+        self.limiter.push(&self.buf, &mut self.out);
+        self.buf.clear();
+        self.at = end;
+        sink(&self.out)
     }
 }
 
@@ -502,89 +627,159 @@ fn pan_gains(pan: f64) -> (f64, f64) {
     (voice::cos2pi(x), voice::sin2pi(x))
 }
 
-/// Turn the interleaved stereo `buf` down where it would pass `ceiling`,
-/// both channels by the same gain, and leave it alone elsewhere. Offline,
-/// so it looks ahead: the gain falls over [`ATTACK`] before a peak (the
-/// lowest gain any sample in the next `ATTACK` needs, averaged over the
-/// last `ATTACK`) and recovers over [`RELEASE`], never above what each
-/// sample needs, so no sample passes the ceiling. Polls `stopped` every
-/// [`POLL`] samples and stops once it is up.
-pub fn limit(
-    buf: &mut [f32],
+/// Turns interleaved stereo down where it would pass its ceiling, both
+/// channels by the same gain, and leaves it alone elsewhere. It holds back
+/// [`ATTACK`] of sound to look ahead: the gain falls over `ATTACK` before
+/// a peak (the lowest gain any sample in the next `ATTACK` needs, averaged
+/// over the last `ATTACK`) and recovers over [`RELEASE`], never above what
+/// each sample needs, so no sample passes the ceiling. What comes out does
+/// not depend on how the sound was cut up going in.
+struct Limiter {
     ceiling: f32,
-    rate: u32,
-    stopped: &dyn Fn() -> bool,
-) -> Result<(), String> {
-    let frames = buf.len() / 2;
-    let poll = |i: usize| -> Result<(), String> {
-        if i.is_multiple_of(POLL) && stopped() {
-            return Err(INTERRUPTED.into());
+    /// [`ATTACK`] in frames.
+    ahead: usize,
+    /// The part of the way back to 1 the gain goes in a frame.
+    release: f64,
+    /// Whether any sample yet was over the ceiling. Until one is, the gain
+    /// is 1 and the sound goes through as it is.
+    on: bool,
+    /// The sound held back while not `on`: at most `ahead` frames.
+    quiet: Vec<f32>,
+    /// The same once `on`, each frame with the gain it needs.
+    waiting: VecDeque<([f32; 2], f64)>,
+    /// Of the frames waiting, each that needs less than all after it: its
+    /// number and need, rising. The first is the lowest need ahead.
+    lowest: VecDeque<(usize, f64)>,
+    /// The lowest need ahead of each of the last `ahead + 1` frames given,
+    /// and their sum.
+    past: VecDeque<f64>,
+    sum: f64,
+    gain: f64,
+    /// Frames given out so far.
+    given: usize,
+}
+
+impl Limiter {
+    fn new(ceiling: f32, rate: u32) -> Limiter {
+        Limiter {
+            ceiling,
+            ahead: ((ATTACK * f64::from(rate)).round() as usize).max(1),
+            release: 1.0 / (RELEASE * f64::from(rate)),
+            on: false,
+            quiet: Vec::new(),
+            waiting: VecDeque::new(),
+            lowest: VecDeque::new(),
+            past: VecDeque::new(),
+            sum: 0.0,
+            gain: 1.0,
+            given: 0,
         }
-        Ok(())
-    };
-    let peak = |i: usize| buf[2 * i].abs().max(buf[2 * i + 1].abs());
-    if (0..frames).all(|i| peak(i) <= ceiling) {
-        return Ok(());
     }
-    let need: Vec<f64> = (0..frames)
-        .map(|i| {
-            poll(i)?;
-            let p = f64::from(peak(i));
-            Ok(if p > f64::from(ceiling) {
-                f64::from(ceiling) / p
-            } else {
-                1.0
-            })
-        })
-        .collect::<Result<_, String>>()?;
-    let a = ((ATTACK * f64::from(rate)).round() as usize).max(1);
-    // The lowest need in [i, i + a], by a deque of rising minima.
-    let mut ahead = vec![1.0; frames];
-    let mut q: VecDeque<usize> = VecDeque::new();
-    for j in (0..frames).rev() {
-        poll(j)?;
-        while q.back().is_some_and(|&k| need[k] >= need[j]) {
-            q.pop_back();
+
+    /// Take the sound's next frames, and put those that are ready on `out`.
+    fn push(&mut self, x: &[f32], out: &mut Vec<f32>) {
+        if !self.on {
+            if x.iter().all(|v| v.abs() <= self.ceiling) {
+                self.quiet.extend_from_slice(x);
+                let ready = self.quiet.len().saturating_sub(2 * self.ahead);
+                out.extend(self.quiet.drain(..ready));
+                self.given += ready / 2;
+                return;
+            }
+            // As if it had been on all along: nothing given needed less
+            // than 1, nor did anything it looked ahead to.
+            self.on = true;
+            let past = self.given.min(self.ahead + 1);
+            self.past.extend(std::iter::repeat_n(1.0, past));
+            self.sum = past as f64;
+            for f in std::mem::take(&mut self.quiet).as_chunks::<2>().0 {
+                self.take(*f, out);
+            }
         }
-        q.push_back(j);
-        while q.front().is_some_and(|&k| k > j + a) {
-            q.pop_front();
+        for f in x.as_chunks::<2>().0 {
+            self.take(*f, out);
         }
-        ahead[j] = need[q[0]];
     }
-    // Averaged over [i − a, i]: each term looks as far as i, so it is at
-    // most need[i], and so is their mean.
-    let release = 1.0 / (RELEASE * f64::from(rate));
-    let mut sum = 0.0;
-    let mut gain: f64 = 1.0;
-    for i in 0..frames {
-        poll(i)?;
-        sum += ahead[i];
+
+    /// The frames held back, at the sound's end.
+    fn finish(&mut self, out: &mut Vec<f32>) {
+        out.clear();
+        out.append(&mut self.quiet);
+        while !self.waiting.is_empty() {
+            self.give(out);
+        }
+    }
+
+    fn take(&mut self, f: [f32; 2], out: &mut Vec<f32>) {
+        let p = f64::from(f[0].abs().max(f[1].abs()));
+        let ceiling = f64::from(self.ceiling);
+        let need = if p > ceiling { ceiling / p } else { 1.0 };
+        while self.lowest.back().is_some_and(|(_, n)| *n >= need) {
+            self.lowest.pop_back();
+        }
+        self.lowest
+            .push_back((self.given + self.waiting.len(), need));
+        self.waiting.push_back((f, need));
+        if self.waiting.len() > self.ahead {
+            self.give(out);
+        }
+    }
+
+    /// Give out the first frame waiting: all it looks ahead to is there.
+    fn give(&mut self, out: &mut Vec<f32>) {
+        let Some((f, need)) = self.waiting.pop_front() else {
+            return;
+        };
+        let (i, a) = (self.given, self.ahead);
+        self.given += 1;
+        let (at, lowest) = self.lowest[0];
+        if at == i {
+            self.lowest.pop_front();
+        }
+        // Averaged over [i − a, i]: each term looks as far as i, so it is
+        // at most this frame's need, and so is their mean.
+        self.sum += lowest;
+        self.past.push_back(lowest);
         if i > a {
-            sum -= ahead[i - a - 1];
+            self.sum -= self.past.pop_front().unwrap_or(0.0);
         }
         // Near the start the window reaches before the track: those terms
         // count as 1 (nothing to turn down there).
         let terms = (i + 1).min(a + 1);
-        let mean = (sum + (a + 1 - terms) as f64) / (a + 1) as f64;
+        let mean = (self.sum + (a + 1 - terms) as f64) / (a + 1) as f64;
         // A short window's padding with 1 could lift the mean over a need
         // seen in it: never go above the sample's own need.
-        let attack = mean.min(need[i]);
-        gain = attack.min(gain + (1.0 - gain) * release);
-        if gain < 1.0 {
-            buf[2 * i] = (f64::from(buf[2 * i]) * gain) as f32;
-            buf[2 * i + 1] = (f64::from(buf[2 * i + 1]) * gain) as f32;
-        }
+        let attack = mean.min(need);
+        self.gain = attack.min(self.gain + (1.0 - self.gain) * self.release);
+        out.extend(f.map(|v| {
+            if self.gain < 1.0 {
+                (f64::from(v) * self.gain) as f32
+            } else {
+                v
+            }
+        }));
     }
-    Ok(())
 }
 
 /// A WAV file of 32-bit float samples: `channels` interleaved at `rate`.
 pub fn wav_f32(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
-    let data = (samples.len() * 4) as u32;
-    let mut b = Vec::with_capacity(58 + samples.len() * 4);
+    let mut b = wav_f32_head(samples.len(), channels, rate);
+    b.reserve(samples.len() * 4);
+    for s in samples {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    b
+}
+
+/// [`wav_f32`]'s bytes before its `samples` samples. A size over 4 GB
+/// (three hours of stereo) does not fit its 32 bits and is given as the
+/// most they hold, which ffmpeg reads as "to the end of the file".
+pub fn wav_f32_head(samples: usize, channels: u16, rate: u32) -> Vec<u8> {
+    let data = samples as u64 * 4;
+    let size = |n: u64| u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes();
+    let mut b = Vec::with_capacity(58);
     b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(50 + data).to_le_bytes());
+    b.extend_from_slice(&size(50 + data));
     b.extend_from_slice(b"WAVEfmt ");
     b.extend_from_slice(&18u32.to_le_bytes());
     b.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
@@ -596,12 +791,9 @@ pub fn wav_f32(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
     b.extend_from_slice(&0u16.to_le_bytes()); // no extension
     b.extend_from_slice(b"fact");
     b.extend_from_slice(&4u32.to_le_bytes());
-    b.extend_from_slice(&((samples.len() / usize::from(channels.max(1))) as u32).to_le_bytes());
+    b.extend_from_slice(&size(samples as u64 / u64::from(channels.max(1))));
     b.extend_from_slice(b"data");
-    b.extend_from_slice(&data.to_le_bytes());
-    for s in samples {
-        b.extend_from_slice(&s.to_le_bytes());
-    }
+    b.extend_from_slice(&size(data));
     b
 }
 
@@ -764,13 +956,13 @@ mod tests {
         muted.add_cues(&[cue(0.0, "boing")], 0.0, 1.0).unwrap();
         assert_eq!(muted.names(), "/boing 1");
         // Its file not read: an error, not a voice in its place.
-        assert!(m.render(1.0, None, &|| false).is_err());
+        assert!(mixed(&m, 1.0, None, &|| false).is_err());
         // The file's samples, at the map's gain, from the cue's time less
         // the start, centred.
         let mut x = vec![0.5f32; 100];
         cut_file(&mut x, 0.5);
         m.files.insert("bell".into(), x);
-        let out = m.render(1.0, None, &|| false).unwrap();
+        let out = mixed(&m, 1.0, None, &|| false).unwrap();
         let c = std::f64::consts::FRAC_1_SQRT_2;
         assert_eq!(out[1], out[0]);
         assert!((f64::from(out[0]) - 0.25 * c).abs() < 1e-6, "{}", out[0]);
@@ -841,7 +1033,7 @@ mod tests {
             |t| t + 0.25,
         )
         .unwrap();
-        let out = m.render(0.5, None, &|| false).unwrap();
+        let out = mixed(&m, 0.5, None, &|| false).unwrap();
         assert_eq!(out.len(), 2 * 24_000);
         // Silence before 0.25 s, sound after.
         assert!(out[..2 * 12_000].iter().all(|&v| v == 0.0));
@@ -891,7 +1083,7 @@ mod tests {
             |t| t,
         )
         .unwrap();
-        let out = m.render(0.2, None, &|| false).unwrap();
+        let out = mixed(&m, 0.2, None, &|| false).unwrap();
         let made = |k: f64| -> Vec<f32> {
             let o = VoiceOptions {
                 seed: Some(k),
@@ -911,14 +1103,10 @@ mod tests {
     fn a_bed_is_kept_as_it_is_under_the_ceiling() {
         let m = Mix::default();
         let bed: Vec<f32> = (0..2000).map(|i| ((i % 7) as f32 - 3.0) / 10.0).collect();
-        let out = m
-            .render(1000.0 / f64::from(RATE), Some(bed.clone()), &|| false)
-            .unwrap();
+        let out = mixed(&m, 1000.0 / f64::from(RATE), Some(&bed), &|| false).unwrap();
         assert_eq!(out, bed);
         // Padded to the length.
-        let out = m
-            .render(2000.0 / f64::from(RATE), Some(bed.clone()), &|| false)
-            .unwrap();
+        let out = mixed(&m, 2000.0 / f64::from(RATE), Some(&bed), &|| false).unwrap();
         assert_eq!(&out[..2000], &bed[..]);
         assert!(out[2000..].iter().all(|&v| v == 0.0));
     }
@@ -952,8 +1140,7 @@ mod tests {
             };
         }
         x[2 * 15_000 + 1] = 7.0; // one sample, right only
-        let mut y = x.clone();
-        limit(&mut y, CEILING, RATE, &|| false).unwrap();
+        let y = limited(&x, 4096);
         assert!(
             y.iter().all(|v| v.abs() <= CEILING),
             "{:?}",
@@ -972,20 +1159,18 @@ mod tests {
         assert!(y[2 * 990].abs() < x[2 * 990].abs() || x[2 * 990] == 0.0);
         assert!(x[2 * 14_000] == 0.0 && y[2 * 14_000] == 0.0);
         // A track that starts over the ceiling.
-        let mut start = vec![3.0f32, -3.0, 0.5, 0.5, 0.1, 0.1];
-        limit(&mut start, CEILING, RATE, &|| false).unwrap();
+        let start = limited(&[3.0, -3.0, 0.5, 0.5, 0.1, 0.1], 2);
         assert!(start.iter().all(|v| v.abs() <= CEILING), "{start:?}");
         // Quiet input is the identity.
         let quiet: Vec<f32> = x.iter().map(|v| v.clamp(-0.5, 0.5)).collect();
-        let mut q = quiet.clone();
-        limit(&mut q, CEILING, RATE, &|| false).unwrap();
-        assert_eq!(q, quiet);
+        assert_eq!(limited(&quiet, 4096), quiet);
     }
 
-    /// Ctrl-C stops the mix and the limiter part way (#576): a stop that
-    /// comes after a number of looks ends each with the interrupt's error.
+    /// Ctrl-C stops the mix part way (#576): a stop that comes after a
+    /// number of looks ends it with the interrupt's error, between sounds
+    /// and between blocks, whatever the bed.
     #[test]
-    fn ctrl_c_stops_the_mix_and_the_limiter() {
+    fn ctrl_c_stops_the_mix() {
         use std::cell::Cell;
         // Up after `n` looks: the first `n` say go on.
         let after = |n: usize| {
@@ -1000,30 +1185,267 @@ mod tests {
             .map(|k| sound(f64::from(k) * 0.1, "click", SoundOpts::default(), false))
             .collect();
         m.take(Sounds { list, dropped: 0 }, |t| t).unwrap();
-        assert_eq!(m.render(2.0, None, &after(0)), Err(INTERRUPTED.into()));
+        assert_eq!(mixed(&m, 2.0, None, &after(0)), Err(INTERRUPTED.into()));
         // Stopped between sounds.
-        assert_eq!(m.render(2.0, None, &after(5)), Err(INTERRUPTED.into()));
-        // A loud bed, ten seconds: the limiter has work in each of its
-        // passes, and a stop in any of them ends it.
-        let loud = vec![2.0f32; 2 * 10 * RATE as usize];
-        let looks_per_pass = (10 * RATE as usize).div_ceil(POLL);
-        for n in [
-            0,
-            looks_per_pass,
-            2 * looks_per_pass,
-            3 * looks_per_pass - 1,
-        ] {
-            let mut buf = loud.clone();
+        assert_eq!(mixed(&m, 2.0, None, &after(5)), Err(INTERRUPTED.into()));
+        // A long loud bed: one look a block, and a stop at any ends it.
+        let loud = vec![2.0f32; 2 * 20 * RATE as usize];
+        let none = Mix::default();
+        let looks = (loud.len() / 2).div_ceil(BLOCK);
+        assert_eq!(looks, 4);
+        for n in 0..looks {
             assert_eq!(
-                limit(&mut buf, CEILING, RATE, &after(n)),
+                mixed(&none, 20.0, Some(&loud), &after(n)),
                 Err(INTERRUPTED.into()),
                 "{n}"
             );
         }
         // With no stop, all of it.
-        let mut buf = loud.clone();
-        limit(&mut buf, CEILING, RATE, &after(usize::MAX)).unwrap();
-        assert!(buf.iter().all(|v| v.abs() <= CEILING));
+        let out = mixed(&none, 20.0, Some(&loud), &after(looks)).unwrap();
+        assert_eq!(out.len(), loud.len());
+        assert!(out.iter().all(|v| v.abs() <= CEILING));
+    }
+
+    /// The mix as `render` makes it, gathered; `bed` comes in uneven parts.
+    fn mixed(
+        m: &Mix,
+        seconds: f64,
+        bed: Option<&[f32]>,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>, String> {
+        mixed_by(m, frames(seconds), bed, BLOCK, 9999, stopped)
+    }
+
+    fn mixed_by(
+        m: &Mix,
+        frames: usize,
+        bed: Option<&[f32]>,
+        block: usize,
+        part: usize,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>, String> {
+        let mut out = Vec::new();
+        let mut sink = |x: &[f32]| {
+            out.extend_from_slice(x);
+            Ok(())
+        };
+        let mut mixer = Mixer::new(m, frames, block);
+        for x in bed.unwrap_or_default().chunks(part) {
+            mixer.bed(x, stopped, &mut sink)?;
+        }
+        mixer.finish(stopped, &mut sink)?;
+        Ok(out)
+    }
+
+    fn limited(x: &[f32], part: usize) -> Vec<f32> {
+        let (mut l, mut out) = (Limiter::new(CEILING, RATE), Vec::new());
+        for x in x.chunks(2 * part) {
+            l.push(x, &mut out);
+        }
+        let mut end = Vec::new();
+        l.finish(&mut end);
+        out.extend(end);
+        out
+    }
+
+    /// The mix as it was made before #704, the whole of it in memory: what
+    /// the one made in blocks must equal, bit for bit.
+    fn whole_mix(m: &Mix, n: usize, bed: Option<&[f32]>) -> Vec<f32> {
+        let mut out = bed.unwrap_or_default().to_vec();
+        out.resize(2 * n, 0.0);
+        let fade = ((FADE * f64::from(RATE)).round() as usize).clamp(1, n.max(1));
+        for p in &m.placed {
+            let first = (p.at * f64::from(RATE)).round() as usize;
+            if first >= n {
+                continue;
+            }
+            let s = match m.files.get(&p.name) {
+                Some(s) => s.clone(),
+                None => synthesize(&p.name, &p.opts, RATE).unwrap(),
+            };
+            let cut = first + s.len() > n;
+            let gain = p.opts.gain.unwrap_or(1.0);
+            let (left, right) = pan_gains(p.opts.pan.unwrap_or(0.0));
+            let (left, right) = (left * gain, right * gain);
+            for (i, &v) in s.iter().take(n - first).enumerate() {
+                let at = first + i;
+                let mut v = f64::from(v);
+                if cut && at >= n - fade {
+                    v *= (n - at) as f64 / fade as f64;
+                }
+                out[2 * at] += (v * left) as f32;
+                out[2 * at + 1] += (v * right) as f32;
+            }
+        }
+        whole_limit(&mut out);
+        out
+    }
+
+    /// The limiter as it was before #704, over the whole of `buf`.
+    fn whole_limit(buf: &mut [f32]) {
+        let (ceiling, rate) = (CEILING, RATE);
+        let frames = buf.len() / 2;
+        let peak = |i: usize| buf[2 * i].abs().max(buf[2 * i + 1].abs());
+        if (0..frames).all(|i| peak(i) <= ceiling) {
+            return;
+        }
+        let need: Vec<f64> = (0..frames)
+            .map(|i| {
+                let p = f64::from(peak(i));
+                if p > f64::from(ceiling) {
+                    f64::from(ceiling) / p
+                } else {
+                    1.0
+                }
+            })
+            .collect();
+        let a = ((ATTACK * f64::from(rate)).round() as usize).max(1);
+        let mut ahead = vec![1.0; frames];
+        let mut q: VecDeque<usize> = VecDeque::new();
+        for j in (0..frames).rev() {
+            while q.back().is_some_and(|&k| need[k] >= need[j]) {
+                q.pop_back();
+            }
+            q.push_back(j);
+            while q.front().is_some_and(|&k| k > j + a) {
+                q.pop_front();
+            }
+            ahead[j] = need[q[0]];
+        }
+        let release = 1.0 / (RELEASE * f64::from(rate));
+        let mut sum = 0.0;
+        let mut gain: f64 = 1.0;
+        for i in 0..frames {
+            sum += ahead[i];
+            if i > a {
+                sum -= ahead[i - a - 1];
+            }
+            let terms = (i + 1).min(a + 1);
+            let mean = (sum + (a + 1 - terms) as f64) / (a + 1) as f64;
+            let attack = mean.min(need[i]);
+            gain = attack.min(gain + (1.0 - gain) * release);
+            if gain < 1.0 {
+                buf[2 * i] = (f64::from(buf[2 * i]) * gain) as f32;
+                buf[2 * i + 1] = (f64::from(buf[2 * i + 1]) * gain) as f32;
+            }
+        }
+    }
+
+    fn same(a: &[f32], b: &[f32], what: &str) {
+        assert_eq!(a.len(), b.len(), "{what}");
+        let off = a
+            .iter()
+            .zip(b)
+            .position(|(a, b)| a.to_bits() != b.to_bits());
+        assert_eq!(off, None, "{what}: the first sample that differs");
+    }
+
+    /// Numbers 0 up to 1, the same each run.
+    fn dice(mut seed: u64) -> impl FnMut() -> f64 {
+        move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / f64::from(1u32 << 31)
+        }
+    }
+
+    /// The mix made in blocks is the one made whole, to the bit (#704):
+    /// sounds in no order of time, several at one sample, over the edges
+    /// of blocks shorter and longer than they are and than the limiter
+    /// looks ahead, cut at the end, from files and voices, with a bed that
+    /// is short, long or none.
+    #[test]
+    fn a_mix_made_in_blocks_is_the_whole_mix_to_the_bit() {
+        let mut roll = dice(704);
+        let mut m = Mix {
+            map: SoundMap::parse(r#"{"bell": "b.wav"}"#, Path::new("/")).unwrap(),
+            ..Mix::default()
+        };
+        let bell = (0..7000).map(|i| ((i * i % 997) as f32 - 498.0) / 500.0);
+        m.files.insert("bell".into(), bell.collect());
+        let names = ["tick", "thud", "click", "tone", "knock", "bell"];
+        let list = (0..60)
+            .map(|k| {
+                let opts = SoundOpts {
+                    pan: Some(roll() * 2.0 - 1.0),
+                    gain: Some(roll()),
+                    ..SoundOpts::default()
+                };
+                // Half of them ten to a moment, the rest anywhere.
+                let t = if k % 2 == 0 {
+                    f64::from(k % 3) * 0.25
+                } else {
+                    roll() * 1.3
+                };
+                sound(t, names[k as usize % names.len()], opts, false)
+            })
+            .collect();
+        m.take(Sounds { list, dropped: 0 }, |t| t).unwrap();
+        let n = 57_600;
+        let bed: Vec<f32> = (0..2 * n + 500).map(|_| (roll() - 0.5) as f32).collect();
+        let beds = [None, Some(&bed[..]), Some(&bed[..n + 1]), Some(&[])];
+        for (b, bed) in beds.into_iter().enumerate() {
+            for n in [n, 1000, 240, 1, 0] {
+                let want = whole_mix(&m, n, bed);
+                if n > 1000 {
+                    let plain: usize = want.iter().filter(|v| v.abs() > 0.8).count();
+                    assert!(plain > 10, "the limiter has work: {plain}");
+                }
+                for (block, part) in [(BLOCK, 16_384), (4096, 9999), (241, 7), (240, 481), (7, 3)] {
+                    let got = mixed_by(&m, n, bed, block, part, &|| false).unwrap();
+                    same(&got, &want, &format!("bed {b}, {n} frames by {block}"));
+                }
+            }
+        }
+        // The order they were placed in is not the order they start in,
+        // and it matters: a mix that added them by time would differ.
+        let mut by_time = Mix {
+            map: m.map.clone(),
+            files: m.files.clone(),
+            placed: m.placed.clone(),
+            ..Mix::default()
+        };
+        by_time.placed.sort_by(|a, b| a.at.total_cmp(&b.at));
+        assert_ne!(whole_mix(&by_time, n, None), whole_mix(&m, n, None));
+    }
+
+    /// The limiter over a sound cut up any way is the limiter over the
+    /// whole of it, to the bit (#704): peaks at the first and last sample,
+    /// around the ends of the parts and of its look-ahead, after a long
+    /// quiet start, and samples that are not numbers.
+    #[test]
+    fn a_limiter_fed_in_parts_is_the_whole_one_to_the_bit() {
+        let mut roll = dice(5);
+        let quiet = |n: usize, roll: &mut dyn FnMut() -> f64| -> Vec<f32> {
+            (0..2 * n).map(|_| (roll() - 0.5) as f32).collect()
+        };
+        let mut sounds: Vec<Vec<f32>> = Vec::new();
+        for n in [1, 2, 239, 240, 241, 242, 481, 482, 3000] {
+            for at in [0, 1, 239, 240, 241, 242, 480, 481, 2000, n - 1] {
+                if at < n {
+                    let mut x = quiet(n, &mut roll);
+                    x[2 * at + at % 2] = 3.0;
+                    sounds.push(x);
+                }
+            }
+        }
+        // Peaks here and there, some of them near each other.
+        let mut x = quiet(20_000, &mut roll);
+        for _ in 0..150 {
+            let at = (roll() * roll() * 40_000.0) as usize;
+            x[at] = (roll() * 8.0 - 4.0) as f32;
+        }
+        x[30_000] = f32::NAN;
+        x[33_000] = f32::INFINITY;
+        sounds.push(x);
+        for (k, x) in sounds.iter().enumerate() {
+            let mut want = x.clone();
+            whole_limit(&mut want);
+            for part in [1, 7, 239, 240, 241, 1000, 1 << 20] {
+                same(&limited(x, part), &want, &format!("sound {k} by {part}"));
+            }
+        }
     }
 
     #[test]
@@ -1040,5 +1462,14 @@ mod tests {
         assert_eq!(&w[50..54], b"data");
         assert_eq!(u32::from_le_bytes(w[54..58].try_into().unwrap()), 12);
         assert_eq!(f32::from_le_bytes(w[62..66].try_into().unwrap()), 0.5);
+    }
+    /// A size its 32 bits do not hold is given as the most they do.
+    #[test]
+    fn a_float_wav_over_four_gigabytes_says_to_the_end() {
+        let four_hours = 2 * frames(4.0 * 3600.0);
+        let h = wav_f32_head(four_hours, 2, RATE);
+        let at = |i: usize| u32::from_le_bytes(h[i..i + 4].try_into().unwrap());
+        assert_eq!((at(4), at(54)), (u32::MAX, u32::MAX));
+        assert_eq!(at(46) as usize, four_hours / 2);
     }
 }

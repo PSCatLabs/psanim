@@ -312,7 +312,10 @@ psanim info film.ps --audio song.ogg                                   # prints 
   -9, reached -12.0 LUFS after three passes (and its MP4's true peak
   went to +1.0 dBTP, which is warned about too). It is
   off unless asked for (D6 in #189): `-14` is the usual figure for
-  streaming. A silent film is left as it is.
+  streaming. A silent film is left as it is. A loudness is the whole
+  film's, so the mix and what `loudnorm` makes of it go through files in
+  the system's temporary directory, removed when the render ends: 1.4 GB
+  for each hour of film and each file, and at most three files at once.
 - `--audio-gain DB` (-60 to 60) sets the soundtrack's level before the
   sounds are mixed over it: `-6` puts a song 6 dB under the cues. It
   needs `--audio`.
@@ -456,7 +459,11 @@ psanim render cues.ps --sounds sounds.json -o cues.mp4         # your own files 
   target's place: the target is the film with its sound, or untouched.
   A video written in place (a FIFO, `/dev/null`) keeps no sound, with a
   warning, as does a format with none (GIF, PNG, APNG, WebP). ProRes
-  takes the mix as 16-bit PCM, FFV1 as FLAC.
+  takes the mix as 16-bit PCM, FFV1 as FLAC. The mix is made five and a
+  half seconds at a time as that ffmpeg takes it, so its memory does not
+  grow with the film (#704). Measured on an Apple silicon Mac: a render
+  of one hour with six long sounds every twelve seconds had 132 MB at its
+  peak, against 4.2 GB when the whole mix was held.
 - With `--json` the result has `"sounds"`: `"count"` (mixed, cues
   included), `"cues"` (of them, the cues), `"names"` (how many of each),
   `"catchup"` (left out), `"dropped"` (lost: more than 4096 between two

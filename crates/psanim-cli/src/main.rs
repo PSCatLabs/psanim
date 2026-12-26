@@ -1285,27 +1285,39 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         }
         let none = mix::Mix::default();
         let heard = if with_sounds { &sounds } else { &none };
-        let bed = match &soundtrack {
-            Some(s) => Some(
-                s.decode(mix::RATE, &interrupt::caught)
-                    .map_err(Fail::Output)?,
-            ),
+        let seconds = total as f64 / meta.fps;
+        let mut feed = |sink: &mut mix::Sink| {
+            heard.stream(seconds, soundtrack.as_ref(), &interrupt::caught, sink)
+        };
+        // A loudness is the whole mix's, so it is made once to be measured
+        // and changed, and the film takes what came of it.
+        let track = match loudness {
+            Some(target) => {
+                let (t, n) = loudness::normalize(
+                    mix::frames(seconds),
+                    &mut feed,
+                    target,
+                    &interrupt::caught,
+                )
+                .map_err(Fail::Output)?;
+                normalized = Some(n);
+                Some(t)
+            }
             None => None,
         };
-        let mut track = heard
-            .render(total as f64 / meta.fps, bed, &interrupt::caught)
-            .map_err(Fail::Output)?;
-        if let Some(target) = loudness {
-            let (t, n) =
-                loudness::normalize(&track, target, &interrupt::caught).map_err(Fail::Output)?;
-            track = t;
-            normalized = Some(n);
-        }
+        let mut feed = |sink: &mut mix::Sink| match &track {
+            Some(t) => t.stream(sink),
+            None => feed(sink),
+        };
         let none = credit::Credit::default();
         let credit = soundtrack.as_ref().map_or(&none, |s| &s.credit);
         mixed = encoder
-            .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE, credit)
+            .finish_with_mix(format, named.is_some(), &out, &mut feed, mix::RATE, credit)
             .map_err(Fail::Output)?;
+        if !mixed {
+            // A sound that cannot be made is an error all the same.
+            feed(&mut |_| Ok(())).map_err(Fail::Output)?;
+        }
         if !mixed && (adjusted || loudness.is_some()) && !c.quiet {
             eprintln!(
                 "warning: the film was written in place, with no file to add its sound to: it has {}",

@@ -291,8 +291,9 @@ is what the file is tagged (primaries, transfer and matrix: an MP4's
 | `webm` | VP9 (profile 0) | Opus, 128 kb/s | VP9, Opus 128 kb/s; matrix tagged smpte170m, as libvpx converts |
 
 The sound is `render`'s mix (`docs/cli.md`, "Sounds a movie makes"),
-ported line for line from `crates/psanim-cli/src/mix.rs` into
-`web/export.js` (its Node tests follow mix.rs's): the sounds a step makes,
+ported step for step from `crates/psanim-cli/src/mix.rs` into
+`web/export.js` (its Node tests follow mix.rs's; it holds the whole mix
+in memory, where `render` makes it in blocks): the sounds a step makes,
 each one frame after its tick and never before the frame that shows it
 (catch-up ticks left out), and the `/Cues` in the film's span at their own
 times, made by the built-in voices (`engine.voice`, the native samples),
