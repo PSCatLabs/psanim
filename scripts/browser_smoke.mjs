@@ -1669,7 +1669,12 @@ async function playerExportChecks(browser, url, browserName) {
         const before = at();
         const t0 = performance.now();
         let worst = 0;
-        const watch = setInterval(() => { if (!a.paused && !a.ended) worst = Math.max(worst, Math.abs(player.time - a.currentTime)); }, 20);
+        let n = 0;
+        const watch = setInterval(() => {
+          if (a.paused || a.ended) return;
+          worst = Math.max(worst, Math.abs(player.time - a.currentTime));
+          n++;
+        }, 20);
         for (const format of await player.constructor.exportFormats()) {
           const e = await player.exportVideo({ format });
           const bytes = new Uint8Array(await e.blob.arrayBuffer());
@@ -1680,7 +1685,7 @@ async function playerExportChecks(browser, url, browserName) {
         // At least a loop more, so both cues come round again.
         await new Promise((r) => setTimeout(r, 2200));
         clearInterval(watch);
-        return { files, before, after: at(), wall: (performance.now() - t0) / 1000, worst };
+        return { files, before, after: at(), wall: (performance.now() - t0) / 1000, worst, n };
       });
       files = r.files;
       if (!plays) return `NOT VERIFIED: the soundtrack did not start in this browser; ${files.length} files made`;
@@ -1689,6 +1694,8 @@ async function playerExportChecks(browser, url, browserName) {
       // (Each loop's return costs the sound a moment, about 0.1 s in WebKit.)
       ok(Math.abs(moved - r.wall) < 0.3 + 0.1 * r.wall, `the film moved ${moved.toFixed(2)} s in ${r.wall.toFixed(2)} s`);
       ok(r.after.played - r.before.played >= 2 && r.after.dropped === r.before.dropped, `cues: ${JSON.stringify([r.before, r.after])}`);
+      // 16 ms in CI's Chromium and WebKit, 41 in WebKit on a Mac, in every run looked at.
+      ok(r.n >= 30 && r.worst < 0.1, `film and sound apart by up to ${r.worst.toFixed(3)} s over ${r.n} readings`);
       return `${files.length} exports: the film moved ${moved.toFixed(2)} s in ${r.wall.toFixed(2)} s, within ${(r.worst * 1000).toFixed(0)} ms of its sound; ${r.after.played - r.before.played} cues played, none dropped`;
     });
     // The page's own frames with the same signals, at the film's size.
@@ -1709,7 +1716,10 @@ async function playerExportChecks(browser, url, browserName) {
       return out;
     }, FRAMES);
     const dir = await mkdtemp(join(tmpdir(), "psanim-player-export-"));
-    if (!files.length) out.push({ name: name("the files"), ok: browserName !== "chromium", note: "no format offered: NOT VERIFIED" });
+    // The formats --export-expect names must have come from the player too.
+    const missing = (exportExpect ?? []).map((e) => e.split("+")[0]).filter((e) => !files.some((f) => f.format === e));
+    if (missing.length) out.push({ name: name("the files"), ok: false, note: `the player exported no ${missing.join(", ")}, which --export-expect names` });
+    else if (!files.length) out.push({ name: name("the files"), ok: browserName !== "chromium", note: "no format offered: NOT VERIFIED" });
     for (const f of files) {
       await step(`the ${f.format} has the page's sound and picture`, async () => {
         const file = join(dir, `${browserName}.${f.format}`);
