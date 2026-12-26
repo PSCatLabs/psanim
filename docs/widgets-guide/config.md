@@ -266,13 +266,13 @@ colour means something, such as the build light.
 A template image has no colour, only how solid each point is.
 `"brightness"` says how that follows the picture:
 
-- `"relative"` (the default): the brightest point of each picture is
+- `"normalized"` (the default): the brightest point of each picture is
   solid, whatever its colour, and the faint ones stay faint. Right for a
   clock or a meter. A picture that is dimmer all over looks the same.
 - `"drawn"`: as bright as the program draws it, so white is solid and
   half-bright is half solid. Right for the visualizers, which draw their
   menu-bar view in white and dim it when the music is soft. (`ridgelines`
-  is the exception: its lines read better with `"relative"`, and their
+  is the exception: its lines read better with `"normalized"`, and their
   height shows the loudness.) A widget drawn in a colour would look faint.
 
 **Sizes.** Heights are in points, as macOS measures windows. The width

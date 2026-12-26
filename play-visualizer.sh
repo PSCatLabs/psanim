@@ -53,7 +53,7 @@ HOST="$ROOT/hosts/macos/menubar/.build/release/psanim-menubar"
 # looks soft. The ridgelines keep each frame's brightest line solid: their
 # height shows the loudness, and their lines read better so (#607).
 BRIGHTNESS=drawn
-[[ "$NAME" == ridgelines ]] && BRIGHTNESS=relative
+[[ "$NAME" == ridgelines ]] && BRIGHTNESS=normalized
 
 CONFIG="$(mktemp -t psanim-visualizer).json"
 trap 'rm -f "$CONFIG"' EXIT

@@ -8,7 +8,7 @@ public enum TemplateBrightness: String, Decodable, Sendable {
     /// Each frame against its own brightest pixel, squared: any ink colour
     /// fills the bar's tint, and a faint unlit segment stays faint. A frame
     /// drawn dimmer as a whole looks the same, so loudness does not show.
-    case relative
+    case normalized
     /// The brightness as drawn: white is opaque, a pixel at 40% is 40%
     /// opaque in every frame. For a widget drawn in white that means
     /// something by how bright it is, such as a visualizer (#607).
@@ -26,7 +26,7 @@ public enum Template {
             }
             let last = src.count - src.count % 4
             var brightest = 1.0
-            if brightness == .relative {
+            if brightness == .normalized {
                 for i in stride(from: 0, to: last, by: 4) { brightest = max(brightest, luminance(i)) }
             }
             out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
@@ -34,7 +34,7 @@ public enum Template {
                 for i in stride(from: 0, to: last, by: 4) {
                     let opacity: Double
                     switch brightness {
-                    case .relative:
+                    case .normalized:
                         let a = luminance(i) / brightest
                         opacity = a * a * 255
                     case .drawn:

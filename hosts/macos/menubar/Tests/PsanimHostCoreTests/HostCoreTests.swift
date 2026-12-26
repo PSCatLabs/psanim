@@ -218,8 +218,8 @@ private func opacities(_ template: Data) -> [UInt8] {
 /// is the same picture; as drawn, it is half as opaque (#607).
 @Test func drawnBrightnessKeepsAFramesLoudness() {
     let loud = whites([255, 128, 0]), soft = whites([128, 64, 0])
-    #expect(opacities(Template.pixels(loud, .relative)) == [255, 64, 0])
-    #expect(opacities(Template.pixels(soft, .relative)) == [255, 64, 0])
+    #expect(opacities(Template.pixels(loud, .normalized)) == [255, 64, 0])
+    #expect(opacities(Template.pixels(soft, .normalized)) == [255, 64, 0])
     #expect(opacities(Template.pixels(loud, .drawn)) == [255, 128, 0])
     #expect(opacities(Template.pixels(soft, .drawn)) == [128, 64, 0])
 }
@@ -227,8 +227,8 @@ private func opacities(_ template: Data) -> [UInt8] {
 /// As drawn, a pixel does not change because another one flashes.
 @Test func drawnBrightnessTakesEachPixelAlone() {
     let quiet = whites([100, 40]), flash = whites([100, 255])
-    #expect(opacities(Template.pixels(quiet, .relative))[0] == 255)
-    #expect(opacities(Template.pixels(flash, .relative))[0] == 39)
+    #expect(opacities(Template.pixels(quiet, .normalized))[0] == 255)
+    #expect(opacities(Template.pixels(flash, .normalized))[0] == 39)
     #expect(opacities(Template.pixels(quiet, .drawn))[0] == 100)
     #expect(opacities(Template.pixels(flash, .drawn))[0] == 100)
 }
@@ -240,11 +240,11 @@ private func opacities(_ template: Data) -> [UInt8] {
 
 /// The default keeps a coloured ink at full strength (a clock's amber),
 /// and an empty frame empty.
-@Test func relativeBrightnessFillsTheInkOfAColouredWidget() {
-    #expect(opacities(Template.pixels(Data([200, 90, 0, 255, 0, 0, 0, 0]), .relative)) == [255, 0])
+@Test func normalizedBrightnessFillsTheInkOfAColouredWidget() {
+    #expect(opacities(Template.pixels(Data([200, 90, 0, 255, 0, 0, 0, 0]), .normalized)) == [255, 0])
     #expect(opacities(Template.pixels(Data([200, 90, 0, 255]), .drawn)) == [107])
-    #expect(opacities(Template.pixels(Data(count: 8), .relative)) == [0, 0])
-    #expect(Template.pixels(Data(), .relative).isEmpty)
+    #expect(opacities(Template.pixels(Data(count: 8), .normalized)) == [0, 0])
+    #expect(Template.pixels(Data(), .normalized).isEmpty)
 }
 
 @Test func brightnessIsReadFromTheMenuBarsBlock() throws {
@@ -252,8 +252,8 @@ private func opacities(_ template: Data) -> [UInt8] {
         let json = #"{"widgets": [{"name": "v", "entry": "e", "menubar": \#(block)}]}"#
         return try HostConfig.parse(Data(json.utf8), baseDirectory: URL(fileURLWithPath: "/tmp")).widgets[0].menubar
     }
-    #expect(try bar(#"{"template": true}"#).brightness == .relative)
-    #expect(try bar(#"{"template": true, "brightness": "relative"}"#).brightness == .relative)
+    #expect(try bar(#"{"template": true}"#).brightness == .normalized)
+    #expect(try bar(#"{"template": true, "brightness": "normalized"}"#).brightness == .normalized)
     #expect(try bar(#"{"template": true, "brightness": "drawn"}"#).brightness == .drawn)
     #expect(throws: DecodingError.self) { try bar(#"{"template": true, "brightness": "bright"}"#) }
     #expect(throws: DecodingError.self) { try bar(#"{"brightness": "drawn"}"#) }

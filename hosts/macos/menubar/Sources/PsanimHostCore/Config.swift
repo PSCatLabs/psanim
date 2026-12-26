@@ -45,7 +45,7 @@ public struct SurfaceConfig: Decodable, Equatable {
     public var brightness: TemplateBrightness
 
     public init(height: Double? = nil, params: [String: ParamValue] = [:], template: Bool = false,
-                brightness: TemplateBrightness = .relative) {
+                brightness: TemplateBrightness = .normalized) {
         self.height = height
         self.params = params
         self.template = template
@@ -60,9 +60,9 @@ public struct SurfaceConfig: Decodable, Equatable {
         params = try c.decodeIfPresent([String: ParamValue].self, forKey: .params) ?? [:]
         template = try c.decodeIfPresent(Bool.self, forKey: .template) ?? false
         let named = try c.decodeIfPresent(String.self, forKey: .brightness)
-        guard let b = named.map(TemplateBrightness.init(rawValue:)) ?? .relative else {
+        guard let b = named.map(TemplateBrightness.init(rawValue:)) ?? .normalized else {
             throw DecodingError.dataCorruptedError(
-                forKey: .brightness, in: c, debugDescription: "`brightness` is \"relative\" or \"drawn\"")
+                forKey: .brightness, in: c, debugDescription: "`brightness` is \"normalized\" or \"drawn\"")
         }
         if named != nil && !template {
             throw DecodingError.dataCorruptedError(
