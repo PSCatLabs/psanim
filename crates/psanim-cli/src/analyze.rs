@@ -1251,7 +1251,7 @@ pub fn seconds_of(audio: &Path) -> Option<f64> {
             Some((w.samples(), w.rate))
         })
         .map(|(samples, rate)| samples as f64 / f64::from(rate))
-        .or_else(|| crate::encode::Soundtrack::probe(audio).ok())
+        .or_else(|| crate::encode::Soundtrack::probe(audio, &crate::interrupt::caught).ok())
 }
 
 /// The first line of a text file (the first 4 KB of it), all of an

@@ -151,7 +151,7 @@ function spy(fps) {
     window.__player = this.context;
     const frame = Number(document.getElementById("scrub").value) + Math.round((when - this.context.currentTime) * fps);
     const which = Math.round(this.__to.gain.value * 10);
-    this.__step = { which, frame, round: window.__round, at: this.context.currentTime, when, seconds: this.buffer.duration };
+    this.__step = { which, frame, round: window.__round, at: this.context.currentTime, when, seconds: this.buffer.duration, lasts: Math.min(this.buffer.duration, rest[1] ?? Infinity) };
     window.__steps.push(this.__step);
     return start.call(this, when, ...rest);
   };
@@ -755,6 +755,25 @@ Object.assign(CHECKS, {
     });
   },
 
+  "a step's sound ends with the film": async (browser, edit) => {
+    // 1.5 s of sound, a quarter of a second before the end.
+    const last = FRAMES - 8;
+    return watching(browser, { text: sounding(RED, { beats: [last] }), edit }, async (w) => {
+      await w.shows(RED);
+      await w.scrub(last - 20);
+      await w.shows(RED, last - 20);
+      const n = (await w.steps()).length;
+      await w.page.locator("#play").click();
+      const [s] = await w.until("the sound", async () => {
+        const s = await w.steps(n);
+        return s.length > 0 && s;
+      });
+      must(s.seconds > 1.4, `not the long sound: ${JSON.stringify(s)}`);
+      must(s.lasts < 9.5 / FPS && s.lasts > 6 / FPS, `it rings ${s.lasts} s`);
+      return `${s.lasts.toFixed(3)} s of ${s.seconds} s`;
+    });
+  },
+
   "a save between two sounds of one tick plays the second, and only that": async (browser, edit) => {
     // The second's samples are on their way when the first is heard.
     const text = (colour) => sounding(colour, { beats: [60], first: 3 }).replace("/n n 1 add def", `/n n 1 add def
@@ -930,6 +949,7 @@ const LAST = "a round does not begin before the last one's sounds are here";
 const BEHIND = "a pause while the simulation is behind loses no sound";
 const TICK = "a save between two sounds of one tick plays the second, and only that";
 const END = "a save in the last frame plays what the new version has after it";
+const PAST = "a step's sound ends with the film";
 const RATE = "a save that changes the frame rate loses no sound and doubles none";
 const SLOW = "a simulation slower than the film sounds with its pictures";
 
@@ -966,6 +986,7 @@ const BREAKS = [
   { name: "a round begins with the sounds of the last one played", from: "{ t: next.t - end, n: next.n };", to: "{ t: latest.at + end - 0.5, n: 0 };", fails: [MIDDLE, AGAIN] },
   { name: "the film starts again before its last sounds are here", from: "if (sounds && !said.has(last()) && !frames.has(last())) {", to: "if (false) {", fails: [LAST] },
   { name: "the last frame passes for all the film", from: "  next = { t: endOf(to), n: 0 };", to: "  next = { t: to === last() ? (last() + 1) / fps : endOf(to), n: 0 };", fails: [END] },
+  { name: "a step's sound rings into the next round", from: "source.start(when, 0, left);", to: "source.start(when);", fails: [PAST] },
   { name: "a save plays all of a tick again", from: "(t < next.t + 1e-6 && n < next.n)", to: "false", fails: [TICK] },
   { name: "a sound's tick is worked out from the frame rate", from: "const s = { t: tick + round, n,", to: "const s = { t: k / fps + after - 1 / fps, n,", fails: [RATE] },
   { name: "the sound plays on when paused", from: "  if (!running()) {\n    audio.pause();", to: "  if (!running()) {", fails: ["the soundtrack runs with the picture"] },
