@@ -509,7 +509,7 @@ Full reasoning in `docs/architecture.md`.
 9. **A box is `[x y w h]`, a plain array**, so `between` and `keyframes`
    already animate boxes and cameras. Keep it an array.
 10. **No library word owns a clock.** Animated quantities (`/Draw`,
-    `/Grow`, `/Reveal`, `u marker`) are numbers the caller computes, so
+    `/Grow`, `/Reveal`, `box u marker`) are numbers the caller computes, so
     every word works under any time scope. `width`, `height` and `vmin`
     come from a viewport stack (`within`), so every word works in any
     box.

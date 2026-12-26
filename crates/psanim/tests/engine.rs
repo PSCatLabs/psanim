@@ -2113,6 +2113,40 @@ fn declaration_errors_are_explained() {
     assert!(e.message.contains("`scene`") && e.hint.unwrap().contains("/scene"));
     let e = load_err("<< /Size [64 48] /Duration -1 >> animation /scene { } def");
     assert_eq!(e.kind, "options");
+    // The key at fault, and the message a sentence in order (#828).
+    let fault = |keys: &str| {
+        let e = load_err(&format!("<< {keys} >> animation /scene {{ }} def"));
+        let said = e.message.strip_prefix("/").unwrap_or("").to_string();
+        assert_eq!(e.kind, "declaration", "{said}");
+        said.replace(" in the animation dictionary", "")
+    };
+    assert_eq!(fault("/FPS 0"), "FPS must be above 0 and at most 1000");
+    assert_eq!(
+        fault("/StepRate -1"),
+        "StepRate must be above 0 and at most 10000"
+    );
+    for (cues, says) in [
+        ("3", "Cues must be an array of cues, each [t /name], "),
+        (
+            "[ << >> ]",
+            "Cues: cue 0 is not an array. A cue is [t /name], ",
+        ),
+        ("[ [1 /a] [2] ]", "Cues: cue 1 has 1 elements, not 2 or 3. "),
+        ("[ [(a) /a] ]", "Cues: cue 0's time must be a number "),
+        ("[ [1 2] ]", "Cues: cue 0's sound must be a name "),
+        (
+            "[ [1 /a 7] ]",
+            "Cues: cue 0's third element must be a gain ",
+        ),
+        ("[ [1 /a << /Gain 7 >>] ]", "Cues: cue 0: sound's /Gain "),
+        (
+            "[ 10001 { [1 /a] } repeat ]",
+            "Cues may have at most 10000 cues, not 10001",
+        ),
+    ] {
+        let said = fault(&format!("/Cues {cues}"));
+        assert!(said.starts_with(says), "{said}");
+    }
     let e = load_err("42 animation /scene { } def");
     assert!(e.hint.unwrap().contains("dictionary"));
     // A custom scene name.

@@ -18,8 +18,8 @@ is still a function of time.
 take `--audio song.ogg` (the MCP tools take `audio`). Without it there is no
 beat and every level is 0, so you would be judging another film. The same
 goes for `--audio-offset`, if the film begins inside the song. `render`
-also puts the sound into the file. (A WAV needs no ffmpeg to be read;
-anything else does.)
+also puts the sound into the file. (A PCM or float WAV needs no ffmpeg to
+be read; anything else does.)
 
 The examples here run on [example-song.csv](example-song.csv), the analysis
 of 13 seconds of drums and bass at 100 beats a minute: half a second of

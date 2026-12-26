@@ -367,9 +367,9 @@ impl Soundtrack {
             .args(["-v", "error", "-select_streams", "a:0"])
             .args([
                 "-show_entries",
-                "stream=codec_type,start_time:format=duration",
+                "stream=codec_type,start_time,duration:format=duration,format_name,nb_streams",
             ])
-            .args(["-of", "default=noprint_wrappers=1"])
+            .args(["-of", "json"])
             .arg(path)
             .answer(QUIET, stopped)
             .map_err(|e| {
@@ -377,8 +377,9 @@ impl Soundtrack {
                     "--audio needs ffprobe (installed with ffmpeg): {e}"
                 ))
             })?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        if !out.status.success() || !text.contains("codec_type=audio") {
+        let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let (stream, file) = (&said["streams"][0], &said["format"]);
+        if !out.status.success() || stream["codec_type"] != "audio" {
             return Err(Ok(format!(
                 "--audio: {} holds no audio ffmpeg can read{}",
                 path.display(),
@@ -388,20 +389,27 @@ impl Soundtrack {
                 }
             )));
         }
-        let field = |name: &str| {
-            text.lines()
-                .find_map(|l| l.strip_prefix(name))
-                .and_then(|d| d.trim().parse::<f64>().ok())
+        let number = |v: &serde_json::Value| {
+            v.as_str()
+                .and_then(|d| d.parse::<f64>().ok())
                 .filter(|d| d.is_finite())
         };
+        // Matroska gives the length of the file, not of each stream; of a
+        // sound that starts some seconds in, ffprobe says that it starts at
+        // 0 and is as long as the file. Beside a picture it may be shorter.
+        let of_the_file = file["format_name"]
+            .as_str()
+            .is_some_and(|f| f.starts_with("matroska"))
+            && file["nb_streams"].as_u64() != Some(1);
         // The container's length counts from its own zero; the sound starts
         // at the audio stream's start time.
-        let start = field("start_time=").unwrap_or(0.0).max(0.0);
-        if let Some(d) = field("duration=").filter(|d| *d >= 0.0) {
-            return Ok((d - start).max(0.0));
+        let start = number(&stream["start_time"]).unwrap_or(0.0).max(0.0);
+        if let Some(d) = number(&file["duration"]).filter(|d| *d >= 0.0 && !of_the_file) {
+            let own = number(&stream["duration"]).filter(|d| *d > 0.0);
+            return Ok((d - start).max(0.0).min(own.unwrap_or(f64::INFINITY)));
         }
         // A file written as it was made (a browser's recording, a pipe)
-        // does not say: its samples are counted (#818).
+        // does not say either: the samples are counted (#818).
         const RATE: u32 = 48_000;
         let mut samples = 0usize;
         decode_blocks(path, 1, RATE, 1e7, stopped, &mut |block| {

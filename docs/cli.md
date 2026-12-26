@@ -26,7 +26,7 @@ working directory.
 | `voice` | Writes a built-in voice, the sound `sound` makes, to a WAV file; with no name, lists the voices ("`psanim voice`", below). |
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
-Every command except `mcp` (and `help`) takes `--json` for a machine-readable result on stdout.
+Every command except `mcp`, `help` and `version` takes `--json` for a machine-readable result on stdout.
 Errors are JSON too in that mode, with `"ok": false`. The result (but for
 `watch`, which writes a line as each thing happens) is written as the command ends, so a caller reads stdout as it comes, or
 sends it to a file: one that waits for psanim to exit before it reads a
@@ -58,7 +58,8 @@ is kept per command; past that the text ends with
 
 `--scale F` (pixels per canvas unit), `--width PX`, `--height PX`,
 `--fps N`, `--duration S`, `--seed N`, `--motion-blur N` (0 turns
-declared blur off), `--shutter F`.
+declared blur off), `--shutter F` (with `--motion-blur` only: alone it
+changes nothing, whatever blur the movie declares).
 
 `--seed` replaces the declared `/Seed` everywhere, the code before
 `animation` included, so a `/Duration` or `/Cues` computed from random
@@ -954,14 +955,14 @@ from the sample before, and no pair the scan for pops looked at changes:
 typing that changes in steps between samples moves); a cut (a change that fills the frame); a write
 into a string made in setup; operands setup left on the stack; an event track
 the movie follows that has no events (below); for a `/Loop true` movie, a join whose step
-is larger than the steps beside it and than the film's other big steps;
-code before `animation` that prints or takes more than 50 ms; a blank
+is larger than the steps beside it and than the film's other big steps; a blank
 frame where a storyboard beat starts, a transition into one ends, or a
 reel's clip starts; text with a character the font has
 no glyph for, text cut off at an edge, and type too small to read. Under
 `--all`, also every local abrupt change. Notes (not problems): opening
 from or closing to the background; local abrupt changes in the default
-scan; frequent small changes taken as an effect; a join excused as a beat.
+scan; frequent small changes taken as an effect; a join excused as a beat;
+code before `animation` that takes more than 50 ms.
 
 **Timings under `cachedlayer`.** `check` runs in verify mode: every
 `cachedlayer` body is drawn on every call, and compared with the kept

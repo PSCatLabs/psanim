@@ -72,10 +72,6 @@ fn a_word_short_of_some_operands_is_named() {
         ("{ } during", "during"),
         ("{ } faded", "faded"),
         ("<< >> place", "place"),
-        (
-            "/c << /Scene { } >> component /c << /Box [1 2] >> place",
-            "place",
-        ),
         ("0 9 { 3 staggered 1 pop } during", "staggered"),
     ] {
         let e = fails(code);

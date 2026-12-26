@@ -45,7 +45,7 @@ and its events).
 The page needs six files from psanim, served from one folder beside it:
 `widget.js`, `widget-core.js`, `widget-worker.js`, `drivers.js`,
 `psanim.js` and `psanim.wasm`. The `.js` files are in the clone's `web/`
-folder; `psanim.wasm` (the engine, about 17.4 MB, 7.4 MB compressed) is
+folder; `psanim.wasm` (the engine, about 17.9 MB, 7.5 MB compressed) is
 built from the clone. A widget that listens to sound (below, "7.
 Sound") needs three more beside them: `audio-feed.js`,
 `audio-analysis.js` and `audio-worklet.js`, and one that makes sounds
@@ -685,8 +685,7 @@ covered in Node), and a feed left running for hours.
 
 **The visualizers page (#308)** was run in Chrome 158 only (headless, driven
 by Playwright), on a Mac (Apple silicon), served from the built site's
-files, with a generated 90 s test song (a WAV; no song is in the
-repository):
+files, with a generated 90 s test song (a WAV):
 
 - The file picker, a URL on the same site, a URL on another origin with
   CORS (heard: its mean level 0.7), and one without CORS (the element

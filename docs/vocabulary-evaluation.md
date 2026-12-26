@@ -100,7 +100,7 @@ column is what was done about it the same day.
 | a camera inside a region under fixed furniture | how-it-works | documented: `lookat` inside `within` |
 | transitions between storyboard beats | birthday, circle-area, how-it-works | built later: `[seconds /transition]` between two beats of a `storyboard` (how-it-works now uses it) |
 | tracking, cap-height fitting, vertical text | fresh | built later: `fitface`, then tracking and lines that stack by their own heights (`/Track`, `capheight`, `textflow`, #34); vertical text **not built** |
-| a tracer on a series, unit charts, cross-fading ticks | birthday | tracer and ticks built later: `tracer`, `plotaxes /Fade`; unit charts **not built** |
+| a tracer on a series, unit charts, cross-fading ticks | birthday | tracer and ticks built later: `tracer`, `plotaxes /Fade`; unit charts built later: `waffle` |
 
 The films were first left as their authors wrote them, hand-built
 helpers included. They were then ported to these words (#42), with the

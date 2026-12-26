@@ -1100,7 +1100,7 @@ mod unix {
         script(
             &bin,
             "ffprobe",
-            "echo codec_type=audio; echo start_time=0; echo duration=1",
+            r#"echo '{"streams":[{"codec_type":"audio"}],"format":{"duration":"1"}}'"#,
         );
         std::fs::write(d.join("a.ps"), film("1 0 0", "")).unwrap();
         for signal in [libc::SIGINT, libc::SIGTERM] {

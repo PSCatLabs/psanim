@@ -242,7 +242,7 @@ libraries are about 2,000 lines of PostScript.
   bare name is accepted where the dictionary would hold one common
   option (`a b /elbow edge`).
 - Animated quantities are plain numbers the caller computes (`/Draw`,
-  `/Grow`, `/Reveal`, `u marker`), almost always with `tween` or `ramp`.
+  `/Grow`, `/Reveal`, `box u marker`), almost always with `tween` or `ramp`.
   No library word owns a clock. This keeps every word usable under any
   time scope, script or signal.
 - Library words that run a caller's procedure never leave a dictionary
@@ -729,7 +729,8 @@ that code.
   a pause mean anything, and a changed word move all that comes after it.
 - **A stroke's ends are `/First` and `/Last`**, points: `/From` and `/To`
   are fractions along a stroke in the same chapter (dry media).
-- **No stroke takes less than a frame**, `/Least 0.04`: at 0.01 a dot
+- **No stroke takes less than a frame** at 25 a second or more,
+  `/Least 0.04`: at 0.01 a dot
   began and ended between two frames and came up under a lifted pen, which
   a blind viewer noticed. It is a time and not a length, as Chalk Proof's
   was, so it holds in any units.
