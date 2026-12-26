@@ -3266,7 +3266,7 @@ impl Declaration {
                         Error::new(
                             Phase::Load,
                             "declaration",
-                            format!("/Cues in the animation dictionary must be {e}"),
+                            format!("/Cues in the animation dictionary{e}"),
                         )
                     })?;
                 }
@@ -3378,11 +3378,16 @@ impl Declaration {
             }
         }
         d.declared_fps = d.fps;
-        if d.step_rate == 0.0 {
+        let own_rate = d.step_rate != 0.0;
+        if !own_rate {
             d.step_rate = d.fps;
         }
         if !(d.step_rate.is_finite() && d.step_rate > 0.0 && d.step_rate <= 10_000.0) {
-            return Err(bad("StepRate", "above 0 and at most 10000"));
+            return Err(if own_rate {
+                bad("StepRate", "above 0 and at most 10000")
+            } else {
+                bad("FPS", "above 0 and at most 1000")
+            });
         }
         if let Some(n) = samples.filter(|n| *n >= 2) {
             d.motion_blur = Some(MotionBlur {
