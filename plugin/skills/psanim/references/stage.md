@@ -189,10 +189,12 @@ rest the drawing is exactly as without a motion, as always.
 - a drawing whose box is not known: for `/rise /fall /slide-left
   /slide-right /drop /shake`, any box. They only move the drawing, and
   take the box's directions and units, not its place or size, so
-  `/Box [0 0 1 1]` will do. The turns and the even scales about the centre
-  (`/pop /grow /zoom /spin /pulse /wobble /tada`) look the same either way
-  and need none. The rest (`/flip /unfold /unroll /jump /squash`, the
-  wipes and the masks) need the real box.
+  `/Box [0 0 1 1]` will do. The turns and the even scales (`/pop /grow
+  /zoom /spin /pulse /wobble /tada`) have no direction and need none:
+  without one they go about the middle of what is painted on the screen,
+  which for a lopsided drawing, turned, is not the middle of its own box.
+  The rest (`/flip /unfold /unroll /jump /squash`, the wipes and the
+  masks) need the real box.
 
 ```postscript
 ground /title 40 face /fg ink
