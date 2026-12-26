@@ -1233,8 +1233,11 @@ frame again, 480 pixels wide, with one string left out, then the other, then
 both: what changes is each one's ink, however it is faded, covered, clipped
 or moved. A pair is noted when, for 0.17 s on end (and three frames at
 least), each ink differs from what is behind it by a quarter of full scale
-or more, the weaker is at least 0.4 of the stronger, and glyphs of the two
-cross. A straight cross-fade of 0.5 s is over that and one of 0.3 s is under.
+or more, the weaker is at least 0.4 of the stronger, enough of each is in
+sight where they meet (ink in 0.6 of the rows its lower-case letters fill
+and in 0.4 of the columns, so not a text a plate hides but for its feet),
+and glyphs of the two cross. That time is looked at frame by frame; how far
+the overlap goes on after it is found by steps. A straight cross-fade of 0.5 s is over that and one of 0.3 s is under.
 
 The default check finds these too, not only `--all`: from a frame that drew
 both strings it looks further, to where one takes over from the other. It

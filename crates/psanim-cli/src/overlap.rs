@@ -48,6 +48,11 @@ const FRAMES: u64 = 3;
 /// under either it is faint, and the other reads over it.
 const STRONG: f64 = 0.25;
 const EVEN: f64 = 0.4;
+/// The least of the rows its lower-case letters fill, and of the columns,
+/// where a text's ink must be: with less in sight (a plate over the rest, a
+/// wipe just begun) it does not read.
+const ROWS: f64 = 0.6;
+const COLUMNS: f64 = 0.4;
 /// The least ink the two share, as a share of the smaller one's.
 const CROSS: f64 = 0.05;
 /// The most one text's size is of the other's: a label on a display word
@@ -173,6 +178,15 @@ enum Seen {
 struct Ink {
     marks: Vec<u8>,
     strength: u8,
+    /// The width of the place the marks are of.
+    w: usize,
+}
+
+/// Where two strings lie over each other in a frame, in pixels, and the
+/// rows of it that the lower-case letters of each fill.
+struct Place {
+    at: [usize; 4],
+    rows: [(usize, usize); 2],
 }
 
 impl Ink {
@@ -191,11 +205,29 @@ impl Ink {
         inked.sort_unstable();
         // The edges of a glyph are half ink: the strong end is its colour.
         let strength = inked.get(inked.len() * 9 / 10).copied().unwrap_or(0);
-        Ink { marks, strength }
+        Ink {
+            marks,
+            strength,
+            w: x1 - x0,
+        }
     }
 
     fn strong(&self) -> f64 {
         f64::from(self.strength) / 255.0
+    }
+
+    /// Whether the text can be read by itself: its marks are strong, and
+    /// enough of it is in sight, by the `rows` its letters fill.
+    fn reads(&self, rows: (usize, usize)) -> bool {
+        if self.strong() < STRONG {
+            return false;
+        }
+        let on = |x: usize, y: usize| self.on(self.marks[y * self.w + x]);
+        let (from, to) = rows;
+        let lines = (from..to).filter(|y| (0..self.w).any(|x| on(x, *y)));
+        let columns = (0..self.w).filter(|x| (from..to).any(|y| on(*x, y)));
+        lines.count() as f64 >= ROWS * (to - from) as f64
+            && columns.count() as f64 >= COLUMNS * self.w as f64
     }
 
     /// Whether the pixel value `v` is part of a glyph, not its soft edge.
@@ -238,17 +270,17 @@ impl Judge {
 
     /// Where the strings `a` and `b` lie over each other in the last frame
     /// drawn, in pixels: the largest place, where they are drawn often.
-    fn place(&self, a: &str, b: &str) -> Option<[usize; 4]> {
+    fn place(&self, a: &str, b: &str) -> Option<Place> {
         let text = self.movie.frame_text();
         let area = |m: &[f64; 4]| (m[2] - m[0]) * (m[3] - m[1]);
         let of = |t: &str| text.iter().filter(|d| d.text == t).collect::<Vec<_>>();
         let (list_a, list_b) = (of(a), of(b));
-        let m = list_a
+        let (m, both) = list_a
             .iter()
             .flat_map(|x| list_b.iter().map(move |y| (x, y)))
             .filter(|(x, y)| over(x, y))
-            .filter_map(|(x, y)| meet(x.bbox, y.bbox))
-            .max_by(|p, q| area(p).total_cmp(&area(q)))?;
+            .filter_map(|(x, y)| Some((meet(x.bbox, y.bbox)?, [x.bbox, y.bbox])))
+            .max_by(|(p, _), (q, _)| area(p).total_cmp(&area(q)))?;
         let meta = self.movie.meta();
         let (s, ph) = (meta.scale, f64::from(meta.pixel_height));
         let px = |v: f64, n: usize| (v.max(0.0) as usize).min(n);
@@ -258,7 +290,21 @@ impl Judge {
         );
         let y0 = px((ph - m[3] * s).floor(), self.h);
         let y1 = px((ph - m[1] * s).ceil(), self.h);
-        (x0 < x1 && y0 < y1).then_some([x0, y0, x1, y1])
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let rows = both.map(|b| {
+            let b = band(b);
+            let row = |y: f64| px((ph - y * s).round(), self.h).clamp(y0, y1) - y0;
+            (row(b[3]), row(b[1]))
+        });
+        // Under two rows there is no telling a letter from its edge.
+        rows.iter()
+            .all(|(from, to)| to - from >= 2)
+            .then_some(Place {
+                at: [x0, y0, x1, y1],
+                rows,
+            })
     }
 
     /// What frame `k` says of `a` and `b`; `None` when it cannot be drawn.
@@ -272,19 +318,25 @@ impl Judge {
             return Some(Seen::Apart);
         };
         let neither = self.draw([Some(x), Some(y)], k)?;
-        let ink_x = Ink::of(&only_x, &neither, self.w, place);
+        let [rows_a, rows_b] = place.rows;
+        let (rows_x, rows_y) = if swap {
+            (rows_b, rows_a)
+        } else {
+            (rows_a, rows_b)
+        };
+        let ink_x = Ink::of(&only_x, &neither, self.w, place.at);
         let (x_faint, y_faint) = if swap {
             (Seen::First, Seen::Second)
         } else {
             (Seen::Second, Seen::First)
         };
-        if ink_x.strong() < STRONG {
+        if !ink_x.reads(rows_x) {
             return Some(x_faint);
         }
         let only_y = self.draw([Some(x), None], k)?;
-        let ink_y = Ink::of(&only_y, &neither, self.w, place);
+        let ink_y = Ink::of(&only_y, &neither, self.w, place.at);
         let (p, q) = (ink_x.strong(), ink_y.strong());
-        Some(if q < STRONG.max(EVEN * p) {
+        Some(if !ink_y.reads(rows_y) || q < EVEN * p {
             self.faint_second = !swap;
             y_faint
         } else if p < EVEN * q {
@@ -386,9 +438,16 @@ fn span(
 ) -> Option<(u64, u64)> {
     let step = (need / 2).max(1);
     let long = |k: u64, see: &mut dyn FnMut(u64) -> Option<Seen>| {
-        let from = edge(k, first, step, need, see);
-        let to = edge(k, last, step, need, see);
-        (to - from + 1 >= need).then_some((from, to))
+        // That many frames on end, each looked at: what comes and goes is
+        // not long. Then how far it reaches, by steps.
+        let (mut from, mut to) = (k, k);
+        while to - from + 1 < need && to < last && see(to + 1) == Some(Seen::Through) {
+            to += 1;
+        }
+        while to - from + 1 < need && from > first && see(from - 1) == Some(Seen::Through) {
+            from -= 1;
+        }
+        (to - from + 1 >= need).then(|| (edge(from, first, step, see), edge(to, last, step, see)))
     };
     let list: Vec<u64> = frames.iter().copied().collect();
     // Looks closer than `need` tell nothing more: no stretch that counts
@@ -460,14 +519,9 @@ fn span(
 }
 
 /// How far from frame `k` toward `end` a pair goes on showing through:
-/// step by step, by longer steps once that is long enough, then to the frame.
-fn edge(
-    k: u64,
-    end: u64,
-    mut step: u64,
-    need: u64,
-    see: &mut dyn FnMut(u64) -> Option<Seen>,
-) -> u64 {
+/// by longer and longer steps (a gap between two of them is not seen), then
+/// to the frame.
+fn edge(k: u64, end: u64, mut step: u64, see: &mut dyn FnMut(u64) -> Option<Seen>) -> u64 {
     let mut through = |k: u64| see(k) == Some(Seen::Through);
     let mut good = k;
     loop {
@@ -481,9 +535,7 @@ fn edge(
         }
         if through(next) {
             good = next;
-            if good.abs_diff(k) >= need {
-                step *= 2;
-            }
+            step *= 2;
             continue;
         }
         let mut bad = next;

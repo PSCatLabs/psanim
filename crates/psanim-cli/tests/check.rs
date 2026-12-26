@@ -2511,6 +2511,20 @@ fn texts_that_read_are_not_noted_as_showing_through() {
             "dimming plate",
             "60 160 moveto (Rain falls) show 0.85 { 0 setgray 40 140 400 70 rectfill } faded 1 setgray 60 160 moveto (Sand filters) show",
         ),
+        // Only a sliver of it is left: its feet, its first letters.
+        (
+            "feet",
+            "60 160 moveto (Rain falls) show 0 setgray 40 161 400 100 rectfill 1 setgray 90 160 moveto (Sand filters) show",
+        ),
+        (
+            "a letter",
+            "60 160 moveto (Rain falls) show 0 setgray 90 140 400 100 rectfill 1 setgray 60 160 moveto (Sand filters) show",
+        ),
+        // It comes and goes, and is never there for long.
+        (
+            "flicker",
+            "60 160 moveto (Rain falls) show frame 3 mod 0 eq { 90 160 moveto (Sand filters) show } if",
+        ),
         // Boxes that meet where no glyphs do.
         (
             "close lines",
