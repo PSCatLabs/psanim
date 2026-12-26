@@ -32,8 +32,7 @@ What psanim does not do today, stated plainly, and what would come next.
   tempo words follow the beats (`/audio.beat tempo`, #193). It finds no
   bars, and counts slow or very fast music at twice or half its tempo
   (`docs/audio.md`, "Beats"). `check --sync` measures the whole frame, so
-  it reads an entrance that eases as early or late, and nothing compares the
-  film's length with the song's. The live feeds, the macOS
+  it reads an entrance that eases as early or late. The live feeds, the macOS
   host's (#176) and a browser widget's (#198), are held to the contract's
   fixture; neither has been run with a real microphone yet.
 - Stateful and persistent movies render on one thread, in order, and
@@ -90,13 +89,12 @@ What psanim does not do today, stated plainly, and what would come next.
   Job Object and of a cancelled and a timed-out render run there (#393). Not tested on
   Windows: the MCP server's handling of symlinks under its roots (that
   part of `tests/mcp.rs` is Unix-only).
-- `psanim render --audio` asks ffmpeg for its `twoloop` AAC coder: 9.1's
-  new default (`nmr`) never finished some sounds, which hung the render
-  on macOS and Windows (#2).
-- The browser build is tested in Node and Chromium only, runs on the
-  main thread, and has no time limit (step limit only).
-- On crates.io (`psanim`, `psanim-cli`) only from the first release after
-  the owner turns that on (`docs/RELEASING.md`, "crates.io"); the C ABI
+- The browser build is tested in CI in Node and in headless Chromium, and
+  in part in Playwright's WebKit; what was run by hand in Safari and
+  Firefox is in `docs/wasm.md`. The player and the widget draw in a Worker
+  with a time limit; where a page has none (`thread="main"`, or a script
+  from another origin), only the step limit stops a frame.
+- The crates `psanim` and `psanim-cli` are on crates.io; the C ABI
   (`psanim-ffi`) and the wasm crate are built from the repository.
 
 **Safety**
@@ -306,8 +304,8 @@ today:
 Roughly in order of value:
 
 1. **Depend on a released PSCat.** Done (#1): psanim depends on PSCat
-   0.8.0 from crates.io, which carries the host API. Publishing psanim
-   itself is in the release pipeline (#4): `psanim` and `psanim-cli`.
+   0.8.0 from crates.io, which carries the host API, and is published
+   there itself since 0.3.0 (#4), as `psanim` and `psanim-cli`.
 2. **A Worker-based browser player** with a time budget, and export from
    the page through WebCodecs. Done: the player and the widget draw in a
    Worker, and `exportVideo()` saves an MP4 or a WebM with its sound (#7,

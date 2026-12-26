@@ -16,8 +16,8 @@ Each archive also carries `README.md`, psanim's two licences, and under
 PSCat's fonts (Liberation, TeX Gyre and others), which have their own
 licences.
 
-The same approval also publishes a final release to two registries, each
-once the owner has set it up: the npm package ([The npm
+The same approval also publishes a final release to two registries, both
+since 0.3.0: the npm package ([The npm
 package](#the-npm-package)) and the crates `psanim` and `psanim-cli` on
 crates.io ([crates.io](#cratesio)). A **release candidate**,
 `vX.Y.Z-rc.N`, goes through the same steps but publishes only a GitHub
@@ -26,9 +26,7 @@ crates.io or npm ([Release candidates](#release-candidates)).
 There is no announcement unless the owner sends one. What a release
 promises to keep stable is [STABILITY.md](STABILITY.md).
 
-After the one-time setup below (whose npm trusted publisher is added on
-the day of the first final release, not ahead of it: [4. The final
-release](#4-the-final-release)), a release is: cut or update
+After the one-time setup below, a release is: cut or update
 `release-X.Y`, run `scripts/release.sh`, merge the pull request it opens,
 push the tag, and the owner approves the `release` environment. Agents may do every step
 except the approval (and any announcement). Agents act under the owner's
@@ -125,9 +123,8 @@ the tag in `plugin/psanim-release`, checks it against that release's
   marketplace reads `main`, not the release branch. Until it does, a new
   install keeps downloading the previous release. A candidate's pin stays
   on its release branch; `main` names finals only.
-- Between a release and that step, `main` may name a release that is not
-  published yet (it did for 0.3.0, the first with the server): the
-  launcher then says the release has no `SHA256SUMS` and that psanim can
+- If `main` ever names a release that is not published yet, the launcher
+  says the release has no `SHA256SUMS` and that psanim can
   be built from source.
 
 Prebuilt archives exist for macOS on Apple silicon and Linux x86_64 with
@@ -146,21 +143,12 @@ git switch main && git pull --ff-only
 git switch -c release-X.Y && git push -u origin release-X.Y
 ```
 
-The first release is **0.2.0** (owner, 2026-12-01), matching the 0.2
-milestone: cut `release-0.2` and start at `0.2.0-rc.1`. 0.1.0 is skipped;
-`Cargo.toml` said 0.1.0 from the start but it was never released. The
-branch is cut when milestone 0.2 is done (its remaining item: #43,
-the gallery epic), unless the owner asks for it earlier; the Widgets
-milestone (#58) continues independently. The first
-final release's `CHANGELOG.md` section lists every commit since the
-start, including the branch commits from before squash merges: replace it
-by hand in the release pull request with a short summary.
+The first release was 0.2.0 (there is no 0.1.0).
 
 ### 2. The review before a candidate
 
 Before each `-rc.N` of an `X.Y.0`, Codex reviews the release branch's diff
-against the previous release (the previous final tag, or the whole tree
-for the first release), grouped by area (`SDLC.md`, Lifecycle step 8).
+against the previous release (the previous final tag), grouped by area (`SDLC.md`, Lifecycle step 8).
 Blocking findings are fixed on `main` and cherry-picked.
 
 ### 3. A candidate
@@ -196,12 +184,13 @@ The same, without the suffix: `scripts/release.sh X.Y.0` writes the
 is tagged `vX.Y.0`, the owner approves. The release becomes "latest" and
 the site deploys from the tag.
 
-The first final release only: before approving it, while `publish` waits,
-the owner adds npm's trusted publisher and closes npm's other ways in
-([The npm package](#the-npm-package), "One-time setup", steps 4 and 5;
-the configuration expires unless it publishes within 2 days), and checks
-that crates.io's `CARGO_REGISTRY_TOKEN` has not expired
-([crates.io](#cratesio), "One-time setup", step 2).
+While the `release` environment still has the secret
+`CARGO_REGISTRY_TOKEN`, crates.io is published to with that token and not
+through trusted publishing, and one that has expired fails the crates after
+npm and the GitHub Release are out. So before the final tag, see that the
+secret is gone (`gh secret list --env release -R PSCatLabs/psanim`) and that
+both crates have their trusted publisher ([crates.io](#cratesio), "One-time
+setup", steps 5 and 6).
 
 ### 5. Bring the release forward to main
 
@@ -326,7 +315,7 @@ Only `-rc.N` (N ≥ 1) is accepted (`scripts/release.sh` and `verify`).
 ### Testing a candidate
 
 The pre-release carries everything a tester needs; the registries are
-checked after the first final release.
+checked after a final release.
 
 - **The CLI**: the archive for the platform, checked against
   `SHA256SUMS`:
@@ -365,7 +354,7 @@ checked after the first final release.
 machine, it installs from its pre-release (the archive, `npm install`
 of the tarball URL, and `cargo install` from the tag), and `psanim
 --version` prints `X.Y.Z-rc.N`. That `crates.io` and npm serve the
-release is checked after the first final release
+release is checked after the final release
 ([crates.io](#cratesio), "One-time setup", step 4; [The npm
 package](#the-npm-package), "One-time setup").
 
@@ -385,8 +374,8 @@ PSCat's notices) and `--pack DIR` writes `DIR/<name>-X.Y.Z.tgz`. About
 --no-build --pack DIR` at `511e12d` (10 December 2026; Rust 1.100.1, Node 24,
 npm 11.9 on macOS) wrote 7,561,596 bytes packed and 17,674,355 unpacked, 25
 files, and the `wasm-smoke` job on Linux 7,561,636 and 17,673,522 at
-`c9c8b1e`. No release's tarball has been measured: 0.2.0 shipped no npm
-package. The script fails past a budget (9 MiB and 20 MiB) so growth is a
+`c9c8b1e`. 0.3.0's, the first release with one, is 7,657,294 bytes packed
+and 17,968,245 unpacked, 30 files. The script fails past a budget (9 MiB and 20 MiB) so growth is a
 decision. `docs/wasm.md` says how to use it.
 
 **The name is one setting**: `name` in `npm/package.json`. The scripts and
@@ -420,7 +409,8 @@ and the tarball is still on the release, installable with
 
 ### One-time setup (owner)
 
-Steps 1 to 3 can be done any time before the first final release; steps 4
+Done for 0.3.0; kept for a package under another name. Steps 1 to 3 can be
+done any time before the first final release; steps 4
 and 5 belong on the day of that release, because **a new trusted-publisher
 configuration expires unless its first publish succeeds within 2 days**.
 
@@ -539,9 +529,9 @@ code, the licences (symlinks to the repository's), the repository's
 `catalog/visualizers` to `widgets/visualizers/`, but not their audio
 fixture) and `build.rs`, which finds the visualizers when a checkout has
 no symlinks. The tests stay out: they read the gallery, the docs and fixtures
-from the whole repository, so they run from a checkout. About 490 KiB
-(`psanim`) and 60 KiB (`psanim-cli`) compressed, far below crates.io's
-10 MB limit. `cargo package --list -p psanim` shows the files.
+from the whole repository, so they run from a checkout. At `577a137` (26
+December 2026) `cargo publish --dry-run` packed 705 KiB (`psanim`) and 245
+KiB (`psanim-cli`) compressed, far below crates.io's 10 MB limit. `cargo package --list -p psanim` shows the files.
 
 **Versions.** The members depend on the engine through
 `[workspace.dependencies]` with an exact version, `psanim = { path =
@@ -550,8 +540,8 @@ with `psanim` X.Y.Z; `scripts/release.sh` moves it with the workspace
 version (and checks that `Cargo.toml` changed in exactly those two lines).
 **A candidate is never published** to crates.io, as in PSCat: testers
 install it from the tag ([Testing a candidate](#testing-a-candidate)).
-The publish itself is first exercised by the first final release, and
-checked then (One-time setup, step 4).
+The publish itself is exercised only by a final release, and checked then
+(One-time setup, step 4).
 
 **What `verify` and `publish` do.** `verify` runs `cargo publish --dry-run
 --locked -p psanim -p psanim-cli`: cargo packs both, builds each from its
@@ -694,7 +684,7 @@ is that release, and steps 5 and 6 follow it.
    ```
 4. **The first final release** publishes both crates with that token at
    the owner's approval (a candidate never publishes, so the token waits
-   for the final). Check `cargo install psanim-cli --locked --version
+   for the final); it did for 0.3.0. Check `cargo install psanim-cli --locked --version
    X.Y.Z` on a clean machine.
 5. **Add the trusted publishers**: on crates.io, for each of `psanim` and
    `psanim-cli`, Settings, Trusted Publishing, Add, GitHub: repository
@@ -737,7 +727,8 @@ Nothing published is deleted or replaced. Tags are never moved or deleted.
 
 These change repository settings. Steps 1 to 3 and 5 are the owner's
 (1081450 is `gh api users/jeromebanks --jq .id`); step 4 is applied by the
-`sdlcify` skill, which an agent may run.
+`sdlcify` skill, which an agent may run. All five are in place (read back
+on 26 December 2026); they are kept here for a repository set up anew.
 
 1. **The `release` environment**, with the owner as its required
    reviewer. Self-review is allowed (the owner may push the tag and
@@ -757,8 +748,8 @@ These change repository settings. Steps 1 to 3 and 5 are the owner's
    ```
 
 2. **Let the site deploy from release tags.** The `github-pages`
-   environment admits only `main` today, so a tag's deploy would be
-   refused. Add the tag rule (keep `main`, for a manual deploy from it):
+   environment admits only `main` until it has a tag rule, and refuses a
+   tag's deploy. Add the rule (keep `main`, for a manual deploy from it):
 
    ```sh
    gh api -X POST repos/PSCatLabs/psanim/environments/github-pages/deployment-branch-policies -f name='v*' -f type=tag

@@ -100,7 +100,8 @@ COMMANDS
            /Cues are mixed into the film, from the built-in voices or a --sounds
            map of files (--no-sounds leaves them out).
   bench    Time loading and rendering, per frame and on all cores.
-  api      Print the animation vocabulary. `psanim api tween` shows one word.
+  api      Print the animation vocabulary. `psanim api tween` shows one word;
+           --libs lists the libraries; --markdown, as catalog's, is the reference.
   catalog  List the ready-made elements a movie can place as components.
            `psanim catalog spinner` prints one's source; --sheet -o a.png
            draws them all on one contact sheet.
@@ -124,6 +125,8 @@ SELECTING FRAMES
   --events NAME       the frame at each event of a track and the one before it: audio.beat,
                       audio.onset, a CSV's own, `cues` for the /Cues, or one cue's name;
                       --count is then how many events (default 8)         (sheet)
+  --all               scan every frame for pops, not a sample: the check before a
+                      film ships                                        (check)
   --sweep N           scan exactly N runs of frames for pops, and every beat start
                       and reel clip start, on any machine (check)
   --sync NAME         how many frames early or late the picture's nearest peak of change
@@ -137,7 +140,8 @@ SIZE AND TIMING
   --duration S        override the declared duration
   --seed N            override the declared seed
   --motion-blur N     average N moments per frame (0 turns declared blur off)
-  --shutter F         fraction of the frame the shutter is open (default 0.5)
+  --shutter F         with --motion-blur: fraction of the frame the shutter is
+                      open (default 0.5)
 
 INPUTS
   --param NAME=VALUE  a value for the program's `param` (repeatable): a number,
@@ -3618,6 +3622,50 @@ mod tests {
     /// The commands in the docs, against this program's parsing (#710).
     pub mod doc_commands {
         include!("../tests/unit/doc_commands.rs");
+    }
+
+    /// `psanim help` names every flag a command takes (#830): `--all` was
+    /// missing. The flags are read from the source: what the common parser
+    /// matches, and the list each command gives it.
+    #[test]
+    fn help_names_every_flag() {
+        let quoted = |s: &str| -> Vec<String> {
+            s.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_string)
+                .collect()
+        };
+        let mut flags = Vec::new();
+        let args = include_str!("args.rs");
+        let arms = &args[args.find("match flag {\n                \"json\"").unwrap()..];
+        let arms = &arms[..arms.find("known.contains").unwrap()];
+        for line in arms.lines().filter(|l| l.contains("\" =>")) {
+            flags.extend(quoted(&line[..line.find("=>").unwrap()]));
+        }
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("#[cfg(test)]\nmod tests").unwrap()];
+        for call in main.split(" = parse(").skip(1) {
+            let list = &call[call.find("&[").unwrap()..];
+            flags.extend(quoted(&list[..list.find(']').unwrap()]));
+        }
+        flags.sort();
+        flags.dedup();
+        assert!(
+            flags.len() > 45,
+            "only {} flags read: {flags:?}",
+            flags.len()
+        );
+        let named = |flag: &str| {
+            HELP.match_indices(&format!("--{flag}")).any(|(at, m)| {
+                !HELP[at + m.len()..].starts_with(|c: char| c == '-' || c.is_alphanumeric())
+            })
+        };
+        let missing: Vec<_> = flags.iter().filter(|f| !named(f)).collect();
+        assert!(
+            missing.is_empty(),
+            "`psanim help` does not name {missing:?}"
+        );
     }
 
     /// A panic inside the engine is a normal failure: exit status 1 and a

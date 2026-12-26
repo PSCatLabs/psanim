@@ -12,7 +12,7 @@
 - **The window is closed.** `a b { } during` draws nothing outside
   `a..b`. A sequence or reel shorter than `/Duration` leaves the tail
   empty: set `/Duration film reelduration`.
-- **A tween is at 0.** `0 0 between`-style mistakes: a scale of 0, an
+- **A tween is at 0.** `u 0 0 between`-style mistakes: a scale of 0, an
   alpha of 0, `0 0 trimpath`.
 
 ## It errors on some frames only

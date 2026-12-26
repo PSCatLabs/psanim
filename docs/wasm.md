@@ -18,11 +18,12 @@ scripts/build_wasm.sh                        # writes web/psanim.wasm
 
 No wasm-bindgen, wasm-pack or bundler: `crates/psanim-wasm` exports a
 small C ABI and the module has **no imports**, so it instantiates with
-`WebAssembly.instantiate(bytes, {})`. Size: about 17.4 MB, 7.4 MB gzipped.
-Measured at `511e12d` (10 December 2026) with Rust 1.100.1 on macOS
+`WebAssembly.instantiate(bytes, {})`. Size: about 17.9 MB, 7.5 MB gzipped.
+Measured at `577a137` (26 December 2026) with Rust 1.100.1 on macOS
 (aarch64), all twelve pk libraries and the catalog compiled in:
-`scripts/build_wasm.sh` wrote 17,440,407 bytes, 7,417,587 by `gzip -9`,
-and `scripts/wasm_smoke.mjs` read 7.50 MB gzipped by Node 24's zlib. The
+`scripts/build_wasm.sh` wrote 17,862,912 bytes, 7,547,707 by `gzip -9`.
+At `511e12d` (10 December) it was 17,440,407 and 7,417,587, and
+`scripts/wasm_smoke.mjs` read 7.50 MB gzipped by Node 24's zlib. The
 `wasm-smoke` job, on Linux with the same Rust and Node 24, built 17,439,574
 bytes at `c9c8b1e` (7.50 MB by Node's zlib). Most of it is PSCat's embedded
 fonts and libraries. The pk libraries are a small part: their sources are
@@ -145,8 +146,9 @@ and `docs/RELEASING.md` says how it is published.
 error panel showing the engine's own message. Serve `psanim.js`,
 `drivers.js`, `widget-core.js`, `widget-worker.js` and `psanim.wasm`
 beside `player.js`: a page with only `player.js` and `psanim.js` does not
-load. Saving a video (below) also needs `export.js`, `export-worker.js`
-and `mux.js` there.
+load. A player with `sound` or `audio` also needs `sound-out.js` and
+`audio-context.js`, and saving a video (below) `export.js`,
+`export-worker.js` and `mux.js`.
 
 The player renders in a Worker of its own where the browser has
 `OffscreenCanvas` and module Workers, so a heavy frame does not hold up
@@ -167,6 +169,7 @@ page's thread, as where Workers are missing; there only the step budget
 | `wasm` | URL of `psanim.wasm` (default: beside `player.js`) |
 | `thread` | `worker` (default) or `main` |
 | `timeout` | milliseconds for an open or a frame in a Worker (default 5000) |
+| `alt` | what a screen reader reads for the picture (default: the movie's `/Title`); `alt=""` marks it decorative |
 | `audio` | URL of the film's soundtrack, whose clock drives the film (below) |
 | `signals` | URL of a signals CSV, the movie's signals and events (below) |
 | `sound` | play the movie's `/Cues` with Web Audio (on with `audio` too) |

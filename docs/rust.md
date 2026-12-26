@@ -5,10 +5,9 @@ no platform dependencies beyond PSCat's library and does no I/O of its
 own, so it embeds in a server, a GUI, a test, or a browser (through
 `psanim-wasm`).
 
-```toml
-[dependencies]
-psanim = "0.3"                           # from crates.io, once published (docs/RELEASING.md, "crates.io")
-# or, from a checkout: psanim = { path = "crates/psanim" }
+```sh
+cargo add psanim                              # from crates.io
+cargo add psanim --path ../psanim/crates/psanim   # or from a checkout
 ```
 
 The Rust API is **Experimental** ([STABILITY.md](STABILITY.md)): a minor
