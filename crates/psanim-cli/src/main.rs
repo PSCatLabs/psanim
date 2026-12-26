@@ -1078,10 +1078,12 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // The file's length, known before rendering: a file ffmpeg cannot read
     // fails now, not after the last frame.
     let source_seconds = match &audio_file {
-        Some(f) if with_sound => Some(Soundtrack::probe(f).map_err(|e| match e {
-            Ok(bad_file) => usage(bad_file),
-            Err(no_tool) => Fail::Output(no_tool),
-        })?),
+        Some(f) if with_sound => Some(Soundtrack::probe(f, &interrupt::caught).map_err(
+            |e| match e {
+                Ok(bad_file) => usage(bad_file),
+                Err(no_tool) => Fail::Output(no_tool),
+            },
+        )?),
         _ => None,
     };
     let mut movie = Movie::load(&source, &opts)?;
@@ -1382,7 +1384,13 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     if let (Some(m), Some(target)) = (&measured, loudness)
         && !c.quiet
     {
-        if let Some(i) = m.integrated.filter(|i| (i - target).abs() > 1.0) {
+        // Left as it was: nothing to measure, whatever its peaks.
+        let untold = normalized.as_ref().is_some_and(|n| n.mode.is_none());
+        if untold {
+            eprintln!(
+                "warning: --loudness {target}: the film's sound is left as it is: silent, or too quiet or too short to have a loudness"
+            );
+        } else if let Some(i) = m.integrated.filter(|i| (i - target).abs() > 1.0) {
             eprintln!(
                 "warning: --loudness {target}: the film measures {i:.1} LUFS; its peaks leave loudnorm no more room"
             );

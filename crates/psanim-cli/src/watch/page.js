@@ -519,10 +519,15 @@ function ringOne(buffer, s) {
   latest = { at, when };
   const source = new AudioBufferSourceNode(player, { buffer });
   const level = new GainNode(player, { gain });
+  // As much of it as the film has room for, as in a render: a round ends
+  // the sounds that are still playing. One that comes late has as much.
+  const end = film.movie.frames / film.movie.fps;
+  const left = end - (((at % end) + end) % end);
+  if (buffer.duration > left) level.gain.setTargetAtTime(0, when + Math.max(0, left - 0.02), 0.005);
   source.connect(level).connect(new StereoPannerNode(player, { pan })).connect(out);
   const one = { source, level, when, s };
   source.onended = () => (ringing = ringing.filter((r) => r !== one));
-  source.start(when);
+  source.start(when, 0, left);
   ringing.push(one);
   // As this one begins, the one so many before it ends.
   const oldest = ringing[ringing.length - 1 - RINGING];

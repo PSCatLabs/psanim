@@ -93,7 +93,7 @@ pub fn make(
     sounds.load_files(stopped)?;
     let bed = match c.extra.get("audio").map(PathBuf::from) {
         Some(path) => {
-            let source_seconds = Soundtrack::probe(&path).map_err(|e| match e {
+            let source_seconds = Soundtrack::probe(&path, stopped).map_err(|e| match e {
                 Ok(m) | Err(m) => m,
             })?;
             let track = Soundtrack {

@@ -694,16 +694,17 @@ export async function exportVideo(engine, source, { format, params = {}, signals
   // the first frame, a step's `sound` at the frame that makes it.
   const placed = [];
   let voices = null;
+  const known = (name) => {
+    voices ??= new Set(engine.voiceNames());
+    if (Object.hasOwn(sounds, name) || voices.has(name)) return;
+    const list = (names) => names.map((n) => `/${n}`).join(" ");
+    const mapped = Object.keys(sounds);
+    throw fail(`nothing is called /${name}: ${mapped.length ? `the sounds map names ${list(mapped)}` : "no sounds map was given"}, and the built-in voices are ${list([...voices])}`);
+  };
   const put = (s) => {
     if (sound) {
-      const file = Object.hasOwn(sounds, s.name) ? sounds[s.name] : null;
-      if (file instanceof Error) throw file;
-      voices ??= new Set(engine.voiceNames());
-      if (!file && !voices.has(s.name)) {
-        const list = (names) => names.map((n) => `/${n}`).join(" ");
-        const mapped = Object.keys(sounds);
-        throw fail(`nothing is called /${s.name}: ${mapped.length ? `the sounds map names ${list(mapped)}` : "no sounds map was given"}, and the built-in voices are ${list([...voices])}`);
-      }
+      known(s.name);
+      if (Object.hasOwn(sounds, s.name) && sounds[s.name] instanceof Error) throw sounds[s.name];
     }
     placed.push(s);
   };
@@ -711,6 +712,9 @@ export async function exportVideo(engine, source, { format, params = {}, signals
   if (sound) {
     const end = Math.min(seconds, meta.duration);
     for (const c of meta.cues ?? []) {
+      // One past the end is not heard, but its name is checked, as
+      // `render` does (#819).
+      known(c.name);
       if (c.t >= 0 && c.t < end) put({ at: c.t, name: c.name, opts: c.opts });
     }
   }

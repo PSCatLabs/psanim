@@ -679,8 +679,8 @@ Native is about 1.5 to 2 times faster per thread and uses every core.
 - **Files.** A program can `run` PSCat's built-in libraries and nothing
   else: no images from disk, no font packs.
 - **Every video format.** `exportVideo` makes MP4 (H.264, AAC) and WebM
-  (VP9, Opus) only: no GIF, APNG, WebP, ProRes, alpha, `--crf` or sound
-  map, which are the CLI's.
+  (VP9, Opus) only: no GIF, APNG, WebP, ProRes, alpha or `--crf`, which
+  are the CLI's.
 - **Stateful and persistent movies** play, but seeking backward replays
   from a checkpoint, and a long replay counts against the player's
   `timeout`: one that runs past it is stopped, and seeking there again

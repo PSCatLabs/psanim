@@ -41,7 +41,7 @@ on.) Then draw the song on one picture, with [song-map.ps](../examples/song-map.
 from this skill:
 
 ```sh
-psanim frame song-map.ps --audio song.ogg --param len=30 -o map.png     # from=30: the next 30 s
+psanim frame song-map.ps --audio song.ogg --param len=30 -o map.png     # and --param from=30: the next 30 s
 ```
 
 Its rows are the song's 16 bands, the lowest at the bottom, and its lines
@@ -170,7 +170,7 @@ fast and settle, which is right for calm things: start those on the beat.
 
 ## React to a band
 
-`16 bandsheld` and `k steps dt bandheld` (pkaudio) are bands that rise at
+`16 steps dt bandsheld` and `k steps dt bandheld` (pkaudio) are bands that rise at
 once and fall in time. Raw readings (`/audio.band.1 signal`) flicker.
 
 ```postscript
@@ -252,7 +252,7 @@ psanim sheet film.ps --audio song.ogg --from 5.0 --to 5.8 --count 24 --cols 6 -o
    last 12 beats, where a drift shows; `--json` has them all, in `sync.looks`, with how much of the
    picture each `change` was: one far smaller than your other hits is on the
    beat and still not seen. A beat mostly falls between two
-   frames, and the count is from the later one, where `kick` is 1 and a cut
+   frames, and the count is from the later one, where `kick` is near its highest and a cut
    at `k beatat` shows: do not round a beat to the nearest frame yourself.
 2. **The sheet** shows every frame around one hit with the sound under it:
    the red line is the beat, the arrows are the frames. The hit is right
@@ -294,7 +294,8 @@ one, so the same movie renders to a film.
 } def
 ```
 
-- Its first beats come a few seconds late: the tempo has to be heard first.
+- For the first few seconds its beats are the loud onsets: the tempo has to
+  be heard first.
 - In a silence it should draw a still picture, so the host can sleep: read
   `beatpulse` and the held bands, which rest at 0, not `now` or `sinceevent`.
 - A finished film in a page is `<psanim-player src="film.ps" audio="song.ogg"
