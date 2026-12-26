@@ -580,10 +580,20 @@ environment, can read it.
 
 ### The Rust API check
 
-`verify` runs `scripts/semver_check.py` (#406): `cargo semver-checks`
-compares the public API of each published crate that has a library with
-the last version on crates.io, the highest final one below the version
-being released (a patch to an older series is compared with that series).
+`verify` runs `scripts/semver_check.py` (#406, #773). It compares the
+public API of each published crate that has a library with the last version
+on crates.io, the highest final one below the version being released (a
+patch to an older series is compared with that series), in three ways:
+
+- `cargo semver-checks`, for removed and renamed items, new fields and
+  variants that break callers, and the like;
+- the two APIs as `cargo public-api` lists them, item by item with their
+  types: it shows a function that returns `Box<[u8]>` instead of `Vec<u8>`,
+  which the first passes;
+- the versions asked for of the crates whose types the API uses (PSCat:
+  `pscat::page::Page`, `pscat::host::Value`). Moving to an incompatible one
+  breaks callers that name those types.
+
 A yanked version is skipped, since a break may be why it was yanked, unless
 it is the only one of its series: `0.4.1` is compared with a yanked `0.4.0`.
 `psanim-cli` is only a binary, so it has no Rust API and the script says
@@ -593,35 +603,59 @@ What a break does depends on the version, by Cargo's rules for `0.x`:
 | Release | A break in the API |
 |---|---|
 | a patch, `0.3.0` to `0.3.1` (and from 1.0 a minor, `1.2.0` to `1.3.0`) | fails `verify` |
-| a minor of `0.x`, `0.3.1` to `0.4.0` (and from 1.0 a major) | passes; the breaks are in the run's log and summary, and `CHANGELOG.md` must name them |
-| a dry run whose version is already on crates.io (`main` between two releases) | reported only: the next version is not chosen yet |
+| a minor of `0.x`, `0.3.1` to `0.4.0` (and from 1.0 a major) | passes if the item was `#[deprecated]` in the version compared with, or if the break is recorded; any other fails `verify`. `CHANGELOG.md` must name them all |
+| a dry run whose version is already on crates.io (`main` between two releases) | reported only, with the entries still to record: the next version is not chosen yet |
 
 A project that depends on `psanim = "0.3"` gets `0.3.1` from `cargo update`
 but never `0.4.0`: that is why the two differ.
+
+**Recording a break.** A break that a minor makes on purpose, without a
+deprecation in the release before, goes in
+[`rust-api-breaks.toml`](rust-api-breaks.toml), best in the pull request
+that makes it. The check prints the entry; add the reason:
+
+```toml
+[[break]]
+release = "0.4.0"
+item = "psanim::Movie::last_frame_ticks"
+why = "What replaces it, and why it was not deprecated first."
+```
+
+An entry counts for its release only, and stays in the file as the record.
+One that matches no break is named in the output and fails nothing. The
+listing now and then shows a change that breaks no caller (a bound that was
+loosened). Such an entry says `compatible = true`, and is the
+only kind a patch release takes; what `cargo semver-checks` finds, or an
+incompatible PSCat, cannot be recorded that way.
+
 A candidate `X.Y.Z-rc.N` is judged as `X.Y.Z`, so a break shows at the
 first candidate. The release pull request's dry run judges the new version
 too, before there is a tag. A check that could not be made (crates.io does
 not answer, or a crate does not build) fails: re-run it.
 
-It reads the API with every feature on except those the tool takes for
-unstable by name. So `psanim`'s `test-panic`, which is for tests, counts:
-its `#[doc(hidden)]` function may change, but removing or renaming the
-feature is a break.
+It reads the API with every feature on; `cargo semver-checks` leaves out
+those it takes for unstable by name. So `psanim`'s `test-panic`, which is
+for tests, counts: its `#[doc(hidden)]` function may change, but removing or
+renaming the feature is a break.
 
 What it does not see, so a pass is not a proof:
 
-- a changed type in a signature or a field. A function returning
-  `Box<[u8]>` instead of `Vec<u8>` passes a patch release (tried,
-  cargo-semver-checks 0.52.0). `cargo public-api` lists such changes;
-- PSCat's types, which psanim's API uses (`pscat::page::Page`,
-  `pscat::host::Value`): moving to an incompatible PSCat version breaks
-  callers that name them;
+- a change in what a function does;
+- a deprecation, for what is not removed: a new field in a struct or a new
+  variant in an enum cannot be announced by one, so in a minor each needs an
+  entry;
+- derived and automatic trait impls (`Clone`, `Send`), beyond what `cargo
+  semver-checks` follows;
+- the types of a dependency whose library is named otherwise than its
+  package (none today);
 - code for another target: it reads the API of the Linux runner's build;
 - from 1.0, an addition in a patch release: it looks for breaks only.
 
 To run it by hand: `cargo install --locked cargo-semver-checks --version
-0.52.0`, then `python3 scripts/semver_check.py` (`--release` to judge the
-version in `Cargo.toml` as one being released).
+0.52.0` and `cargo install --locked cargo-public-api --version 0.53.0`, then
+`RUSTUP_TOOLCHAIN=$(python3 scripts/toolchain.py) python3
+scripts/semver_check.py` (`--release` to judge the version in `Cargo.toml`
+as one being released). No nightly toolchain is needed.
 
 ### One-time setup (owner)
 
