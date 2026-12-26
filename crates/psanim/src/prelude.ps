@@ -1170,7 +1170,7 @@ end
     dup /src get exch pop dup type /nametype eq {
       .catsource cvx exec
     } { dup type /stringtype eq {
-      .comppath run
+      .comppath .optfile run
     } {
       dup animation
       dup /Setup known { /Setup get exec } { pop } ifelse
@@ -1368,7 +1368,7 @@ end
 % (path)|array  .plsrc  array    a playlist's entries, or a file that holds them
 /.plsrc {
   dup type /stringtype eq {
-    mark exch .comppath run
+    mark exch .comppath .optfile run
     counttomark 1 ne { cleartomark (a playlist file holds one array: [ [hold /scene] [dur /transition] ... ]) .comperror } if
     exch pop
   } if

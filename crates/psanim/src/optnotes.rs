@@ -84,8 +84,9 @@ impl Given {
     /// One line for each value outside its list, and for each key a word was
     /// given and does not know. A dictionary may be for several readers: a
     /// key is left out when another word given the same keys knows it, or
-    /// when the movie's own text reads it: `movie`, or a file it ran.
-    pub fn warnings(&self, movie: &str) -> Vec<String> {
+    /// when the movie's own text reads it: `movie`, or a file it ran. `roots`
+    /// are the folders the movie may read from (canonical), if it is confined.
+    pub fn warnings(&self, movie: &str, roots: Option<&[PathBuf]>) -> Vec<String> {
         let mut out: Vec<String> = self.values.values().cloned().collect();
         if self.calls.is_empty() {
             return out;
@@ -95,7 +96,11 @@ impl Given {
         for (word, _) in &self.calls {
             known.entry(word).or_insert_with(|| source.known(word));
         }
-        let files: Vec<String> = self.files.iter().filter_map(|p| text_of(p)).collect();
+        let files: Vec<String> = self
+            .files
+            .iter()
+            .filter_map(|p| text_of(p, roots))
+            .collect();
         let texts = || {
             std::iter::once(movie)
                 .chain(files.iter().map(String::as_str))
@@ -157,9 +162,15 @@ fn keys_in(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// A file's text, if it is a plain file of a movie's size.
-fn text_of(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
+/// A file's text, if it is a plain file of a movie's size and inside
+/// `roots`: a movie may name a file it is refused, and what is in that one
+/// must not show in what `check` says.
+fn text_of(path: &Path, roots: Option<&[PathBuf]>) -> Option<String> {
+    let path = std::fs::canonicalize(path).ok()?;
+    if roots.is_some_and(|dirs| !dirs.iter().any(|d| path.starts_with(d))) {
+        return None;
+    }
+    let meta = std::fs::metadata(&path).ok()?;
     if !meta.is_file() || meta.len() > MOST_BYTES {
         return None;
     }
@@ -201,21 +212,35 @@ fn read_in<'a>(movie: &'a str, testers: &BTreeSet<&str>) -> BTreeSet<&'a str> {
             read.insert(*t);
             continue;
         };
-        let after = &tokens[k + 1..];
-        let end = (after.iter())
-            .position(|t| t.starts_with('/') || matches!(*t, "}" | ">>"))
-            .unwrap_or(after.len());
-        let given = matches!(after, [_, "put" | "def", ..]);
-        let after = &after[..end];
+        let after = outline(&tokens[k + 1..]);
         let looked_for = matches!(after.first(), Some(&("get" | "eq" | "ne" | "load")))
             || after.windows(2).any(|w| w == ["exch", "get"])
             || (after.iter()).any(|t| matches!(*t, "known" | "where") || testers.contains(t));
-        let given = given || after.iter().any(|t| matches!(*t, "put" | "def"));
+        let given = after.iter().any(|t| matches!(*t, "put" | "def"));
         if looked_for || (open.last() != Some(&"<<") && !given) {
             read.insert(key);
         }
     }
     read
+}
+
+/// What follows a name, up to the next name or the end of what encloses it:
+/// the first object may be a name, being its value, and an array, a
+/// procedure or a dictionary is left out whole.
+fn outline<'a>(tokens: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut depth = 0;
+    for (k, t) in tokens.iter().enumerate() {
+        match *t {
+            "{" | "[" | "<<" => depth += 1,
+            "}" | "]" | ">>" if depth == 0 => break,
+            "}" | "]" | ">>" => depth -= 1,
+            _ if depth > 0 => {}
+            t if t.starts_with('/') && k > 0 => break,
+            t => out.push(t),
+        }
+    }
+    out
 }
 
 /// Each procedure a text defines, with the tokens of its body.
@@ -240,7 +265,10 @@ fn definitions(text: &str) -> Vec<(&str, Vec<&str>)> {
         {
             open = Some((name, 1, Vec::new()));
         }
-        last = t;
+        // `/table [ { ... } ] def` is read as well.
+        if t != "[" {
+            last = t;
+        }
     }
     defs
 }
@@ -321,7 +349,7 @@ fn notes(body: &[&str]) -> bool {
     body.iter().any(|t| matches!(*t, ".optnote" | ".tlnote"))
 }
 
-/// The names, numbers, braces and `<<` `>>` of PostScript text.
+/// The names, numbers, braces, brackets and `<<` `>>` of PostScript text.
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
     let b = text.as_bytes();
     let mut i = 0;
@@ -347,12 +375,12 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
                         i += 1;
                     }
                 }
-                b'{' | b'}' => return Some(&text[from..i]),
+                b'{' | b'}' | b'[' | b']' => return Some(&text[from..i]),
                 c @ (b'<' | b'>') if b.get(i) == Some(&c) => {
                     i += 1;
                     return Some(&text[from..i]);
                 }
-                c if c.is_ascii_whitespace() || b"[]<>)".contains(&c) => {}
+                c if c.is_ascii_whitespace() || b"<>)".contains(&c) => {}
                 _ => {
                     while i < b.len()
                         && !b[i].is_ascii_whitespace()
@@ -440,7 +468,7 @@ mod tests {
         assert_eq!(
             t,
             [
-                "/a", "{", "1", "/E", "exch", "<<", "/F", "2", ">>", "}", "def"
+                "/a", "{", "1", "[", "/E", "exch", "]", "<<", "/F", "2", ">>", "}", "def"
             ]
         );
         let bars = Source::read().keys("bars");
@@ -456,11 +484,11 @@ mod tests {
         let mut g = Given::default();
         g.note("dial", set(&["Thresholds", "Shape"]).into_iter());
         g.note("node", set(&["Thresholds", "Shape"]).into_iter());
-        assert_eq!(g.warnings(""), [""; 0]);
+        assert_eq!(g.warnings("", None), [""; 0]);
         g.note("node", set(&["Shape", "Shpae"]).into_iter());
         g.note("node", set(&["Shape", "Shpae"]).into_iter());
         assert_eq!(
-            g.warnings(""),
+            g.warnings("", None),
             ["`node` was given /Shpae, an option it does not know: did you mean /Shape?"]
         );
         // The movie reads it itself.
@@ -476,15 +504,17 @@ mod tests {
             "[/Shpae /Tag] { o exch get } forall",
             "<< /Draw { dup /Shpae (x) lookup } >>",
         ] {
-            assert_eq!(g.warnings(own), [""; 0], "{own}");
+            assert_eq!(g.warnings(own, None), [""; 0], "{own}");
         }
         for given in [
             "<< /Fill (a) /Shpae /box >> node",
             "<< /Shpae pal 0 get /Fill (a) >> node",
             "/o 3 dict def o /Shpae /box put o node",
             "3 dict dup begin /Shpae 1 def end node",
+            "1 dict dup /Shpae [/accent /accent2] put node",
+            "3 dict dup begin /Shpae { /a 1 } def end node",
         ] {
-            assert_eq!(g.warnings(given).len(), 1, "{given}");
+            assert_eq!(g.warnings(given, None).len(), 1, "{given}");
         }
     }
 }

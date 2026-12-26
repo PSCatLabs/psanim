@@ -2110,7 +2110,7 @@ impl Movie {
     /// same keys does take is left out, and so is one that `source`, the
     /// movie's text, reads itself: one dictionary may serve several.
     pub fn option_warnings(&self, source: &str) -> Vec<String> {
-        self.ctx.borrow().options_given.warnings(source)
+        (self.ctx.borrow().options_given).warnings(source, self.interp.read_roots())
     }
 
     /// The keys where a track evaluated since [`Movie::set_key_check`] was

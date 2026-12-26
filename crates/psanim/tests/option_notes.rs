@@ -162,10 +162,12 @@ fn a_key_read_in_a_file_the_movie_runs_is_no_mistake() {
     let film = "<< /Size [90 60] /Duration 1 /FPS 10 >> animation /pkchart use";
     std::fs::write(dir.join("helpers.ps"), helpers).unwrap();
     std::fs::write(dir.join("card.ps"), format!("{film} {helpers} {scene}")).unwrap();
-    let file = dir.join("helpers.ps");
+    // `/`, or PostScript takes a Windows path's `\\` for an escape.
+    let file = dir.join("helpers.ps").display().to_string();
+    let file = file.replace('\\', "/");
     for src in [
         format!("{film} {helpers} {scene}"),
-        format!("{film} ({}) run {scene}", file.display()),
+        format!("{film} ({file}) run {scene}"),
         format!("{film} /c (card.ps) component /scene {{ /c << >> place }} def"),
     ] {
         let opts = Options {
@@ -178,6 +180,41 @@ fn a_key_read_in_a_file_the_movie_runs_is_no_mistake() {
         let w = m.option_warnings(&src);
         assert_eq!(w.len(), 1, "{src}: {w:?}");
         assert!(w[0].starts_with("`panel` was given /Rol,"), "{w:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Only a file that is run, and that the movie may read, is looked in: what
+/// is in a refused one does not show in the warnings (#840).
+#[test]
+fn a_file_that_is_refused_or_only_text_changes_no_warning() {
+    let dir = std::env::temp_dir().join(format!("psanim-optroots-{}", std::process::id()));
+    let (inside, outside) = (dir.join("in"), dir.join("out"));
+    for d in [&inside, &outside] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("words.txt"), "Colour").unwrap();
+    }
+    let path = |d: &std::path::Path| d.join("words.txt").display().to_string();
+    let (near, far) = (path(&inside), path(&outside));
+    for (setup, warnings) in [
+        (format!("{{ ({far}) run }} stopped clear"), 1),
+        (format!("/text ({near}) readtext def"), 1),
+        // The same word in a file it may run is taken for a reader's.
+        (format!("{{ ({near}) run }} stopped clear"), 0),
+    ] {
+        let src = format!(
+            "<< /Size [90 60] /Duration 1 /FPS 10 >> animation /pkchart use {}
+             /scene {{ [1 2] << /Colour (red) >> bars }} def",
+            setup.replace('\\', "/")
+        );
+        let opts = Options {
+            read_roots: Some(vec![inside.clone()]),
+            ..Options::default()
+        };
+        let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{src}: {e}"));
+        m.set_option_check(true);
+        m.render_frame(1).unwrap_or_else(|e| panic!("{src}: {e}"));
+        assert_eq!(m.option_warnings(&src).len(), warnings, "{src}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
