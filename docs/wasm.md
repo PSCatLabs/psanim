@@ -292,8 +292,9 @@ is what the file is tagged (primaries, transfer and matrix: an MP4's
 
 The sound is `render`'s mix (`docs/cli.md`, "Sounds a movie makes"),
 ported step for step from `crates/psanim-cli/src/mix.rs` into
-`web/export.js` (its Node tests follow mix.rs's; it holds the whole mix
-in memory, where `render` makes it in blocks): the sounds a step makes,
+`web/export.js` (its Node tests follow mix.rs's), and as there made five
+and a half seconds at a time, each part once the browser's encoder has
+taken most of the one before (#803): the sounds a step makes,
 each one frame after its tick and never before the frame that shows it
 (catch-up ticks left out), and the `/Cues` in the film's span at their own
 times, made by the built-in voices (`engine.voice`, the native samples),
@@ -429,6 +430,17 @@ under the 2 s film, WAV, MP3, M4A and Ogg Opus: the sounds lined up to the
 sample in Chromium and in WebKit's MP4, with the same cut, fade and
 silence. WebKit's WebMs' Opus came 1 to 2 ms early by cross-correlation,
 and a little quieter.
+
+The memory a ten-minute film's sound takes (#803, 25 December 2026, the
+same browsers, headless, on an Apple silicon Mac): the peak footprint of
+the process that exports it, the pictures 64 by 36 at 1 fps, three runs
+each, before the sound was made in parts and after. With six cues at a
+time that pass the limiter's ceiling, 1,062 to 1,101 MB before and 201 to
+226 MB after in Chromium, 1,623 to 1,626 and 203 to 207 in WebKit. With a
+soundtrack under them, 1,770 to 1,779 and 947 to 1,023 (Chromium, WebM),
+2,146 to 2,153 and 1,363 to 1,364 (WebKit, MP4): the soundtrack is decoded
+whole on the page and copied to the export's Worker. The sound's packets
+were the same bytes. The encoded film is held until it is saved.
 
 WebKit's own `decodeAudioData` heeds an MP3's tag in some files only: of 13
 made by ffmpeg and LAME (mono and stereo, 22.05, 44.1 and 48 kHz, constant

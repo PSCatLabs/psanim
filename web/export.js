@@ -64,12 +64,21 @@ const FILE_SECONDS = 10;
 /** The most voice samples the export keeps made at once (64 MB), as mix.rs
  * CACHE_SAMPLES. */
 const CACHE_SAMPLES = 16 << 20;
+/** How many frames are mixed at a time: about five and a half seconds, 2 MB
+ * (mix.rs BLOCK). */
+const BLOCK = 1 << 18;
+/** How many frames the audio encoder is given at a time: a tenth of a
+ * second. */
+const PIECE = RATE / 10;
+/** How many pieces may wait in the audio encoder, which holds a copy of
+ * each. */
+const QUEUE = 8;
 /** A key frame every this many seconds. */
 const KEY_EVERY = 2;
 
 // ---- the mix: mix.rs's arithmetic, step for step, so the numbers are its
-// numbers. mix.rs makes it in blocks (#704); here the whole of it is held,
-// as Web Audio gives the soundtrack whole. ----
+// numbers, and in blocks as it does (#704, #803). The soundtrack is held
+// whole, as Web Audio gives it. ----
 
 /** sin(2πx) (psanim::voice::sin2pi): the voices' own sine, so a pan's
  * gains are the native mix's to the bit. */
@@ -106,108 +115,195 @@ export function place(t, shown, start, fps, tickRate, persistent) {
 }
 
 /**
- * Turn the interleaved stereo `buf` (a Float32Array) down where it would
- * pass `ceiling`, looking ahead (mix.rs Limiter): no sample passes it, and
- * below it nothing changes.
+ * Turns interleaved stereo down where it would pass its ceiling, looking
+ * ahead (mix.rs Limiter): no sample passes it, and below it nothing
+ * changes. It holds back ATTACK of sound to look ahead; what comes out does
+ * not depend on how the sound was cut up going in.
  */
-export function limit(buf, ceiling = CEILING, rate = RATE) {
-  const frames = buf.length / 2;
-  const peak = (i) => Math.max(Math.abs(buf[2 * i]), Math.abs(buf[2 * i + 1]));
-  let over = false;
-  for (let i = 0; i < frames && !over; i++) over = peak(i) > ceiling;
-  if (!over) return;
-  const need = new Float64Array(frames);
-  for (let i = 0; i < frames; i++) {
-    const p = peak(i);
-    need[i] = p > ceiling ? ceiling / p : 1;
+class Limiter {
+  constructor(ceiling, rate) {
+    this.ceiling = ceiling;
+    this.ahead = Math.max(Math.round(ATTACK * rate), 1);   // frames held back
+    this.release = 1 / (RELEASE * rate);
+    // Whether any sample yet was over the ceiling: until one is, the gain is
+    // 1 and the sound goes through as it is.
+    this.on = false;
+    this.given = 0;   // frames given out so far
+    this.gain = 1;
+    // The lowest need ahead of each of the last `ahead + 1` frames given
+    // (frame i's at i modulo that), and their sum.
+    this.past = new Float64Array(this.ahead + 1);
+    this.sum = 0;
+    // The frames held back, from `from` to `to` in `sound`, each with the
+    // gain it needs; and those that need less than all after them, from
+    // `head` to `tail` in `lowest`: the first is the lowest need ahead.
+    this.sound = new Float32Array(0);
+    this.need = new Float64Array(0);
+    this.lowest = new Int32Array(0);
+    this.from = this.to = this.head = this.tail = 0;
   }
-  const a = Math.max(Math.round(ATTACK * rate), 1);
-  const ahead = new Float64Array(frames);
-  const q = new Int32Array(frames);   // a deque of rising minima
-  let head = 0;
-  let tail = 0;
-  for (let j = frames - 1; j >= 0; j--) {
-    while (tail > head && need[q[tail - 1]] >= need[j]) tail--;
-    q[tail++] = j;
-    while (tail > head && q[head] > j + a) head++;
-    ahead[j] = need[q[head]];
-  }
-  const release = 1 / (RELEASE * rate);
-  let sum = 0;
-  let gain = 1;
-  for (let i = 0; i < frames; i++) {
-    sum += ahead[i];
-    if (i > a) sum -= ahead[i - a - 1];
-    const terms = Math.min(i + 1, a + 1);
-    const mean = (sum + (a + 1 - terms)) / (a + 1);
-    const attack = Math.min(mean, need[i]);
-    gain = Math.min(attack, gain + (1 - gain) * release);
-    if (gain < 1) {
-      buf[2 * i] = buf[2 * i] * gain;
-      buf[2 * i + 1] = buf[2 * i + 1] * gain;
+
+  /** Take the sound's next frames; gives those that are ready, good until
+   * the next call. */
+  push(x) {
+    this.#room(x.length / 2);
+    const { sound, need, ceiling, ahead } = this;
+    const start = this.to;
+    this.to += x.length / 2;
+    sound.set(x, 2 * start);
+    let over = false;
+    for (let i = start; i < this.to; i++) {
+      const p = Math.max(Math.abs(sound[2 * i]), Math.abs(sound[2 * i + 1]));
+      need[i] = p > ceiling ? ceiling / p : 1;
+      over ||= p > ceiling;
     }
+    const ready = Math.max(this.to - ahead, 0);   // `from` is 0 here
+    if (!this.on && !over) return this.#give(ready);
+    let first = start;
+    if (!this.on) {
+      // As if it had been on all along: nothing given needed less than 1,
+      // nor did anything it looked ahead to.
+      this.on = true;
+      this.past.fill(1);
+      this.sum = Math.min(this.given, ahead + 1);
+      first = 0;
+    }
+    const { lowest } = this;
+    for (let j = first; j < this.to; j++) {
+      while (this.tail > this.head && need[lowest[this.tail - 1]] >= need[j]) this.tail--;
+      lowest[this.tail++] = j;
+      if (j >= ahead) this.#turnDown(j - ahead);
+    }
+    return this.#give(ready);
+  }
+
+  /** The frames held back, at the sound's end. */
+  finish() {
+    this.#room(0);
+    if (this.on) for (let i = 0; i < this.to; i++) this.#turnDown(i);
+    return this.#give(this.to);
+  }
+
+  /** Move what is held back to the front, with room for `frames` more. */
+  #room(frames) {
+    const { from, head } = this;
+    const held = this.to - from;
+    const grown = (a, size) => (a.length >= size ? a : new a.constructor(size));
+    const [sound, need, lowest] = [this.sound, this.need, this.lowest];
+    this.sound = grown(sound, 2 * (held + frames));
+    this.need = grown(need, held + frames);
+    this.lowest = grown(lowest, held + frames);
+    this.sound.set(sound.subarray(2 * from, 2 * this.to));
+    this.need.set(need.subarray(from, this.to));
+    for (let k = head; k < this.tail; k++) this.lowest[k - head] = lowest[k] - from;
+    this.from = 0;
+    this.to = held;
+    this.tail -= head;
+    this.head = 0;
+  }
+
+  /** Frame `i` of `sound` at its gain: all it looks ahead to is there. */
+  #turnDown(i) {
+    const { past, ahead: a, sound } = this;
+    const low = this.need[this.lowest[this.head]];
+    if (this.lowest[this.head] === i) this.head++;
+    const at = this.given++;
+    this.sum += low;
+    const slot = at % (a + 1);
+    if (at > a) this.sum -= past[slot];
+    past[slot] = low;
+    // Near the start the window reaches before the sound: those terms count
+    // as 1.
+    const terms = Math.min(at + 1, a + 1);
+    const mean = (this.sum + (a + 1 - terms)) / (a + 1);
+    const attack = Math.min(mean, this.need[i]);
+    this.gain = Math.min(attack, this.gain + (1 - this.gain) * this.release);
+    if (this.gain < 1) {
+      sound[2 * i] = sound[2 * i] * this.gain;
+      sound[2 * i + 1] = sound[2 * i + 1] * this.gain;
+    }
+  }
+
+  #give(ready) {
+    if (!this.on) this.given += ready;
+    this.from = ready;
+    return this.sound.subarray(0, 2 * ready);
   }
 }
 
 /**
- * The mix (mix.rs Mix::stream): `placed` ([{ at, name, opts }], `at` in
- * seconds) over `seconds` of interleaved stereo at `rate`, limited.
- * `samples(name, opts)` gives a sound's samples at /Gain 1 (a
- * Float32Array); the mix applies /Gain and /Pan. `under` is what they are
- * mixed over (`bed`), changed in place; silence without it.
- */
-export function mix(placed, seconds, samples, rate = RATE, under = null) {
-  const n = Math.max(Math.round(seconds * rate), 0);
-  const out = under ?? new Float32Array(2 * n);
-  const fade = Math.min(Math.max(Math.round(FADE * rate), 1), Math.max(n, 1));
-  for (const p of placed) {
-    const first = Math.round(p.at * rate);
-    if (first >= n) continue;
-    const s = samples(p.name, p.opts ?? {});
-    const cut = first + s.length > n;
-    const gain = p.opts?.Gain ?? 1;
-    const [l, r] = panGains(p.opts?.Pan ?? 0);
-    const left = l * gain;
-    const right = r * gain;
-    const m = Math.min(s.length, n - first);
-    for (let i = 0; i < m; i++) {
-      const at = first + i;
-      let v = s[i];
-      if (cut && at >= n - fade) v *= (n - at) / fade;
-      out[2 * at] += Math.fround(v * left);
-      out[2 * at + 1] += Math.fround(v * right);
-    }
-  }
-  limit(out, CEILING, rate);
-  return out;
-}
-
-/**
- * The soundtrack as `render --audio` lines it up (encode.rs
- * Soundtrack::filter, at offset 0): `channels` (one or two Float32Arrays at
- * `rate`) over `seconds` of interleaved stereo, the first sample at 0,
+ * The film's sound, `seconds` long, a part at a time (mix.rs Mix::stream):
+ * interleaved stereo at `rate`, each part good until the next is asked for.
+ *
+ * `soundtrack` (one or two channels at `rate`) lies as `render --audio` has
+ * it (encode.rs Soundtrack::filter, at offset 0): its first sample at 0,
  * silence after its end, or cut at the film's with a 50 ms fade (at most
- * half the film). One channel goes to both sides at its own level.
+ * half the film), one channel on both sides at its own level.
+ *
+ * `placed` ([{ at, name, opts }], `at` in seconds) are the movie's sounds
+ * over it, and the whole is then limited; null: none, and the soundtrack is
+ * not limited. `samples(name, opts)` gives a sound's samples at /Gain 1 (a
+ * Float32Array); /Gain and /Pan are applied here. It is asked again for
+ * each block of `block` frames the sound is in.
+ *
+ * The samples do not depend on `block`. A float sum depends on its order,
+ * so in each block every sample is the soundtrack's, then each sound's in
+ * the order they were placed, whenever each began.
  */
-export function bed(channels, seconds, rate = RATE) {
+export function* soundBlocks(seconds, { placed = null, samples, soundtrack = null, rate = RATE, block = BLOCK } = {}) {
   const n = Math.max(Math.round(seconds * rate), 0);
-  const out = new Float32Array(2 * n);
+  const fade = Math.min(Math.max(Math.round(FADE * rate), 1), Math.max(n, 1));
+  const limiter = placed && new Limiter(CEILING, rate);
+  // The sounds not reached yet, the next one last; and those reached and
+  // not over.
+  const coming = (placed ?? []).map((p, k) => ({ k, first: Math.round(p.at * rate) }))
+    .filter((p) => p.first < n).sort((a, b) => b.first - a.first || b.k - a.k);
+  let sounding = [];
+  const buf = new Float32Array(2 * Math.min(block, n));
+  for (let start = 0; start < n; start += block) {
+    const end = Math.min(start + block, n);
+    const out = buf.subarray(0, 2 * (end - start)).fill(0);
+    if (soundtrack) under(out, soundtrack, start, n, Math.min(FADE, seconds / 2) * rate);
+    while (coming.length && coming.at(-1).first < end) sounding.push(coming.pop());
+    sounding.sort((a, b) => a.k - b.k);
+    sounding = sounding.filter(({ k, first }) => {
+      const p = placed[k];
+      const s = samples(p.name, p.opts ?? {});
+      const over = first + s.length;
+      const cut = over > n;
+      const gain = p.opts?.Gain ?? 1;
+      const [l, r] = panGains(p.opts?.Pan ?? 0);
+      const left = l * gain;
+      const right = r * gain;
+      for (let at = Math.max(first, start); at < Math.min(over, end); at++) {
+        let v = s[at - first];
+        if (cut && at >= n - fade) v *= (n - at) / fade;
+        out[2 * (at - start)] += Math.fround(v * left);
+        out[2 * (at - start) + 1] += Math.fround(v * right);
+      }
+      return over > end;
+    });
+    yield limiter ? limiter.push(out) : out;
+  }
+  if (limiter) yield limiter.finish();
+}
+
+/** The soundtrack `channels` into `out`, from frame `start` of a film of `n`
+ * frames, faded over the film's last `fade` if it is longer. */
+function under(out, channels, start, n, fade) {
   const left = channels[0];
   const right = channels[1] ?? left;
-  const m = Math.min(left.length, n);
-  for (let i = 0; i < m; i++) {
-    out[2 * i] = left[i];
-    out[2 * i + 1] = right[i];
+  const to = Math.min(left.length, start + out.length / 2);
+  for (let at = start; at < to; at++) {
+    out[2 * (at - start)] = left[at];
+    out[2 * (at - start) + 1] = right[at];
   }
-  if (left.length > n) {
-    const fade = Math.min(FADE, seconds / 2) * rate;
-    for (let i = Math.max(0, Math.ceil(n - fade)); i < n; i++) {
-      const g = (n - i) / fade;
-      out[2 * i] *= g;
-      out[2 * i + 1] *= g;
-    }
+  if (left.length <= n) return;
+  for (let at = Math.max(start, Math.ceil(n - fade)); at < to; at++) {
+    const g = (n - at) / fade;
+    out[2 * (at - start)] *= g;
+    out[2 * (at - start) + 1] *= g;
   }
-  return out;
 }
 
 /** A sound map file's samples as the mix plays them (mix.rs load_files,
@@ -702,9 +798,8 @@ export async function exportVideo(engine, source, { format, params = {}, signals
         }
         return s;
       };
-      let track = soundtrack && bed(soundtrack, seconds);
-      if (mixed) track = mix(placed, seconds, samples, RATE, track);
-      audio = await encodeAudio(track, aConfig, check, priming);
+      const blocks = soundBlocks(seconds, { placed: mixed ? placed : null, samples, soundtrack });
+      audio = await encodeAudio(blocks, Math.round(seconds * RATE), aConfig, check, priming);
       audioCodec = aConfig.codec;
     }
   }
@@ -726,12 +821,16 @@ const AAC_LEAD = 1024;
  * back when flushed, so a film's last 49 ms of sound were lost (#722). */
 const AAC_TAIL = 4096;
 
-/** Encode interleaved stereo `track` (RATE) with `config`; the muxer's
- * audio: { codec, rate, channels, description, delay, frames }. */
-async function encodeAudio(track, config, check, priming) {
+/** Encode interleaved stereo (RATE), `n` frames that come in `blocks`, with
+ * `config`; the muxer's audio: { codec, rate, channels, description, delay,
+ * frames }. The next block is made once the encoder has taken most of the
+ * one before, so the film's sound is never held (#803). `check` throws to
+ * stop it. */
+async function encodeAudio(blocks, n, config, check, priming) {
   const chunks = [];
   let description = null;
   let error = null;
+  let wake = null;
   const encoder = new AudioEncoder({
     output: (chunk, m) => {
       const data = new Uint8Array(chunk.byteLength);
@@ -739,11 +838,10 @@ async function encodeAudio(track, config, check, priming) {
       if (m?.decoderConfig?.description && !description) description = copyBytes(m.decoderConfig.description);
       chunks.push({ data, us: chunk.timestamp, dus: chunk.duration });
     },
-    error: (e) => { error = e; },
+    error: (e) => { error = e; wake?.(); },
   });
+  encoder.ondequeue = () => wake?.();
   encoder.configure(config);
-  const n = track.length / 2;
-  const block = RATE / 10;
   const opus = config.codec === "opus";
   const lead = opus ? 0 : AAC_LEAD;
   const put = (at, samples) => {
@@ -754,15 +852,47 @@ async function encodeAudio(track, config, check, priming) {
     encoder.encode(data);
     data.close();
   };
+  const go = () => {
+    check();
+    if (error) throw error;
+  };
+  // Until the encoder has taken a piece, or 10 ms: an `abort` is heard, and
+  // a browser without `dequeue` goes on.
+  const wait = (ms = 10) => new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    wake = () => { clearTimeout(timer); resolve(); };
+  });
+  const piece = new Float32Array(2 * PIECE);
+  let filled = 0;
+  let at = lead;
+  const send = async () => {
+    go();
+    put(at, piece.subarray(0, filled));
+    at += filled / 2;
+    filled = 0;
+    while (encoder.encodeQueueSize > QUEUE && !error) {
+      await wait();
+      go();
+    }
+  };
   try {
     if (lead) put(0, new Float32Array(2 * lead));
-    for (let s = 0; s < n; s += block) {
-      check();
-      if (error) throw error;
-      put(lead + s, track.subarray(2 * s, 2 * Math.min(s + block, n)));
+    for (const b of blocks) {
+      for (let i = 0; i < b.length;) {
+        const part = b.subarray(i, i + piece.length - filled);
+        piece.set(part, filled);
+        filled += part.length;
+        i += part.length;
+        if (filled === piece.length) await send();
+      }
+      // An encoder that keeps up never makes this wait: let an `abort` in.
+      await wait(0);
+      go();
     }
+    if (filled) await send();
     if (!opus) put(lead + n, new Float32Array(2 * AAC_TAIL));
     await encoder.flush();
+    go();
   } finally {
     if (encoder.state !== "closed") encoder.close();
   }
