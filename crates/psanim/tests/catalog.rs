@@ -74,6 +74,74 @@ fn every_entry_places_as_a_component_inside_its_box() {
     }
 }
 
+/// `setalpha` sets, so an entry written as a film of its own used to lose the
+/// opacity it was placed at: parts of 23 stayed solid (#766). Placed below
+/// full opacity it is one picture at that opacity, whatever it sets inside:
+/// nothing at 0, and halfway between the ground and the whole at 0.5, so no
+/// part shows through another.
+#[test]
+fn every_entry_and_visualizer_fades_as_one_picture_at_the_callers_opacity() {
+    let visualizers = catalog::VISUALIZERS;
+    let names = (CATALOG.iter().map(|e| e.0.to_string()))
+        .chain(visualizers.iter().map(|e| format!("viz-{}", e.0)));
+    let mut wrong = Vec::new();
+    for name in names {
+        let load = |scene: &str| {
+            let src = format!(
+                "<< /Size [320 200] /Duration 600 /FPS 10 >> animation
+                 /x /{name} component /d /x componentduration def
+                 /put {{ /x << /After /hold >> place }} def
+                 /scene {{ 0.35 0.5 0.2 setrgbcolor 0 0 width height rectfill {scene} }} def
+                 d =="
+            );
+            let mut m =
+                Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("/{name}: {e}"));
+            let d: f64 = m.take_output().trim().parse().unwrap();
+            (m, d.min(600.0))
+        };
+        let mut movies = [
+            "",
+            "put",
+            "0 setalpha put currentalpha 0 eq ==",
+            "0.5 setalpha put currentalpha 0.5 eq ==",
+            "0.5 { put } faded",
+        ]
+        .map(load);
+        let mut painted = false;
+        for part in [0.15, 0.5, 0.85] {
+            let [bare, whole, none, half, faded] = movies.each_mut().map(|(m, d)| {
+                let t = (*d * part * 10.0).round() / 10.0;
+                let f = m.render_at(t).unwrap_or_else(|e| panic!("/{name}: {e}"));
+                (f.premultiplied.to_vec(), m.take_output())
+            });
+            let off = |f: &[u8], want: &dyn Fn(usize) -> f64| {
+                let apart = |(i, v): (usize, &u8)| (f64::from(*v) - want(i)).abs();
+                f.iter().enumerate().map(apart).fold(0.0, f64::max)
+            };
+            let ground = |i: usize| f64::from(bare.0[i]);
+            painted |= off(&whole.0, &ground) > 8.0;
+            let solid = off(&none.0, &ground);
+            if solid > 0.0 {
+                wrong.push(format!("/{name} at {part}: paints at 0, by {solid}"));
+            }
+            let through = off(&half.0, &|i| (ground(i) + f64::from(whole.0[i])) / 2.0);
+            if through > 2.0 {
+                wrong.push(format!(
+                    "/{name} at {part}: not halfway at 0.5, by {through}"
+                ));
+            }
+            if half.0 != faded.0 {
+                wrong.push(format!("/{name} at {part}: not as `faded` has it"));
+            }
+            if (none.1.trim(), half.1.trim()) != ("true", "true") {
+                wrong.push(format!("/{name} at {part}: changes the opacity"));
+            }
+        }
+        assert!(painted, "/{name} draws nothing at all");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn the_reference_lists_every_entry() {
     let md = std::fs::read_to_string(

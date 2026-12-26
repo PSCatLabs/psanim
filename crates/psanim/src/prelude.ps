@@ -1212,7 +1212,19 @@ end
   closefile
 } bind def
 % bg t dur seed params ns scene .placed     draw one instance at its time t.
+%   A component is a film of its own, which sets opacities as if it had the
+%   canvas to itself. So below full opacity it is drawn at 1 on a layer, and
+%   the layer at the caller's opacity (#766), multiplied onto the page if the
+%   caller's marks are. At full opacity there is no layer. (`//`: whatever
+%   the movie calls `faded`.)
 /.placed {
+  currentalpha 1 lt {
+    /.placedwhole cvx 8 array astore cvx currentalpha exch
+    currentblendmode /Multiply eq { /multiply exch //blended } { //faded } ifelse exec
+  } { .placedin } ifelse
+} bind def
+/.placedwhole { 1 setalpha .placedin } bind def
+/.placedin {
   7 -1 roll dup null ne { aload pop backdrop } { pop } ifelse
   6 2 roll .unitlen .devbox .comppush
   exch begin exec end .comppop

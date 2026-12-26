@@ -51,7 +51,8 @@ next small `fill` repaints the whole gradient area in a flat colour.
 The current `setalpha` applies to what is painted inside a layer, and
 then the layer's own opacity applies to the result. `0.5 setalpha` before
 `0.8 { ... } faded` gives 0.4. Set `1 setalpha` before a layer unless you
-mean it.
+mean it. A component you `place` in there is fainter in the same way, all
+of it alike.
 
 ## `faded` versus a transparency group, and what must not go inside one
 
