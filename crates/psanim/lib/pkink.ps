@@ -235,10 +235,10 @@
   1 sub 1 exch { 1 index exch .paintunit } for pop
 } bind def
 % plan paintkept -     in `scene`: lay what this step finishes, once, whole
-/paintkept { .paintgroupcheck false .paintunits } bind def
+/paintkept { dup pop .paintgroupcheck false .paintunits } bind def
 % plan paintall -      every stroke finished, in the order they are kept:
 %   the board painted in one go
-/paintall { .paintgroupcheck true .paintunits } bind def
+/paintall { dup pop .paintgroupcheck true .paintunits } bind def
 % plan paintlive -     in `overlay`: the strokes in progress, as far as
 %   they have got, in the order they will be kept
 /paintlive {

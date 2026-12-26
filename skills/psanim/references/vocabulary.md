@@ -1096,7 +1096,7 @@ The script cursor: the time, in the current scope, at which the next `then` will
 
 `bpm  tempo  -   or   /track  tempo  -`
 
-Set the tempo in beats a minute (in setup; 120 if never set), for films cut to a pulse; or, given a name, follow the beats of that event track: `/audio.beat tempo` for the beats `psanim analyze` found in a sound file. `countnow` and `kick` then stay on the track's beats through every change of tempo, and `counts` is the length of its usual beat. A component's tempo is its own. Where the track has fewer than two events (no beat found, no `--audio` given), a beat is as long as the last number given says: `90 tempo /audio.beat tempo`.
+Set the tempo in beats a minute (in setup; 120 if never set; above 0, or `psanim check` warns), for films cut to a pulse; or, given a name, follow the beats of that event track: `/audio.beat tempo` for the beats `psanim analyze` found in a sound file. `countnow` and `kick` then stay on the track's beats through every change of tempo, and `counts` is the length of its usual beat. A component's tempo is its own. Where the track has fewer than two events (no beat found, no `--audio` given), a beat is as long as the last number given says: `90 tempo /audio.beat tempo`.
 
 ### `counts`
 

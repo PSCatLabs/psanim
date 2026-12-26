@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use pscat::host::Value;
+use pscat::host::{Utf8TextReport, Value};
 use pscat::{Interp, Limits, Page, PsError};
 
 use crate::ctx::{Canvas, Ctx, Running, last_step_at, mix64};
@@ -581,8 +581,7 @@ impl ByteFontReport {
 /// Add what the interpreter's last run found of UTF-8 text in byte fonts.
 /// `lines`: the run was the program's own text, so a line number means
 /// something (a frame runs the engine's one-line driver).
-fn collect_byte_font_text(interp: &Interp, into: &mut ByteFontReport, lines: bool) {
-    let report = interp.utf8_text_findings();
+fn collect_byte_font_text(report: Utf8TextReport, into: &mut ByteFontReport, lines: bool) {
     into.unnamed = into.unnamed.max(report.more_fonts);
     for f in report.fonts {
         if into.fonts.iter().any(|k| k.font == f.font) {
@@ -1005,7 +1004,8 @@ impl Movie {
             )?;
         }
         let mut byte_font_text = ByteFontReport::default();
-        collect_byte_font_text(&interp, &mut byte_font_text, true);
+        collect_byte_font_text(interp.utf8_text_findings(), &mut byte_font_text, true);
+        run(&mut interp, &ctx, Phase::Setup, "userdict null .tempos")?;
         let beats = storyboard_beats(&interp);
         // `reelduration` guessed which names were transitions; everything is
         // defined now, so a wrong guess is an error, not a longer film.
@@ -1896,14 +1896,17 @@ impl Movie {
                 .clone();
             return Err((first, None));
         }
-        collect_byte_font_text(&self.interp, &mut self.byte_font_text, false);
+        let noted = self.ctx.borrow_mut().after_run.take();
+        let (text, steps) =
+            noted.unwrap_or_else(|| (self.interp.utf8_text_findings(), self.interp.steps_used()));
+        collect_byte_font_text(text, &mut self.byte_font_text, false);
         let printed = self.interp.captured_stdout();
         if !printed.is_empty() {
             push_output(&mut self.output, &mut self.output_truncated, printed);
             self.interp.capture_stdout();
         }
         if self.frame_limits.max_steps.is_some() {
-            self.last_steps += self.interp.steps_used();
+            self.last_steps += steps;
         }
         r
     }
@@ -2118,11 +2121,12 @@ impl Movie {
     /// to report: operands the program's top level left on the stack (#721).
     /// A scene or step that leaves one is a `stackleft` error, but what
     /// setup leaves is dropped before the first frame. And names it had
-    /// defined that a library loaded after them took over (#820). Empty when
-    /// all is well.
+    /// defined that a library loaded after them took over (#820). And a
+    /// `tempo` set there that is none (#841). Empty when all is well.
     pub fn setup_warnings(&self) -> Vec<String> {
         let replaced = crate::options::replaced(&self.ctx.borrow());
         let mut warnings: Vec<String> = replaced.into_iter().collect();
+        warnings.extend(self.ctx.borrow().tempos.warnings());
         let (left, top) = &self.setup_left;
         if *left == 0 {
             return warnings;
@@ -2877,6 +2881,7 @@ fn run_keeping(
     keep: bool,
 ) -> Result<(), (Error, Option<Value>)> {
     RUNNING.with(|r| r.set(phase));
+    ctx.borrow_mut().after_run = None;
     let Err(err) = interp.run_str(program) else {
         return Ok(());
     };
@@ -2931,7 +2936,7 @@ const MOVIE_FILE: &str = "<movie>";
 
 /// The name the prelude is read under: a frame that carries it is the
 /// engine's own plumbing, and is left out of a backtrace.
-const PRELUDE_FILE: &str = "<psanim prelude>";
+pub(crate) const PRELUDE_FILE: &str = "<psanim prelude>";
 
 /// Run the movie's source (its setup), named so that its procedures know
 /// their lines.
@@ -2940,6 +2945,19 @@ fn load_movie(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, source: &str) -> Resu
     let r = run(interp, ctx, Phase::Setup, source);
     interp.set_main_file_name(None);
     r
+}
+
+/// Whether `name`, to the code that failed, is still the prelude's or a
+/// library's (`.base` in the prelude holds them), not the movie's own.
+fn is_psanims(interp: &mut Interp, name: &str) -> bool {
+    // systemdict on top, so the movie's own `load` or `eq` are not used.
+    let probe = format!(
+        "systemdict begin userdict /.base get dup /{name} known {{ /{name} get /{name} load eq }} {{ pop true }} ifelse end"
+    );
+    let same =
+        interp.run_str(&probe).is_ok() && matches!(interp.pop_value(), Ok(Value::Bool(true)));
+    interp.clear_operands();
+    same
 }
 
 fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsError) -> Error {
@@ -2998,6 +3016,8 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         .backtrace
         .iter()
         .filter(|f| f.file.as_deref() != Some(PRELUDE_FILE))
+        // A library's private procedure: it has no file, a movie's has.
+        .filter(|f| f.file.is_some() || !f.procedure.as_deref().is_some_and(|n| n.starts_with('.')))
         .filter(|f| {
             !f.excerpt.split_whitespace().any(|w| {
                 let w = w.trim_start_matches(['{', '>', '-']);
@@ -3031,11 +3051,28 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     stack.reverse();
     e.stack = stack;
     interp.clear_operands();
+    // A word of psanim's that found too few operands, not the operator it
+    // found that out in.
+    let short = (d.command.as_deref())
+        .filter(|_| e.kind == "stackunderflow")
+        .and_then(|c| crate::short::word(&d.backtrace, c))
+        .filter(|s| {
+            let after = (interp.utf8_text_findings(), interp.steps_used());
+            ctx.borrow_mut().after_run = Some(after);
+            // (The operator that failed is what it is, whatever its name
+            // means now.)
+            s.names()
+                .all(|name| d.command.as_deref() == Some(name) || is_psanims(interp, name))
+        });
+    if let Some(s) = short {
+        e.message = format!("stackunderflow in `{}`", s.word.name);
+    }
     // The program's own message needs no gloss.
     e.hint = if is_raised {
         None
     } else {
-        hint.or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
+        hint.or_else(|| short.map(crate::short::hint))
+            .or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
             .or_else(|| explain(d.name, d.command.as_deref()))
     };
     if e.limit.is_none() {

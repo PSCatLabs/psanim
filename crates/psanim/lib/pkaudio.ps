@@ -314,6 +314,7 @@
 %   moment the stop was reached; the next reading, where /QuietFor ends
 %   before it), so a quiet frame reads only steady things.
 /windphase {
+  2 index pop                                % too few operands: said here, not in windphaseat
   audioquiet { .aurules /QuietLevel get .aurules /QuietFor get .quietstop } { now } ifelse windphaseat
 } bind def
 

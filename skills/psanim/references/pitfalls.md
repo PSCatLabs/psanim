@@ -98,8 +98,9 @@ the body ends (`groupnesting`), and a frame must not end with one open
 (`unclosedgroup`). An error caught with `stopped` does not close a group
 the failing code opened, any more than it closes a `gsave`, unless that
 code is the body of one of psanim's words (a motion, a time word such as
-`during`, a layer word such as `faded`, `within`): the word closes what
-its body left open before the `stopped` sees the error.
+`during`, a layer word such as `faded`, `within`, `onplane`) or the setup or
+scene of a component: the word closes what its body left open before the
+`stopped` sees the error.
 
 ## `stackunderflow` in a combinator
 
@@ -112,7 +113,13 @@ Operands in the wrong order. The procedure is always last:
 6 0.8 { ... } glowing       % radius, strength, body
 ```
 
-`psanim api NAME` prints the order.
+`psanim api NAME` prints the order. A word of psanim's that found too few
+operands is named with what it takes, wherever in it that came out:
+
+```
+stackunderflow in `waffle`
+hint: `waffle` found too few operands. It is called as `[ v ... ] box opts  waffle  -`: ...
+```
 
 ## `scene` left N operands on the stack
 

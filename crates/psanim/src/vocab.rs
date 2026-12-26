@@ -145,7 +145,7 @@ fn push_box(i: &mut Interp, spec: &Spec) -> OpResult {
 }
 
 /// How many stacks `.motiondepth` measures.
-const DEPTHS: usize = 11;
+const DEPTHS: usize = 13;
 
 /// `.motiondepth`'s array, popped.
 fn depths(i: &mut Interp) -> Result<Option<[usize; DEPTHS]>, PsError> {
@@ -1147,11 +1147,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // .motiondepth -> [layers soft pending poses text gsaves groups fades
-    //                 scopes views drawings]   how deep the stacks a body
+    //                 scopes views drawings comps runs]   how deep the stacks a body
     // can leave open are, taken before it begins: `.motionunwind` goes back
     // to it when the body fails inside a `stopped` (#37), in a motion, a
-    // time word or a layer word (#692). `drawings` (cachedlayer's) is for
-    // `.cacheabort`.
+    // time word or a layer word (#692), or a component word (#839: `comps`,
+    // the components open, and `runs`, the files loading). `drawings`
+    // (cachedlayer's) is for `.cacheabort`.
     reg(interp, ctx, ".motiondepth", |i, ctx| {
         let d = {
             let c = ctx.borrow();
@@ -1167,6 +1168,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 c.scopes_open(),
                 c.views.len(),
                 c.layer_cache.drawing.len(),
+                c.comps.len(),
+                c.lib_runs as usize,
             ]
         };
         i.push_value(&Value::Array(
@@ -1175,8 +1178,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     // [depths] .motionunwind -> n   end what the failed body and the
     // motion left open since `.motiondepth`: the poses, the soft clips and
-    // the pending effects with their masks, the time scopes and views,
-    // and the layers, thrown away (the canvas under them is current again,
+    // the pending effects with their masks, the time scopes, views and
+    // components, and the layers, thrown away (the canvas under them is current again,
     // and the text drawn on them is not on the frame). After
     // `.motiongroups`, before `.motiongsaves`.
     reg(interp, ctx, ".motionunwind", |i, ctx| {
@@ -1193,6 +1196,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 scopes,
                 views,
                 _,
+                comps,
+                runs,
             ],
         ) = depths(i)?
         else {
@@ -1208,6 +1213,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             c.fades.truncate(fades);
             c.truncate_scopes(scopes);
             c.views.truncate(views);
+            c.comps.truncate(comps);
+            c.lib_runs = c.lib_runs.min(runs as u32);
             c.rim = None;
             while c.soft.len() > soft {
                 if let Some(m) = c.soft.pop().and_then(|s| s.mask) {
