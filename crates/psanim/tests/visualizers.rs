@@ -694,6 +694,27 @@ fn audio_rise_comes_up_over_its_time_after_a_quiet() {
     assert!((read(&mut short, 7.2)[0] - 0.5).abs() < 1e-9);
     assert_eq!(read(&mut short, 7.7)[0], 1.0);
     assert!(short.unchanged_at(9.0), "settled, a frame sleeps");
+    // A /QuietFor shorter than the time between readings (#802): steady
+    // sound is up, and the quiet begins with its first reading.
+    for hold in ["1.5", "0.05", "0.005", "0"] {
+        let mut s = Signals::default();
+        for k in 0..=200 {
+            s.record(
+                "audio.level",
+                k as f64 * 0.01,
+                if k < 100 { 0.8 } else { 0.0 },
+            );
+        }
+        let expr = format!("<< /QuietFor {hold} >> audiorules 0.3 audiorise =");
+        let mut m = probe_movie(s, &expr);
+        assert_eq!(read(&mut m, 0.9), vec![1.0], "/QuietFor {hold}");
+        assert!(
+            (read(&mut m, 0.15)[0] - 0.5).abs() < 1e-9,
+            "/QuietFor {hold}"
+        );
+        let after = read(&mut m, 1.9)[0];
+        assert_eq!(after, if hold == "1.5" { 1.0 } else { 0.0 }, "{hold}");
+    }
     let mut bad = probe_movie(fixture(), "0 audiorise");
     let err = bad.render_at(1.0).expect_err("0 seconds");
     assert!(err.to_string().contains("above 0"), "{err}");

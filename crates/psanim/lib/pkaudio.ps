@@ -174,7 +174,8 @@
 %   band before any has sounded). /BandEven below 1 goes only part of the
 %   way: the gain raised to it, so 0.5 keeps some of the music's tilt. What a band has reached lately is its
 %   peak: up at once to each reading, falling /BandFall a second while the
-%   sound is heard, still while it is quiet (audioquiet's rule), so a quiet
+%   sound is heard, still while it is quiet (audioquiet's rule; a level
+%   above /QuietLevel counts until the next, as in audiophase), so a quiet
 %   frame can sleep. A passage that is quiet everywhere stays quiet; a band
 %   quiet beside the others (the treble, on most music) is brought up to
 %   them. Multiply a raw reading by its gain, then gate it: liftlevel.
@@ -321,11 +322,14 @@
 %   #383). The sound comes back at the first audio.level reading above
 %   /QuietLevel after audioquiet was true, and the rise is 0 there, rising
 %   straight to 1 over d seconds, whatever d and however short the quiet
-%   was. 0 while audioquiet (reading nothing that changes, so a quiet frame
-%   can sleep), and 1 from d seconds after the restart: a dip shorter than
-%   /QuietFor is no quiet, so it leaves the rise at 1. For a picture that
-%   comes up from its rest instead of jumping. d must be above 0, and is
-%   seconds, not minutes (a live feed keeps its newest readings).
+%   was. 0 in the quiet (reading nothing that changes, so a quiet frame can
+%   sleep), and 1 from d seconds after the restart: a dip shorter than
+%   /QuietFor is no quiet, so it leaves the rise at 1. As in audiophase, a
+%   reading above /QuietLevel counts until the next, however short
+%   /QuietFor, so with one shorter than the time between readings
+%   audioquiet can be true up to a reading before the rise is 0. For a
+%   picture that comes up from its rest instead of jumping. d must be above
+%   0, and is seconds, not minutes (a live feed keeps its newest readings).
 /audiorise {
   dup type dup /integertype ne exch /realtype ne and { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
   dup 0 le { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if

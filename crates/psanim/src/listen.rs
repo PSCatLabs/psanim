@@ -1004,58 +1004,59 @@ pub(crate) fn quiet(s: &Signals, gate: f64, hold: f64, g: f64) -> bool {
 
 /// `audiorise` (#383): how far `d` seconds have gone since the sound came
 /// back, 0 to 1. The sound came back at the first `audio.level` reading
-/// above `gate` after a gap of more than `hold` between readings above it
-/// (the moment `quiet` turned false, and where `audiophase`'s clock goes
-/// on again), so the rise is 0 at that reading, whatever `d` and however
-/// short the quiet was. 0 while the sound is quiet, or before the reading
-/// that ends the quiet is in (a track read between its readings can pass
-/// the gate a step early); 1 once `d` seconds have passed, or when no quiet
-/// began within the last `d + hold` seconds. A signal a host sets (not
-/// records) stands heard, so 1. It looks only at the readings of that
-/// span, so a frame costs the same however long the feed.
+/// above `gate` after a quiet: more than `hold` since the last reading
+/// above it, with a reading at or below it between them (where
+/// `audiophase`'s clock goes on again), so the rise is 0 at that reading,
+/// whatever `d` and however short the quiet was. A reading above the gate
+/// is heard until the next one, however short the hold (#802), as in
+/// `audiophase`: in between the rise goes on, though `quiet` may be true
+/// there already (the level it reads leans toward a quiet reading to come).
+/// 0 once the sound is quiet, and before the reading that ends the quiet is
+/// in (a track read between its readings can pass the gate a step early); 1
+/// once `d` seconds have passed. A signal a host sets (not records) stands
+/// heard, so 1. It looks only at the readings of the last `d + hold`
+/// seconds and the one before them, so a frame costs the same however long
+/// the feed.
 pub(crate) fn rise(s: &Signals, gate: f64, hold: f64, d: f64, g: f64) -> f64 {
-    if quiet(s, gate, hold, g) {
-        return 0.0;
-    }
     let Some(track) = s.data().tracks.get(audio::LEVEL) else {
         return 0.0;
     };
+    let r = &track.samples;
+    let to = r.partition_point(|x| x.0 <= g);
+    // Whether the newest reading in is above the gate: heard until the next.
+    let loud = recorded(track) && to > 0 && r[to - 1].1 > gate;
+    if !loud && quiet(s, gate, hold, g) {
+        return 0.0;
+    }
     if !recorded(track) {
         return 1.0;
     }
-    let r = &track.samples;
-    let to = r.partition_point(|x| x.0 <= g);
     let hold = hold.max(0.0);
-    let from = r.partition_point(|x| x.0 < g - d - hold);
-    // A reading after g: the level between readings leans toward it. With
-    // none (the feed has ended or stalled) the last level stands, so the
-    // sound that was heard goes on being, and its rise stays where it was.
-    let ahead = to < r.len();
+    // The span, and the reading before it: the sound of one above the gate
+    // reaches into the span. (Nothing further back can matter: a run that
+    // gets that far is over d old.)
+    let from = r.partition_point(|x| x.0 < g - d - hold).saturating_sub(1);
     // The start of the run of readings above the gate that reaches g: walk
-    // back while each is within the hold of the one after it. A run that
-    // reaches the span's edge (so is over d old, or the one before it is
-    // further back than the hold) begins at its earliest reading.
-    let mut start: Option<f64> = None;
-    for x in r[from..to].iter().rev().filter(|x| x.1 > gate) {
-        if start.is_some_and(|n| n - x.0 > hold) {
-            break;
+    // back while each is the one just before, or within the hold of, the
+    // one after it.
+    let mut start: Option<usize> = None;
+    for j in (from..to).rev().filter(|&j| r[j].1 > gate) {
+        match start {
+            Some(n) if n - j > 1 && r[n].0 - r[j].0 > hold => break,
+            // Over a hold ago with a quiet reading since: heard only by a
+            // look ahead to a reading not yet in.
+            None if !loud && g - r[j].0 > hold && to < r.len() => return 0.0,
+            _ => start = Some(j),
         }
-        if start.is_none() && g - x.0 > hold && ahead {
-            return 0.0;
-        }
-        start = Some(x.0);
     }
-    // None: heard by a look ahead to a reading not yet in (0), or by the
-    // last level standing since before the span (1).
-    start.map_or(if ahead { 0.0 } else { 1.0 }, |t| {
-        ((g - t) / d).clamp(0.0, 1.0)
-    })
+    start.map_or(0.0, |j| ((g - r[j].0) / d).clamp(0.0, 1.0))
 }
 
 /// What `bandgains` follows each band with (#328): a peak that rises at
 /// once to each reading and falls `fall` a second while the sound is heard
 /// (an `audio.level` reading above `gate` in the last `hold` seconds,
-/// `audioquiet`'s rule), and stands still while it is quiet.
+/// `audioquiet`'s rule, and until the next reading, however short the hold,
+/// as in `audiophase`), and stands still while it is quiet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PeakRule {
     pub fall: f64,
@@ -1086,15 +1087,30 @@ impl Peak {
         heard_until: f64::NEG_INFINITY,
     };
 
+    /// Until when, at most `t` (the band's next reading), the sound heard at
+    /// `at` goes on: for the hold, and, when the level standing at `at` is
+    /// above the gate, until its first reading that is not (each is heard
+    /// until the next, however short the hold: #802).
+    fn heard(&self, t: f64, level: Level, rule: &PeakRule) -> f64 {
+        let mut until = self.heard_until;
+        if let (true, Level::Recorded(r)) = (until < t, level) {
+            let from = r.partition_point(|x| x.0 <= self.at);
+            let to = r.partition_point(|x| x.0 <= t);
+            if from > 0 && r[from - 1].1 > rule.gate {
+                let quiet = (from..to).find(|&j| r[j].1 <= rule.gate);
+                until = quiet.map_or(t, |j| r[j].0.max(r[j - 1].0 + rule.hold));
+            }
+        }
+        until.min(t)
+    }
+
     /// Go on through the band's reading `(t, v)`: fall over the heard part
-    /// of the time since the last reading (heard from the level readings at
-    /// or before that reading), rise to `v`, then take in the level
-    /// readings up to `t`. A level reading above the gate is heard for the
-    /// hold after it, and at least until the next reading is due (the gap
-    /// to the reading before it), so a hold of 0 still hears steady sound.
+    /// of the time since the last reading, rise to `v`, then take in the
+    /// level readings up to `t`, each above the gate heard for the hold
+    /// after it.
     fn through(&mut self, t: f64, v: f64, level: Level, rule: &PeakRule) {
         if self.at > f64::NEG_INFINITY {
-            let heard = t.min(self.heard_until);
+            let heard = self.heard(t, level, rule);
             let fall = rule.fall.max(0.0) * (heard - self.at).max(0.0);
             self.peak = (self.peak - fall).max(0.0);
         }
@@ -1103,9 +1119,8 @@ impl Peak {
             Level::Recorded(r) => {
                 let to = r.partition_point(|x| x.0 <= t);
                 let from = r.partition_point(|x| x.0 <= self.at).min(to);
-                if let Some(j) = (from..to).rev().find(|&j| r[j].1 > rule.gate) {
-                    let gap = j.checked_sub(1).map_or(0.0, |i| r[j].0 - r[i].0);
-                    self.heard_until = r[j].0 + rule.hold.max(gap).max(0.0);
+                if let Some(x) = r[from..to].iter().rev().find(|x| x.1 > rule.gate) {
+                    self.heard_until = x.0 + rule.hold.max(0.0);
                 }
             }
             Level::Held(true) => self.heard_until = f64::INFINITY,
@@ -2185,6 +2200,107 @@ mod tests {
         assert_eq!(rise(&Signals::default(), 0.1, 1.5, 1.0, 3.0), 0.0);
     }
 
+    /// Feeds of `n` readings, 0.8 or 0 in runs of 1 to 6, on an even, an
+    /// uneven and a sparse grid.
+    fn on_and_off(n: usize) -> Vec<Vec<(f64, f64)>> {
+        let mut seed = 7_u32;
+        let mut next = |m: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % m
+        };
+        [[0.01, 0.01, 0.01], [0.01, 0.003, 0.025], [2.0, 2.0, 2.0]]
+            .iter()
+            .map(|gaps| {
+                let (mut t, mut on, mut left) = (0.0, true, 6);
+                (0..n)
+                    .map(|k| {
+                        if left == 0 {
+                            (on, left) = (!on, 1 + next(6));
+                        }
+                        left -= 1;
+                        t += gaps[k % 3];
+                        (t, if on { 0.8 } else { 0.0 })
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// `audiorise` under any hold (#802), against the plain rule: each
+    /// reading above the gate is heard for the hold and until the next
+    /// reading, and the rise counts from where the heard stretch began, at
+    /// readings and between them. It is above 0 just where `audiophase`
+    /// moves.
+    #[test]
+    fn the_rise_counts_from_the_start_of_the_heard_stretch_under_any_hold() {
+        for feed in on_and_off(300) {
+            let mut s = Signals::default();
+            for &(t, v) in &feed {
+                s.record(audio::LEVEL, t, v);
+            }
+            // (Holds that end at no time asked for, so rounding decides nothing.)
+            for hold in [0.0, 0.0047, 0.0523, 1.5003] {
+                // The heard stretches.
+                let mut heard: Vec<(f64, f64)> = Vec::new();
+                for (j, &(t, _)) in feed.iter().enumerate().filter(|(_, x)| x.1 > 0.1) {
+                    let next = feed.get(j + 1).map_or(f64::INFINITY, |x| x.0);
+                    let end = next.max(t + hold);
+                    match heard.last_mut() {
+                        Some(h) if t <= h.1 + 1e-9 => h.1 = h.1.max(end),
+                        _ => heard.push((t, end)),
+                    }
+                }
+                let clock = PhaseRule {
+                    base: 1.0,
+                    k: 0.0,
+                    gate: 0.1,
+                    hold,
+                };
+                for w in feed.windows(2) {
+                    for share in [0.0, 0.3, 0.9, 0.97] {
+                        let g = w[0].0 + share * (w[1].0 - w[0].0);
+                        for d in [0.004, 0.3, 5.0] {
+                            let want = heard
+                                .iter()
+                                .find(|h| h.0 <= g && g < h.1)
+                                .map_or(0.0, |h| ((g - h.0) / d).min(1.0));
+                            let got = rise(&s, 0.1, hold, d, g);
+                            assert!(
+                                (got - want).abs() < 1e-6,
+                                "hold {hold}, d {d}, at {g}: {got}, not {want}"
+                            );
+                        }
+                    }
+                    let moved = phase(&s, audio::LEVEL, clock, w[1].0)
+                        - phase(&s, audio::LEVEL, clock, w[0].0);
+                    let after = w[0].0 + 1e-5;
+                    assert_eq!(
+                        moved > 1e-5,
+                        rise(&s, 0.1, hold, 0.3, after) > 0.0,
+                        "hold {hold}, at {after}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn steady_sound_is_risen_between_readings_that_lean_to_a_quiet_one() {
+        let mut s = Signals::default();
+        for k in 0..=20 {
+            s.record(
+                audio::LEVEL,
+                k as f64 * 0.1,
+                if k <= 10 { 0.8 } else { 0.0 },
+            );
+        }
+        // The level read at 1.09 is under the gate: quiet, with no hold,
+        // but the reading at 1.0 is heard until 1.1.
+        assert!(quiet(&s, 0.1, 0.0, 1.09));
+        assert_eq!(rise(&s, 0.1, 0.0, 0.3, 1.09), 1.0);
+        assert_eq!(rise(&s, 0.1, 0.0, 0.3, 1.1), 0.0);
+    }
+
     #[test]
     fn an_earlier_time_is_answered_from_the_beats_found() {
         let mut s = Signals::default();
@@ -2273,47 +2389,90 @@ mod tests {
         assert_eq!(band_peaks(&none, 1, PEAKS, 9.0), vec![0.5]);
     }
 
+    /// A peak falls through all the sound that is heard whatever the hold,
+    /// with the bands read as often as the level or less often, on an even
+    /// grid or not (#802), live or not.
+    #[test]
+    fn a_peak_falls_through_steady_sound_under_any_hold() {
+        for gaps in [[0.01, 0.01, 0.01], [0.01, 0.003, 0.025]] {
+            for (every, hold) in [1, 5]
+                .into_iter()
+                .flat_map(|e| [0.0, 0.005, 0.05, 1.5].map(|h| (e, h)))
+            {
+                let rule = PeakRule { hold, ..PEAKS };
+                let mut s = Signals::default();
+                // Loud for 100 readings, then quiet.
+                let (mut t, mut last, mut end) = (0.0, 0.0, f64::INFINITY);
+                for k in 0..400 {
+                    if k % every == 0 {
+                        let v = if k == 0 { 0.8 } else { 0.0 };
+                        s.record(&bank_name(audio::BAND, 0), t, v);
+                    }
+                    s.record(audio::LEVEL, t, if k < 100 { 0.6 } else { 0.0 });
+                    if k < 100 {
+                        last = t;
+                    } else if k == 100 {
+                        end = t.max(last + hold);
+                    }
+                    if k % every == 0 {
+                        let want = 0.8 - 0.1 * t.min(end);
+                        let got = band_peaks(&s, 1, rule, t)[0];
+                        assert!(
+                            (got - want).abs() < 1e-9,
+                            "every {every}, hold {hold}, at {t}: {got}, not {want}"
+                        );
+                        assert_eq!(got, band_peaks(&s.clone(), 1, rule, t)[0]);
+                    }
+                    t += gaps[k % 3];
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_remembered_peak_answers_as_a_fresh_one_live_or_not() {
-        let mut whole = Signals::default();
-        two_bands(&mut whole, 4.0, 8.0);
-        let mut times: Vec<f64> = (0..160).map(|k| k as f64 * 0.05 + 0.003).collect();
-        times.extend((0..160).rev().map(|k| k as f64 * 0.05));
-        for &g in &times {
-            let fresh = whole.clone();
-            let a = band_gains(&whole, 3, PEAKS, 4.0, 1.0, g);
-            assert_eq!(a, band_gains(&fresh, 3, PEAKS, 4.0, 1.0, g), "at {g}");
-        }
-        // Live: rows arrive 50 ms late, and a frame may land between a
-        // row's bands and its level. Each frame answers as the whole file.
-        let mut live = Signals::default();
-        let mut row = 0;
-        for f in 0..240 {
-            let g = f as f64 / 30.0;
-            while (row as f64) * 0.01 <= g - 0.05 {
-                let t = row as f64 * 0.01;
-                live.record_bank(
-                    audio::BAND,
-                    t,
-                    &[if t <= 1.0 { 0.8 } else { 0.0 }, 0.2, 0.0],
-                );
-                if f % 3 != 0 || (row as f64 + 1.0) * 0.01 <= g - 0.05 {
-                    live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
-                } else {
-                    // A frame between this row's bands and its level.
-                    let want = band_gains(&whole.clone(), 3, PEAKS, 4.0, 1.0, t);
-                    assert_eq!(
-                        band_gains(&live, 3, PEAKS, 4.0, 1.0, g),
-                        want,
-                        "frame {f}, row {t}"
-                    );
-                    live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
-                }
-                row += 1;
+        for hold in [0.0, 0.005, 1.5] {
+            let rule = PeakRule { hold, ..PEAKS };
+            let mut whole = Signals::default();
+            two_bands(&mut whole, 4.0, 8.0);
+            let mut times: Vec<f64> = (0..160).map(|k| k as f64 * 0.05 + 0.003).collect();
+            times.extend((0..160).rev().map(|k| k as f64 * 0.05));
+            for &g in &times {
+                let fresh = whole.clone();
+                let a = band_gains(&whole, 3, rule, 4.0, 1.0, g);
+                assert_eq!(a, band_gains(&fresh, 3, rule, 4.0, 1.0, g), "at {g}");
             }
-            let last = (row as f64 - 1.0) * 0.01;
-            let want = band_gains(&whole.clone(), 3, PEAKS, 4.0, 1.0, last);
-            assert_eq!(band_gains(&live, 3, PEAKS, 4.0, 1.0, g), want, "frame {f}");
+            // Live: rows arrive 50 ms late, and a frame may land between a
+            // row's bands and its level. Each frame answers as the whole file.
+            let mut live = Signals::default();
+            let mut row = 0;
+            for f in 0..240 {
+                let g = f as f64 / 30.0;
+                while (row as f64) * 0.01 <= g - 0.05 {
+                    let t = row as f64 * 0.01;
+                    live.record_bank(
+                        audio::BAND,
+                        t,
+                        &[if t <= 1.0 { 0.8 } else { 0.0 }, 0.2, 0.0],
+                    );
+                    if f % 3 != 0 || (row as f64 + 1.0) * 0.01 <= g - 0.05 {
+                        live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
+                    } else {
+                        // A frame between this row's bands and its level.
+                        let want = band_gains(&whole.clone(), 3, rule, 4.0, 1.0, t);
+                        assert_eq!(
+                            band_gains(&live, 3, rule, 4.0, 1.0, g),
+                            want,
+                            "frame {f}, row {t}"
+                        );
+                        live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
+                    }
+                    row += 1;
+                }
+                let last = (row as f64 - 1.0) * 0.01;
+                let want = band_gains(&whole.clone(), 3, rule, 4.0, 1.0, last);
+                assert_eq!(band_gains(&live, 3, rule, 4.0, 1.0, g), want, "frame {f}");
+            }
         }
     }
 }
