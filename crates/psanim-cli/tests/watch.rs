@@ -435,6 +435,46 @@ fn the_files_a_film_reads_are_watched() {
     w.shows("signals mended", [0, 0, 0]);
 }
 
+/// The film shown and the options kept for the next version are one copy of
+/// the signals, beside the one the movies share (#787): 32 MB each here. A
+/// save used to add two more to the four there were.
+#[cfg(unix)]
+#[test]
+#[allow(clippy::zombie_processes)] // `wait4` reaps it.
+fn the_signals_are_held_once_however_often_the_film_is_saved() {
+    let d = scratch("signals");
+    let mut rows = String::from("t,a,b,c,d,e,f,g,h,i,j\n");
+    for k in 0..200_000 {
+        rows += &format!("{k},1,2,3,4,5,6,7,8,9,1\n");
+    }
+    std::fs::write(d.join("s.csv"), rows).unwrap();
+    let ps = d.join("a.ps");
+    std::fs::write(&ps, film("/j signal 0 0", "")).unwrap();
+    let mut w = Watch::start(&d, &["a.ps", "--signals", "s.csv"]);
+    w.shows("the first version", RED);
+    for (ink, rgb) in [
+        ("0 /j signal 0", GREEN),
+        ("0 0 /j signal", BLUE),
+        ("/j signal 0 0", RED),
+    ] {
+        std::fs::write(&ps, film(ink, "")).unwrap();
+        w.shows(ink, rgb);
+    }
+    w.child.kill().unwrap();
+    let pid = w.child.id() as libc::pid_t;
+    // It is reaped here, so its number may be another's by the time `w`
+    // would kill it.
+    std::mem::forget(w);
+    // SAFETY: plain system calls on our own child, reaped only here.
+    let most = unsafe {
+        let mut used: libc::rusage = std::mem::zeroed();
+        assert_eq!(libc::wait4(pid, std::ptr::null_mut(), 0, &mut used), pid);
+        used.ru_maxrss as u64 * if cfg!(target_os = "macos") { 1 } else { 1024 }
+    };
+    // 130 MiB on a Mac, and 252 before.
+    assert!(most < 190 << 20, "{} MiB at most", most >> 20);
+}
+
 #[test]
 fn a_program_that_never_ends_is_stopped_by_the_next_save() {
     let d = scratch("endless");
