@@ -88,8 +88,10 @@
   0 1 15 { /k exch def bass k 8 mod get { /nm exch def
       [ nm bass k 8 mod get 0 get eq { 0 } { 2 } ifelse k 4 mul add 1 add beatat
         /pluck << /Gain 0.4 /Pitch hertz nm get /Length 1.7 /Seed 2 >> ] } forall } for
-  [ 61 beatat /chime << /Gain 0.4 /Pitch 698.46 /Length 6.5 >> ]   % the last chord, and the bell once more
-  [ 61 beatat /chime << /Gain 0.5 /Pitch 174.61 /Length 6.5 >> ]
+  [ 61 beatat /chime << /Gain 0.4 /Pitch 698.46 /Length 4 >> ]   % the last chord
+  65 4 69 { beatat /b exch def               % and the bell of midnight, twice more
+    [ b /chime << /Gain 0.45 /Pitch 174.61 /Length 6 >> ]
+    [ b /chime << /Gain 0.2 /Pitch 349.23 /Length 5 >> ] } for
 ] def
 /theend 41 def                               % the show is over, the balloons at rest
 
