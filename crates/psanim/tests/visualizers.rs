@@ -626,6 +626,30 @@ fn wind_phase_coasts_to_where_audiophase_stops() {
     );
     let v = read(&mut z, 28.5);
     assert_eq!(v[0], v[1], "{v:?}");
+    assert!(v[0] > 20.0, "it counted the music: {v:?}");
+    // Under a hold shorter than the time between two readings too (#701),
+    // through the fall into silence a millisecond at a time: never back,
+    // never behind audiophase, and at its stop once quiet, asleep.
+    for hold in ["0", "0.005"] {
+        let mut z = probe_movie(
+            fixture(),
+            &format!(
+                "<< /QuietFor {hold} >> audiorules /audio.level 0.4 1 windphase = \
+                 /audio.level 0.4 1 audiophase = audioquiet ="
+            ),
+        );
+        let (mut last, mut quiet) = (f64::MIN, false);
+        for f in 27_500..28_500 {
+            let v = read(&mut z, f64::from(f) * 0.001);
+            assert!(v[0] >= last, "hold {hold}: back at {f} ms: {last} {v:?}");
+            assert!(v[0] >= v[1] - 1e-9, "hold {hold}: behind at {f} ms: {v:?}");
+            last = v[0];
+            quiet = v[2] == 1.0;
+            assert!(!quiet || (v[0] - v[1]).abs() < 1e-9, "{hold}, {f}: {v:?}");
+        }
+        assert!(quiet, "the fixture falls quiet");
+        assert!(z.unchanged_at(33.0), "{:?}", z.last_frame_reads());
+    }
     let mut q = probe_movie(fixture(), "/audio.level 0.4 1 windphase =");
     q.render_at(31.0).unwrap();
     assert!(q.unchanged_at(33.5), "{:?}", q.last_frame_reads());

@@ -126,6 +126,8 @@ pub(crate) enum Probe {
     Phase(String, PhaseRule, Option<f64>),
     /// pkaudio's `quietsince`: the gate.
     QuietSince(f64),
+    /// Where pkaudio's `windphase` stops in a quiet: gate and hold.
+    QuietStop(f64, f64),
     /// pkaudio's `audiorise`: gate, hold and the seconds it rises over.
     Rise(f64, f64, f64),
     /// pkaudio's `bandgains`: n bands, their peaks' rule, the most lift
@@ -340,6 +342,10 @@ impl Probe {
             Probe::QuietSince(gate) => {
                 Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
             }
+            Probe::QuietStop(gate, hold) => {
+                let t = listen::quiet_stop(signals, *gate, *hold, g);
+                Answer::Real(t.unwrap_or(-1.0e6 + hold))
+            }
             Probe::Rise(gate, hold, d) => Answer::Real(listen::rise(signals, *gate, *hold, *d, g)),
             Probe::Gains(n, rule, lift, even, at) => {
                 let t = at.map_or(g, |t| t.min(g));
@@ -401,7 +407,7 @@ impl Probe {
                 b.hash(h);
             }
             Probe::OnsetPulse(d) | Probe::QuietSince(d) => bits(h, d),
-            Probe::Quiet(a, b) => {
+            Probe::Quiet(a, b) | Probe::QuietStop(a, b) => {
                 bits(h, a);
                 bits(h, b);
             }
@@ -444,7 +450,7 @@ impl Probe {
                 (audio::LEVEL, false),
             ],
             Probe::OnsetPulse(_) => vec![(audio::ONSET, true)],
-            Probe::Quiet(..) | Probe::QuietSince(_) | Probe::Rise(..) => {
+            Probe::Quiet(..) | Probe::QuietSince(_) | Probe::QuietStop(..) | Probe::Rise(..) => {
                 vec![(audio::LEVEL, false)]
             }
             Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
@@ -905,6 +911,7 @@ mod tests {
             Probe::Quiet(0.1, 0.5),
             Probe::Phase(level(), phase, None),
             Probe::QuietSince(0.1),
+            Probe::QuietStop(0.1, 0.5),
             Probe::Rise(0.1, 0.5, 1.0),
             Probe::Gains(4, peak, 4.0, 1.0, None),
         ];
@@ -943,6 +950,7 @@ mod tests {
             | Probe::Quiet(..)
             | Probe::Phase(..)
             | Probe::QuietSince(..)
+            | Probe::QuietStop(..)
             | Probe::Rise(..)
             | Probe::Gains(..) => false,
         };
