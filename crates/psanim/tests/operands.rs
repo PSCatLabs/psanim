@@ -67,6 +67,7 @@ fn a_word_short_of_some_operands_is_named() {
         ("<< >> { } enters", "enters"),
         ("[/rise 1] { } leaves", "leaves"),
         ("{ } staged", "staged"),
+        ("1 [/rise 1] [/rise 1] { } onstage", "onstage"),
         ("0.5 spotlight", "spotlight"),
         ("{ } eachword", "eachword"),
         ("{ } during", "during"),
@@ -83,6 +84,16 @@ fn a_word_short_of_some_operands_is_named() {
         let shown = e.to_string();
         assert!(!shown.contains("in ."), "{code}: {shown}");
     }
+}
+
+/// A word that fails in another, the last thing it runs: the hint says which
+/// one the movie called.
+#[test]
+fn a_word_inside_the_one_called_is_told_from_it() {
+    let e = fails("/c << /Scene { } >> component /c << /Box [1 2] >> place 1 pop");
+    let hint = e.hint.as_deref().unwrap();
+    assert!(hint.starts_with("`place` ran `fitted`"), "{e}");
+    assert!(hint.contains("/name opts  place  -"), "{e}");
 }
 
 /// The movie's own mistake stays the movie's: in its scene, its procedures,

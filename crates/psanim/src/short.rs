@@ -72,24 +72,31 @@ fn word_of(f: &TraceFrame) -> Option<&'static ApiEntry> {
 /// A procedure is not in the trace once it runs its last element, so a word
 /// that ends in a helper may be missing: then the movie's own line, if it is
 /// there, has the call.
-pub(crate) fn word(trace: &[TraceFrame], command: &str) -> Option<&'static ApiEntry> {
+pub(crate) fn word(trace: &[TraceFrame], command: &str) -> Option<Short> {
+    let only = |word: Option<&'static ApiEntry>| word.map(|word| Short { word, called: None });
     // The movie's own code, or a body the trace has no line for (the top
     // level of a component's file, `/exch load`): the command is an operator
     // of psanim's or PostScript's.
     if (trace.first()).is_none_or(|f| !ours(f) || running(f) != command) {
-        return api::lookup(command);
+        return only(api::lookup(command));
     }
     let mut found: Option<(usize, &'static ApiEntry)> = None;
+    let mut called = None;
     for (k, f) in trace.iter().enumerate() {
         if let Some((at, word)) = found {
             // A word that is another's first helper: `ink` calls `rgbof`.
             let direct = k == at + 1 && ours(f) && running(f) == word.name;
-            match word_of(f).filter(|_| direct) {
-                Some(outer) => found = Some((k, outer)),
-                None => break,
+            if let Some(outer) = word_of(f).filter(|_| direct) {
+                found = Some((k, outer));
+                continue;
             }
+            // The movie's line calls another word, which ran this one last.
+            if k == at + 1 && !ours(f) {
+                called = api::lookup(running(f)).filter(|w| w.name != word.name);
+            }
+            break;
         } else if !ours(f) {
-            return api::lookup(running(f));
+            return only(api::lookup(running(f)));
         } else if k > 0 && runs_a_body(f) && command != "exec" {
             // (An `exec` with nothing to run had no body.)
             return None;
@@ -97,11 +104,27 @@ pub(crate) fn word(trace: &[TraceFrame], command: &str) -> Option<&'static ApiEn
             found = word_of(f).map(|word| (k, word));
         }
     }
-    found.map(|(_, word)| word)
+    found.map(|(_, word)| Short { word, called })
 }
 
-/// What to say of `word`, which found too few operands.
-pub(crate) fn hint(word: &ApiEntry) -> String {
+/// A word that found too few operands.
+#[derive(Clone, Copy)]
+pub(crate) struct Short {
+    pub word: &'static ApiEntry,
+    /// The word on the movie's own line, when that is another: `word` is
+    /// the last thing it did, itself or in a body it was given.
+    called: Option<&'static ApiEntry>,
+}
+
+/// What to say of it.
+pub(crate) fn hint(short: Short) -> String {
+    let word = short.word;
+    if let Some(by) = short.called {
+        return format!(
+            "`{}` ran `{}`, which found too few operands. Check what `{}` was given: it is called as `{}`, and `{}` as `{}`.",
+            by.name, word.name, by.name, by.stack, word.name, word.stack
+        );
+    }
     let body = if word.stack.contains("proc") {
         ", and what the procedure given to it takes"
     } else {

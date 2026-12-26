@@ -165,6 +165,7 @@
 } bind def
 % a b specin specout proc onstage
 /onstage {
+  4 index pop
   [ 3 1 roll /leaving cvx ] cvx
   [ 3 1 roll /entering cvx ] cvx
   during

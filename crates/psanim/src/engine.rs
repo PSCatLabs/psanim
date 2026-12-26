@@ -2988,8 +2988,8 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     let short = (d.command.as_deref())
         .filter(|_| e.kind == "stackunderflow")
         .and_then(|c| crate::short::word(&d.backtrace, c));
-    if let Some(word) = short {
-        e.message = format!("stackunderflow in `{}`", word.name);
+    if let Some(s) = short {
+        e.message = format!("stackunderflow in `{}`", s.word.name);
     }
     // A `raise`: the error is its rangecheck, whether it escaped at once or
     // was caught, cleaned up after and stopped again. (A `raise` given the
