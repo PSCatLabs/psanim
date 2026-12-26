@@ -581,6 +581,13 @@ test("a cue nothing is called stops the export before the first frame, a step's 
     assert.equal(frames, 0);
     assert.equal((await run(fakeEngine({ cues }), { sounds: { boop: new Float32Array(9) } }))[0], "saved");
     assert.equal((await run(fakeEngine({ cues }), { sound: false }))[0], "saved", "not played, not asked");
+    // One after the end is not heard, and its name still checked, as in
+    // `render`; a file for it that could not be read is no error (#819).
+    const late = [{ t: 0, name: "tick", opts: {} }, { t: 1e6, name: "boop", opts: {} }];
+    [said, frames] = await run(fakeEngine({ cues: late }));
+    assert.match(said, /^nothing is called \/boop/);
+    assert.equal(frames, 0);
+    assert.equal((await run(fakeEngine({ cues: late }), { sounds: { boop: new Error("cannot be read") } }))[0], "saved");
     // A step's sounds are known only as it runs.
     const engine = fakeEngine({ cues: [] });
     let k = 0;
