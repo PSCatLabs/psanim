@@ -1137,7 +1137,7 @@ fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
 /// a gsave or clip of its own; run at t = 0.5 (#700). A procedure carried
 /// in a dictionary (a skin slot, a paint stroke, a credits record) counts
 /// too, though the API's stack effects do not show it.
-const PROC_WORDS: [(&str, &str, bool); 19] = [
+const PROC_WORDS: [(&str, &str, bool); 23] = [
     ("", "{ BODY } inplot", true),
     ("", "0 0 moveto 90 50 lineto 1 4 { BODY } revealalong", true),
     (
@@ -1175,6 +1175,28 @@ const PROC_WORDS: [(&str, &str, bool); 19] = [
     (
         "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto BODY } /Paint { pop } >> ] paintplan def",
         "plan painttip",
+        true,
+    ),
+    // A soak is laid pass by pass, never shown live.
+    (
+        "/plan [ << /Kind /soak /At 0 /For 0.2 /Passes 4 /Paint { pop BODY } >> ] paintplan def",
+        "plan paintall",
+        true,
+    ),
+    // Laid on the step that reaches its end: 0.5 is the frame's time.
+    (
+        "/plan [ << /At 0 /For 0.5 /Path { 10 20 moveto 150 50 lineto } /Paint { pop BODY } >> ] paintplan def",
+        "plan paintkept",
+        true,
+    ),
+    (
+        "/plan [ << /Cache /c /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Reveal 9 /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
+    ),
+    (
+        "/plan [ << /Cache /c /Kind /sweep /At 0 /For 2 /Across [6 154] /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
         true,
     ),
     (
@@ -1247,14 +1269,20 @@ fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_cl
             &["nonexistent", "stop"]
         };
         for body in bodies {
-            let w = word.replace("BODY", body);
+            // The procedure says that it ran: an error elsewhere in the
+            // word would be caught just the same.
+            let body = format!("(ran ) print {body}");
+            let (setup, w) = (setup.replace("BODY", &body), word.replace("BODY", &body));
             let got = eval_at(
-                setup,
+                &setup,
                 &outer(&format!("mark {{ {w} }} stopped == cleartomark")),
                 0.5,
             );
             let (caught, state) = got.split_once('\n').unwrap_or((&got, ""));
-            assert_eq!(caught, "true", "{setup} {w}: the procedure ran and failed");
+            assert_eq!(
+                caught, "ran true",
+                "{setup} {w}: the procedure ran and failed"
+            );
             assert_eq!(state, start, "{w}");
         }
     }
@@ -1283,6 +1311,95 @@ fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_cl
                 "{} takes a procedure: add it to PROC_WORDS",
                 e.name
             );
+        }
+    }
+}
+
+/// A paint plan inside another plan's procedure that ends early, by an
+/// error a `stopped` caught or an `exit`, leaves the outer stroke's check of
+/// the stack its own (#708): a right procedure passes, and a wrong one is
+/// reported by its own place and count.
+#[test]
+fn a_nested_paint_plan_that_ends_early_leaves_the_outer_check_alone() {
+    let path = "/Path { 0 0 moveto 9 9 lineto }";
+    let failed = "/Path { 0 0 moveto 9 9 lineto 1 0 div }";
+    // Each inner plan ends early at t = 0.5 in every word that paints it.
+    let inners = [
+        (format!("{path} /Paint {{ pop 1 0 div }}"), true),
+        (format!("{failed} /Paint {{ pop }}"), true),
+        (format!("{path} /Reveal 3 /Paint {{ pop 1 0 div }}"), true),
+        (
+            format!("/Cache /c {path} /Reveal 3 /Paint {{ pop 1 0 div }}"),
+            true,
+        ),
+        (
+            "/Kind /sweep /Across [0 90] /Paint { pop 1 0 div }".into(),
+            true,
+        ),
+        ("/Kind /soak /Passes 2 /Paint { pop 1 0 div }".into(), true),
+        (format!("{path} /Paint {{ pop exit }}"), false),
+        (format!("{path} /Paint {{ pop 1 2 3 stop }}"), true),
+    ];
+    let mut runs = Vec::new();
+    for (inner, fails) in &inners {
+        for word in ["paintlive", "paintall"] {
+            if word == "paintlive" && inner.contains("/soak") {
+                continue; // laid pass by pass, never shown live
+            }
+            let body = format!("inner {word}");
+            runs.push(if *fails {
+                (
+                    inner.clone(),
+                    format!("mark {{ {body} }} stopped not {{ (no error) print }} if cleartomark"),
+                )
+            } else {
+                (
+                    inner.clone(),
+                    format!("mark 1 {{ {body} }} repeat cleartomark"),
+                )
+            });
+        }
+    }
+    for word in ["painttip", "paintpen"] {
+        runs.push((
+            format!("{failed} /Paint {{ pop }}"),
+            format!("mark {{ inner {word} }} stopped not {{ (no error) print }} if cleartomark"),
+        ));
+    }
+    for (inner, body) in &runs {
+        // paintall takes what is over by 0.5, the others what is under way.
+        let span = if body.contains("paintall") { 0.2 } else { 1.0 };
+        let setup = |outer: &str| {
+            format!(
+                "/inner [ << /At 0 /For {span} {inner} >> ] paintplan def
+                 /outer [ << /At 0 /For 0.1 {path} /Paint {{ pop }} >> << /At 0 /For 1 {outer} >> ] paintplan def"
+            )
+        };
+        for outer in [
+            format!("{path} /Paint {{ pop {body} newpath }}"),
+            format!("/Path {{ {body} newpath 0 0 moveto 9 9 lineto }} /Paint {{ pop newpath }}"),
+        ] {
+            let got = eval_at(&setup(&outer), "7 outer paintlive (ok) print ==", 0.5);
+            assert_eq!(got, "ok7", "{inner}: {outer}");
+        }
+        for (outer, field) in [
+            (
+                format!("{path} /Paint {{ pop {body} newpath 7 8 }}"),
+                "Paint",
+            ),
+            (
+                format!("/Path {{ {body} newpath 0 0 moveto 9 9 lineto 7 8 }} /Paint {{ pop }}"),
+                "Path",
+            ),
+        ] {
+            let mut m = load(&format!(
+                "{} /scene {{ outer paintlive }} def",
+                setup(&outer)
+            ));
+            let e = m.render_at(0.5).map(|_| ()).expect_err(&outer).to_string();
+            let want = format!("stroke 1: /{field} left 2 more operands");
+            assert!(e.contains(&want), "{inner}: {outer}: {e}");
+            assert!(!e.contains(".paintpa") && !e.contains(".paintcheck"), "{e}");
         }
     }
 }
