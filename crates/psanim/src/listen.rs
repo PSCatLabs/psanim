@@ -775,7 +775,8 @@ fn scanned<R>(
 
 /// What `audiophase` integrates: `base + k * v` for each reading `v` of
 /// the signal, while the sound is not quiet (a reading above `gate` in the
-/// last `hold` seconds, `audioquiet`'s rule).
+/// last `hold` seconds, `audioquiet`'s rule). A reading above the gate is
+/// heard until the next one, however short the hold (#701).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PhaseRule {
     pub base: f64,
@@ -793,15 +794,18 @@ impl PhaseRule {
 
 /// Where an integral has got to: just after the reading at `at` (none
 /// yet: before the first), the sum up to it, the speed it set, until when
-/// the sound counts as heard, the smallest gap between two readings so far
-/// (infinite before the second), and whether the signal is one a host sets
-/// (`held`: its one value stands until it is set again).
+/// the sound counts as heard, whether that reading was above the gate
+/// (`loud`: heard until the next, even past `heard_until`), the smallest
+/// gap between two readings so far (infinite before the second), and
+/// whether the signal is one a host sets (`held`: its one value stands
+/// until it is set again).
 #[derive(Clone, Copy, Debug)]
 struct Phase {
     at: f64,
     sum: f64,
     speed: f64,
     heard_until: f64,
+    loud: bool,
     gap: f64,
     held: bool,
 }
@@ -813,8 +817,19 @@ impl Phase {
             sum: 0.0,
             speed: 0.0,
             heard_until: f64::NEG_INFINITY,
+            loud: false,
             gap: f64::INFINITY,
             held: !recorded,
+        }
+    }
+
+    /// How much of the time from the reading at `at` to `t` (no reading
+    /// between) is heard: its end.
+    fn heard(&self, t: f64) -> f64 {
+        if self.loud {
+            t
+        } else {
+            t.min(self.heard_until)
         }
     }
 
@@ -835,20 +850,21 @@ impl Phase {
         } else {
             0.0
         };
-        let end = t.min(self.heard_until).min(self.at + reach).max(self.at);
+        let end = self.heard(t).min(self.at + reach).max(self.at);
         self.sum + self.speed * (end - self.at)
     }
 
     /// Go on through the reading `(t, v)`.
     fn through(&mut self, t: f64, v: f64, rule: &PhaseRule) {
         if self.at > f64::NEG_INFINITY {
-            let end = t.min(self.heard_until).max(self.at);
+            let end = self.heard(t).max(self.at);
             self.sum += self.speed * (end - self.at);
             self.gap = self.gap.min(t - self.at);
         }
         self.at = t;
         self.speed = rule.base + rule.k * v;
-        if v > rule.gate {
+        self.loud = v > rule.gate;
+        if self.loud {
             // A held value above the gate is heard for as long as it stands.
             self.heard_until = if self.held {
                 f64::INFINITY
@@ -958,6 +974,16 @@ pub(crate) fn quiet_since(s: &Signals, gate: f64, g: f64) -> Option<f64> {
     let r = &track.samples;
     let to = r.partition_point(|x| x.0 <= g);
     r[..to].iter().rev().find(|x| x.1 > gate).map(|x| x.0)
+}
+
+/// When `audiophase` stops in a quiet at `g`: `hold` after `quietsince`, but
+/// no sooner than the reading after it, until which the last reading above
+/// `gate` is heard (#701). `windphase` stops there too.
+pub(crate) fn quiet_stop(s: &Signals, gate: f64, hold: f64, g: f64) -> Option<f64> {
+    let since = quiet_since(s, gate, g)?;
+    let r = &s.data().tracks.get(audio::LEVEL)?.samples;
+    let next = r.get(r.partition_point(|x| x.0 <= since));
+    Some(next.map_or(since + hold, |x| x.0.max(since + hold)))
 }
 
 /// Whether the sound is quiet at movie time `g`: no `audio.level` reading
@@ -1991,6 +2017,80 @@ mod tests {
         let mut s = Signals::default();
         s.set("x", 0.5);
         assert!((phase(&s, "x", r, 10.0) - 10.0).abs() < 1e-9);
+    }
+
+    /// A hold shorter than the time between readings (#701): each reading
+    /// above the gate counts until the next, so steady sound counts whole
+    /// under any hold, between readings too, on any grid; the phase never
+    /// steps back, live or late, and is the same however it is asked; and
+    /// it stops at `quiet_stop`.
+    #[test]
+    fn a_hold_shorter_than_the_readings_loses_none_of_the_sound() {
+        let unit = |hold| PhaseRule {
+            base: 0.0,
+            k: 1.0,
+            gate: 0.1,
+            hold,
+        };
+        let feed = |times: &[f64], v: &dyn Fn(f64) -> f64| {
+            let mut s = Signals::default();
+            for &t in times {
+                s.record(audio::LEVEL, t, v(t));
+            }
+            s
+        };
+        let grid: Vec<f64> = (0..=200).map(|k| k as f64 * 0.01).collect();
+        // Readings 5 to 15 ms apart, and one every 2 s (longer than the
+        // default hold).
+        let uneven: Vec<f64> = (0..=200)
+            .map(|k| k as f64 * 0.01 + 0.0025 * f64::from(k % 3 - 1))
+            .collect();
+        let sparse: Vec<f64> = (0..=5).map(|k| f64::from(k) * 2.0).collect();
+        for hold in [0.0, 0.005, 0.05, 1.5] {
+            for times in [&grid, &uneven, &sparse] {
+                let s = feed(times, &|_| 0.8);
+                for &g in times {
+                    let got = phase(&s, audio::LEVEL, unit(hold), g);
+                    let want = 0.8 * (g - times[0]);
+                    assert!((got - want).abs() < 1e-9, "hold {hold} at {g}: {got}");
+                }
+            }
+            // Between readings, not a step behind.
+            let s = feed(&grid, &|_| 0.8);
+            let got = phase(&s, audio::LEVEL, unit(hold), 0.9667);
+            assert!((got - 0.8 * 0.9667).abs() < 1e-9, "hold {hold}: {got}");
+            // Sound to 1 s, then silence: asked every millisecond while the
+            // readings come in 0 to 80 ms late, against the whole feed.
+            let v = |t: f64| if t < 0.995 { 0.8 } else { 0.0 };
+            let whole = feed(&grid, &v);
+            let mut live = Signals::default();
+            let (mut next, mut last) = (0, 0.0);
+            for f in 0..2000 {
+                let g = f64::from(f) * 0.001;
+                let lag = 0.08 * f64::from(f * 7919 % 13) / 12.0;
+                while next < grid.len() && grid[next] <= g - lag {
+                    live.record(audio::LEVEL, grid[next], v(grid[next]));
+                    next += 1;
+                }
+                let got = phase(&live, audio::LEVEL, unit(hold), g);
+                assert!(got >= last, "hold {hold}: back from {last} to {got} at {g}");
+                last = got;
+                let (a, b) = (whole.clone(), phase(&whole, audio::LEVEL, unit(hold), g));
+                assert_eq!(
+                    b.to_bits(),
+                    phase(&a, audio::LEVEL, unit(hold), g).to_bits()
+                );
+            }
+            // It stops a hold after the last sound (0.99), or at the next
+            // reading if that is later, and stays there.
+            let stop = quiet_stop(&whole, 0.1, hold, 1.9).unwrap();
+            assert!((stop - (0.99 + hold.max(0.01))).abs() < 1e-9, "{stop}");
+            assert_eq!(
+                phase(&whole, audio::LEVEL, unit(hold), 1.9).to_bits(),
+                phase(&whole, audio::LEVEL, unit(hold), 2.0).to_bits()
+            );
+        }
+        assert_eq!(quiet_stop(&Signals::default(), 0.1, 1.5, 1.0), None);
     }
 
     #[test]
