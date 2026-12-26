@@ -754,13 +754,199 @@ fn only_times_move_to_another_clock() {
     let e = load_err(&format!(
         "{PUBLISHER}/pub /Hits << /at 1 >> componentvalue /scene {{ }} def"
     ));
-    assert!(e.contains("unknown option /at"), "{e}");
+    assert!(e.contains("in `componentvalue`"), "{e}");
+    assert!(e.contains("unknown option /at: did you mean /At?"), "{e}");
     for opts in ["/Speed 0", "/Speed -1", "/Speed (2)", "/At /x"] {
         let e = load_err(&format!(
             "{PUBLISHER}/pub /Hits << {opts} >> componentvalue /scene {{ }} def"
         ));
         assert!(e.contains("/Speed above 0"), "{opts}: {e}");
     }
+}
+
+/// The error of the frame at time 0, when setup went well.
+fn frame_err(body: &str) -> String {
+    match load(body).render_at(0.0) {
+        Ok(_) => panic!("expected an error"),
+        Err(e) => format!("{e}"),
+    }
+}
+
+/// #788: `/at 5` started the part at 0 and said nothing.
+#[test]
+fn an_option_place_does_not_take_is_named() {
+    let finale = "/finale /fireworks << /Params << /Style /finale >> >> instance";
+    let e = frame_err(&format!(
+        "{finale} /scene {{ /finale << /at 5 >> place }} def"
+    ));
+    assert!(e.contains("in `place`"), "{e}");
+    assert!(
+        e.contains(
+            "unknown option /at: did you mean /At? The options are /At /Speed /Box /Before /After"
+        ),
+        "{e}"
+    );
+    // Nothing close: the list alone. Of several, always the same one.
+    let e = frame_err(&format!(
+        "{finale} /scene {{ /finale << /At 1 /Zoom 2 /Start 5 >> place }} def"
+    ));
+    assert!(
+        e.contains("unknown option /Start. The options are /At"),
+        "{e}"
+    );
+    // No options, or the operands the wrong way round.
+    for scene in ["/finale place", "<< /At 5 >> /finale place"] {
+        let e = frame_err(&format!("{finale} /scene {{ {scene} }} def"));
+        assert!(e.contains("typecheck in `place`"), "{scene}: {e}");
+        assert!(e.contains("/name << /At 2 >> place"), "{scene}: {e}");
+    }
+    // Every option it has.
+    load(&format!(
+        "{finale} /scene {{ /finale << /At 0 /Speed 2 /Box [0 0 9 9] /Before /hold /After /run >> place }} def"
+    ))
+    .render_at(0.0)
+    .unwrap();
+}
+
+/// #793: `/After /hlod` was taken for /hide.
+#[test]
+fn a_value_place_does_not_know_is_named() {
+    for (opts, why) in [
+        (
+            "/After /hlod",
+            "unknown value /hlod for /After. /After takes /hide /hold /loop /run",
+        ),
+        ("/After /Hold", "did you mean /hold?"),
+        ("/After true", "unknown value true for /After"),
+        (
+            "/Before /loop",
+            "unknown value /loop for /Before. /Before takes /hide /hold",
+        ),
+    ] {
+        let e = frame_err(&format!(
+            "/a << /Scene {{ }} >> component /scene {{ /a << {opts} >> place }} def"
+        ));
+        assert!(e.contains("in `place`"), "{opts}: {e}");
+        assert!(e.contains(why), "{opts}: {e}");
+    }
+    // Every value there is, and text for a name.
+    for after in ["/hide", "/hold", "/loop", "/run", "(hold)"] {
+        for before in ["/hide", "/hold", "(hide)"] {
+            load(&format!(
+                "/a << /Scene {{ }} >> component
+                 /scene {{ /a << /Before {before} /After {after} >> place }} def"
+            ))
+            .render_at(0.0)
+            .unwrap();
+        }
+    }
+}
+
+/// The remarks once the frame at time 0 is drawn.
+fn param_notes(body: &str) -> Vec<String> {
+    let mut m = load(body);
+    m.render_at(0.0).unwrap();
+    m.param_notes()
+}
+
+#[test]
+fn a_misspelt_parameter_is_a_remark() {
+    for given in ["/Stile", "/style", "/stile", "/STYLE"] {
+        assert_eq!(
+            param_notes(&format!(
+                "/g /fireworks << /Params << {given} /finale >> >> instance
+                 /scene {{ /g << >> place }} def"
+            )),
+            [format!(
+                "/g (the catalog's /fireworks) was given {given} in /Params and did not read it: did you mean /Style?"
+            )]
+        );
+    }
+    let part = "/a << /Setup { /Speed 1 param pop /Low 0 param pop } /Scene { } >> component";
+    assert_eq!(
+        param_notes(&format!(
+            "{part} /b /a << /Params << /Sped 2 >> >> instance /scene {{ }} def"
+        )),
+        ["/b was given /Sped in /Params and did not read it: did you mean /Speed?"]
+    );
+}
+
+#[test]
+fn a_parameter_that_may_be_meant_is_no_remark() {
+    let part = "/a << /Setup { /Speed 1 param pop /Low 0 param pop } /Scene { } >> component";
+    let quiet = |body: &str| assert_eq!(param_notes(body), Vec::<String>::new(), "{body}");
+    // Close to nothing, too short to tell, or beside the name it resembles.
+    for given in ["/Text (x)", "/Row 1", "/Speeds 2 /Speed 1"] {
+        quiet(&format!(
+            "{part} /b /a << /Params << {given} >> >> instance /scene {{ }} def"
+        ));
+    }
+    // Read as late as the scene.
+    quiet(
+        "/a << /Setup { /Speed 1 param pop } /Scene { /Speeds 1 param pop } >> component
+         /b /a << /Params << /Speeds 2 >> >> instance /scene { /b << >> place } def",
+    );
+    // One set given to two components, and the other reads it.
+    quiet(&format!(
+        "{part} /c << /Setup {{ /Speeds 1 param pop }} /Scene {{ }} >> component
+         /all << /Speeds 2 >> def
+         /b /a << /Params all >> instance /d /c << /Params all >> instance /scene {{ }} def"
+    ));
+}
+
+#[test]
+fn an_option_instance_does_not_take_is_named() {
+    let e = load_err("/g /fireworks << /Style /finale >> instance /scene { } def");
+    assert!(e.contains("in `instance`"), "{e}");
+    assert!(
+        e.contains("unknown option /Style. The options are /Seed /Params"),
+        "{e}"
+    );
+    assert!(e.contains("inside /Params"), "{e}");
+    let e = load_err("/g /fireworks << /seed 2 >> instance /scene { } def");
+    assert!(e.contains("did you mean /Seed?"), "{e}");
+    let e = load_err("/g /fireworks instance /scene { } def");
+    assert!(e.contains("typecheck in `instance`"), "{e}");
+}
+
+#[test]
+fn a_components_declaration_is_checked_as_a_movies_is() {
+    let e = load_err("/g << /Duraton 4 /Scene { } >> component /scene { } def");
+    assert!(
+        e.contains("the dictionary of component /g has an unknown key /Duraton"),
+        "{e}"
+    );
+    assert!(e.contains("did you mean /Duration?"), "{e}");
+    assert!(e.contains("/Setup"), "{e}");
+    // A key that only a movie may have is refused for that, not as unknown.
+    let e = load_err("/g << /Step { } /Scene { } >> component /scene { } def");
+    assert!(e.contains("a component cannot have a /Step"), "{e}");
+    assert!(!e.contains("unknown"), "{e}");
+    // Every key a movie's declaration may have and a component's does not
+    // use: a component's file is a movie too.
+    load(
+        "/g << /Size [9 9] /Duration 2 /FPS 30 /Seed 3 /Background [0 0 0] /Title (t)
+               /Description (d) /Loop true /Cuts [1] /Cues [] /TypeFloor 9 /Bleed 0
+               /StepRate 30 /MotionBlur 2 /Shutter 0.5 /Publish << >> /Setup { } /Scene { } >> component
+         /scene { /g << >> place } def",
+    )
+    .render_at(0.0)
+    .unwrap();
+}
+
+/// A dictionary was taken for the instance itself: ``undefined name `dur` ``.
+#[test]
+fn a_components_length_and_size_take_only_its_name() {
+    let finale = "/finale /fireworks << >> instance /scene { } def";
+    let e = load_err(&format!("{finale} /finale << /At 5 >> componentduration"));
+    assert!(e.contains("typecheck in `componentduration`"), "{e}");
+    assert!(e.contains("it takes only a name"), "{e}");
+    assert!(e.contains("/At + duration / /Speed"), "{e}");
+    let e = load_err(&format!(
+        "{finale} /finale << /Box [0 0 9 9] >> componentsize"
+    ));
+    assert!(e.contains("typecheck in `componentsize`"), "{e}");
+    assert!(e.contains("it takes only a name"), "{e}");
 }
 
 #[test]
@@ -821,4 +1007,84 @@ fn what_cannot_be_published_is_refused_where_it_is_published() {
          /scene { /x /P componentvalue dup /1 get == /2 get == } def",
     );
     assert_eq!(printed(&mut m, 0.0), "(a)\n(b)");
+}
+
+/// Two overlapping rectangles, each at the opacity it sets.
+const TWO: &str = "/two << /Size [200 100] /Duration 4 /Scene {
+    1 setalpha 1 0 0 setrgbcolor 20 20 100 60 rectfill
+    0 1 0 setrgbcolor 80 20 100 60 rectfill } >> component\n";
+
+/// The colours at x = 50, 100 and 150 half-way up, on a blue ground.
+fn row(body: &str, scene: &str) -> [[u8; 3]; 3] {
+    let mut m = load(&format!(
+        "{body}/scene {{ 0 0 1 setrgbcolor 0 0 200 100 rectfill {scene} }} def"
+    ));
+    let f = m.render_at(1.0).unwrap_or_else(|e| panic!("{scene}: {e}"));
+    let (w, h) = (f.width as usize, f.height as usize);
+    [50, 100, 150].map(|x| {
+        let at = 4 * (h / 2 * w + x * w / 200);
+        [0, 1, 2].map(|c| f.premultiplied[at + c])
+    })
+}
+
+#[test]
+fn a_placement_below_full_opacity_is_one_picture() {
+    let place = "/two << >> place";
+    let half = row(TWO, &format!("0.5 setalpha {place}"));
+    // The red does not show through the green, though both are at 0.5.
+    let green = half[2];
+    assert_eq!(half[1], green);
+    assert!(green[0] == 0 && green[1].abs_diff(128) < 2 && green[2].abs_diff(128) < 2);
+    assert_eq!(half, row(TWO, &format!("0.5 {{ {place} }} faded")));
+    assert_eq!(row(TWO, &format!("0 setalpha {place}")), [[0, 0, 255]; 3]);
+    // Its own ground fades with it, and so does a component inside it, once.
+    let nested = format!(
+        "{TWO}/out << /Size [200 100] /Duration 4 /Background [1 0 0]
+           /Scene {{ {place} }} >> component\n"
+    );
+    let half_out = row(&nested, "0.5 setalpha /out << >> place");
+    assert_eq!(half_out, half);
+    // In a transparency group too, and whatever the movie calls `faded`.
+    let group = format!("<< >> begingroup 0.5 setalpha {place} endgroup");
+    for (a, b) in row(TWO, &group).iter().zip(&half) {
+        assert!(
+            a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 2),
+            "{a:?} {b:?}"
+        );
+    }
+    let own = format!("{TWO}/faded {{ pop pop }} def\n");
+    assert_eq!(row(&own, &format!("0.5 setalpha {place}")), half);
+    // The caller's opacity and layers are as they were, after an error too.
+    let mut m = load(&format!(
+        "{TWO}/bad << /Size [9 9] /Duration 4 /Scene {{ 0.2 setalpha nosuchword }} >> component
+         /scene {{ 0.5 setalpha {place} currentalpha ==
+           {{ /bad << >> place }} stopped == clear currentalpha == }} def"
+    ));
+    assert_eq!(printed(&mut m, 1.0).replace('\n', " "), "0.5 true 0.5");
+}
+
+#[test]
+fn a_placement_blends_with_the_page_as_the_caller_has_it() {
+    // At full opacity there is no layer: what a component adds to the page
+    // is added to the page.
+    let glow = "/glow << /Size [200 100] /Duration 4 /Scene {
+        1 /add { 0.4 0 0 setrgbcolor 20 20 160 60 rectfill } blended } >> component\n";
+    assert_eq!(row(glow, "/glow << >> place"), [[102, 0, 255]; 3]);
+    // Marks that multiply still do below it, from the whole to nothing.
+    let cyan = "/cyan << /Size [200 100] /Duration 4 /Scene {
+        0 1 1 setrgbcolor 20 20 160 60 rectfill } >> component\n";
+    let on = |alpha: &str| {
+        let scene = format!(
+            "1 0 1 setrgbcolor 0 0 200 100 rectfill
+             /Multiply setblendmode {alpha} setalpha /cyan << >> place"
+        );
+        row(cyan, &scene)[1]
+    };
+    assert_eq!(on("1"), [0, 0, 255]);
+    assert_eq!(on("0"), [255, 0, 255]);
+    let half = on("0.5");
+    assert!(
+        half[0].abs_diff(128) < 2 && half[1..] == [0, 255],
+        "{half:?}"
+    );
 }

@@ -281,9 +281,10 @@ back when you move it.
 
 ## Starting at login
 
-The app is a single program, not an `.app` you can add under Login
-Items, so start it with a launch agent: a small file that tells macOS to
-run a program when you log in. Save this as
+Start the app with a launch agent: a small file that tells macOS to
+run a program when you log in. (`build.sh` also makes an app bundle,
+`psanim-menubar.app`, beside the program. Adding that under Login Items
+in System Settings should do the same, but has not been tried.) Save this as
 `~/Library/LaunchAgents/com.psanim.widgets.plist`, with `YOU` changed to
 your user name (run `whoami` to see it):
 

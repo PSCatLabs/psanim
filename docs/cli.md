@@ -1,6 +1,6 @@
 # The `psanim` command
 
-```
+```text unchecked
 psanim <command> <program.ps> [options]
 ```
 
@@ -14,7 +14,7 @@ working directory.
 | Command | Does |
 |---|---|
 | `info` | Prints what the program declares: canvas, output size, duration, frames, mode, seed, parameters. |
-| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start, transition end and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
+| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start, transition end and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, two texts that show through each other, and timings. |
 | `watch` | Shows the movie in a page on this machine that follows the file: save, and the new version is drawn where the old one was ("`watch`, in detail", below). |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
@@ -26,7 +26,7 @@ working directory.
 | `voice` | Writes a built-in voice, the sound `sound` makes, to a WAV file; with no name, lists the voices ("`psanim voice`", below). |
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
-Every command except `mcp` (and `help`) takes `--json` for a machine-readable result on stdout.
+Every command except `mcp`, `help` and `version` takes `--json` for a machine-readable result on stdout.
 Errors are JSON too in that mode, with `"ok": false`. The result (but for
 `watch`, which writes a line as each thing happens) is written as the command ends, so a caller reads stdout as it comes, or
 sends it to a file: one that waits for psanim to exit before it reads a
@@ -58,7 +58,18 @@ is kept per command; past that the text ends with
 
 `--scale F` (pixels per canvas unit), `--width PX`, `--height PX`,
 `--fps N`, `--duration S`, `--seed N`, `--motion-blur N` (0 turns
-declared blur off), `--shutter F`.
+declared blur off), `--shutter F` (with `--motion-blur` only: alone it
+changes nothing, whatever blur the movie declares).
+
+`--seed` replaces the declared `/Seed` everywhere, the code before
+`animation` included, so a `/Duration` or `/Cues` computed from random
+numbers is that seed's, in every command. Without it that code is read for
+the declaration at seed 1, whatever `/Seed` the movie declares (it is not
+known until it has been read), and the frames use the declared one; `check`
+notes a movie whose declaration comes out otherwise there. PSCat's noise
+operators (`gnoise2` and its kin) are at 0 in that first reading, and at 1
+in the frames of a movie with no `/Seed`: for a length computed from them,
+give `--seed` or call `noiseseed` first.
 
 `sheet` and `check` default to small frames (320 px wide) because they
 are previews; `watch` fits the longest side into 960 px; `frame`, `render`
@@ -80,7 +91,8 @@ string: `--param 'Path=(/tmp/a.png)'`. A literal may be up to 1 MiB, nest
 32 deep and hold 100 000 values.
 `--signals FILE.csv` (repeatable) for `signal`, `sinceevent`,
 `eventcount` and `textsignal`. The CSV's first column is time; other
-columns are signals; a header ending in `!` is an event track; a header
+columns are signals; a header ending in `!` is an event track (one with no
+marked cell is the same as no column); a header
 ending in `$` is a text signal, each cell's text held from its row's time
 until the next (before the first, `textsignal` gives its default). In a
 file with a text column a cell may be quoted, `"Act one, scene two"`,
@@ -237,6 +249,13 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
   file that was there stays. It waits for five minutes of ffmpeg's own
   progress reports that all say the same, so a slow machine or a long
   film is not stopped. A video written in place (a FIFO) is not watched.
+- The other runs of ffmpeg and ffprobe that a command waits for have the
+  same five minutes (#826): reading a soundtrack or a file of a `--sounds`
+  map, the passes of `--loudness` and the measure of the film, and
+  `analyze`. The time counts only while nothing new comes, neither sound nor
+  a report that has moved, so a long song on a slow machine is read to its
+  end; a soundtrack that is skipped into gets the skipped sound's length on
+  top. The error names the file or the pass (exit 3).
 - With `--json` the result has `"audio"`: the file, `"codec"` (`aac`,
   `opus`, `pcm_s16le` or `flac`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
   time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
@@ -259,18 +278,20 @@ sequence has no sound, so `render` says nothing there.
 
 Nothing is said where the film stops in the silence after the song's last
 sound, nor where its length was worked out from the song, or may have been:
-cut on one of its beats, or some time after one. To tell, the movie is
-loaded with other songs, and the note is printed only if its length stays
-the same with each. For a film that ends first they are the song slower,
-faster and later, by a second or more of the film; for one that outruns it,
-the song some seconds later, and without its end. So a film that asks for a
-beat the song does not have gets the note, and one of a length that follows
-the song's beats, their number, its tempo (where the film ends first) or its
-last sound does not. Where the movie does not load with such a song, nor
-with one a hair from its own, nothing is said, nor where all this takes over
-ten seconds (a setup of more than about three) or a setup over 200 million
-steps. The song's length is its analysis's, so `check` needs no ffprobe for
-it.
+cut on one of its beats, or some time after one. A movie that read nothing
+of the song (`audio.*`) while it loaded has a length of its own. To tell for
+one that did, it is loaded with other songs, and the note is printed only if
+its length stays the same with each. (Each time takes the memory of the
+song's signals twice: about 200 MB for an hour.) For a film that ends first
+they are the song slower, faster and later, by a second or more of the film;
+for one that outruns it, the song some seconds later, and without its end.
+So a film that asks for a beat the song does not have gets the note, and one
+of a length that follows the song's beats, their number, its tempo (where
+the film ends first) or its last sound does not. Where the movie does not
+load with such a song, nor with one a hair from its own, nothing is said,
+nor where all this takes over ten seconds (a setup of more than about
+three). A setup over 200 million steps gets no such note either. The song's
+length is its analysis's, so `check` needs no ffprobe for it.
 
 Sync was measured on a movie that flashes white on every whole second,
 muxed with a WAV that clicks on every whole second (the test
@@ -302,7 +323,11 @@ psanim info film.ps --audio song.ogg                                   # prints 
   -9, reached -12.0 LUFS after three passes (and its MP4's true peak
   went to +1.0 dBTP, which is warned about too). It is
   off unless asked for (D6 in #189): `-14` is the usual figure for
-  streaming. A silent film is left as it is.
+  streaming. A film that is silent, or too quiet or
+  too short to have a loudness, is left as it is, with a warning. A loudness is the whole
+  film's, so the mix and what `loudnorm` makes of it go through files in
+  the system's temporary directory, removed when the render ends: 1.4 GB
+  for each hour of film and each file, and at most three files at once.
 - `--audio-gain DB` (-60 to 60) sets the soundtrack's level before the
   sounds are mixed over it: `-6` puts a song 6 dB under the cues. It
   needs `--audio`.
@@ -446,7 +471,11 @@ psanim render cues.ps --sounds sounds.json -o cues.mp4         # your own files 
   target's place: the target is the film with its sound, or untouched.
   A video written in place (a FIFO, `/dev/null`) keeps no sound, with a
   warning, as does a format with none (GIF, PNG, APNG, WebP). ProRes
-  takes the mix as 16-bit PCM, FFV1 as FLAC.
+  takes the mix as 16-bit PCM, FFV1 as FLAC. The mix is made five and a
+  half seconds at a time as that ffmpeg takes it, so its memory does not
+  grow with the film (#704). Measured on an Apple silicon Mac: a render
+  of one hour with six long sounds every twelve seconds had 132 MB at its
+  peak, against 4.2 GB when the whole mix was held.
 - With `--json` the result has `"sounds"`: `"count"` (mixed, cues
   included), `"cues"` (of them, the cues), `"names"` (how many of each),
   `"catchup"` (left out), `"dropped"` (lost: more than 4096 between two
@@ -494,7 +523,8 @@ psanim sheet film.ps --audio song.ogg -o sheet.png  # the analysis, found or mad
   music, through changes of tempo, and none where there is no clear beat;
   `/audio.beat tempo` has a movie's tempo words follow it. The command
   prints how many, the tempo and the first one's time (`68 beats at 120.0
-  bpm, the first at 0.00 s`, or `no beat found`). The tempo is the median
+  bpm, the first at 0.00 s`, or `no beat found`: the column is then empty,
+  and pkaudio's words find their beats as they do live). The tempo is the median
   over the piece, and is found between 60 and 200 with 120 favoured, so
   slow music may be counted twice as fast and very fast music half as
   fast; how it is found and how well, in `docs/audio.md`, "Beats".
@@ -727,8 +757,10 @@ directory at once. Its frames are not flushed to the disk one by one,
 also by design: a full flush costs 4 to 50 ms a file on macOS, and a
 sequence lost to a power cut is rendered again. While it renders, the new sequence sits beside the
 old one, so it needs room for both. Its frames are moved into the
-directory itself: an old frame that is a symlink is followed, but one that
-leads to a regular file on another filesystem fails. A target, or an old
+directory itself. An old frame that is a symlink is followed, to another
+filesystem too: the new frame is first copied beside the file it leads to
+(so that directory must be writable), before any frame is moved, and a
+copy that fails leaves the old sequence as it was. A target, or an old
 frame, that exists and is not a regular file (`/dev/null`, a FIFO) is
 written in place; a symlink is followed and stays a link.
 The directory must be writable (it was enough before that the file was).
@@ -850,8 +882,10 @@ become shorter goes to its last frame. Ctrl-C ends it.
   printed are at the top right; `check` still looks for the rest.
 - **The sound** is the one `render` would mix: `--audio` with
   `--audio-offset` and `--audio-gain`, and the declaration's `/Cues`
-  (`--sounds`, `--no-sounds`). The picture follows its clock. A soundtrack
-  needs ffmpeg, as for `render`: without it a WAV file's film plays silent
+  (`--sounds`, `--no-sounds`). The picture follows its clock. A
+  soundtrack always plays through the mix's limiter here, at -1 dBFS at
+  most: a `render` with no sounds, `--audio-gain` or `--loudness` leaves a
+  louder one as it is. It needs ffmpeg, as for `render`: without it a WAV file's film plays silent
   and the page says why, and another format is an error. A film over 20
   minutes long plays silent too.
 - **What a step sounds** (`sound`) is played as the film comes to it, where
@@ -864,7 +898,8 @@ become shorter goes to its last frame. Ctrl-C ends it.
   another as in the film, about a quarter of a second late at most; at the
   film's end it waits for the last ones before it starts again. Only when
   the page was held up for half a second or more, or was out of sight, are
-  the sounds it missed left out. At most 32 ring at once.
+  the sounds it missed left out. At most 32 ring at once,
+  each for as long as the film has left, as in a `render`.
   `render` turns the mix down where it would clip, and the page does not:
   many loud sounds at once may crackle here and not in the film. A name
   that nothing is called stops a `render`; here it is a warning.
@@ -920,14 +955,14 @@ from the sample before, and no pair the scan for pops looked at changes:
 typing that changes in steps between samples moves); a cut (a change that fills the frame); a write
 into a string made in setup; operands setup left on the stack; an event track
 the movie follows that has no events (below); for a `/Loop true` movie, a join whose step
-is larger than the steps beside it and than the film's other big steps;
-code before `animation` that prints or takes more than 50 ms; a blank
+is larger than the steps beside it and than the film's other big steps; a blank
 frame where a storyboard beat starts, a transition into one ends, or a
 reel's clip starts; text with a character the font has
 no glyph for, text cut off at an edge, and type too small to read. Under
 `--all`, also every local abrupt change. Notes (not problems): opening
 from or closing to the background; local abrupt changes in the default
-scan; frequent small changes taken as an effect; a join excused as a beat.
+scan; frequent small changes taken as an effect; a join excused as a beat;
+code before `animation` that takes more than 50 ms.
 
 **Timings under `cachedlayer`.** `check` runs in verify mode: every
 `cachedlayer` body is drawn on every call, and compared with the kept
@@ -982,6 +1017,14 @@ Nothing is said of a track read only with `sinceevent` or `eventcount`, of
 `hitregion`): there the events are the host's to send. None has come when
 setup runs, so a timeline built on one is still warned about. A widget that
 says none of these and follows a live track with `tempo` is warned about.
+
+**A misspelt parameter of a component.** `/Params << /Stile /finale >>`
+for /Style leaves the default, so `check` has a note: "/g (the catalog's
+/fireworks) was given /Stile in /Params and did not read it: did you mean
+/Style?". Only for a name close to one the component read in its setup and
+was not given. A name that is close to none, or that any component given
+it reads by the last sampled frame, gets no note: one set of parameters
+may go to several components.
 
 **Code before `animation` runs twice.** The declaration is found by a
 first pass that runs the program in a throwaway interpreter until
@@ -1050,20 +1093,28 @@ starts were looked at; `--json` has it as `beat_scan` (`beats`, `skipped`,
 **Around the ends of transitions.** A transition into a beat starts where
 the beat does and ends where the beat before it ends, away from any beat's
 start; a `reel`'s own (`[dur /transition]` in its list) ends inside the clip
-it leads into. A body timed from there (a `during` for the length of the
-transition, an `after` that comes a frame late) can leave its gap on that
-frame, so `check` renders the five frames around the end of each transition
-as well, a storyboard's and a reel's (at most 64 in all; one on a beat
-start's frame, or on another's end, is looked at there, and one that ends
-where the next clip starts, at that start), and warns in the same way, naming
-the beat or the clip (`/name`, or its place in the reel) the transition goes
-into. These looks share the beat starts' 2 seconds and go last: one is left
-out when the time left is needed for the beat starts still to come, and a
-note says how many were. The summary line counts them, and `beat_scan` has
-them as `transition_ends` and `ends_skipped`. A reel's are learnt from the
-frames, as its clip starts are (next), so a movie with history misses one
-before the first sampled frame that draws the reel, and a note says so. A
-gap of one or two frames is found; a longer one needs `--all`.
+it leads into; one in the storyboard of a placed component does as the
+film's own does, at that time of the component's clock. A body timed from
+there (a `during` for the length of the transition, an `after` that comes a
+frame late) can leave its gap on that frame, so `check` renders the five frames around the end of each transition
+as well, a storyboard's, a reel's and a placed component's (at most 64 in
+all; one on a beat start's frame, or on another's end, is looked at there,
+and one that ends where a reel's next clip starts, at that start), and warns
+in the same way, naming the beat, the clip (`/name`, or its place in the
+reel) or the beat and its component the transition goes into. These looks
+share the beat starts' 2 seconds and go last: one is left out when the time
+left is needed for the beat starts still to come, and a note says how many
+were. The summary line counts them, and `beat_scan` has
+them as `transition_ends` and `ends_skipped`. A reel's and a component's are
+learnt from the frames, as a reel's clip starts are (next), so a movie with
+history misses one before the first sampled frame that draws the reel or
+the component, and a note says so. A component's are found once two of the
+frames drawn show it, with its clock at the movie's pace. So one on screen
+for less than the distance between two samples can be missed (`--count N`
+takes more of them), and one placed with a `/Speed` other than 1 always is.
+The starts of a component's beats that have no transition are not looked at.
+Use `--all` for those. A gap of one or two frames is found; a longer one
+needs `--all`.
 
 **Around the reel clip starts.** A `reel`'s clips meet in the same way, and
 a clip whose procedure draws nothing for its first frame or two leaves a
@@ -1187,6 +1238,38 @@ outer one leaves the box as it was), its em scaled with it. Text projected `onpl
 judged. A stateful
 or persistent movie's text is what the frame and the ticks run to reach it
 drew.
+
+**Two texts that show through each other** (#745) get a note: two headings
+that cross-fade in one place for half a second, a label left under another.
+It names both strings, the frames and times, and the `psanim sheet` command
+that shows them. The boxes of the frames `check` draws (all of them, not
+only the samples) say which strings lie over each other. A box does not say
+whether its text can be seen, so a second copy of the movie draws such a
+frame again, 480 pixels wide, with one string left out, then the other, then
+both: what changes is each one's ink, however it is faded, covered, clipped
+or moved. A pair is noted when, for 0.17 s on end (and three frames at
+least), each ink differs from what is behind it by a quarter of full scale
+or more, the weaker is at least 0.4 of the stronger, enough of each is in
+sight where they meet (ink in 0.6 of the rows its lower-case letters fill
+and in 0.4 of the columns, so not a text a plate hides but for its feet),
+and glyphs of the two cross. That time is looked at frame by frame; how far
+the overlap goes on after it is found by steps. A straight cross-fade of 0.5 s is over that and one of 0.3 s is under.
+
+The default check finds these too, not only `--all`: from a frame that drew
+both strings it looks further, to where one takes over from the other. It
+takes half a second at most, out of what the scan for pops left of its 4 s
+(with `--all`, 4 s of its own; with `--sweep N`, no limit), and looks at 12
+pairs at most, those in the fewest frames first; where that is not all of
+them, `--all` may find more. A movie with no strings over each other pays
+nothing. `--json` has `overlap_scan`: the
+pairs found, how many were looked at, and the milliseconds.
+
+It rather misses a case than is wrong. Not noted: one string drawn twice or
+in parts (a shadow, an outline, a glow), a string that changes a few
+characters in place (a clock), strings of fewer than three letters or digits
+(type set a glyph at a time), a text 2.5 times the other's size, text drawn
+as outlines (`onplane`, `charpath`) or by `kshow`, a movie with a `step` or
+`/Persist`, and an overlap in a stretch none of the frames drawn come near.
 
 Four more rules keep intended motion out of the report. A spike with
 another spike within three tiles in the pair before or after is motion

@@ -52,7 +52,8 @@ measures how many frames early or late the picture changes
   time: an hour fits in 320 MiB. The copy of the signals that the rendering
   threads share comes on top and is not counted (0.4 GB in all for an hour,
   on 1 thread or 4).
-- **A WAV file needs no ffmpeg**; anything else needs `ffmpeg` and
+- **A PCM or float WAV file needs no ffmpeg**; anything else (a compressed
+  WAV too) needs `ffmpeg` and
   `ffprobe` on the server's `PATH`. Without them, or when the file holds
   no audio, the call fails and says so: it does not return a still drawn
   in silence.
@@ -122,8 +123,7 @@ starts nothing: build psanim from this repository (`cargo build --release
 finds `psanim.exe` that way; CI tests the Windows launcher (`.cmd` and
 `.ps1`), but psanim has no prebuilt Windows binary.
 
-`psanim mcp` first ships in psanim 0.3.0. Until that release is published
-the download has nothing to fetch, so build psanim from source.
+`psanim mcp` came with psanim 0.3.0: an older one is passed over.
 
 ## Where files are saved, and what movies may read
 

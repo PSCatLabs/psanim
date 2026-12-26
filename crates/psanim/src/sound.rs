@@ -128,43 +128,46 @@ impl Cue {
 
 /// Read the declaration's `/Cues`: an array of `[t /name]`, `[t /name
 /// gain]` or `[t /name << options >>]`, the options `sound` takes (so
-/// `barcues`'s list goes in as it is).
+/// `barcues`'s list goes in as it is). An error is what comes after the words
+/// "/Cues in the animation dictionary".
 pub(crate) fn cues_of(v: &Value) -> Result<Vec<Cue>, String> {
-    const SHAPE: &str = "an array of cues, each [t /name], [t /name gain] or [t /name << /Gain 0.5 /Pitch 660 >>], like [ [1.3 /thud] [2.3 /thud 0.6] ]";
+    const CUE: &str = "[t /name], [t /name gain] or [t /name << /Gain 0.5 /Pitch 660 >>]";
     let Value::Array(items) = v else {
-        return Err(SHAPE.into());
+        return Err(format!(
+            " must be an array of cues, each {CUE}, like [ [1.3 /thud] [2.3 /thud 0.6] ]"
+        ));
     };
     if items.len() > MAX_CUES {
         return Err(format!(
-            "at most {MAX_CUES} cues, not {}: {SHAPE}",
+            " may have at most {MAX_CUES} cues, not {}",
             items.len()
         ));
     }
     let mut cues = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
         let Value::Array(parts) = item else {
-            return Err(format!("cue {i} is not an array: {SHAPE}"));
+            return Err(format!(": cue {i} is not an array. A cue is {CUE}"));
         };
         if !(2..=3).contains(&parts.len()) {
             return Err(format!(
-                "cue {i} has {} elements, not 2 or 3: {SHAPE}",
+                ": cue {i} has {} elements, not 2 or 3. A cue is {CUE}",
                 parts.len()
             ));
         }
         let Some(t) = parts[0].as_f64().filter(|t| t.is_finite() && *t >= 0.0) else {
             return Err(format!(
-                "cue {i}'s time must be a number of seconds, 0 or more: {SHAPE}"
+                ": cue {i}'s time must be a number of seconds, 0 or more. A cue is {CUE}"
             ));
         };
         let Some(name) = name_of(parts[1].clone()).filter(|n| !n.is_empty() && n.len() <= MAX_NAME)
         else {
             return Err(format!(
-                "cue {i}'s sound must be a name of 1 to {MAX_NAME} bytes, like /thud: {SHAPE}"
+                ": cue {i}'s sound must be a name of 1 to {MAX_NAME} bytes, like /thud. A cue is {CUE}"
             ));
         };
         let opts = match parts.get(2) {
             None => SoundOpts::default(),
-            Some(d @ Value::Dict(_)) => opts_of(d).map_err(|e| format!("cue {i}: {e}"))?,
+            Some(d @ Value::Dict(_)) => opts_of(d).map_err(|e| format!(": cue {i}: {e}"))?,
             Some(g) => match g.as_f64().filter(|g| (0.0..=1.0).contains(g)) {
                 Some(g) => SoundOpts {
                     gain: Some(g),
@@ -172,7 +175,7 @@ pub(crate) fn cues_of(v: &Value) -> Result<Vec<Cue>, String> {
                 },
                 None => {
                     return Err(format!(
-                        "cue {i}'s third element must be a gain from 0 to 1 or a dictionary of the options `sound` takes: {SHAPE}"
+                        ": cue {i}'s third element must be a gain from 0 to 1 or a dictionary of the options `sound` takes"
                     ));
                 }
             },

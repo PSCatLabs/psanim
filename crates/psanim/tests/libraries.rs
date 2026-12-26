@@ -576,6 +576,106 @@ fn a_motion_given_its_box_moves_in_the_drawings_own_axes() {
 }
 
 #[test]
+fn a_turned_drawing_moves_in_its_own_axes_with_any_box_a_textbox_or_a_box_per_glyph() {
+    // stage.md, "In the drawing's own directions". An offset reads the
+    // box's axes, not its place or size: a box that is not the drawing's
+    // gives the same frame.
+    for name in ["rise", "fall", "slide-left", "slide-right", "drop", "shake"] {
+        let frame = |form: &str| {
+            let mut m = load(&format!(
+                "/scene {{ 100 50 translate 30 rotate 1 1 1 setrgbcolor
+                   0.7 {form} {{ -20 -10 40 20 rectfill }} motion }} def"
+            ));
+            pixels(&mut m, 0.0)
+        };
+        let any = frame(&format!("<< /Motion /{name} /Box [0 0 1 1] >>"));
+        let own = frame(&format!("<< /Motion /{name} /Box [-20 -10 40 20] >>"));
+        assert!(any == own, "{name}: the box's place or size moved it");
+        assert!(
+            any != frame(&format!("/{name}")),
+            "{name}: the canvas's axes"
+        );
+    }
+    // Text rising into its own box, upright and turned a quarter: turned, it
+    // is the upright frame turned. (x, y) from the origin, y up, becomes
+    // (-y, x).
+    let text = |turn: &str, form: &str| {
+        let mut m = load(&format!(
+            "/scene {{ 100 20 translate {turn} rotate 1 1 1 setrgbcolor
+               /Helvetica-Bold findfont 30 scalefont setfont 0 0 moveto {form} }} def"
+        ));
+        let (x0, y0, x1, y1, _) = ink_at(&mut m, 0.2).unwrap();
+        [
+            x0 as i64 - 100,
+            100 - y1 as i64,
+            x1 as i64 - 100,
+            100 - y0 as i64,
+        ]
+    };
+    for (what, own, form) in [
+        (
+            "textbox",
+            true,
+            "0 << /Motion /mask-up /Seconds 1 /Box (HI) textbox >> { 0 0 moveto (HI) show } enters",
+        ),
+        (
+            "kinetic",
+            true,
+            "(HI) /glyphs 0 << /Motion /mask-up /Seconds 1 /Vector true >> kinetic",
+        ),
+        (
+            "kinetic, measured",
+            false,
+            "(HI) /glyphs 0 [/mask-up 1] kinetic",
+        ),
+    ] {
+        let [x0, y0, x1, y1] = text("0", form);
+        let (want, got) = ([-y1, x0, -y0, x1], text("90", form));
+        let near = want.iter().zip(got).all(|(a, b)| (a - b).abs() <= 1);
+        assert_eq!(near, own, "{what}: wanted {want:?}, got {got:?}");
+    }
+}
+
+#[test]
+fn a_clip_a_motions_body_leaves_is_as_documented() {
+    // stage.md, "A clip the body sets". What a fill of the whole canvas
+    // after the motion reaches, y up.
+    let after = |u: &str, form: &str| {
+        let mut m = load(&format!(
+            "/scene {{ {u} {form} {{ 0 setgray 60 40 80 40 rectfill 80 50 20 20 rectclip }} motion
+               1 setgray 0 0 200 120 rectfill }} def"
+        ));
+        let (x0, y0, x1, y1, _) = ink_at(&mut m, 0.0).unwrap();
+        [x0, 120 - y1, x1, 120 - y0]
+    };
+    let (all, rest) = ([0, 0, 200, 120], [80, 50, 100, 70]);
+    let boxed = |name: &str| spec(name, true);
+    for name in ["drop", "pop", "mask-up", "wipe-right"] {
+        for form in [format!("/{name}"), boxed(name)] {
+            assert_eq!(after("0", &form), all, "{form}: absent, nothing is clipped");
+            assert_eq!(after("1", &form), rest, "{form}: at rest");
+        }
+        assert_eq!(after("0.5", &format!("/{name}")), rest, "{name}: a layer");
+    }
+    // A change of coordinates leaves it where the drawing is; a wipe's or a
+    // mask's clip ends it.
+    for form in [boxed("drop"), "<< /Motion /drop /Vector true >>".into()] {
+        let moved = after("0.9", &form);
+        assert!(
+            moved[0] == 80 && moved[2] == 100 && moved[1] > 50,
+            "{form}: {moved:?}"
+        );
+    }
+    for name in ["mask-up", "wipe-right"] {
+        assert_eq!(
+            after("0.5", &boxed(name)),
+            all,
+            "{name}: ended with its own"
+        );
+    }
+}
+
+#[test]
 fn a_motion_given_its_box_leaves_the_graphics_state_as_it_would_at_rest() {
     // Colour, the body's own change of coordinates and the current point
     // after it are as at rest, moving or not, with a clip (mask-up) or not.
@@ -1137,7 +1237,7 @@ fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
 /// a gsave or clip of its own; run at t = 0.5 (#700). A procedure carried
 /// in a dictionary (a skin slot, a paint stroke, a credits record) counts
 /// too, though the API's stack effects do not show it.
-const PROC_WORDS: [(&str, &str, bool); 19] = [
+const PROC_WORDS: [(&str, &str, bool); 26] = [
     ("", "{ BODY } inplot", true),
     ("", "0 0 moveto 90 50 lineto 1 4 { BODY } revealalong", true),
     (
@@ -1175,6 +1275,43 @@ const PROC_WORDS: [(&str, &str, bool); 19] = [
     (
         "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto BODY } /Paint { pop } >> ] paintplan def",
         "plan painttip",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Paint { pop } /Ease { BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Paint { pop } /Ease { BODY } >> ] paintplan def",
+        "plan painttip",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Paint { pop } /Ease { BODY } >> ] paintplan def",
+        "plan paintpen",
+        true,
+    ),
+    // A soak is laid pass by pass, never shown live.
+    (
+        "/plan [ << /Kind /soak /At 0 /For 0.2 /Passes 4 /Paint { pop BODY } >> ] paintplan def",
+        "plan paintall",
+        true,
+    ),
+    // Laid on the step that reaches its end: 0.5 is the frame's time.
+    (
+        "/plan [ << /At 0 /For 0.5 /Path { 10 20 moveto 150 50 lineto } /Paint { pop BODY } >> ] paintplan def",
+        "plan paintkept",
+        true,
+    ),
+    (
+        "/plan [ << /Cache /c /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Reveal 9 /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
+    ),
+    (
+        "/plan [ << /Cache /c /Kind /sweep /At 0 /For 2 /Across [6 154] /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
         true,
     ),
     (
@@ -1247,14 +1384,20 @@ fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_cl
             &["nonexistent", "stop"]
         };
         for body in bodies {
-            let w = word.replace("BODY", body);
+            // The procedure says that it ran: an error elsewhere in the
+            // word would be caught just the same.
+            let body = format!("(ran ) print {body}");
+            let (setup, w) = (setup.replace("BODY", &body), word.replace("BODY", &body));
             let got = eval_at(
-                setup,
+                &setup,
                 &outer(&format!("mark {{ {w} }} stopped == cleartomark")),
                 0.5,
             );
             let (caught, state) = got.split_once('\n').unwrap_or((&got, ""));
-            assert_eq!(caught, "true", "{setup} {w}: the procedure ran and failed");
+            assert_eq!(
+                caught, "ran true",
+                "{setup} {w}: the procedure ran and failed"
+            );
             assert_eq!(state, start, "{w}");
         }
     }
@@ -1283,6 +1426,98 @@ fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_cl
                 "{} takes a procedure: add it to PROC_WORDS",
                 e.name
             );
+        }
+    }
+}
+
+/// A paint plan inside another plan's procedure that ends early, by an
+/// error a `stopped` caught or an `exit`, leaves the outer stroke's check of
+/// the stack its own (#708): a right procedure passes, and a wrong one is
+/// reported by its own place and count.
+#[test]
+fn a_nested_paint_plan_that_ends_early_leaves_the_outer_check_alone() {
+    let path = "/Path { 0 0 moveto 9 9 lineto }";
+    let failed = "/Path { 0 0 moveto 9 9 lineto 1 0 div }";
+    // Each inner plan ends early at t = 0.5 in every word that paints it,
+    // but the first two, which end as they should.
+    let inners = [
+        (format!("{path} /Paint {{ pop newpath }}"), false),
+        (format!("{path} /Reveal 3 /Paint {{ pop newpath }}"), false),
+        (format!("{path} /Paint {{ pop 1 0 div }}"), true),
+        (format!("{failed} /Paint {{ pop }}"), true),
+        (format!("{path} /Reveal 3 /Paint {{ pop 1 0 div }}"), true),
+        (
+            format!("/Cache /c {path} /Reveal 3 /Paint {{ pop 1 0 div }}"),
+            true,
+        ),
+        (
+            "/Kind /sweep /Across [0 90] /Paint { pop 1 0 div }".into(),
+            true,
+        ),
+        ("/Kind /soak /Passes 2 /Paint { pop 1 0 div }".into(), true),
+        (format!("{path} /Paint {{ pop exit }}"), false),
+        (format!("{path} /Paint {{ pop 1 2 3 stop }}"), true),
+    ];
+    let mut runs = Vec::new();
+    for (inner, fails) in &inners {
+        for word in ["paintlive", "paintall"] {
+            if word == "paintlive" && inner.contains("/soak") {
+                continue; // laid pass by pass, never shown live
+            }
+            let body = format!("inner {word}");
+            runs.push(if *fails {
+                (
+                    inner.clone(),
+                    format!("mark {{ {body} }} stopped not {{ (no error) print }} if cleartomark"),
+                )
+            } else {
+                (
+                    inner.clone(),
+                    format!("mark 1 {{ {body} }} repeat cleartomark"),
+                )
+            });
+        }
+    }
+    for word in ["painttip", "paintpen"] {
+        runs.push((
+            format!("{failed} /Paint {{ pop }}"),
+            format!("mark {{ inner {word} }} stopped not {{ (no error) print }} if cleartomark"),
+        ));
+    }
+    for (inner, body) in &runs {
+        // paintall takes what is over by 0.5, the others what is under way.
+        let span = if body.contains("paintall") { 0.2 } else { 1.0 };
+        let setup = |outer: &str| {
+            format!(
+                "/inner [ << /At 0 /For {span} {inner} >> ] paintplan def
+                 /outer [ << /At 0 /For 0.1 {path} /Paint {{ pop }} >> << /At 0 /For 1 {outer} >> ] paintplan def"
+            )
+        };
+        for outer in [
+            format!("{path} /Paint {{ pop {body} newpath }}"),
+            format!("/Path {{ {body} newpath 0 0 moveto 9 9 lineto }} /Paint {{ pop newpath }}"),
+        ] {
+            let got = eval_at(&setup(&outer), "7 outer paintlive (ok) print ==", 0.5);
+            assert_eq!(got, "ok7", "{inner}: {outer}");
+        }
+        for (outer, field) in [
+            (
+                format!("{path} /Paint {{ pop {body} newpath 7 8 }}"),
+                "Paint",
+            ),
+            (
+                format!("/Path {{ {body} newpath 0 0 moveto 9 9 lineto 7 8 }} /Paint {{ pop }}"),
+                "Path",
+            ),
+        ] {
+            let mut m = load(&format!(
+                "{} /scene {{ outer paintlive }} def",
+                setup(&outer)
+            ));
+            let e = m.render_at(0.5).map(|_| ()).expect_err(&outer).to_string();
+            let want = format!("stroke 1: /{field} left 2 more operands");
+            assert!(e.contains(&want), "{inner}: {outer}: {e}");
+            assert!(!e.contains(".paintpa") && !e.contains(".paintcheck"), "{e}");
         }
     }
 }
@@ -3760,6 +3995,51 @@ fn a_ruler_writes_the_decimals_its_ticks_have() {
 }
 
 #[test]
+fn a_rulers_ticks_do_not_read_the_same_however_small_the_range() {
+    let read = |range: &str, opts: &str| {
+        let mut m = load(&format!(
+            "/scene {{ [ 20 40 160 40 ] {range} << {opts} >> ruler }} def"
+        ));
+        m.set_text_check(true);
+        m.render_at(0.0).unwrap();
+        let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
+        text.join(" ")
+    };
+    let tiny = "0 2e-8 4e-8 6e-8 8e-8 1e-7";
+    assert_eq!(read("[0 1e-7]", ""), tiny);
+    assert_eq!(read("[1e-7 0]", ""), tiny);
+    assert_eq!(read("[0 1e-7]", "/Fade true"), tiny);
+    assert_eq!(read("[0 1e-7]", "/Values [0 3e-8 1e-7]"), "0 3e-8 1e-7");
+    assert_eq!(
+        read("[1 1.0000001]", "/Ticks 2"),
+        "1.00000000 1.00000005 1.00000010"
+    );
+    // Six decimals that are enough, or decimals that are given, stay.
+    assert_eq!(read("[0 2e-6]", "/Ticks 2"), "0.000000 0.000001 0.000002");
+    assert_eq!(read("[0 1e-7]", "/Ticks 1 /Decimals 2"), "0.00 0.00");
+    assert_eq!(read("[3 4]", "/Values [3.14159265]"), "3.141593");
+    // One value that needs more takes nothing from the others.
+    let mixed = "/Values [1e-7 1.000003 1.000008 2]";
+    assert_eq!(
+        read("[0 2]", &format!("/Fade true {mixed}")),
+        "1e-7 1.000003 1.000008 2"
+    );
+    assert_eq!(read("[0 2]", mixed), "1e-7 1.0000030 1.0000080 2.0000000");
+    // Values that are given are written as they were, whatever the range.
+    for hi in ["1.00000999", "1.00001001"] {
+        let held = read(
+            &format!("[1 {hi}]"),
+            "/Fade true /Values [1.0000005 1.0000025]",
+        );
+        assert_eq!(
+            held,
+            read("[1 2]", "/Fade true /Values [1.0000005 1.0000025]"),
+            "{hi}"
+        );
+    }
+}
+
+#[test]
 fn a_rulers_ticks_cross_fade_while_its_range_moves() {
     // With /Fade each tick is as strong as `fadeticks` says for the range of
     // the moment, so one step of ticks gives way to the next.
@@ -4166,18 +4446,25 @@ fn charts_of_parts_and_cells_take_what_is_empty_and_refuse_what_is_wrong() {
         ("[0] [0 1] plotregion", "/rangecheck"),
         ("[0 (a)] [0 1] plotregion", "/typecheck"),
         ("plotbox [0 1] << /Prefix 7 >> ruler", "/typecheck"),
+        // Found only as the marks are drawn, inside the word's gsave (#824).
+        ("[1] plotbox << /Roles [[0 1 (a)]] >> waffle", "/typecheck"),
+        ("[[1 2]] << /Roles [[0 1 (a)]] >> bars", "/typecheck"),
     ];
     for (expr, error) in wrong {
         let out = eval_at(
             "",
             &format!(
-                "{PLOT} 0.2 setalpha countdictstack == {{ {expr} }} stopped == countdictstack == currentalpha == $error /errorname get == clear"
+                "{PLOT} 0.2 setalpha /open {{ countdictstack =only ( ) print .motiondepth == }} def
+                 open {{ {expr} }} stopped == open currentalpha == $error /errorname get == clear"
             ),
             0.0,
         );
         let l: Vec<&str> = out.lines().collect();
         assert_eq!(l[1], "true", "{expr}: {out}");
-        assert_eq!(l[0], l[2], "{expr}: dictionaries left open: {out}");
+        assert_eq!(
+            l[0], l[2],
+            "{expr}: dictionaries or gsaves left open: {out}"
+        );
         assert!(
             (l[3].parse::<f64>().unwrap() - 0.2).abs() < 1e-6,
             "{expr}: {out}"
@@ -5708,6 +5995,145 @@ fn barcues_never_cues_a_short_rise_before_its_bar_starts() {
     assert_eq!(nums(&out), vec![1.0, 1.0], "{out}");
 }
 
+/// The boxes `rectfill` is given, and the colour of each, in the chart
+/// words `chart` over `[-10 10]` across 40..140.
+fn filled(chart: &str) -> Vec<Vec<f64>> {
+    let said = "/.rf /rectfill load def
+        /rectfill { 4 copy currentrgbcolor 7 array astore == .rf } bind def
+        /pkstage use";
+    let src = format!(
+        "{}<< /accent [1 0 0] /line [0 0 1] >> usetheme
+         /scene {{ [40 0 100 40] [-10 10] [0 1] plotframe {chart} }} def",
+        HEAD.replacen("/pkstage use", said, 1)
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    m.take_output();
+    m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    m.take_output()
+        .lines()
+        .map(nums)
+        .filter(|n| n.len() == 7 && n[2] < 150.0)
+        .collect()
+}
+
+#[test]
+fn hbars_stand_on_zero_and_dim_as_bars_do() {
+    // From zero, at 90, right for 5 and left for -5; as one-part bars do.
+    let rows = filled("[5 -5] << /Values false >> hbars");
+    let x = |r: &Vec<f64>| (r[0].round(), r[2].round());
+    assert_eq!(
+        rows.iter().map(x).collect::<Vec<_>>(),
+        [(90.0, 25.0), (65.0, 25.0)]
+    );
+    let parts = filled("[[5] [-5]] << /Values false >> hbars");
+    assert_eq!(
+        parts.iter().map(x).collect::<Vec<_>>(),
+        [(90.0, 25.0), (65.0, 25.0)]
+    );
+    // /Dim draws those muted, /Accent all but those.
+    for word in ["bars", "hbars"] {
+        let red = |opts: &str| -> Vec<bool> {
+            let rows = filled(&format!("[5 5 5] << /Values false {opts} >> {word}"));
+            rows.iter().map(|r| r[4] == 1.0).collect()
+        };
+        assert_eq!(red(""), [true, true, true], "{word}");
+        assert_eq!(red("/Dim [0 2]"), [false, true, false], "{word}");
+        assert_eq!(red("/Accent [1]"), [false, true, false], "{word}");
+        assert_eq!(
+            red("/Accent [0 1] /Dim [1]"),
+            [true, false, false],
+            "{word}"
+        );
+        assert_eq!(red("/Accent []"), [false, false, false], "{word}");
+    }
+}
+
+#[test]
+fn bars_stay_on_an_axis_that_stops_short_of_zero_or_runs_backward() {
+    // Where the one bar of value `v` is while it rises, along the value
+    // axis (100 long from 40), as bars of one part have it.
+    let at = |word: &str, range: &str, v: &str, u: f64| -> Vec<(f64, f64)> {
+        let (frame, i) = match word {
+            "bars" => (format!("[0 40 40 100] [0 1] [{range}] plotframe"), 1),
+            _ => (format!("[40 0 100 40] [{range}] [0 1] plotframe"), 0),
+        };
+        let run = |value: &str| {
+            let rows = filled(&format!(
+                "{frame} [{value}] << /Values false /Grow {u} /Ease /linear /Stagger 0 >> {word}"
+            ));
+            let ends = rows.iter().map(|r| {
+                let (a, b) = (r[i], r[i] + r[i + 2]);
+                (a.min(b).round(), a.max(b).round())
+            });
+            ends.filter(|(a, b)| a != b).collect::<Vec<_>>()
+        };
+        let flat = run(v);
+        assert_eq!(flat, run(&format!("[{v}]")), "{word} {range} {v} at {u}");
+        flat
+    };
+    for word in ["bars", "hbars"] {
+        assert_eq!(at(word, "10 20", "15", 0.5), [], "{word}");
+        assert_eq!(at(word, "10 20", "15", 1.0), [(40.0, 90.0)], "{word}");
+        assert_eq!(at(word, "-10 -2", "-6", 1.0), [(90.0, 140.0)], "{word}");
+        assert_eq!(at(word, "-10 -2", "-6", 0.2), [], "{word}");
+        assert_eq!(at(word, "-10 10", "-5", 1.0), [(65.0, 90.0)], "{word}");
+        assert_eq!(at(word, "50 0", "20", 1.0), [(100.0, 140.0)], "{word}");
+    }
+}
+
+#[test]
+fn the_number_of_a_row_that_runs_left_keeps_clear_of_its_name() {
+    for value in ["-10", "[-10]"] {
+        let mut m = load(&format!(
+            "/scene {{ [60 20 120 60] [-10 10] [0 1] plotframe
+               [{value}] << /Names [(Rent)] /Size 10 >> hbars }} def"
+        ));
+        m.set_text_check(true);
+        m.render_at(0.0).unwrap();
+        let text = m.frame_text();
+        let of = |s: &str| text.iter().find(|t| t.text == s).unwrap().bbox;
+        // The name ends at the frame's left edge, the number starts right of
+        // zero, half-way across.
+        assert!(of("Rent")[2] <= 60.0, "{value}: {text:?}");
+        assert!(of("-10")[0] > 120.0, "{value}: {text:?}");
+    }
+}
+
+#[test]
+fn a_heatmaps_range_may_run_backward() {
+    for (values, up, down) in [
+        ("1 10 100", "1 100 /log", "100 1 /log"),
+        ("0 5 10", "0 10", "10 0"),
+    ] {
+        let grey = |range: &str| -> Vec<f64> {
+            let cells = filled(&format!(
+                "[[{values}]] [40 0 90 30] << /Range [{range}] /Gap 0 /Roles [[0 0 0] [1 1 1]] >> heatmap"
+            ));
+            cells.iter().map(|c| (c[4] * 100.0).round()).collect()
+        };
+        assert_eq!(grey(up)[0], 0.0);
+        assert_eq!(grey(up)[2], 100.0);
+        let mut back = grey(down);
+        back.reverse();
+        assert_eq!(back, grey(up));
+    }
+}
+
+#[test]
+fn a_turned_pixel_face_has_the_size_any_turned_face_has() {
+    // It failed with an undefinedresult (#824): the face's own matrix has a
+    // zero where its unit is read.
+    let turned = "/Turned /Phosphor pixelface dup length dict copy
+        dup /FontName /Turned put dup /FontMatrix [0 0.0625 -0.0625 0 0 0] put definefont pop";
+    let size = |face: &str| eval_at(turned, &format!("{face} setfont fontsize =="), 0.0);
+    assert_eq!(
+        nums(&size("/Turned findfont 40 scalefont")),
+        nums(&size("/Helvetica findfont [0 40 -40 0 0 0] makefont"))
+    );
+    assert_eq!(nums(&size("/Phosphor pixelface 40 scalefont")), [40.0]);
+    eval_at(turned, "/Turned 40 face (AB) [50 20 90 90] /c showin", 0.0);
+}
+
 #[test]
 fn hbars_take_the_same_ease_and_any_curve_draws() {
     // `hbars` takes `bars`' /Ease: half-way through a linear rise a row is
@@ -7073,4 +7499,87 @@ fn ticks_given_outside_the_range_are_left_out() {
         axes_pixels("[0 0.3]", "[0 1]", "/XValues [0 0.1 3 mul 0.00000001 add]")
             == axes_pixels("[0 0.3]", "[0 1]", "/XValues [0 0.3]")
     );
+}
+
+/// #820: a name defined above `use` is the library's after it. `check` and
+/// any error in such a movie say so; a movie in another order hears nothing.
+#[test]
+fn a_word_that_use_took_from_the_movie_is_named() {
+    let movie = |above: &str, setup: &str, scene: &str| {
+        let head = "<< /Size [40 40] /Duration 1 /FPS 4 >> animation";
+        let source = format!("{above} {head} {setup} /scene {{ {scene} }} def");
+        Movie::load(&source, &Options::default()).map_err(Box::new)
+    };
+    let took = |name: &str, lib: &str| {
+        format!(
+            "`{name}` was already defined when `/{lib} use` ran, and the library's word of that name took its place. To keep your own, define it after `use`, or under another name (/{name}-x)"
+        )
+    };
+    // The library the movie loads is named, not one that one loads (`ink`).
+    for (name, lib) in [
+        ("ruler", "pkchart"),
+        ("ink", "pkchart"),
+        ("capture", "pkink"),
+    ] {
+        let mut m = movie(
+            &format!("/{name} {{ 0 0 9 9 rectfill }} def"),
+            &format!("/{lib} use"),
+            name,
+        )
+        .unwrap();
+        assert_eq!(m.setup_warnings(), [took(name, lib)]);
+        let e = m.render_frame(0).unwrap_err();
+        let hint = e.hint.unwrap();
+        assert!(
+            hint.ends_with(&format!(" Also: {}", took(name, lib))),
+            "{hint}"
+        );
+        // In setup there is no movie to ask.
+        let e = movie(
+            &format!("/{name} {{ }} def"),
+            &format!("/{lib} use {name} pop pop"),
+            "",
+        );
+        let hint = e.err().unwrap().hint.unwrap();
+        assert!(hint.ends_with(&took(name, lib)), "{hint}");
+    }
+    let m = movie(
+        "/ruler 1 def /ink 2 def /bars 3 def /dots 4 def /note 5 def",
+        "/pkchart use",
+        "",
+    )
+    .unwrap();
+    assert_eq!(
+        m.setup_warnings(),
+        [
+            "names already defined when `use` loaded a library now have the library's words in their place: `bars` (pkchart), `dots` (pkchart), `ink` (pkchart), `note` (pkchart) and 1 more. To keep your own, define them after `use`, or under another name (/bars-x)"
+        ]
+    );
+    // Every library after every other, names defined after `use`, and a
+    // component that loads one, whose own words win.
+    let all: String = psanim::LIBRARIES
+        .iter()
+        .map(|l| format!("/{} use ", l.0))
+        .collect();
+    let back: String = psanim::LIBRARIES
+        .iter()
+        .rev()
+        .map(|l| format!("/{} use ", l.0))
+        .collect();
+    let part = "/c << /Setup { /ruler 1 def /pkchart use } /Scene { ruler pop } >> component";
+    for (above, setup, scene) in [
+        ("", &*all, ""),
+        ("", &*back, ""),
+        (
+            "/mine 1 def",
+            "/pkchart use /ruler { } def /pktype use",
+            "ruler",
+        ),
+        ("/ruler { } def", part, "ruler /c << >> place"),
+        ("/ruler { } def", &format!("{part} /pkchart use"), "ruler"),
+    ] {
+        let mut m = movie(above, setup, scene).unwrap();
+        assert_eq!(m.setup_warnings(), Vec::<String>::new(), "{above} {setup}");
+        m.render_frame(0).unwrap();
+    }
 }

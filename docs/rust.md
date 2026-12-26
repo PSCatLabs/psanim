@@ -5,16 +5,15 @@ no platform dependencies beyond PSCat's library and does no I/O of its
 own, so it embeds in a server, a GUI, a test, or a browser (through
 `psanim-wasm`).
 
-```toml
-[dependencies]
-psanim = "0.3"                           # from crates.io, once published (docs/RELEASING.md, "crates.io")
-# or, from a checkout: psanim = { path = "crates/psanim" }
+```sh
+cargo add psanim                              # from crates.io
+cargo add psanim --path ../psanim/crates/psanim   # or from a checkout
 ```
 
 The Rust API is **Experimental** ([STABILITY.md](STABILITY.md)): a minor
 release (0.3 to 0.4) may change it, and its `CHANGELOG.md` section says
-what changed. The release pipeline refuses a patch release in which
-`cargo semver-checks` finds a break.
+what changed. The release pipeline refuses a patch release in which it finds
+a break ([RELEASING.md](RELEASING.md#the-rust-api-check)).
 
 ## Load and render
 
@@ -44,7 +43,7 @@ let rgba: &[u8] = frame.premultiplied;    // borrowed until the next render
 | Field | What it does |
 |---|---|
 | `scale` | `Factor(f)`, `Width(px)` or `Height(px)`: output pixels per canvas unit |
-| `fps`, `duration`, `seed` | override what the program declared |
+| `fps`, `duration`, `seed` | override what the program declared; `seed` also reaches the code before `animation`, so a length computed from random numbers follows it (`Movie::seed_note` says when a declared `/Seed` does not) |
 | `params` | values for the program's `param` (`Param::Number`, `Param::Text`) |
 | `signals` | a `Signals` set: sampled tracks and event times (`Signals::from_csv`) |
 | `budget` | `Budget { setup, frame }` of PSCat `Limits`; `Budget::untrusted()` is a preset |

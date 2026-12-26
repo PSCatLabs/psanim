@@ -18,13 +18,14 @@
 //! [`TRUE_PEAK`] here; a lossy encoder adds to it (measured: -0.9 dBTP
 //! in FLAC, -0.1 in AAC, for the same mix).
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::encode::run_stoppable;
-use crate::mix::{RATE, wav_f32};
+use crate::encode::{Ending, Reports, quiet, run_streaming, stuck_error, tool};
+use crate::mix::{Feed, RATE, Sink, f32le, wav_f32_head};
 
 /// The highest true peak a normalized film may have, in dBTP: the
 /// voices' and the mix's own ceiling.
@@ -76,11 +77,12 @@ pub struct Normalized {
 struct Temp(PathBuf);
 
 impl Temp {
-    fn write(bytes: &[u8]) -> Result<Temp, String> {
+    /// A new, empty one, whose name ends in `.ext`.
+    fn new(ext: &str) -> Result<(Temp, File), String> {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         loop {
             let p = std::env::temp_dir().join(format!(
-                "psanim-loudness-{}-{}.wav",
+                "psanim-loudness-{}-{}.{ext}",
                 std::process::id(),
                 N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
@@ -89,16 +91,15 @@ impl Temp {
                 .create_new(true)
                 .open(&p)
             {
-                Ok(mut f) => {
-                    let t = Temp(p);
-                    std::io::Write::write_all(&mut f, bytes)
-                        .map_err(|e| format!("cannot write {}: {e}", t.0.display()))?;
-                    return Ok(t);
-                }
+                Ok(f) => return Ok((Temp(p), f)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(format!("cannot write {}: {e}", p.display())),
             }
         }
+    }
+
+    fn arg(&self) -> String {
+        self.0.to_string_lossy().into_owned()
     }
 }
 
@@ -108,16 +109,65 @@ impl Drop for Temp {
     }
 }
 
+/// A normalized mix, in a temporary file: an hour of it is 1.4 GB (#704).
+pub struct Track {
+    file: Temp,
+    /// Where its samples start in the file, in bytes.
+    skip: u64,
+    /// How many it has, both sides counted: what the file has less is
+    /// silence, and what it has more is left out.
+    samples: usize,
+}
+
+impl Track {
+    /// Give the mix to `sink`, a part at a time.
+    pub fn stream(&self, sink: &mut Sink) -> Result<(), String> {
+        let failed = |e| format!("cannot read {}: {e}", self.file.0.display());
+        let mut f = File::open(&self.file.0).map_err(failed)?;
+        f.seek(SeekFrom::Start(self.skip)).map_err(failed)?;
+        let (mut left, mut bytes) = (self.samples, Vec::new());
+        while left > 0 {
+            let want = left.min(PART);
+            bytes.clear();
+            Read::by_ref(&mut f)
+                .take(4 * want as u64)
+                .read_to_end(&mut bytes)
+                .map_err(failed)?;
+            bytes.resize(4 * want, 0);
+            let part: Vec<f32> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            sink(&part)?;
+            left -= want;
+        }
+        Ok(())
+    }
+}
+
+/// How many samples are written or read at a time.
+const PART: usize = 1 << 16;
+
 const INTERRUPTED: &str = "interrupted while the sound's loudness was measured";
 
-/// Run ffmpeg with `args`, at the log level its filters' reports need.
-fn ffmpeg(args: &[&str], stopped: &dyn Fn() -> bool) -> Result<(Vec<u8>, String), String> {
-    let mut cmd = Command::new("ffmpeg");
+/// Run ffmpeg with `args` for the pass `pass` (`it measured ...`), at the
+/// log level its filters' reports need: what it said. It is followed by its
+/// progress reports, and stopped when they show none for minutes (#826).
+fn ffmpeg(pass: &str, args: &[&str], stopped: &dyn Fn() -> bool) -> Result<String, String> {
+    let mut cmd = tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostats", "-loglevel", "info"])
+        .args(["-progress", "pipe:1"])
         .args(args);
-    let (status, out, err) = run_stoppable(&mut cmd, stopped)
-        .map_err(|e| format!("cannot start ffmpeg to measure loudness: {e}"))?
-        .ok_or(INTERRUPTED)?;
+    let mut reports = Reports::default();
+    let ran = run_streaming(&mut cmd, quiet(), stopped, &mut |b| reports.read(b))
+        .map_err(|e| format!("cannot start ffmpeg to measure loudness: {e}"))?;
+    let (status, err) = match ran {
+        Ending::Exited(status, err) => (status, err),
+        Ending::Stopped => return Err(INTERRUPTED.into()),
+        Ending::Stuck => return Err(stuck_error(pass)),
+    };
     if stopped() {
         return Err(INTERRUPTED.into());
     }
@@ -129,7 +179,7 @@ fn ffmpeg(args: &[&str], stopped: &dyn Fn() -> bool) -> Result<(Vec<u8>, String)
             tail.into_iter().rev().collect::<Vec<_>>().join(" ")
         ));
     }
-    Ok((out, err))
+    Ok(err)
 }
 
 /// The last JSON object `loudnorm` printed (`print_format=json`).
@@ -176,18 +226,35 @@ fn filter(aim: f64, m: Option<&Value>) -> String {
     f + ":print_format=json"
 }
 
-/// `track` (interleaved stereo at [`RATE`]) brought to `target` LUFS, its
-/// true peak at most [`TRUE_PEAK`], and what was done. The same length
-/// as `track`. A silent track is left as it is. Polls `stopped` (Ctrl-C).
+/// The mix `feed` gives (`frames` frames of interleaved stereo at
+/// [`RATE`]) brought to `target` LUFS, its true peak at most
+/// [`TRUE_PEAK`], and what was done. The same length as the mix. A silent
+/// mix is left as it is. The mix and what `loudnorm` makes of it are in
+/// temporary files, never in memory: at most three at once, the mix, the
+/// best of the passes before and the one being made. Polls `stopped`
+/// (Ctrl-C).
 pub fn normalize(
-    track: &[f32],
+    frames: usize,
+    feed: &mut Feed,
     target: f64,
     stopped: &dyn Fn() -> bool,
-) -> Result<(Vec<f32>, Normalized), String> {
-    let wav = Temp::write(&wav_f32(track, 2, RATE))?;
-    let input = wav.0.to_string_lossy().into_owned();
+) -> Result<(Track, Normalized), String> {
+    let samples = 2 * frames;
+    let (wav, mut f) = Temp::new("wav")?;
+    let failed = |e| format!("cannot write {}: {e}", wav.0.display());
+    let head = wav_f32_head(samples, 2, RATE);
+    f.write_all(&head).map_err(failed)?;
+    feed(&mut |part| {
+        for piece in part.chunks(PART) {
+            f.write_all(&f32le(piece)).map_err(failed)?;
+        }
+        Ok(())
+    })?;
+    drop(f);
+    let input = wav.arg();
     let measure = |aim: f64| -> Result<Value, String> {
-        let (_, said) = ffmpeg(
+        let said = ffmpeg(
+            "it measured the loudness of the mix",
             &["-i", &input, "-af", &filter(aim, None), "-f", "null", "-"],
             stopped,
         )?;
@@ -207,18 +274,27 @@ pub fn normalize(
     };
     // Silence (or near it, under loudnorm's gate) has no loudness to move.
     if before.integrated.is_none_or(|i| i <= *TARGETS.start()) {
-        return Ok((track.to_vec(), done));
+        let track = Track {
+            file: wav,
+            skip: head.len() as u64,
+            samples,
+        };
+        return Ok((track, done));
     }
     let mut aim = target;
     let mut m = first;
-    let mut best: Option<(f64, Vec<f32>, String)> = None;
+    let mut best: Option<(f64, Temp, String)> = None;
     while done.passes < PASSES {
         if done.passes > 0 {
             m = measure(aim)?;
         }
         let chain = format!("{},aresample={RATE}", filter(aim, Some(&m)));
-        let (pcm, said) = ffmpeg(
+        let (out, made) = Temp::new("f32le")?;
+        drop(made);
+        let said = ffmpeg(
+            "it brought the mix to the loudness asked for",
             &[
+                "-y",
                 "-i",
                 &input,
                 "-af",
@@ -229,7 +305,7 @@ pub fn normalize(
                 "2",
                 "-ar",
                 &RATE.to_string(),
-                "-",
+                &out.arg(),
             ],
             stopped,
         )?;
@@ -241,23 +317,19 @@ pub fn normalize(
             .to_lowercase();
         let reached = number(&report, "output_i").unwrap_or(f64::NEG_INFINITY);
         let miss = target - reached;
-        let mut out: Vec<f32> = pcm
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect();
         // Resampled from loudnorm's 192 kHz: a few samples either way,
         // never more than a millisecond's worth, or the sound has moved.
         let slack = 2 * (RATE as usize / 1000);
-        if out.len().abs_diff(track.len()) > slack {
+        let made = std::fs::metadata(&out.0)
+            .map_err(|e| format!("cannot read {}: {e}", out.0.display()))?
+            .len() as usize
+            / 4;
+        if made.abs_diff(samples) > slack {
             return Err(format!(
-                "ffmpeg's loudnorm gave {} samples for {}: the sound would move against the frames",
-                out.len() / 2,
-                track.len() / 2
+                "ffmpeg's loudnorm gave {} samples for {frames}: the sound would move against the frames",
+                made / 2
             ));
         }
-        out.resize(track.len(), 0.0);
         if best.as_ref().is_none_or(|(b, _, _)| miss.abs() < b.abs()) {
             best = Some((miss, out, mode));
         }
@@ -270,19 +342,27 @@ pub fn normalize(
         }
         aim = next;
     }
-    let (_, out, mode) = best.expect("at least one pass ran");
+    let (_, file, mode) = best.expect("at least one pass ran");
     done.mode = Some(mode);
-    Ok((out, done))
+    let track = Track {
+        file,
+        skip: 0,
+        samples,
+    };
+    Ok((track, done))
 }
 
 /// How loud the sound of the film at `path` is, by ffmpeg's `ebur128`
 /// (true peak on). A mono track counts as the same sound on both sides,
 /// as it plays and as the mix makes it (`dualmono`): without that it
-/// measures 3 LU under the stereo mix of the same file. Polls `stopped`
-/// (Ctrl-C).
+/// measures 3 LU under the stereo mix of the same file. `framelog=verbose`
+/// keeps its line for every 0.1 s out of the `info` log; `quiet` says it
+/// more plainly, but ffmpeg 5.1 (Debian 12) refuses it (#847). Polls
+/// `stopped` (Ctrl-C).
 pub fn measure_file(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Measured, String> {
     let file = path.to_string_lossy().into_owned();
-    let (_, said) = ffmpeg(
+    let said = ffmpeg(
+        "it measured the loudness of the film",
         &[
             "-i",
             &file,
@@ -290,7 +370,7 @@ pub fn measure_file(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Measured,
             "-map",
             "0:a:0",
             "-af",
-            "ebur128=peak=true:dualmono=true:framelog=quiet",
+            "ebur128=peak=true:dualmono=true:framelog=verbose",
             "-f",
             "null",
             "-",

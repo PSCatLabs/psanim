@@ -12,7 +12,7 @@
 - **The window is closed.** `a b { } during` draws nothing outside
   `a..b`. A sequence or reel shorter than `/Duration` leaves the tail
   empty: set `/Duration film reelduration`.
-- **A tween is at 0.** `0 0 between`-style mistakes: a scale of 0, an
+- **A tween is at 0.** `u 0 0 between`-style mistakes: a scale of 0, an
   alpha of 0, `0 0 trimpath`.
 
 ## It errors on some frames only
@@ -51,7 +51,8 @@ next small `fill` repaints the whole gradient area in a flat colour.
 The current `setalpha` applies to what is painted inside a layer, and
 then the layer's own opacity applies to the result. `0.5 setalpha` before
 `0.8 { ... } faded` gives 0.4. Set `1 setalpha` before a layer unless you
-mean it.
+mean it. A component you `place` in there is fainter in the same way, all
+of it alike.
 
 ## `faded` versus a transparency group, and what must not go inside one
 
@@ -97,8 +98,9 @@ the body ends (`groupnesting`), and a frame must not end with one open
 (`unclosedgroup`). An error caught with `stopped` does not close a group
 the failing code opened, any more than it closes a `gsave`, unless that
 code is the body of one of psanim's words (a motion, a time word such as
-`during`, a layer word such as `faded`, `within`): the word closes what
-its body left open before the `stopped` sees the error.
+`during`, a layer word such as `faded`, `within`, `onplane`) or the setup or
+scene of a component: the word closes what its body left open before the
+`stopped` sees the error.
 
 ## `stackunderflow` in a combinator
 
@@ -111,7 +113,13 @@ Operands in the wrong order. The procedure is always last:
 6 0.8 { ... } glowing       % radius, strength, body
 ```
 
-`psanim api NAME` prints the order.
+`psanim api NAME` prints the order. A word of psanim's that found too few
+operands is named with what it takes, wherever in it that came out:
+
+```
+stackunderflow in `waffle`
+hint: `waffle` found too few operands. It is called as `[ v ... ] box opts  waffle  -`: ...
+```
 
 ## `scene` left N operands on the stack
 
@@ -213,11 +221,12 @@ shadow psanim's own words for the rest of the program; `/index`, `/add`,
 `/cardframe`). psanim's own procedures are bound and keep working, but
 your code that expected the original will not.
 
-An error in code that used the name says so: ``hint: `sub` is redefined by
-this movie (line 19), so it no longer subtracts.`` It is left out when the
-text does not show that the name is the cause, for instance when the
-redefinition is in a file the movie `run`s, so check your own names even
-when the hint is silent.
+It goes the other way too: a name you defined **above** `/pkchart use` is
+the library's after it, if the library has a word of that name (`/ruler`,
+`/ink`, `/node`). So load the libraries first and define your names after.
+`check` has a warning of it, and an error in such a movie says it in its
+hint. A release adds words: in this order, a new one does not take the place
+of yours.
 
 ## The motion pops
 
@@ -342,6 +351,20 @@ the arrays `reelduration` reads, a component's instance
 (`/c componentduration`), or a `paintplan` whose `/End` is the length, with
 the `use` and the lettering it needs. Move the rest below `animation`; if
 nothing is left to move, the note is only the price of a computed length.
+
+## `check` notes that the declaration was read at the default seed
+
+A `/Duration` (or `/Cues`, `/Cuts`, `/Bleed`, `/TypeFloor`) computed from
+random numbers (`rand`, `hash01`, a `sessionplan` seeded with `movieseed`)
+follows `--seed N`, which replaces any `/Seed` the movie declares. Without
+`--seed` the declaration is read at seed 1, because its `/Seed` is not
+known until it has been read; the frames then use that `/Seed`. So under
+`/Seed 7` a random length is seed 1's and the film can stop early or run
+on. Give the plan a seed written in the code (`session 7 << >>
+sessionplan`), or leave `/Seed` out and choose with `--seed`. For a length
+from PSCat's noise operators (`gnoise2`), call `noiseseed` yourself above
+`animation`: without `--seed` that first reading has them at 0, and
+`check` says nothing of it when there is no `/Seed`.
 
 ## `check` says cover 0 but the frame is not empty
 
@@ -554,5 +577,5 @@ change colour for one thing, say `/fg ink` before the next text.
 `mark`, `count`, `index`, `copy`, `length`, `load`, `step`, `frame` and
 `width` are operators or engine words. A procedure of yours with one of
 those names changes what the libraries get when they call it, and the
-error appears inside some other procedure, where its hint cannot always
-name yours. Prefix your names (`markcell`, `nlooks`).
+error appears inside some other procedure. Prefix your names
+(`markcell`, `nlooks`).

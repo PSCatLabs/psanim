@@ -145,7 +145,7 @@ fn push_box(i: &mut Interp, spec: &Spec) -> OpResult {
 }
 
 /// How many stacks `.motiondepth` measures.
-const DEPTHS: usize = 11;
+const DEPTHS: usize = 13;
 
 /// `.motiondepth`'s array, popped.
 fn depths(i: &mut Interp) -> Result<Option<[usize; DEPTHS]>, PsError> {
@@ -779,6 +779,38 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_int(c.story_ids);
         Ok(())
     });
+    // - .beatnote -    in `.beatplay`: keep where the transition into the beat
+    //                  bp-n ends, for `psanim check`, when a placed component's
+    //                  storyboard has it. A render leaves this off.
+    reg(interp, ctx, ".beatnote", |i, ctx| {
+        if !ctx.borrow().notes_parts() {
+            return Ok(());
+        }
+        let name = |v: Option<Value>| match v {
+            Some(Value::Name(n)) => Some(n),
+            _ => None,
+        };
+        // bp-x's /in: [start end length /kind id /from /to].
+        let into = i.lookup("bp-x").and_then(|x| x.get("in").cloned());
+        let Some(Value::Array(into)) = into else {
+            return Ok(());
+        };
+        let at = |k: usize| into.get(k).and_then(Value::as_f64);
+        if let (Some(start), Some(end), Some(beat), Some(part)) = (
+            at(0),
+            at(1),
+            name(i.lookup("bp-n")),
+            name(i.lookup(".instwho")),
+        ) {
+            ctx.borrow_mut().note_part_end(crate::ctx::PartEnd {
+                end,
+                length: end - start,
+                beat,
+                part,
+            });
+        }
+        Ok(())
+    });
     // /from /to /kind id outgoing? .beatside -    a side of a transition
     // between beats is about to be drawn. The incoming side must be drawn
     // over the outgoing one, so drawing the outgoing side when this frame
@@ -870,6 +902,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     // /name base k gate hold .audiophase phase |
     // /name base k t gate hold .audiophaseat phase | gate .quietsince t |
+    // gate hold .quietstop t |
     // gate hold d .audiorise u
     fn phase_rule(i: &mut Interp) -> Result<PhaseRule, PsError> {
         let hold = i.pop_f64()?;
@@ -906,6 +939,11 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".quietsince", |i, ctx| {
         let gate = i.pop_f64()?;
         let v = ctx.borrow().ask(Probe::QuietSince(gate));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".quietstop", |i, ctx| {
+        let (hold, gate) = (i.pop_f64()?, i.pop_f64()?);
+        let v = ctx.borrow().ask(Probe::QuietStop(gate, hold));
         push_answer(i, v)
     });
     // n fall lift even gate hold .bandgains [g ...] |
@@ -1109,11 +1147,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // .motiondepth -> [layers soft pending poses text gsaves groups fades
-    //                 scopes views drawings]   how deep the stacks a body
+    //                 scopes views drawings comps runs]   how deep the stacks a body
     // can leave open are, taken before it begins: `.motionunwind` goes back
     // to it when the body fails inside a `stopped` (#37), in a motion, a
-    // time word or a layer word (#692). `drawings` (cachedlayer's) is for
-    // `.cacheabort`.
+    // time word or a layer word (#692), or a component word (#839: `comps`,
+    // the components open, and `runs`, the files loading). `drawings`
+    // (cachedlayer's) is for `.cacheabort`.
     reg(interp, ctx, ".motiondepth", |i, ctx| {
         let d = {
             let c = ctx.borrow();
@@ -1129,6 +1168,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 c.scopes_open(),
                 c.views.len(),
                 c.layer_cache.drawing.len(),
+                c.comps.len(),
+                c.lib_runs as usize,
             ]
         };
         i.push_value(&Value::Array(
@@ -1137,8 +1178,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     // [depths] .motionunwind -> n   end what the failed body and the
     // motion left open since `.motiondepth`: the poses, the soft clips and
-    // the pending effects with their masks, the time scopes and views,
-    // and the layers, thrown away (the canvas under them is current again,
+    // the pending effects with their masks, the time scopes, views and
+    // components, and the layers, thrown away (the canvas under them is current again,
     // and the text drawn on them is not on the frame). After
     // `.motiongroups`, before `.motiongsaves`.
     reg(interp, ctx, ".motionunwind", |i, ctx| {
@@ -1155,6 +1196,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 scopes,
                 views,
                 _,
+                comps,
+                runs,
             ],
         ) = depths(i)?
         else {
@@ -1170,6 +1213,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             c.fades.truncate(fades);
             c.truncate_scopes(scopes);
             c.views.truncate(views);
+            c.comps.truncate(comps);
+            c.lib_runs = c.lib_runs.min(runs as u32);
             c.rim = None;
             while c.soft.len() > soft {
                 if let Some(m) = c.soft.pop().and_then(|s| s.mask) {

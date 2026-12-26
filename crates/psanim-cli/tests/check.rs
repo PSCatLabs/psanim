@@ -1460,6 +1460,177 @@ fn a_reel_s_transition_end_before_the_first_frame_that_draws_it() {
     }
 }
 
+/// `/part`, 5.5 s long, whose own storyboard ends a transition into `/b`
+/// at 3 s, where `/b` draws nothing for one frame; and the film's `scene`.
+fn gap_in_a_part(seconds: &str, step: bool, scene: &str) -> String {
+    let (key, word) = if step {
+        ("/Step /step", "/step { } def")
+    } else {
+        ("", "")
+    };
+    format!(
+        "<< /Size [640 360] /Duration {seconds} /FPS 30 {key} >> animation {word}
+        /part << /Size [640 360] /Duration 5.5
+          /Setup {{
+            [ /a 3 [0.5 /dissolve] /b 2 /c 1 ] storyboard
+            /paper {{ 0.05 0.05 0.1 setrgbcolor 0 0 640 360 rectfill 1 setgray }} def }}
+          /Scene {{
+            /a {{ paper 40 40 now 40 mul 60 add 100 rectfill }} inbeat
+            /b {{ paper 0 0.499 {{ 40 200 100 100 rectfill }} during
+                 0.53 {{ 100 100 now 60 mul 60 add 100 rectfill }} after }} inbeat
+            /c {{ paper 200 100 now 60 mul 60 add 100 rectfill }} inbeat }} >> component
+        /still {{ 0.05 0.05 0.1 setrgbcolor 0 0 640 360 rectfill
+                 1 setgray 200 100 now 60 mul 60 add 100 rectfill }} def
+        {scene}"
+    )
+}
+
+/// The same gap inside a placed component's own storyboard, in the film's
+/// time (#771).
+#[test]
+fn a_blank_frame_where_a_component_s_transition_ends_is_found_without_all() {
+    // (name, length, scene, the blank frames, transition ends)
+    let films: [(&str, &str, &str, &[u64], u64); 6] = [
+        (
+            "placed",
+            "5.5",
+            "/scene { /part << >> place } def",
+            &[90],
+            1,
+        ),
+        // Later, in a scope of its own, and held at its end.
+        (
+            "later",
+            "9",
+            "/scene { now 2 lt { still } if 1 { /part << /At 1 /After /hold >> place } after } def",
+            &[150],
+            1,
+        ),
+        (
+            "reel_clip",
+            "9",
+            "/scene { [ [2 /still] [0.5 /dissolve] [5.5 { /part << >> place }] [2 /still] ] reel } def",
+            &[135],
+            2,
+        ),
+        // Twice, and each time counts.
+        (
+            "twice",
+            "11",
+            "/scene { /part << >> place /part << /At 5.5 >> place } def",
+            &[90, 255],
+            2,
+        ),
+        (
+            "loops",
+            "11",
+            "/scene { /part << /After /loop >> place } def",
+            &[90, 255],
+            2,
+        ),
+        // A component of a component.
+        (
+            "nested",
+            "7",
+            "/outer << /Size [640 360] /Duration 7 /Setup { }
+               /Scene { /part << /At 1 /Before /hold /After /hold >> place } >> component
+             /scene { /outer << >> place } def",
+            &[120],
+            1,
+        ),
+    ];
+    for (name, seconds, scene, frames, ends) in films {
+        // A component defined by the film is not known inside another.
+        let nested = name == "nested";
+        for step in [false, true] {
+            let mut src = gap_in_a_part(seconds, step, scene);
+            if nested {
+                let (from, to) = (src.find("/part <<").unwrap(), src.find("/still").unwrap());
+                let part = src[from..to].to_string();
+                src = src
+                    .replacen(&part, "", 1)
+                    .replace("/Setup { }", &format!("/Setup {{ {part} }}"));
+            }
+            let json = run(&format!("part_end_{name}_{step}"), &src, &[]);
+            let warnings = warned(&json);
+            assert_eq!(warnings.len(), frames.len(), "{name} {step}: {json}");
+            for (w, k) in warnings.iter().zip(frames) {
+                assert!(
+                    w.starts_with(&format!("blank frame [{k}] "))
+                        && w.contains(
+                            "where the transition into storyboard beat /b of component /part ends, at "
+                        ),
+                    "{name} {step}: {warnings:?}"
+                );
+            }
+            assert_eq!(
+                json["beat_scan"]["transition_ends"], ends,
+                "{name} {step}: {json}"
+            );
+        }
+    }
+    // Over before its transition ends: past the film's end there is no look,
+    // and where the film goes on without it nothing is said.
+    let shown = "/scene { 0 2 { /part << >> place } during now 2 ge { still } if } def";
+    for (name, seconds, scene, ends) in [
+        ("short", "2.9", "/scene { /part << >> place } def", 0),
+        ("gone", "6", shown, 1),
+    ] {
+        let src = gap_in_a_part(seconds, false, scene);
+        let json = run(&format!("part_end_{name}"), &src, &[]);
+        assert_eq!(warned(&json), Vec::<String>::new(), "{name}: {json}");
+        assert_eq!(json["beat_scan"]["transition_ends"], ends, "{name}: {json}");
+    }
+    // Held for more frames than are kept, in a film that draws them all, and
+    // drawn past the component's own length.
+    let run_on = "/scene { /part << /After /run >> place } def";
+    let waits = "/scene { /part << /At 40 /Before /hold >> place } def";
+    for (name, seconds, scene, length, frame) in [
+        ("run", "5.5", run_on, "/Duration 2.5", 90),
+        ("waits", "45.5", waits, "/Duration 5.5", 1290),
+    ] {
+        let src = gap_in_a_part(seconds, false, scene)
+            .replace(
+                "/part << /Size [640 360] /Duration 5.5",
+                &format!("/part << /Size [640 360] {length}"),
+            )
+            .replace("/FPS 30", "/FPS 30 /Persist true");
+        let json = run(&format!("part_end_{name}"), &src, &["--sweep", "0"]);
+        let warnings = warned(&json);
+        assert_eq!(warnings.len(), 1, "{name}: {json}");
+        assert!(
+            warnings[0].starts_with(&format!("blank frame [{frame}] ")),
+            "{name}: {warnings:?}"
+        );
+    }
+    // First drawn after its transition has ended: a pure movie goes back to
+    // the end, one with history cannot and says so.
+    for step in [false, true] {
+        let scene = "/scene { now 2.6 lt { still } { /part << >> place } ifelse } def";
+        // Samples every 1.1 s: 3.3 s is the first that draws it.
+        let src = gap_in_a_part("5.5", step, scene);
+        let json = run(
+            &format!("part_end_late_{step}"),
+            &src,
+            &["--count", "6", "--sweep", "0"],
+        );
+        assert_eq!(json["beat_scan"]["transition_ends"], 1, "{json}");
+        assert_eq!(json["beat_scan"]["ends_skipped"], u64::from(step), "{json}");
+        assert_eq!(warned(&json).len(), usize::from(!step), "{json}");
+        assert_eq!(
+            strings(&json, "notes").iter().any(|n| n.starts_with(
+                "1 of the components' transitions ended before the first sampled frame that drew its component"
+            )),
+            step,
+            "{json}"
+        );
+    }
+    // Declared, it is a dip.
+    let src = gap_in_a_part("5.5", false, "/scene { /part << >> place } def")
+        .replace("/FPS 30", "/FPS 30 /Cuts [3]");
+    assert_eq!(check("part_end_dip", &src, &[]), Vec::<String>::new());
+}
+
 /// Slow frames: the ends of a storyboard's transitions and of a reel's take
 /// what the beat starts leave of one limit, and one note counts them.
 #[test]
@@ -2225,4 +2396,203 @@ fn what_is_said_of_made_up_tracks_is_bounded() {
     let (w, n) = silent("made_up_snare", &src, &[]);
     assert!(w.len() == 1 && w[0].contains("`/snare`"), "{w:?}");
     assert_eq!(n.len(), 8, "{n:?}");
+}
+
+/// `check`'s notes of two texts that show through each other (#745), in a
+/// movie of 6 s whose `head` is a font set and whose scene is `scene`.
+fn through(name: &str, fps: u32, defs: &str, scene: &str, extra: &[&str]) -> Vec<String> {
+    let source = format!(
+        "<< /Size [640 360] /Duration 6 /FPS {fps} /Background [0 0 0] >> animation
+/head {{ /Helvetica-Bold 44 selectfont 1 setgray }} def
+{defs}
+/scene {{ head {scene} }} def"
+    );
+    let json = run(name, &source, extra);
+    // (Some of these scenes stand still, which `check` says too.)
+    assert!(
+        warned(&json).iter().all(|w| w.starts_with("nothing moves")),
+        "{name}: {json}"
+    );
+    strings(&json, "notes")
+        .into_iter()
+        .filter(|n| n.contains("show through each other"))
+        .collect()
+}
+
+#[test]
+fn other_strings_over_each_other_in_every_frame_do_not_fill_the_memory() {
+    // 3,160 pairs a frame, none seen twice: all of them kept took 110 MB,
+    // and the movie was stopped for it (#824).
+    let source = "<< /Size [320 180] /Duration 2 /FPS 60 >> animation
+/scene { frame 1 add srand /Helvetica 12 selectfont 1 setgray
+  80 { 20 80 moveto rand 20 string cvs show } repeat } def";
+    let json = run("overlap_noise", source, &["--all", "--max-memory-mb", "32"]);
+    assert_eq!(json["ok"], true, "{json}");
+    assert_eq!(json["overlap_scan"]["pairs"], 1000, "{json}");
+}
+
+/// Two headings in one place, the second coming as the first goes, over
+/// `secs` seconds from 2 s.
+fn cross_fade(secs: f64) -> String {
+    format!(
+        "/u now 2 sub {secs} div 0 max 1 min def
+  1 u sub {{ 60 160 moveto (Rain falls) show }} faded
+  u {{ 60 160 moveto (Sand filters) show }} faded"
+    )
+}
+
+#[test]
+fn two_headings_that_cross_fade_are_noted_and_a_fade_of_a_few_frames_is_not() {
+    for fps in [24, 30, 60] {
+        for extra in [&[][..], &["--all"]] {
+            let slow = through("fade_slow", fps, "", &cross_fade(0.5), extra);
+            assert_eq!(slow.len(), 1, "{fps} fps {extra:?}: {slow:?}");
+            assert!(
+                slow[0].contains("(Rain falls) and (Sand filters)"),
+                "{slow:?}"
+            );
+            assert!(slow[0].contains("psanim sheet --frame"), "{slow:?}");
+            let quick = through("fade_quick", fps, "", &cross_fade(0.3), extra);
+            assert!(quick.is_empty(), "{fps} fps {extra:?}: {quick:?}");
+        }
+    }
+    // The span is where both read, about the middle of the fade.
+    let slow = through("fade_span", 30, "", &cross_fade(1.0), &[]);
+    assert!(
+        slow[0].contains("frames 69 to 81 (t=2.30s to 2.70s)"),
+        "{slow:?}"
+    );
+}
+
+#[test]
+fn texts_left_over_each_other_are_noted_however_they_are_drawn() {
+    let cases = [
+        (
+            "show",
+            "",
+            "60 160 moveto (Rain falls) show 90 170 moveto (Sand filters) show",
+        ),
+        (
+            "centred and spaced",
+            "",
+            "320 160 moveto (Rain falls) showcenter 170 165 moveto 2 0 (Sand filters) ashow",
+        ),
+        // A placed component draws with words of its own.
+        (
+            "component",
+            "/part << /Size [640 360] /Duration 6 /Scene { /Helvetica-Bold 44 selectfont 1 setgray
+               60 160 moveto (Rain falls) show } >> component",
+            "/part << >> place 90 170 moveto (Sand filters) show",
+        ),
+        (
+            "library",
+            "/pktype use /in << /Motion /rise /Seconds 1 >> def
+             /line { /title 40 face /fg ink [40 120 560 80] /w showin } def",
+            "0 6 in << /Motion /fade /Seconds 1 >> { (Rain falls) line } onstage
+             0 6 in << /Motion /fade /Seconds 1 >> { (Sand filters) line } onstage",
+        ),
+    ];
+    for (name, defs, scene) in cases {
+        let notes = through("left", 30, defs, scene, &[]);
+        assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+    }
+}
+
+#[test]
+fn texts_that_read_are_not_noted_as_showing_through() {
+    let cases = [
+        // One string twice: a shadow, a glow, an outline; in parts too.
+        (
+            "shadow",
+            "0.5 setgray 63 157 moveto (Rain falls) show 1 setgray 60 160 moveto (Rain falls) show",
+        ),
+        (
+            "glow",
+            "1 1 5 { /i exch def 0.3 { 60 i add 160 moveto (Rain falls) show } faded } for 60 160 moveto (Rain) show",
+        ),
+        (
+            "shadow of a line set in words",
+            "0.6 setgray 62 158 moveto (Rain falls) show 1 setgray 60 160 moveto (Rain ) show (falls) show",
+        ),
+        // A plate covers the text under it, whole or nearly.
+        (
+            "plate",
+            "60 160 moveto (Rain falls) show 0.2 setgray 40 140 400 70 rectfill 1 setgray 60 160 moveto (Sand filters) show",
+        ),
+        (
+            "dimming plate",
+            "60 160 moveto (Rain falls) show 0.85 { 0 setgray 40 140 400 70 rectfill } faded 1 setgray 60 160 moveto (Sand filters) show",
+        ),
+        // Only a sliver of it is left: its feet, its first letters.
+        (
+            "feet",
+            "60 160 moveto (Rain falls) show 0 setgray 40 161 400 100 rectfill 1 setgray 90 160 moveto (Sand filters) show",
+        ),
+        (
+            "a letter",
+            "60 160 moveto (Rain falls) show 0 setgray 90 140 400 100 rectfill 1 setgray 60 160 moveto (Sand filters) show",
+        ),
+        // It comes and goes, and is never there for long.
+        (
+            "flicker",
+            "60 160 moveto (Rain falls) show frame 3 mod 0 eq { 90 160 moveto (Sand filters) show } if",
+        ),
+        // Boxes that meet where no glyphs do.
+        (
+            "close lines",
+            "60 160 moveto (Rain falls) show 60 126 moveto (Sand filters) show",
+        ),
+        (
+            "in a gap",
+            "60 160 moveto (Rain                  falls) show 190 160 moveto (Sand) show",
+        ),
+        // A faint text behind: a watermark; and a word many times larger.
+        (
+            "watermark",
+            "0.15 setgray 60 160 moveto (CONFIDENTIAL) show 1 setgray 70 165 moveto (Sand filters) show",
+        ),
+        (
+            "display word",
+            "0.5 setgray /Helvetica-Bold 190 selectfont 40 110 moveto (Rain) show head 1 0.6 0 setrgbcolor 70 165 moveto (Sand filters) show",
+        ),
+        // A glyph at a time, and text that changes in place.
+        (
+            "letters",
+            "/x 60 def [ (R) (A) (I) (N) (F) (A) (L) (L) ] { x 160 moveto dup show stringwidth pop 0.5 mul /x exch x add def } forall",
+        ),
+        (
+            "counter",
+            "60 160 moveto (10:41:07) show 0.8 { 60 160 moveto (10:41:28) show } faded",
+        ),
+        (
+            "clipped away",
+            "60 160 moveto (Rain falls) show gsave 0 0 640 100 rectclip 60 160 moveto (Sand filters) show grestore",
+        ),
+    ];
+    for (name, scene) in cases {
+        let notes = through("reads", 30, "", scene, &["--all"]);
+        assert!(notes.is_empty(), "{name}: {notes:?}");
+    }
+    // The controls of the two that hang on one number: a plate and a word
+    // behind that do let the other text be read.
+    for (name, scene) in [
+        (
+            "thin plate",
+            "60 160 moveto (Rain falls) show 0.3 { 0 setgray 40 140 400 70 rectfill } faded 1 setgray 60 160 moveto (Sand filters) show",
+        ),
+        (
+            "word behind",
+            "0.6 setgray 60 160 moveto (CONFIDENTIAL) show 1 setgray 70 165 moveto (Sand filters) show",
+        ),
+    ] {
+        let notes = through("controls", 30, "", scene, &[]);
+        assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+    }
+}
+
+#[test]
+fn a_movie_that_keeps_state_says_nothing_of_texts_over_each_other() {
+    let scene = "60 160 moveto (Rain falls) show 90 170 moveto (Sand filters) show";
+    let notes = through("stateful", 30, "/step { } def", scene, &["--count", "4"]);
+    assert!(notes.is_empty(), "{notes:?}");
 }

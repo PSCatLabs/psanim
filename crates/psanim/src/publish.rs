@@ -12,10 +12,8 @@
 use pscat::host::Value;
 use pscat::{Interp, PsError};
 
-use crate::ops::{Shared, fail, reg};
-
-/// The options `place` takes.
-const PLACE_KEYS: [&str; 5] = ["At", "Speed", "Box", "Before", "After"];
+use crate::ops::{Shared, reg};
+use crate::options::{PLACE_KEYS, check, fail_as};
 
 /// Why `v` cannot be published, or `None` if it is plain data.
 fn unfit(v: &Value) -> Option<&'static str> {
@@ -61,16 +59,6 @@ fn shown(v: &Value) -> String {
     crate::engine::short_repr(v)
 }
 
-/// Fail as `word`, the name the movie wrote, not the helper that found out.
-fn fail_as<T>(ctx: &Shared, word: &str, err: PsError, hint: String) -> Result<T, PsError> {
-    let kind = match err {
-        PsError::Typecheck => "typecheck",
-        _ => "rangecheck",
-    };
-    ctx.borrow_mut().failure = Some((kind, format!("{kind} in `{word}`")));
-    fail(ctx, err, hint)
-}
-
 pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // v .pubcopy dict|null     a /Publish as it stands now, copied: null, or
     //                          a dictionary of plain data
@@ -114,19 +102,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             return i.push_value(&v);
         }
         // A misspelt /At would give back times that were never moved.
-        if let Value::Dict(d) = &opts
-            && let Some((k, _)) = d.iter().find(|(k, _)| !PLACE_KEYS.contains(&k.as_str()))
-        {
-            return fail_as(
-                ctx,
-                "componentvalue",
-                PsError::Rangecheck,
-                format!(
-                    "unknown option /{k}: the options are those `place` takes, /{}",
-                    PLACE_KEYS.join(" /")
-                ),
-            );
-        }
+        check(ctx, "componentvalue", &opts, PLACE_KEYS)?;
         let num = |k: &str, default: f64| match opts.get(k) {
             None => Some(default),
             Some(x) => x.as_f64().filter(|x| x.is_finite()),

@@ -626,6 +626,30 @@ fn wind_phase_coasts_to_where_audiophase_stops() {
     );
     let v = read(&mut z, 28.5);
     assert_eq!(v[0], v[1], "{v:?}");
+    assert!(v[0] > 20.0, "it counted the music: {v:?}");
+    // Under a hold shorter than the time between two readings too (#701),
+    // through the fall into silence a millisecond at a time: never back,
+    // never behind audiophase, and at its stop once quiet, asleep.
+    for hold in ["0", "0.005"] {
+        let mut z = probe_movie(
+            fixture(),
+            &format!(
+                "<< /QuietFor {hold} >> audiorules /audio.level 0.4 1 windphase = \
+                 /audio.level 0.4 1 audiophase = audioquiet ="
+            ),
+        );
+        let (mut last, mut quiet) = (f64::MIN, false);
+        for f in 27_500..28_500 {
+            let v = read(&mut z, f64::from(f) * 0.001);
+            assert!(v[0] >= last, "hold {hold}: back at {f} ms: {last} {v:?}");
+            assert!(v[0] >= v[1] - 1e-9, "hold {hold}: behind at {f} ms: {v:?}");
+            last = v[0];
+            quiet = v[2] == 1.0;
+            assert!(!quiet || (v[0] - v[1]).abs() < 1e-9, "{hold}, {f}: {v:?}");
+        }
+        assert!(quiet, "the fixture falls quiet");
+        assert!(z.unchanged_at(33.0), "{:?}", z.last_frame_reads());
+    }
     let mut q = probe_movie(fixture(), "/audio.level 0.4 1 windphase =");
     q.render_at(31.0).unwrap();
     assert!(q.unchanged_at(33.5), "{:?}", q.last_frame_reads());
@@ -670,6 +694,27 @@ fn audio_rise_comes_up_over_its_time_after_a_quiet() {
     assert!((read(&mut short, 7.2)[0] - 0.5).abs() < 1e-9);
     assert_eq!(read(&mut short, 7.7)[0], 1.0);
     assert!(short.unchanged_at(9.0), "settled, a frame sleeps");
+    // A /QuietFor shorter than the time between readings (#802): steady
+    // sound is up, and the quiet begins with its first reading.
+    for hold in ["1.5", "0.05", "0.005", "0"] {
+        let mut s = Signals::default();
+        for k in 0..=200 {
+            s.record(
+                "audio.level",
+                k as f64 * 0.01,
+                if k < 100 { 0.8 } else { 0.0 },
+            );
+        }
+        let expr = format!("<< /QuietFor {hold} >> audiorules 0.3 audiorise =");
+        let mut m = probe_movie(s, &expr);
+        assert_eq!(read(&mut m, 0.9), vec![1.0], "/QuietFor {hold}");
+        assert!(
+            (read(&mut m, 0.15)[0] - 0.5).abs() < 1e-9,
+            "/QuietFor {hold}"
+        );
+        let after = read(&mut m, 1.9)[0];
+        assert_eq!(after, if hold == "1.5" { 1.0 } else { 0.0 }, "{hold}");
+    }
     let mut bad = probe_movie(fixture(), "0 audiorise");
     let err = bad.render_at(1.0).expect_err("0 seconds");
     assert!(err.to_string().contains("above 0"), "{err}");
@@ -798,6 +843,8 @@ fn load_visualizer(path: &Path, compact: bool, aspect: Option<f64>, signals: Sig
         "{}",
         path.display()
     );
+    // The showcase gives all its solos the same names, on purpose (#793).
+    assert_eq!(m.param_notes(), Vec::<String>::new(), "{}", path.display());
     m
 }
 

@@ -175,8 +175,11 @@ Ask the instance: `/name /Key componentvalue` is a value it publishes.
 `psanim catalog` and [catalog.md](catalog.md) say what each entry
 publishes: `/fireworks` and `/confetti` their `/Bursts`, `/terminal` the
 `/Marks` of its session, `/chat` the `/Arrivals` of its messages,
-`/dotmatrix` when each page `/Tears` off. A name it does not publish is an
-error that lists the ones it does.
+`/dotmatrix` when each page `/Tears` off, `/testdots` its `/Results` and
+`/Failures`, `/pipeline` the `/Runs` of its stages, `/splitflap` the
+`/Changes` of its board, `/turing` its `/Stamps`; `/progress`, `/odometer`
+and `/turing` their `/Finish`. A name it does not publish is an error that
+lists the ones it does.
 
 Published times are **on the instance's own clock**, 0 when it starts: the
 same instance may be placed twice. Give `componentvalue` the options you
@@ -216,6 +219,20 @@ that last.
   0.3 0.8 0.5 setrgbcolor                               % a bar that fills while it builds
   20 16 600 marks /started get marks /built get /linear tween mul 10 rectfill
 } def
+```
+
+A sound on each of them is a cue at the same time: a tick for every test
+that comes in, a thud for one that fails.
+
+```postscript
+%!PS
+/tests /testdots << /Params << /Count 12 /Cols 6 /Fails [7] >> >> instance
+/on << /At 0.5 /Speed 1.2 /Box [40 20 400 200] /After /hold >> def
+<< /Size [480 240] /Duration 4.5 /Background [0.05 0.06 0.09]
+   /Cues [ /tests /Results on componentvalue { [ exch /tick 0.5 ] } forall
+           /tests /Failures on componentvalue { [ exch /thud 0.9 ] } forall ]
+>> animation
+/scene { /tests on place } def
 ```
 
 The options are only for times: a value that holds text (the terminal's
@@ -271,12 +288,47 @@ It runs once, when the setup ends, with the component's own names:
 | /Before | /hide, or /hold its first frame before /At | /hide |
 | /After | /hide, /hold its last frame, /loop, or /run (its time runs on past its end, as a live host runs a movie's clock: for a visualizer, which reads the past at its own `now`) | /loop if it declared /Loop true, else /hide |
 
+An option that is not in the table is an error naming it, so a misspelt
+`/at` cannot leave a part at its default; so is another value of /Before
+or /After. The same goes for `instance` (/Seed and /Params) and for the
+keys of a component's declaration. A name inside /Params is no error: one
+set may go to several components, each reading what it knows. `psanim
+check` prints a note when a name was not read and is close to one that
+was (`/Stile`: did you mean /Style?). For any other, when a parameter
+seems to do nothing, compare its name with the entry's table in
+[catalog.md](catalog.md).
+
 `place` is itself drawing: wrap it in `faded`, `blurred`, a motion from
 pkmotion or a camera like any other drawing. It respects the time scope it
 is called in, so `2 { /flame << >> place } delayed` starts the flame two
 seconds later. Use `componentduration` to time the movie around one, and
 `componentvalue` for the moments inside it. An instance placed with /At
 and /Speed ends at /At + duration / /Speed.
+
+To fade one, set the opacity or use `faded`: `0.5 setalpha /x << >> place`
+and `0.5 { /x << >> place } faded` draw the same. Either way it is one
+picture at half opacity, no part showing through another, whatever
+opacities it sets for itself. Setting the opacity stays set, for what you
+draw next too, so end it with `1 setalpha` (or a `gsave` and `grestore`);
+`faded` leaves nothing behind. Use `faded` when the placement fades with
+other drawing, such as its label or the card behind it, or for any drawing
+of your own whose parts overlap: `setalpha` fades those mark by mark.
+Not both around one placement: the two multiply. Below full opacity it
+costs a layer, as `faded` does. On that layer an `/add` or `/screen` inside
+the component blends with the component only, not with the movie under it.
+
+```postscript
+%!PS
+<< /Size [640 200] /Duration 2 /Background [0.9 0.92 0.96] >> animation
+/clock /clock-analog component
+/scene {
+  gsave 0 1 /quad-out tween setalpha /clock << /Box [20 20 160 160] >> place grestore
+  0 1 /quad-out tween {
+    /clock << /Box [240 20 160 160] >> place
+    0.1 setgray 440 90 moveto /Helvetica findfont 24 scalefont setfont (local time) show
+  } faded
+} def
+```
 
 `place` keeps the component's shape, so a box of another shape leaves
 bars on two sides. The catalog's panels take /Width and /Height

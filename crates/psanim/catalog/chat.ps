@@ -48,6 +48,7 @@
 /Hold 2.5 param /chold exch def        % seconds to rest on the finished conversation
 /People null param dup type /dicttype ne { pop 0 dict } if /cpeople exch def % null, or a group chat's people: << /ana (Ana) /ben << /Name (Ben) /Color [r g b] >> >>, each key a sender in /Script; a sender not given here is named from its key and coloured in turn
 cscript length 0 eq { /cscript chatdemo def } if
+cscript { length 2 lt { (chat: each message of /Script is [ sender (text) when ], the last optional) raise } if } forall
 
 % A group chat: /People given, or a sender other than /me and /them. Its people
 % (cmembers) are the senders other than /me, in the order they first write, then
@@ -106,8 +107,8 @@ end ] def
       } ifelse
       p-m /T0 p-t0 put p-m /T1 p-t1 put p-m /Typ p-typ put
       /p-end p-t1 def
-      p-m /React known {
-        p-m /React get dup type /nametype eq { 1 array astore } if /p-rs exch def
+      /p-rs p-m /React known { p-m /React get dup type /nametype eq { 1 array astore } if } { [] } ifelse def
+      p-rs length 0 gt {
         p-m /ReactAt known { p-m /ReactAt get } { 0.9 cpace div } ifelse /p-ra exch def
         p-m /Reacts p-rs put
         p-m /RT [ 0 1 p-rs length 1 sub { 0.8 mul p-t1 add p-ra add } for ] put

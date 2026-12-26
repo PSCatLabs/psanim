@@ -77,15 +77,16 @@ release may add a word whose name a movie already uses for its own.
 ### Experimental
 
 - **The `psanim` crate's Rust API** ([rust.md](rust.md)): `Movie`,
-  `Options` and the rest. The release pipeline checks it with `cargo
-  semver-checks`: a patch in which it finds a break is refused, and the
-  breaks it finds in a minor are listed ([RELEASING.md](RELEASING.md#the-rust-api-check)).
-  Before any of it can be Stable: a decision on which items are the API
-  (every public module counts today, the engine's helpers included), a
-  check for changed types in signatures, which the tool does not see, a
-  rule for the PSCat types the API uses, and something that holds a minor
-  to the [deprecation](#deprecation) rule (the check passes a minor that
-  breaks without one).
+  `Options` and the rest. The release pipeline compares it with the last
+  release, types and the PSCat version included: a patch in which it finds
+  a break is refused, and so is a minor with one that was neither
+  deprecated in the release before nor recorded with its reason in
+  [rust-api-breaks.toml](rust-api-breaks.toml)
+  ([RELEASING.md](RELEASING.md#the-rust-api-check)). A recorded break needs
+  no [deprecation](#deprecation) while the API is Experimental. Before any
+  of it can be Stable: a decision on which items are the API (every public
+  module counts today, the engine's helpers included), and whether the
+  PSCat types it uses belong in it.
 - **The C ABI** of `psanim-ffi` (`crates/psanim-ffi/include/psanim.h`):
   the functions, constants, `psanim_options` and the error kinds may
   change in any release until it has users outside this repository. It

@@ -74,6 +74,74 @@ fn every_entry_places_as_a_component_inside_its_box() {
     }
 }
 
+/// `setalpha` sets, so an entry written as a film of its own used to lose the
+/// opacity it was placed at: parts of 23 stayed solid (#766). Placed below
+/// full opacity it is one picture at that opacity, whatever it sets inside:
+/// nothing at 0, and halfway between the ground and the whole at 0.5, so no
+/// part shows through another.
+#[test]
+fn every_entry_and_visualizer_fades_as_one_picture_at_the_callers_opacity() {
+    let visualizers = catalog::VISUALIZERS;
+    let names = (CATALOG.iter().map(|e| e.0.to_string()))
+        .chain(visualizers.iter().map(|e| format!("viz-{}", e.0)));
+    let mut wrong = Vec::new();
+    for name in names {
+        let load = |scene: &str| {
+            let src = format!(
+                "<< /Size [320 200] /Duration 600 /FPS 10 >> animation
+                 /x /{name} component /d /x componentduration def
+                 /put {{ /x << /After /hold >> place }} def
+                 /scene {{ 0.35 0.5 0.2 setrgbcolor 0 0 width height rectfill {scene} }} def
+                 d =="
+            );
+            let mut m =
+                Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("/{name}: {e}"));
+            let d: f64 = m.take_output().trim().parse().unwrap();
+            (m, d.min(600.0))
+        };
+        let mut movies = [
+            "",
+            "put",
+            "0 setalpha put currentalpha 0 eq ==",
+            "0.5 setalpha put currentalpha 0.5 eq ==",
+            "0.5 { put } faded",
+        ]
+        .map(load);
+        let mut painted = false;
+        for part in [0.15, 0.5, 0.85] {
+            let [bare, whole, none, half, faded] = movies.each_mut().map(|(m, d)| {
+                let t = (*d * part * 10.0).round() / 10.0;
+                let f = m.render_at(t).unwrap_or_else(|e| panic!("/{name}: {e}"));
+                (f.premultiplied.to_vec(), m.take_output())
+            });
+            let off = |f: &[u8], want: &dyn Fn(usize) -> f64| {
+                let apart = |(i, v): (usize, &u8)| (f64::from(*v) - want(i)).abs();
+                f.iter().enumerate().map(apart).fold(0.0, f64::max)
+            };
+            let ground = |i: usize| f64::from(bare.0[i]);
+            painted |= off(&whole.0, &ground) > 8.0;
+            let solid = off(&none.0, &ground);
+            if solid > 0.0 {
+                wrong.push(format!("/{name} at {part}: paints at 0, by {solid}"));
+            }
+            let through = off(&half.0, &|i| (ground(i) + f64::from(whole.0[i])) / 2.0);
+            if through > 2.0 {
+                wrong.push(format!(
+                    "/{name} at {part}: not halfway at 0.5, by {through}"
+                ));
+            }
+            if half.0 != faded.0 {
+                wrong.push(format!("/{name} at {part}: not as `faded` has it"));
+            }
+            if (none.1.trim(), half.1.trim()) != ("true", "true") {
+                wrong.push(format!("/{name} at {part}: changes the opacity"));
+            }
+        }
+        assert!(painted, "/{name} draws nothing at all");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn the_reference_lists_every_entry() {
     let md = std::fs::read_to_string(
@@ -1406,6 +1474,110 @@ fn theme_given_as_text_selects_the_theme() {
         let mut m =
             Movie::load(src, &opts).unwrap_or_else(|e| panic!("/{entry} Theme=(paper): {e}"));
         m.render_at(0.5).unwrap();
+    }
+}
+
+// ---- /timeseries --------------------------------------------------------------
+
+/// The numbers up the left of a /timeseries, as written, bottom first, with
+/// each one's box.
+fn y_labels(params: &[(&str, &str)], signal: Option<f64>) -> Vec<(String, [f64; 4])> {
+    let mut opts = Options::default();
+    for (k, v) in params {
+        opts.params
+            .insert((*k).into(), psanim::Param::literal(v).unwrap());
+    }
+    if let Some(v) = signal {
+        opts.params
+            .insert("Signals".into(), psanim::Param::literal("[/load]").unwrap());
+        opts.signals.set("load", v);
+    }
+    let src = catalog::source("timeseries").unwrap();
+    let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{params:?}: {e}"));
+    m.set_text_check(true);
+    m.render_at(5.0)
+        .unwrap_or_else(|e| panic!("{params:?}: {e}"));
+    m.frame_text()
+        .into_iter()
+        .filter(|t| t.text.starts_with(|c: char| c.is_ascii_digit()))
+        .map(|t| (t.text, t.bbox))
+        .collect()
+}
+
+#[test]
+fn a_time_series_axis_has_the_decimals_its_ticks_need_unless_told() {
+    let read = |params: &[(&str, &str)]| {
+        let labels: Vec<String> = y_labels(params, None).into_iter().map(|l| l.0).collect();
+        labels.join(" ")
+    };
+    assert_eq!(read(&[("Range", "[0 1]")]), "0 0.2 0.4 0.6 0.8 1");
+    assert_eq!(read(&[("Range", "[0 4]")]), "0 1 2 3 4");
+    assert_eq!(
+        read(&[("Range", "[0 1]"), ("Unit", "( s)")]),
+        "0 s 0.2 s 0.4 s 0.6 s 0.8 s 1 s"
+    );
+    // A number that is given is kept.
+    assert_eq!(
+        read(&[("Range", "[0 1]"), ("Decimals", "0")]),
+        "0 0 0 1 1 1"
+    );
+    assert_eq!(
+        read(&[("Range", "[0 4]"), ("Decimals", "1")]),
+        "0.0 1.0 2.0 3.0 4.0"
+    );
+}
+
+#[test]
+fn a_time_series_makes_room_for_its_decimals_without_a_jump() {
+    // A steady signal: the range is 0 to 1.15 times it. The labels end where
+    // the plot begins, so their right edge is the plot's place.
+    let mut before: Option<(f64, f64)> = None;
+    let (mut fractions, mut whole) = (0, 0);
+    for k in 0..=160 {
+        let v = 1.0 + 0.05 * f64::from(k);
+        let labels = y_labels(&[], Some(v));
+        for (text, bbox) in &labels {
+            assert!(bbox[0] > 4.0, "{v}: {text} runs off the card: {bbox:?}");
+        }
+        let right = labels[0].1[2];
+        if labels.iter().any(|l| l.0.contains('.')) {
+            fractions += 1;
+        } else {
+            whole += 1;
+        }
+        // (At 9.5 the top of the range is 10, which is one digit more.)
+        let top = v * 1.15;
+        if let Some((r, t)) = before.filter(|(_, t)| (*t < 9.5) == (top < 9.5)) {
+            assert!((right - r).abs() < 8.0, "{t} to {top}: {r} to {right}");
+        }
+        before = Some((right, top));
+    }
+    assert!(fractions > 10 && whole > 10, "{fractions} {whole}");
+    // Nor where 8e-7 gives way to 0.000001, which is twice as wide, nor at
+    // any later number that comes in at the top. In steps this fine a glide
+    // moves by a fraction of a unit, a jump by a digit's width.
+    for (from, by) in [(8.6e-7, 2e-10), (1e-6, 1e-9), (0.24, 3e-4), (2.5, 2e-3)] {
+        let mut before: Option<f64> = None;
+        for k in 0..=100 {
+            let v = from + by * f64::from(k);
+            let right = y_labels(&[("Least", "0")], Some(v))[0].1[2];
+            if let Some(r) = before {
+                assert!((right - r).abs() < 1.0, "{v}: {r} to {right}");
+            }
+            before = Some(right);
+        }
+    }
+}
+
+#[test]
+fn a_time_series_that_runs_down_has_the_margin_of_one_that_runs_up() {
+    for (up, down) in [("[0 1]", "[1 0]"), ("[0 1e-6]", "[1e-6 0]")] {
+        let right = |range: &str| {
+            let labels = y_labels(&[("Range", range)], None);
+            labels.iter().map(|l| l.1[2]).fold(0.0, f64::max)
+        };
+        let (u, d) = (right(up), right(down));
+        assert!((u - d).abs() < 1.0, "{up}: {u}, {down}: {d}");
     }
 }
 

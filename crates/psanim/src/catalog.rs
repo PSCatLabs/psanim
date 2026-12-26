@@ -122,6 +122,15 @@ fn first_name(code: &str) -> Option<&str> {
     code.strip_prefix('/')?.split_whitespace().next()
 }
 
+/// Whether an entry's source has a line that reads the parameter `name`:
+/// `/Style /ring param /style exch def`.
+pub(crate) fn reads_param(source: &str, name: &str) -> bool {
+    source.lines().any(|line| {
+        let line = line.trim_start();
+        first_name(line) == Some(name) && line.split_whitespace().any(|w| w == "param")
+    })
+}
+
 /// What an entry says about each of its parameters: the comment at the
 /// end of the line that reads it (`/Style /ring param /style exch def  % /ring /dots`).
 pub fn param_notes(source: &str) -> std::collections::BTreeMap<String, String> {
@@ -141,13 +150,14 @@ pub fn param_notes(source: &str) -> std::collections::BTreeMap<String, String> {
 }
 
 /// What an entry says about each value it publishes: the comment at the end
-/// of its line in the declaration's `/Publish <<`, one value a line, closed
-/// by a line that starts with `>>`.
+/// of its line in the declaration's `/Publish <<`, or `/Publish { <<` for
+/// values worked out later in setup, one value a line, closed by a line that
+/// starts with `>>`.
 pub fn publish_notes(source: &str) -> std::collections::BTreeMap<String, String> {
     source
         .lines()
         .map(str::trim_start)
-        .skip_while(|l| !l.starts_with("/Publish <<"))
+        .skip_while(|l| !l.starts_with("/Publish <<") && !l.starts_with("/Publish { <<"))
         .skip(1)
         .take_while(|l| !l.starts_with(">>"))
         .filter_map(|l| {

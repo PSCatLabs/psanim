@@ -41,8 +41,6 @@ const SWITCHES: &[&str] = &[
     "quiet",
     "untrusted",
     "markdown",
-    "no-blur",
-    "keep-frames",
     "all",
     "sheet",
     "no-sounds",
@@ -236,17 +234,13 @@ impl Common {
         };
         budget.setup = cap(budget.setup);
         budget.frame = cap(budget.frame);
-        let motion_blur = if self.has("no-blur") {
-            Some(None)
-        } else {
-            match (self.motion_blur, self.shutter) {
-                (Some(0), _) => Some(None),
-                (Some(samples), shutter) => Some(Some(MotionBlur {
-                    samples,
-                    shutter: shutter.unwrap_or(0.5),
-                })),
-                (None, _) => None,
-            }
+        let motion_blur = match (self.motion_blur, self.shutter) {
+            (Some(0), _) => Some(None),
+            (Some(samples), shutter) => Some(Some(MotionBlur {
+                samples,
+                shutter: shutter.unwrap_or(0.5),
+            })),
+            (None, _) => None,
         };
         Ok(Options {
             scale: self.scale.unwrap_or(default_scale),

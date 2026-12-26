@@ -126,6 +126,8 @@ pub(crate) enum Probe {
     Phase(String, PhaseRule, Option<f64>),
     /// pkaudio's `quietsince`: the gate.
     QuietSince(f64),
+    /// Where pkaudio's `windphase` stops in a quiet: gate and hold.
+    QuietStop(f64, f64),
     /// pkaudio's `audiorise`: gate, hold and the seconds it rises over.
     Rise(f64, f64, f64),
     /// pkaudio's `bandgains`: n bands, their peaks' rule, the most lift
@@ -275,6 +277,38 @@ impl Answer {
 }
 
 impl Probe {
+    /// Whether it reads the sound: an `audio.*` signal or event track, by
+    /// name or through a word of pkaudio.
+    fn of_song(&self) -> bool {
+        match self {
+            Probe::Signal(name)
+            | Probe::Ago(name, _)
+            | Probe::Floor(name, _)
+            | Probe::Clamp(name, ..)
+            | Probe::At(name, _)
+            | Probe::Series(name, ..)
+            | Probe::Between(name, ..)
+            | Probe::Since(name)
+            | Probe::Count(name)
+            | Probe::EventTime(name, _)
+            | Probe::Tempo(name, ..)
+            | Probe::Has(name)
+            | Probe::Text(name) => name.starts_with("audio."),
+            // The bank `audio` is `audio.0` and on.
+            Probe::Bank(prefix, _) => prefix == "audio" || prefix.starts_with("audio."),
+            // A signal that `audiophase` names is only one of those it reads.
+            Probe::Phase(..)
+            | Probe::Beat(..)
+            | Probe::OnsetPulse(_)
+            | Probe::Quiet(..)
+            | Probe::QuietSince(_)
+            | Probe::QuietStop(..)
+            | Probe::Rise(..)
+            | Probe::Gains(..) => true,
+            Probe::Window(..) | Probe::Place(_) => false,
+        }
+    }
+
     /// Ask: what the word gives the program against `signals` when the
     /// movie's clock reads `g` (signals are read on the movie's own clock,
     /// inside components too). The words themselves call this, so a later
@@ -340,6 +374,10 @@ impl Probe {
             Probe::QuietSince(gate) => {
                 Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
             }
+            Probe::QuietStop(gate, hold) => {
+                let t = listen::quiet_stop(signals, *gate, *hold, g);
+                Answer::Real(t.unwrap_or(-1.0e6 + hold))
+            }
             Probe::Rise(gate, hold, d) => Answer::Real(listen::rise(signals, *gate, *hold, *d, g)),
             Probe::Gains(n, rule, lift, even, at) => {
                 let t = at.map_or(g, |t| t.min(g));
@@ -401,7 +439,7 @@ impl Probe {
                 b.hash(h);
             }
             Probe::OnsetPulse(d) | Probe::QuietSince(d) => bits(h, d),
-            Probe::Quiet(a, b) => {
+            Probe::Quiet(a, b) | Probe::QuietStop(a, b) => {
                 bits(h, a);
                 bits(h, b);
             }
@@ -444,7 +482,7 @@ impl Probe {
                 (audio::LEVEL, false),
             ],
             Probe::OnsetPulse(_) => vec![(audio::ONSET, true)],
-            Probe::Quiet(..) | Probe::QuietSince(_) | Probe::Rise(..) => {
+            Probe::Quiet(..) | Probe::QuietSince(_) | Probe::QuietStop(..) | Probe::Rise(..) => {
                 vec![(audio::LEVEL, false)]
             }
             Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
@@ -522,6 +560,8 @@ pub(crate) struct Reads {
     /// Every read of the clock or the inputs ever noted, never reset:
     /// `cachedlayer` compares it around a body to tell one that read either.
     seen: Cell<u64>,
+    /// One of them read the sound (`audio.*`); never reset either.
+    song: Cell<bool>,
 }
 
 impl Reads {
@@ -588,10 +628,16 @@ impl Reads {
         self.seen.get()
     }
 
+    /// Whether any read so far was of the sound (`audio.*`).
+    pub fn song(&self) -> bool {
+        self.song.get()
+    }
+
     /// Ask `probe` against `signals` at movie time `g`, keep it, and give
     /// the answer to the word.
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
         self.seen.set(self.seen.get() + 1);
+        self.song.set(self.song.get() || probe.of_song());
         let answer = probe.ask(signals, g);
         let since = Since::of(&probe, signals, g);
         // Past the cap the frame is never called unchanged: nothing more
@@ -905,6 +951,7 @@ mod tests {
             Probe::Quiet(0.1, 0.5),
             Probe::Phase(level(), phase, None),
             Probe::QuietSince(0.1),
+            Probe::QuietStop(0.1, 0.5),
             Probe::Rise(0.1, 0.5, 1.0),
             Probe::Gains(4, peak, 4.0, 1.0, None),
         ];
@@ -943,6 +990,7 @@ mod tests {
             | Probe::Quiet(..)
             | Probe::Phase(..)
             | Probe::QuietSince(..)
+            | Probe::QuietStop(..)
             | Probe::Rise(..)
             | Probe::Gains(..) => false,
         };

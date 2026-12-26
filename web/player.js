@@ -848,8 +848,11 @@ export class PsAnimPlayer extends HTMLElement {
    * the context go); the next play or seek starts it again, and the engine
    * sends the voices again for the new epoch. */
   #silence() {
-    if (!this.soundOut?.running) return;
-    this.soundOut.stop();
+    // On a context at rest too, if it holds cues: they would sound once it
+    // runs again, the film paused (#819).
+    const out = this.soundOut;
+    if (!out?.running && !out?.playing.length) return;
+    out.stop();
     this.soundEpoch++;
   }
 

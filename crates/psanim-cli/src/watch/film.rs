@@ -107,7 +107,7 @@ pub struct Film {
     pub printed: String,
     pub load_ms: f64,
     source: Arc<str>,
-    options: Options,
+    options: Arc<Options>,
     made: Made,
     pub stop: Arc<Stop>,
     queue: Mutex<Queue>,
@@ -153,7 +153,7 @@ impl Film {
         gen_: u64,
         movie: &mut Movie,
         source: Arc<str>,
-        options: Options,
+        options: Arc<Options>,
         made: Made,
         stop: Arc<Stop>,
         threads: usize,
@@ -354,7 +354,7 @@ mod tests {
                 sounding: Arc::default(),
                 steps: None,
             };
-            let f = Arc::new(Film::new(1, &mut m, source, o, made, stop, 0));
+            let f = Arc::new(Film::new(1, &mut m, source, Arc::new(o), made, stop, 0));
             tx.send(f.clone()).unwrap();
             f.serve(m);
         });

@@ -53,6 +53,58 @@ fn frame_json_says_when_output_was_cut() {
     assert_eq!(quiet["printed"], "hi\n");
 }
 
+/// The catalog's terminal types at its seed's pace, and its length is the
+/// session's: every command gives it the length of the seed asked for (#781).
+#[test]
+fn a_length_that_follows_the_seed_is_the_same_in_every_command() {
+    let terminal = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../psanim/catalog/terminal.ps"),
+    )
+    .unwrap();
+    let mut lengths = Vec::new();
+    for seed in ["1", "7"] {
+        let name = format!("terminal_seed_{seed}");
+        let of = |command: &[&str], ext: &str| {
+            let args = [command, &["--seed", seed]].concat();
+            run_json_as(&name, &terminal, &args, ext)
+        };
+        let info = of(&["info"], "png");
+        let check = of(&["check", "--count", "2", "--sweep", "1"], "png");
+        let render = of(&["render", "--width", "32", "--fps", "5"], "gif");
+        let movie = &info["movie"];
+        assert_eq!(movie["seed"].to_string(), seed);
+        assert_eq!(movie["duration"], check["movie"]["duration"], "{seed}");
+        assert_eq!(movie["frames"], check["movie"]["frames"], "{seed}");
+        let duration = movie["duration"].as_f64().unwrap();
+        assert_eq!(
+            render["frames"].as_u64().unwrap(),
+            (duration * 5.0 - 1e-9).ceil() as u64,
+            "{seed}: {render}"
+        );
+        lengths.push(movie["frames"].as_u64().unwrap());
+    }
+    assert_ne!(lengths[0], lengths[1]);
+}
+
+/// `check` says when a declared `/Seed` left the length behind (#781).
+#[test]
+fn check_notes_a_random_length_under_a_declared_seed() {
+    let src = "/len [3] hash01 1 add def
+        << /Size [64 48] /FPS 10 /Seed 7 /Duration len >> animation
+        /scene { 1 setgray now 10 mul 10 20 20 rectfill } def";
+    let noted = |args: &[&str]| {
+        let args = [&["check", "--sweep", "1"], args].concat();
+        let json = run_json("seeded_length", src, &args);
+        assert_eq!(json["ok"], true, "{json}");
+        json["notes"]
+            .to_string()
+            .contains("read at the default seed")
+    };
+    assert!(noted(&[]));
+    assert!(!noted(&["--seed", "7"]));
+    assert!(!noted(&["--seed", "8"]));
+}
+
 #[test]
 fn sheet_and_render_json_report_what_was_printed_and_when_it_was_cut() {
     // Setup's output once, then each frame's, in frame order: the same on any
@@ -1365,6 +1417,29 @@ fn render_notes_a_song_of_another_length() {
             assert!(stderr.contains(says), "{stderr}");
         }
     }
+    // A length is suggested only if a film can have it (#828).
+    let short = dir.join("click_of_no_length.wav");
+    let ps = movie(
+        "length_of_a_sample",
+        &format!("<< /Size [64 48] /Duration 2 /FPS 10 >> animation {SCENE}"),
+    );
+    for (seconds, suggested) in [(0.0001, false), (0.5, true)] {
+        click_wav(&short, seconds);
+        let out = dir.join("length_of_a_sample.mp4");
+        let (code, r, _) = run_raw(&[
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--audio".as_ref(),
+            short.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ]);
+        assert_eq!(code, 0, "{r}");
+        let note = r["notes"][0].as_str().unwrap();
+        assert!(note.contains("have no sound from it"), "{note}");
+        assert_eq!(note.contains("/Duration to 0.50"), suggested, "{note}");
+        assert_eq!(note.contains("/Duration"), suggested, "{note}");
+    }
 }
 
 #[test]
@@ -2533,4 +2608,101 @@ fn a_computed_duration_prints_rounded() {
     assert!(say("6.87", &["check"]).contains(" units, 6.87s at"));
     assert!(say("3", &["check"]).contains(" units, 3s at"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Every command that decodes a sound file takes the same ones and counts
+/// from the same sample (#818): one whose header has no length, and one
+/// whose sound starts late in its container, as the soundtrack and in a
+/// sound map.
+#[test]
+fn an_odd_sound_file_is_the_same_to_every_command() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("odd_sounds");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("clicks.wav");
+    click_wav(&wav, 3.0);
+    let ffmpeg = |args: &[&dyn AsRef<std::ffi::OsStr>]| -> Vec<u8> {
+        let mut c = Command::new("ffmpeg");
+        c.args(["-v", "error", "-y"]);
+        for a in args {
+            c.arg(a.as_ref());
+        }
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        o.stdout
+    };
+    // To a pipe, so ffmpeg cannot go back to write the length.
+    let endless = dir.join("endless.flac");
+    let bytes = ffmpeg(&[&"-i", &wav, &"-f", &"flac", &"-"]);
+    std::fs::write(&endless, bytes).unwrap();
+    // Later than the ten seconds a map's file may last.
+    let late = dir.join("late.mkv");
+    ffmpeg(&[
+        &"-f",
+        &"lavfi",
+        &"-i",
+        &"color=s=16x16:r=1:d=14",
+        &"-itsoffset",
+        &"11",
+        &"-i",
+        &wav,
+        &"-c:v",
+        &"ffv1",
+        &"-c:a",
+        &"pcm_s16le",
+        &late,
+    ]);
+    let ps = movie(
+        "odd_song",
+        "<< /Size [16 16] /Duration 4 /FPS 10 >> animation /scene {} def",
+    );
+    let cue = movie(
+        "odd_cue",
+        "<< /Size [16 16] /Duration 4 /FPS 10 /Cues [[0.5 /song]] >> animation /scene {} def",
+    );
+    let out = dir.join("film.mkv");
+    for file in [&endless, &late] {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let (code, r, said) = run_raw(&[
+            "check".as_ref(),
+            ps.as_ref(),
+            "--audio".as_ref(),
+            file.as_ref(),
+        ]);
+        assert_eq!(code, 0, "{name}: {r}\n{said}");
+        let (code, r, said) = render_with(&[
+            &ps,
+            &"--audio",
+            file,
+            &"--audio-offset",
+            &"0.5",
+            &"--format",
+            &"ffv1",
+            &"-o",
+            &out,
+        ]);
+        assert_eq!(code, 0, "{name}: {r}\n{said}");
+        // Of a sound that starts this late ffprobe gives the container's
+        // length (#828).
+        let length = r["audio"]["source_seconds"].as_f64().unwrap();
+        assert!((length - 3.0).abs() < 0.01, "{name}: {length} s long");
+        assert_eq!(r["audio"]["cut"], false, "{name}: {r}");
+        let as_song = click_onsets(&out);
+        let map = dir.join("map.json");
+        std::fs::write(&map, format!(r#"{{"song": "{name}"}}"#)).unwrap();
+        let (code, r, said) =
+            render_with(&[&cue, &"--sounds", &map, &"--format", &"ffv1", &"-o", &out]);
+        assert_eq!(code, 0, "{name}: {r}\n{said}");
+        let as_cue = click_onsets(&out);
+        for got in [&as_song, &as_cue] {
+            assert_eq!(got.len(), 3, "{name}: {as_song:?} {as_cue:?}");
+            for (g, w) in got.iter().zip([0.5, 1.5, 2.5]) {
+                assert!((g - w).abs() < 0.005, "{name}: {as_song:?} {as_cue:?}");
+            }
+        }
+    }
 }

@@ -45,7 +45,7 @@ release:
   environment: release
   tag_pattern: "v*"
   rc_policy: major-only
-  tag_ruleset: false
+  tag_ruleset: true
   registries: ["npm", "crates.io"]
   site:
     workflow: .github/workflows/pages.yml
@@ -315,7 +315,8 @@ Releases follow `docs/RELEASING.md` (`release.process_doc`). In outline:
    the changelog, and opens the PR against the release branch. It goes
    through the lifecycle above like any PR, and an agent may merge it.
 4. **Tag.** An agent or the owner pushes a `v*` tag on the
-   release PR's merge commit.
+   release PR's merge commit. A tag ruleset makes release
+   tags immutable.
 5. **Pipeline.** The release workflow verifies and builds, then creates a
    draft release. Publishing waits in the protected `release`
    environment (`release.environment`) for the owner's approval, the only
@@ -356,9 +357,9 @@ Releases follow `docs/RELEASING.md` (`release.process_doc`). In outline:
   the archives and drafts the release first.
 - **Who applies what.** sdlcify applies the `release-*` protection of
   item 1 (the "release branches" ruleset, `docs/RELEASING.md`, "One-time
-  setup", 4); an agent may run it. A tag ruleset that makes release tags
-  immutable is an optional owner step there (5) and is not in place yet
-  (`release.tag_ruleset: false`).
+  setup", 4); an agent may run it. The tag ruleset that makes release tags
+  immutable is an owner step there (5), and is in place
+  (`release.tag_ruleset: true`).
 - **Deprecating** a bad release means its notes start with
   "**Deprecated:**"; nothing published is deleted or replaced.
 <!-- sdlc:repo-local:end release-detail -->

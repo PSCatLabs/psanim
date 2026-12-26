@@ -57,7 +57,7 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   a film with `psanim bench`.
 - `check` samples 16 frames, and the frames around each storyboard beat
   start, each `reel` clip start and the end of each transition between
-  either, so a blank frame where one beat or clip ends and the next has not
+  either (in a placed component's own storyboard too), so a blank frame where one beat or clip ends and the next has not
   begun is a warning (declare an intended dip with `/Cuts [t]`). A beat with no transition into it is a cut the
   storyboard means: not reported. A blank between sections that are
   neither, or an error in a branch taken only at t = 31, needs
@@ -71,6 +71,11 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   is meant: `/Bleed [t0 t1]` for a crop by the framing, `/TypeFloor size`
   for a miniature's or a device's tiny labels (`/TypeFloor [t0 t1 size]`
   when only those seconds draw them).
+- `check` has a note when two different texts show through each other for
+  more than a few frames (headings that cross-fade in one place), with the
+  frames and the `sheet` command to look at. It is a note because a
+  dissolve may be meant; "Carry something across the beats" in
+  `references/storytelling.md` has the ways round it.
 - `check` warns on a `keyframes` key the motion stops dead at: reached
   still moving (no easing, an `-in`) and left from rest (an `-in` or
   `-inout`), going on the same way. Fix the easings (an `-out` to leave,
@@ -104,7 +109,9 @@ the movie as `source` or `path`, and a film's soundtrack as `audio` (with
 `audio_offset`) to `check`, `sheet` and `frame` as well as the render:
 without it their `audio.*` signals are silent and you judge another film. When the tools are there, use them; the
 command line works the same and is what the commands above show. Without
-the plugin, build psanim from the repository and put it on `PATH`.
+the plugin, install the command: `cargo install psanim-cli --locked`, or
+a release's archive (macOS on Apple silicon, Linux x86_64) from
+<https://github.com/PSCatLabs/psanim/releases>.
 - A persistent movie (`/Persist true`) repaints from frame 0 for every
   `check`, `sheet` and `frame`: expect each to cost the film up to that
   moment.
@@ -211,7 +218,8 @@ print it: `now ==` or `(here) =` in the program shows up in the output of
 The core vocabulary above is enough for anything, and for most films it
 is too low: an entrance is three tweens, a diagram is arithmetic. The
 `pk` libraries are the level to write at. Load them in setup, after
-`animation` (before it only when `/Duration` is computed with them):
+`animation` (before it only when the declaration is computed with them:
+a `/Duration`, a visualizer's `/Size`, a chart's `/Cues`):
 
 ```postscript partial
 /pkstage use /pkmotion use       % almost always; the others load these
@@ -287,7 +295,7 @@ number still passes `check`). So:
 
 1. **Time: a `script`, not a list of seconds.** `seconds { ... } then`
    starts a step where the last one said the next should; inside it the
-   clock starts from 0, so `entering`, `0 0.6 tween` and `edge /Draw` are
+   clock starts from 0, so `entering`, `0 0.6 /cubic-out tween` and `edge /Draw` are
    written from zero. For a long film, a `storyboard` of named beats,
    each beat a script. The only absolute times should be things that
    belong to the whole film (the title, a closing `spotlight`). A film

@@ -261,6 +261,69 @@ fn a_tempo_that_is_no_number_fails_where_it_is_read() {
     close(&read(&mut m, 1.0), &[1.0]);
     let mut m = load("null tempo /scene { kick = } def", Signals::default());
     assert!(m.render_at(1.0).is_err());
+    for word in ["countnow", "kick", "1 counts"] {
+        let mut m = load(
+            &format!("[] tempo /scene {{ {word} = }} def"),
+            Signals::default(),
+        );
+        let e = m.render_at(1.0).unwrap_err();
+        assert_eq!(e.message, "typecheck in `tempo`", "{word}");
+        assert!(e.hint.as_deref().unwrap().contains("was given []"), "{e}");
+    }
+}
+
+/// A tempo that is none draws as it did, and `check` says so (#841): the
+/// last one given counts, and a track's name settles it.
+#[test]
+fn a_tempo_that_is_none_is_a_warning() {
+    let warned = |src: &str| {
+        let mut m = load(&format!("{src} /scene {{ }} def"), signals(&[1.0]));
+        m.render_at(1.0).unwrap_or_else(|e| panic!("{e}"));
+        m.setup_warnings()
+    };
+    for (src, says) in [
+        ("-5 tempo", "was given -5"),
+        ("0 tempo", "stands still"),
+        ("[] tempo", "neither beats a minute"),
+        ("null tempo", "neither beats a minute"),
+        (
+            "/c << /Setup { 0 tempo } /Scene { } >> component",
+            "in the component /c, `tempo` was given 0",
+        ),
+        // Two components of one name, in two others: each has its own.
+        (
+            "/a << /Setup { /c << /Setup { 0 tempo } /Scene { } >> component } /Scene { } >> component
+             /b << /Setup { /c << /Setup { 90 tempo } /Scene { } >> component } /Scene { } >> component",
+            "in the component /c, `tempo` was given 0",
+        ),
+        // One that failed to take its place leaves it its tempo.
+        (
+            "/c << /Setup { 0 tempo } /Scene { } >> component
+             { /c << /Setup { 90 tempo 1 0 div } /Scene { } >> component } stopped
+             count { pop } repeat",
+            "in the component /c, `tempo` was given 0",
+        ),
+    ] {
+        let w = warned(src);
+        assert_eq!(w.len(), 1, "{src}: {w:?}");
+        assert!(w[0].contains(says), "{src}: {w:?}");
+    }
+    for src in [
+        "",
+        "120 tempo",
+        "0.5 tempo",
+        "-5 tempo 90 tempo",
+        "0 tempo /beat tempo",
+        "/c << /Setup { 90 tempo } /Scene { } >> component
+         { /c << /Setup { 0 tempo 1 0 div } /Scene { } >> component } stopped
+         count { pop } repeat",
+        "/c << /Setup { 0 tempo } /Scene { } >> component
+         /c << /Setup { 90 tempo } /Scene { } >> component",
+        "(beat) tempo",
+        "/c << /Setup { 0 tempo 90 tempo } /Scene { } >> component",
+    ] {
+        assert_eq!(warned(src), [""; 0], "{src}");
+    }
 }
 
 /// A live host sleeps through what the words answer alike, and wakes when

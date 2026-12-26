@@ -90,7 +90,7 @@ fn lufs(file: &Path) -> f64 {
     let out = Command::new("ffmpeg")
         .args(["-hide_banner", "-nostats", "-i"])
         .arg(file)
-        .args(["-vn", "-af", "ebur128=framelog=quiet", "-f", "null", "-"])
+        .args(["-vn", "-af", "ebur128=framelog=verbose", "-f", "null", "-"])
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
@@ -505,5 +505,42 @@ fn loudness_keeps_the_sound_in_sync() {
         for (g, w) in got.iter().zip(want) {
             assert!((g - w).abs() < 0.01, "{name}: a click at {g}, not {w}");
         }
+    }
+}
+
+/// A film with nothing to measure is left as it is, and that is what is
+/// said: not that its peaks leave no room (#818).
+#[test]
+fn a_film_with_no_loudness_says_so() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let silent = dir().join("silent.wav");
+    tone_wav(&silent, 0.0, 6.0);
+    let short = dir().join("short_tone.ps");
+    std::fs::write(
+        &short,
+        "<< /Size [64 48] /Duration 0.3 /FPS 10 /Cues [[0 /tone]] >> animation /scene {} def\n",
+    )
+    .unwrap();
+    let ps = movie("silent_song");
+    let out = dir().join("no_loudness.mkv");
+    let film = ["--loudness", "-14", "--format", "ffv1", "-o"];
+    let run = |more: &[&Path]| {
+        let mut args = vec![std::ffi::OsStr::new("render")];
+        args.extend(more.iter().map(|a| a.as_os_str()));
+        args.extend(film.iter().map(std::ffi::OsStr::new));
+        args.push(out.as_os_str());
+        run(&args)
+    };
+    for more in [
+        vec![short.as_path()],
+        vec![&ps, Path::new("--audio"), &silent],
+    ] {
+        let (code, r, said) = run(&more);
+        assert_eq!(code, 0, "{r}\n{said}");
+        assert!(said.contains("is left as it is: silent"), "{said}");
+        assert!(!said.contains("no more room"), "{said}");
     }
 }

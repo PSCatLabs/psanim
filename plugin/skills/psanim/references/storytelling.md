@@ -289,7 +289,7 @@ page 0.18 splity /pic exch def /head exch def
   `/mask-down` as long as the transition, with one `-inout` easing and one
   `/Box`, about twice the type's size high: without the box each line rolls
   by its own height, and the two touch. With `/rise` and `/fade` they show
-  through each other, which `check` cannot see: look at a sheet. Between
+  through each other, and `check` has a note of it. Between
   beats with no transition a heading leaves, then the next arrives.
 - **A thing for some of the beats**: `/sand beat /clay ends /fade /fade {
   ... } onstage` (`ends` is this film's own word, defined above). For the rest of the film: `/sand { ... } frombeat`.

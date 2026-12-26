@@ -1375,6 +1375,61 @@ fn a_render_job_takes_a_soundtrack_and_its_level() {
     assert!(l[0] < 0.03 && (l[5] - 0.9).abs() < 0.03, "{l:?}");
 }
 
+/// A cancelled render leaves none of its temporary files, the mix that
+/// `loudness` measures among them (#818).
+#[test]
+fn a_cancelled_render_leaves_no_temporary_files() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let ws = fresh_dir("cancel_leaves_nothing");
+    let tmp = ws.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let env = ["TMPDIR", "TMP", "TEMP"].map(|k| (k, tmp.as_os_str()));
+    let mut c = Client::start_with(&ws, &[], &env);
+    /// Every file under `d`.
+    fn files(d: &Path) -> Vec<PathBuf> {
+        let mut all = Vec::new();
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                all.extend(files(&p));
+            } else {
+                all.push(p);
+            }
+        }
+        all
+    }
+    let until = |what: &str, done: &dyn Fn(&[PathBuf]) -> bool| {
+        let started = Instant::now();
+        loop {
+            let now = files(&tmp);
+            if done(&now) {
+                return;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{what}: {now:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Long, so that the mix takes a while: its file is seen being made.
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": "<< /Size [16 16] /Duration 1200 /FPS 1 /Cues [[0 /tone]] >> animation /scene {} def",
+               "out_path": "a.mp4", "loudness": -14}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    until("the mix was never written", &|now| {
+        now.iter()
+            .any(|f| f.to_string_lossy().contains("psanim-loudness"))
+    });
+    c.call_ok("cancel_render", json!({"job_id": job}));
+    until("left behind", &|now| now.is_empty());
+}
+
 /// A cancel, and the time limit, while ffmpeg reads the sound stop ffmpeg
 /// too. A stand-in ffmpeg that never ends says when it runs, and which
 /// process it is.

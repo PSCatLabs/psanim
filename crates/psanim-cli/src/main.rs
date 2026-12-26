@@ -19,6 +19,7 @@ mod loudness;
 mod mcp;
 mod mix;
 mod moving;
+mod overlap;
 mod scan;
 mod strip;
 mod sync;
@@ -82,8 +83,9 @@ COMMANDS
   check    Load the program and render a sample of frames small. Reports errors,
            blank frames (around each storyboard beat start and reel clip start
            too), a movie that never moves, abrupt jumps, text cut off, too small
-           or with no glyph, and the cost of the heaviest frame. The first thing
-           to run on a new or edited program.
+           or with no glyph, two texts that show through each other, and the cost
+           of the heaviest frame. The first thing to run on a new or edited
+           program.
   frame    Render one frame to a PNG:  psanim frame a.ps --at 2.5 -o still.png
   watch    Show the movie in a page on this machine that follows the file: save, and
            the new version is drawn where the old one was; an error is shown over
@@ -98,7 +100,8 @@ COMMANDS
            /Cues are mixed into the film, from the built-in voices or a --sounds
            map of files (--no-sounds leaves them out).
   bench    Time loading and rendering, per frame and on all cores.
-  api      Print the animation vocabulary. `psanim api tween` shows one word.
+  api      Print the animation vocabulary. `psanim api tween` shows one word;
+           --libs lists the libraries; --markdown, as catalog's, is the reference.
   catalog  List the ready-made elements a movie can place as components.
            `psanim catalog spinner` prints one's source; --sheet -o a.png
            draws them all on one contact sheet.
@@ -122,6 +125,8 @@ SELECTING FRAMES
   --events NAME       the frame at each event of a track and the one before it: audio.beat,
                       audio.onset, a CSV's own, `cues` for the /Cues, or one cue's name;
                       --count is then how many events (default 8)         (sheet)
+  --all               scan every frame for pops, not a sample: the check before a
+                      film ships                                        (check)
   --sweep N           scan exactly N runs of frames for pops, and every beat start
                       and reel clip start, on any machine (check)
   --sync NAME         how many frames early or late the picture's nearest peak of change
@@ -135,7 +140,8 @@ SIZE AND TIMING
   --duration S        override the declared duration
   --seed N            override the declared seed
   --motion-blur N     average N moments per frame (0 turns declared blur off)
-  --shutter F         fraction of the frame the shutter is open (default 0.5)
+  --shutter F         with --motion-blur: fraction of the frame the shutter is
+                      open (default 0.5)
 
 INPUTS
   --param NAME=VALUE  a value for the program's `param` (repeatable): a number,
@@ -225,29 +231,28 @@ fn usage(msg: impl Into<String>) -> Fail {
     Fail::Usage(msg.into())
 }
 
-fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    let json_errors = argv.iter().any(|a| a == "--json");
-    let Some(command) = argv.first() else {
-        out!("{HELP}");
-        return ExitCode::from(2);
-    };
-    let rest = &argv[1..];
-    if command == "mcp" {
-        return mcp::run(rest);
+/// Called by each command when its arguments have been read, before it does
+/// anything. It is `Ok` in the program. The test of the commands in the
+/// docs (`tests/unit/doc_commands.rs`) stops the command here.
+fn parsed() -> Result<(), Fail> {
+    #[cfg(test)]
+    if tests::doc_commands::parse_only() {
+        return Err(usage(tests::doc_commands::PARSED));
     }
-    // The commands that write outputs stop cleanly on Ctrl-C: no temporary
-    // file is left and no target is touched (#449). `frame`, `sheet` and
-    // `render` catch it once their program is read ([`program`]).
-    if command == "catalog" && rest.iter().any(|a| a == "--sheet") {
-        interrupt::install();
-    }
-    let result = match command.as_str() {
+    Ok(())
+}
+
+/// Run `command` with the arguments after its name; `mcp` has its own exit
+/// status and is not one of these.
+fn dispatch(command: &str, rest: &[String]) -> Result<(), Fail> {
+    match command {
         "help" | "--help" | "-h" => {
+            parsed()?;
             out!("{HELP}");
             Ok(())
         }
         "--version" | "version" => {
+            parsed()?;
             outln!("psanim {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
@@ -265,8 +270,27 @@ fn main() -> ExitCode {
         other => Err(usage(format!(
             "unknown command '{other}' (see `psanim help`)"
         ))),
+    }
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let json_errors = argv.iter().any(|a| a == "--json");
+    let Some(command) = argv.first() else {
+        out!("{HELP}");
+        return ExitCode::from(2);
     };
-    match result {
+    let rest = &argv[1..];
+    if command == "mcp" {
+        return mcp::run(rest);
+    }
+    // The commands that write outputs stop cleanly on Ctrl-C: no temporary
+    // file is left and no target is touched (#449). `frame`, `sheet` and
+    // `render` catch it once their program is read ([`program`]).
+    if command == "catalog" && rest.iter().any(|a| a == "--sheet") {
+        interrupt::install();
+    }
+    match dispatch(command, rest) {
         Ok(()) => {
             interrupt::exit_if_caught();
             // Which compiled-in libraries, catalog entries and visualizers
@@ -339,7 +363,9 @@ fn failure(fail: &Fail) -> (u8, serde_json::Value) {
 }
 
 fn parse(rest: &[String], known: &[&str]) -> Result<Common, Fail> {
-    Common::parse(rest, known).map_err(usage)
+    let c = Common::parse(rest, known).map_err(usage)?;
+    parsed()?;
+    Ok(c)
 }
 
 fn name_of(path: &Path) -> String {
@@ -1056,10 +1082,12 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // The file's length, known before rendering: a file ffmpeg cannot read
     // fails now, not after the last frame.
     let source_seconds = match &audio_file {
-        Some(f) if with_sound => Some(Soundtrack::probe(f).map_err(|e| match e {
-            Ok(bad_file) => usage(bad_file),
-            Err(no_tool) => Fail::Output(no_tool),
-        })?),
+        Some(f) if with_sound => Some(Soundtrack::probe(f, &interrupt::caught).map_err(
+            |e| match e {
+                Ok(bad_file) => usage(bad_file),
+                Err(no_tool) => Fail::Output(no_tool),
+            },
+        )?),
         _ => None,
     };
     let mut movie = Movie::load(&source, &opts)?;
@@ -1084,7 +1112,13 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         .and_then(|(f, probed)| {
             // The length `check` goes by, so the two agree.
             let seconds = analyze::seconds_of(f).unwrap_or(probed);
-            length::note(&source, &opts, &meta, (first, end), (audio_offset, seconds))
+            length::note(
+                &source,
+                &opts,
+                &movie,
+                (first, end),
+                (audio_offset, seconds),
+            )
         });
     if let Some(n) = &length_note
         && !c.quiet
@@ -1186,9 +1220,17 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // ffmpeg cannot read fails before the first frame too. A pure movie
     // has no step to name them.
     if with_sound && !no_sounds {
-        sounds.load_files(&interrupt::caught).map_err(usage)?;
+        // An ffmpeg that hangs is the machine's fault, not the map's (#826).
+        let unread = |e: String| {
+            if encode::is_stuck(&e) {
+                Fail::Output(e)
+            } else {
+                usage(e)
+            }
+        };
+        sounds.load_files(&interrupt::caught).map_err(unread)?;
         if meta.mode != psanim::Mode::Pure {
-            sounds.probe_files(&interrupt::caught).map_err(usage)?;
+            sounds.probe_files(&interrupt::caught).map_err(unread)?;
         }
     }
     let place = {
@@ -1285,27 +1327,39 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         }
         let none = mix::Mix::default();
         let heard = if with_sounds { &sounds } else { &none };
-        let bed = match &soundtrack {
-            Some(s) => Some(
-                s.decode(mix::RATE, &interrupt::caught)
-                    .map_err(Fail::Output)?,
-            ),
+        let seconds = total as f64 / meta.fps;
+        let mut feed = |sink: &mut mix::Sink| {
+            heard.stream(seconds, soundtrack.as_ref(), &interrupt::caught, sink)
+        };
+        // A loudness is the whole mix's, so it is made once to be measured
+        // and changed, and the film takes what came of it.
+        let track = match loudness {
+            Some(target) => {
+                let (t, n) = loudness::normalize(
+                    mix::frames(seconds),
+                    &mut feed,
+                    target,
+                    &interrupt::caught,
+                )
+                .map_err(Fail::Output)?;
+                normalized = Some(n);
+                Some(t)
+            }
             None => None,
         };
-        let mut track = heard
-            .render(total as f64 / meta.fps, bed, &interrupt::caught)
-            .map_err(Fail::Output)?;
-        if let Some(target) = loudness {
-            let (t, n) =
-                loudness::normalize(&track, target, &interrupt::caught).map_err(Fail::Output)?;
-            track = t;
-            normalized = Some(n);
-        }
+        let mut feed = |sink: &mut mix::Sink| match &track {
+            Some(t) => t.stream(sink),
+            None => feed(sink),
+        };
         let none = credit::Credit::default();
         let credit = soundtrack.as_ref().map_or(&none, |s| &s.credit);
         mixed = encoder
-            .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE, credit)
+            .finish_with_mix(format, named.is_some(), &out, &mut feed, mix::RATE, credit)
             .map_err(Fail::Output)?;
+        if !mixed {
+            // A sound that cannot be made is an error all the same.
+            feed(&mut |_| Ok(())).map_err(Fail::Output)?;
+        }
         if !mixed && (adjusted || loudness.is_some()) && !c.quiet {
             eprintln!(
                 "warning: the film was written in place, with no file to add its sound to: it has {}",
@@ -1342,7 +1396,13 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     if let (Some(m), Some(target)) = (&measured, loudness)
         && !c.quiet
     {
-        if let Some(i) = m.integrated.filter(|i| (i - target).abs() > 1.0) {
+        // Left as it was: nothing to measure, whatever its peaks.
+        let untold = normalized.as_ref().is_some_and(|n| n.mode.is_none());
+        if untold {
+            eprintln!(
+                "warning: --loudness {target}: the film's sound is left as it is: silent, or too quiet or too short to have a loudness"
+            );
+        } else if let Some(i) = m.integrated.filter(|i| (i - target).abs() > 1.0) {
             eprintln!(
                 "warning: --loudness {target}: the film measures {i:.1} LUFS; its peaks leave loudnorm no more room"
             );
@@ -1604,8 +1664,6 @@ fn hundredths(t: f64) -> f64 {
 }
 
 fn cmd_voice(rest: &[String]) -> Result<(), Fail> {
-    // Ctrl-C leaves no temporary file behind (#449).
-    interrupt::install();
     let (mut name, mut output, mut rate, mut opts) = (None, None, None, None);
     let (mut json_out, mut quiet) = (false, false);
     let mut args = rest.iter();
@@ -1642,6 +1700,9 @@ fn cmd_voice(rest: &[String]) -> Result<(), Fail> {
             n => return Err(usage(format!("voice takes one name, not also '{n}'"))),
         }
     }
+    parsed()?;
+    // Ctrl-C leaves no temporary file behind (#449).
+    interrupt::install();
     let Some(name) = name else {
         if json_out {
             let list: Vec<_> = psanim::voice::VOICES
@@ -1838,11 +1899,13 @@ enum Job {
     Join(usize),
 }
 
-/// What a transition leads into, and when: a storyboard's beat, or a clip of
-/// a reel (its name, or its place in the reel).
+/// What a transition leads into, and when: a storyboard's beat, a clip of a
+/// reel (its name, or its place in the reel), or a beat of a placed
+/// component's own storyboard (and the component).
 enum Leads {
     Beat(String),
     Clip(String),
+    Part(String, String),
 }
 
 /// The end of a transition, in a storyboard or in a reel, where what it leads
@@ -1865,6 +1928,12 @@ fn end_warning(e: &End, blank: &[(u64, f64)], hint: &str) -> String {
     let (into, name, body, own) = match &e.into {
         Leads::Beat(n) => (
             format!("storyboard beat /{n}"),
+            format!("/{n}"),
+            "its `inbeat` body",
+            "the beat's",
+        ),
+        Leads::Part(n, part) => (
+            format!("storyboard beat /{n} of component /{part}"),
             format!("/{n}"),
             "its `inbeat` body",
             "the beat's",
@@ -2082,9 +2151,11 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     };
     // The new frames the looks timed by `beat_ms` drew.
     let mut look_frames = 0;
-    let mut ends_seen = 0;
-    let mut ends_passed = 0;
-    let mut ends_over = 0;
+    // Of a reel's ends and of a component's: how many were found so far,
+    // how many had passed, and how many were over the most looked at.
+    let mut ends_seen = [0; 2];
+    let mut ends_passed = [0; 2];
+    let mut ends_over = [0; 2];
     // Where a reel starts a clip, found as the frames that draw it are
     // rendered (`Movie::reel_joins`): the frame, the time it starts, and the
     // frames around it. A clip start on a beat start's frame is looked at
@@ -2271,9 +2342,21 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             jobs.push(Reverse((from, Job::Join(joins.len() - 1), from)));
         }
         joins_seen = found.len();
-        // And where their transitions end, as a storyboard's do.
-        let found = movie.reel_transitions();
-        for (t, length, clip) in found.iter().skip(ends_seen) {
+        // And where their transitions end, as a storyboard's do, and those
+        // of the storyboards inside placed components.
+        let (reels, parts) = (movie.reel_transitions(), movie.component_transitions());
+        let counts = [reels.len(), parts.len()];
+        let found = reels
+            .into_iter()
+            .skip(ends_seen[0])
+            .map(|(t, length, clip)| (0, t, length, Leads::Clip(clip)))
+            .chain(
+                parts
+                    .into_iter()
+                    .skip(ends_seen[1])
+                    .map(|(t, length, beat, part)| (1, t, length, Leads::Part(beat, part))),
+            );
+        for (of, t, length, into) in found {
             let f = (t * meta.fps - 1e-6).ceil().max(0.0) as u64;
             let new = looked_around(f)
                 && !beat_starts.iter().any(|(b, _)| *b == f)
@@ -2282,24 +2365,24 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 continue;
             }
             if ends.len() >= MAX_BEATS {
-                ends_over += 1;
+                ends_over[of] += 1;
                 continue;
             }
             let from = window_from(f);
             if meta.mode != psanim::Mode::Pure && from < at {
-                ends_passed += 1;
+                ends_passed[of] += 1;
                 continue;
             }
             jobs.push(Reverse((from, Job::End(ends.len()), from)));
             ends.push(End {
                 frame: f,
-                time: *t,
-                into: Leads::Clip(clip.clone()),
-                after: *length,
+                time: t,
+                into,
+                after: length,
                 frames: Vec::new(),
             });
         }
-        ends_seen = found.len();
+        ends_seen = counts;
     }
     // Pops anywhere else: a pure movie renders in any order, so a fixed
     // set of stretches of consecutive frames spread over it is scanned
@@ -2374,6 +2457,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         }
     }
     notes.extend(meta.preamble_warning());
+    notes.extend(movie.seed_note());
+    notes.extend(movie.param_notes());
     if !meta.shadowed.is_empty() {
         warnings.push(shadowed_warning(&meta));
     }
@@ -2464,7 +2549,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         ));
     }
     // Those at a storyboard's transitions' ends, the clip starts', then those
-    // at the ends of a reel's transitions.
+    // at the ends of the transitions of a reel or a component's storyboard.
     let (story, reel): (Vec<&End>, Vec<&End>) =
         ends.iter().partition(|e| matches!(e.into, Leads::Beat(_)));
     let report_ends = |list: Vec<&End>, warnings: &mut Vec<String>, known: &mut Vec<u64>| {
@@ -2650,7 +2735,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         ));
     }
     let ends_skipped = ends.len() - ends_looked as usize;
-    let ends_found = ends.len() + ends_passed + ends_over;
+    let ends_found =
+        ends.len() + ends_passed.iter().sum::<usize>() + ends_over.iter().sum::<usize>();
     if ends_skipped > 0 {
         notes.push(format!(
             "frames this slow left the frames around {ends_skipped} of {} transition ends unchecked (they take what the beat starts leave of about {:.0} s); `--all` checks every frame",
@@ -2658,16 +2744,23 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             BEAT_BUDGET_MS / 1e3
         ));
     }
-    if ends_over > 0 {
-        notes.push(format!(
-            "there are more than {MAX_BEATS} transitions: the frames around the ends of {ends_over} more in the reels were not looked at; `--all` checks every frame"
-        ));
-    }
-    if ends_passed > 0 {
-        notes.push(format!(
-            "{ends_passed} of the reels' transitions ended before the first sampled frame that drew {}, and a movie with history cannot go back: not looked at; `--all` checks every frame",
-            if ends_passed == 1 { "its reel" } else { "their reels" }
-        ));
+    for (of, whose, one, many) in [
+        (0, "reels", "its reel", "their reels"),
+        (1, "components", "its component", "their components"),
+    ] {
+        if ends_over[of] > 0 {
+            notes.push(format!(
+                "there are more than {MAX_BEATS} transitions: the frames around the ends of {} more in the {whose} were not looked at; `--all` checks every frame",
+                ends_over[of]
+            ));
+        }
+        if ends_passed[of] > 0 {
+            notes.push(format!(
+                "{} of the {whose}' transitions ended before the first sampled frame that drew {}, and a movie with history cannot go back: not looked at; `--all` checks every frame",
+                ends_passed[of],
+                if ends_passed[of] == 1 { one } else { many }
+            ));
+        }
     }
     if joins_over > 0 {
         notes.push(format!(
@@ -2836,6 +2929,26 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // Text the sampled frames drew: a character with no glyph, a string
     // cut off at an edge, type too small to read.
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
+    // Two texts that show through each other. A suspicious frame is drawn
+    // again, for half a second at most and in what the scan for pops left of its
+    // time (as long as that scan may take with `--all`; `--sweep N` has no
+    // limit).
+    let overlap_started = Instant::now();
+    let overlap_until = if c.has("all") {
+        overlap_started + scan::SWEEP_CEILING
+    } else {
+        (sweep_started + scan::SWEEP_CEILING).min(overlap_started + overlap::BUDGET)
+    };
+    let overlaps = overlap::look(
+        &source,
+        &opts,
+        &scan.suspects,
+        (first, last),
+        matte,
+        fixed.is_none().then_some(overlap_until),
+    );
+    notes.extend(overlaps.notes(&meta));
+    let overlap_ms = overlap_started.elapsed().as_secs_f64() * 1e3;
     warnings.extend(movie.key_warnings());
     warnings.extend(movie.setup_warnings());
     events::silent(&movie, &opts.signals, &mut warnings, &mut notes);
@@ -2844,7 +2957,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         notes.extend(length::note(
             &source,
             &opts,
-            &meta,
+            &movie,
             (first, end),
             (offset, seconds),
         ));
@@ -2878,6 +2991,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 "pop_scan": {"pairs_judged": covered, "pairs_possible": possible, "stretches": if c.has("all") || meta.mode != psanim::Mode::Pure { serde_json::Value::Null } else { chunks.into() }, "sized_by": if c.has("all") { "all" } else if fixed.is_some() { "flag" } else { "time" }, "ms": (sweep_ms * 10.0).round() / 10.0},
                 "beat_scan": {"beats": beat_starts.len(), "skipped": beats_skipped, "transition_ends": ends_found, "ends_skipped": ends_found - ends_looked as usize, "ms": (beat_ms * 10.0).round() / 10.0},
                 "reel_scan": {"clip_starts": joins.len() + joins_passed + joins_over, "looked_at": joins.iter().filter(|j| !j.frames.is_empty()).count(), "ms": (join_ms * 10.0).round() / 10.0},
+                "overlap_scan": {"pairs": overlaps.pairs, "looked_at": overlaps.looked_at, "ms": (overlap_ms * 10.0).round() / 10.0},
                 "warnings": warnings, "notes": notes, "printed": printed.text,
                 "sounds": sounds,
                 "output_truncated": printed.truncated,
@@ -3504,6 +3618,55 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The commands in the docs, against this program's parsing (#710).
+    pub mod doc_commands {
+        include!("../tests/unit/doc_commands.rs");
+    }
+
+    /// `psanim help` names every flag a command takes (#830): `--all` was
+    /// missing. The flags are read from the source: what the common parser
+    /// matches, and the list each command gives it.
+    #[test]
+    fn help_names_every_flag() {
+        let quoted = |s: &str| -> Vec<String> {
+            s.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_string)
+                .collect()
+        };
+        let mut flags = Vec::new();
+        let args = include_str!("args.rs");
+        let arms = &args[args.find("match flag {\n                \"json\"").unwrap()..];
+        let arms = &arms[..arms.find("known.contains").unwrap()];
+        for line in arms.lines().filter(|l| l.contains("\" =>")) {
+            flags.extend(quoted(&line[..line.find("=>").unwrap()]));
+        }
+        let main = include_str!("main.rs");
+        let main = &main[..main.find("#[cfg(test)]\nmod tests").unwrap()];
+        for call in main.split(" = parse(").skip(1) {
+            let list = &call[call.find("&[").unwrap()..];
+            flags.extend(quoted(&list[..list.find(']').unwrap()]));
+        }
+        flags.sort();
+        flags.dedup();
+        assert!(
+            flags.len() > 45,
+            "only {} flags read: {flags:?}",
+            flags.len()
+        );
+        let named = |flag: &str| {
+            HELP.match_indices(&format!("--{flag}")).any(|(at, m)| {
+                !HELP[at + m.len()..].starts_with(|c: char| c == '-' || c.is_alphanumeric())
+            })
+        };
+        let missing: Vec<_> = flags.iter().filter(|f| !named(f)).collect();
+        assert!(
+            missing.is_empty(),
+            "`psanim help` does not name {missing:?}"
+        );
+    }
 
     /// A panic inside the engine is a normal failure: exit status 1 and a
     /// JSON error naming it, not an abort. Run in process, on this thread,

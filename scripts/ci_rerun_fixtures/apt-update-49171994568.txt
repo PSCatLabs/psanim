@@ -1,0 +1,10 @@
+Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [152 B]
+Hit:2 http://us-east-1.ec2.archive.ubuntu.com/ubuntu resolute InRelease
+Hit:3 http://us-east-1.ec2.archive.ubuntu.com/ubuntu resolute-updates InRelease
+Hit:4 http://us-east-1.ec2.archive.ubuntu.com/ubuntu resolute-backports InRelease
+Err:6 https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease
+  403  Forbidden [IP: 13.107.213.40 443]
+Hit:5 http://us-east-1.ec2.archive.ubuntu.com/ubuntu resolute-security InRelease
+Reading package lists...
+E: Failed to fetch https://packages.microsoft.com/ubuntu/26.04/prod/dists/resolute/InRelease  403  Forbidden [IP: 13.107.213.40 443]
+E: The repository 'https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease' is no longer signed.

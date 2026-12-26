@@ -1064,7 +1064,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // is the same film at every size.
     reg(interp, ctx, ".strokemeasure", |i, _ctx| {
         let path = i.current_path()?;
-        let polys = pathmath::flatten(&path, 1e-9);
+        let polys = pathmath::flatten_metered(&path, 1e-9, &mut crate::ops::path_meter(i))?;
         let start = path.iter().find_map(|s| match *s {
             PathSegment::MoveTo(x, y) => Some((x, y)),
             _ => None,

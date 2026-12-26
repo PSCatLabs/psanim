@@ -584,6 +584,108 @@ fn code_before_animation_sees_the_declared_movie() {
     assert_eq!(m.take_output(), "[320.0 200.0 12.0 3.0 9]\n");
 }
 
+/// The declaration of a movie that computes `length` above `animation`, loaded
+/// with a `/Seed` of its own (or none) and with a seed asked for (or none).
+/// What the frames would get is `real`: the same expression, printed by the
+/// pass that draws them.
+fn seeded(length: &str, declared: Option<i64>, asked: Option<i64>) -> (Movie, f64) {
+    let declared = declared.map_or(String::new(), |s| format!("/Seed {s} "));
+    let src = format!(
+        "/len {length} def len =
+        << /Size [64 48] /FPS 10 /Duration len /Cues [ [len 2 div /tick] ] {declared}>> animation
+        /scene {{ }} def"
+    );
+    let opts = Options {
+        seed: asked,
+        ..Options::default()
+    };
+    let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{length}: {e}"));
+    let real = m.take_output().trim().parse().unwrap();
+    (m, real)
+}
+
+/// Lengths of 1 to 3 seconds from each source of randomness a program has.
+const RANDOM_LENGTHS: [&str; 4] = [
+    "movieseed 97 mod 97 div 2 mul 1 add",
+    "[3 4] hash01 2 mul 1 add",
+    "rand 1000 mod 500 div 1 add",
+    "(a line to type) movieseed << >> typingplan planlength",
+];
+const NOISE_LENGTH: &str = "3.7 1.3 gnoise2 2 add";
+
+/// A seed asked for reaches the declaration, a declared `/Seed` or not, so
+/// the film is as long as what its frames draw (#781).
+#[test]
+fn a_length_from_random_numbers_follows_the_seed_asked_for() {
+    for length in RANDOM_LENGTHS.into_iter().chain([NOISE_LENGTH]) {
+        let mut seen = Vec::new();
+        for seed in [1, 2, 7, 1234, -5] {
+            for declared in [None, Some(3)] {
+                let (m, real) = seeded(length, declared, Some(seed));
+                let meta = m.meta();
+                assert_eq!(meta.seed, seed);
+                assert!((meta.duration - real).abs() < 1e-4, "{length}, {seed}");
+                assert!((meta.cues[0].t - real / 2.0).abs() < 1e-4, "{length}");
+                assert_eq!(m.seed_note(), None, "{length}, {seed}");
+                seen.push(meta.duration);
+            }
+        }
+        seen.dedup();
+        assert_eq!(seen.len(), 5, "{length}: {seen:?}");
+    }
+}
+
+/// With no seed asked for, the declaration is read at seed 1 as it always
+/// was, a `/Seed` in it or not: it is not known before the pass has read it.
+#[test]
+fn without_a_seed_asked_for_the_declaration_is_read_at_seed_1() {
+    for length in RANDOM_LENGTHS {
+        let one = seeded(length, None, Some(1)).0.meta().clone();
+        let (plain, real) = seeded(length, None, None);
+        assert_eq!(*plain.meta(), one, "{length}");
+        assert!((one.duration - real).abs() < 1e-4, "{length}");
+        assert_eq!(plain.seed_note(), None, "{length}");
+
+        let (own, real) = seeded(length, Some(7), None);
+        assert_eq!(own.meta().seed, 7);
+        assert_eq!(own.meta().duration, one.duration, "{length}");
+        // Its frames use seed 7, and `check` says what that comes to.
+        assert!((one.duration - real).abs() > 0.02, "{length}");
+        let note = own.seed_note().expect(length);
+        assert!(
+            note.contains("/Seed 7")
+                && note.contains(&format!("{:.3} s, and {real:.3} s at seed 7", one.duration))
+                && note.contains("/Cues")
+                && !note.contains("/Cuts"),
+            "{length}, {real}: {note}"
+        );
+        let asked = seeded(length, Some(7), Some(7)).0;
+        assert!((asked.meta().duration - real).abs() < 1e-4, "{length}");
+    }
+    // The noise operators start at 0 there, a new interpreter's state, and
+    // at 1 in the frames: `noiseseed` above `animation` settles both.
+    let zero = seeded(NOISE_LENGTH, None, Some(0)).0;
+    let (plain, real) = seeded(NOISE_LENGTH, None, None);
+    assert_eq!(plain.meta().duration, zero.meta().duration);
+    assert!((plain.meta().duration - real).abs() > 1e-3);
+    let (own, real) = seeded(&format!("5 noiseseed {NOISE_LENGTH}"), None, None);
+    assert!((own.meta().duration - real).abs() < 1e-4);
+    // A length that is not random has nothing to say, whatever the seed is.
+    assert_eq!(seeded("2.5", Some(7), None).0.seed_note(), None);
+}
+
+/// `reelduration` above `animation` reads clips whose lengths are random.
+#[test]
+fn a_reel_of_random_lengths_follows_the_seed_asked_for() {
+    let reel = "/r [ [ [5] hash01 1 add { } ] [ [6] hash01 1 add { } ] ] def r reelduration";
+    let at = |seed| {
+        let (m, real) = seeded(reel, None, Some(seed));
+        assert!((m.meta().duration - real).abs() < 1e-4);
+        m.meta().duration
+    };
+    assert_ne!(at(1), at(7));
+}
+
 /// A bad declaration fails there: nothing after it has run.
 #[test]
 fn a_bad_declaration_is_reported_before_the_code_after_it() {
@@ -941,6 +1043,55 @@ fn path_operators() {
     );
     assert_eq!(eval_at("", &morph, 0), 80.0);
     assert_eq!(eval_at("", &format!("{sq} 8 resamplepath length"), 0), 16.0);
+}
+
+#[test]
+fn resampling_counts_its_work_against_the_frame_budget() {
+    // 500 curves of 200 chords: 100,000 edges, in few interpreter steps.
+    let scene = |op: &str| {
+        format!(
+            "{HEAD}/scene {{ newpath 0 0 moveto
+               500 {{ 0 900 900 -900 0 0 curveto }} repeat {{ {op} }} stopped pop clear }} def"
+        )
+    };
+    let steps = |op: &str, max: u64| {
+        let mut opts = Options::default();
+        opts.budget.frame = psanim::Limits::none().with_max_steps(max);
+        let mut m = Movie::load(&scene(op), &opts).unwrap();
+        m.render_frame(0)
+            .map(|_| ())
+            .map(|()| m.last_frame_steps())
+            .map_err(|e| (e.kind.clone(), e.limit))
+    };
+    for word in ["resamplepath", "resampleeach"] {
+        // Flattened, walked once, and a point each: not 20,000 walks.
+        let work = (100_000 + 100_000 + 20_000) / 16;
+        let with = steps(&format!("20000 {word}"), 1_000_000).unwrap();
+        let without = steps("20000", 1_000_000).unwrap();
+        let took = with - without;
+        assert!((work - 100..work + 200).contains(&took), "{word}: {took}");
+        // A cap the rest of the frame keeps to stops the word, and the
+        // program cannot catch it.
+        assert!(without < 9_000, "{without}");
+        assert!(steps("20000", 9_000).is_ok());
+        assert_eq!(
+            steps(&format!("20000 {word}"), 9_000),
+            Err(("limitexceeded".into(), Some("steps"))),
+            "{word}"
+        );
+        // Too many points is an error of its own, before any work.
+        for n in [1, 20_001, 2_000_000_000] {
+            let e = Movie::load(
+                &scene("").replace("{  } stopped pop", &format!("{n} {word}")),
+                &Options::default(),
+            )
+            .unwrap()
+            .render_frame(0)
+            .unwrap_err();
+            assert_eq!(e.kind, "rangecheck", "{n} {word}");
+            assert!(e.hint.unwrap().contains("between 2 and 20000"));
+        }
+    }
 }
 
 #[test]
@@ -1962,6 +2113,40 @@ fn declaration_errors_are_explained() {
     assert!(e.message.contains("`scene`") && e.hint.unwrap().contains("/scene"));
     let e = load_err("<< /Size [64 48] /Duration -1 >> animation /scene { } def");
     assert_eq!(e.kind, "options");
+    // The key at fault, and the message a sentence in order (#828).
+    let fault = |keys: &str| {
+        let e = load_err(&format!("<< {keys} >> animation /scene {{ }} def"));
+        let said = e.message.strip_prefix("/").unwrap_or("").to_string();
+        assert_eq!(e.kind, "declaration", "{said}");
+        said.replace(" in the animation dictionary", "")
+    };
+    assert_eq!(fault("/FPS 0"), "FPS must be above 0 and at most 1000");
+    assert_eq!(
+        fault("/StepRate -1"),
+        "StepRate must be above 0 and at most 10000"
+    );
+    for (cues, says) in [
+        ("3", "Cues must be an array of cues, each [t /name], "),
+        (
+            "[ << >> ]",
+            "Cues: cue 0 is not an array. A cue is [t /name], ",
+        ),
+        ("[ [1 /a] [2] ]", "Cues: cue 1 has 1 elements, not 2 or 3. "),
+        ("[ [(a) /a] ]", "Cues: cue 0's time must be a number "),
+        ("[ [1 2] ]", "Cues: cue 0's sound must be a name "),
+        (
+            "[ [1 /a 7] ]",
+            "Cues: cue 0's third element must be a gain ",
+        ),
+        ("[ [1 /a << /Gain 7 >>] ]", "Cues: cue 0: sound's /Gain "),
+        (
+            "[ 10001 { [1 /a] } repeat ]",
+            "Cues may have at most 10000 cues, not 10001",
+        ),
+    ] {
+        let said = fault(&format!("/Cues {cues}"));
+        assert!(said.starts_with(says), "{said}");
+    }
     let e = load_err("42 animation /scene { } def");
     assert!(e.hint.unwrap().contains("dictionary"));
     // A custom scene name.
@@ -2814,4 +2999,54 @@ fn reel_transitions_are_listed_with_their_ends() {
     // Two that meet: the clip between them never draws alone.
     let meet = "[2 /one] [0.5 /dissolve] [1 /two] [0.5 /dissolve] [2 { one }]";
     assert_eq!(ends(meet, "20"), [(3.5, 0.5, "3".to_string())]);
+}
+
+/// Those in the storyboard of a placed component too, in the movie's time:
+/// not one of the movie's own storyboard, nor of a component whose clock is
+/// held or runs at another speed. Recording changes no pixel.
+#[test]
+fn component_transitions_are_listed_with_their_ends() {
+    let ends = |opts: &str| {
+        let source = format!(
+            "[ /x 3 [1 /dissolve] /y 18 ] storyboard
+            << /Size [64 48] /Duration 20 /FPS 10 >> animation
+            /part << /Size [64 48] /Duration 8
+              /Setup {{ [ /one 2 [0.5 /dissolve] /two 3 [1 /wipe-left] /three 4.5 ] storyboard }}
+              /Scene {{
+                /one {{ 1 setgray 0 0 now 9 mul 9 rectfill }} inbeat
+                /two {{ 0.5 setgray 9 9 now 9 mul 9 rectfill }} inbeat
+                /three {{ 0.7 setgray 9 20 now 9 mul 9 rectfill }} inbeat }} >> component
+            /scene {{ /x {{ }} inbeat /y {{ }} inbeat /part << {opts} >> place }} def"
+        );
+        let load = || Movie::load(&source, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        let (mut plain, mut m) = (load(), load());
+        m.set_join_check(true);
+        for k in [30, 31, 150, 151] {
+            let off = plain.render_frame(k).unwrap().premultiplied.to_vec();
+            assert!(off == m.render_frame(k).unwrap().premultiplied, "frame {k}");
+        }
+        assert!(plain.component_transitions().is_empty(), "off by default");
+        let round = |v: f64| (v * 1e6).round() / 1e6;
+        m.component_transitions()
+            .into_iter()
+            .map(|(end, length, beat, part)| (round(end), round(length), beat, part))
+            .collect::<Vec<_>>()
+    };
+    let at = |t: f64| {
+        [
+            (t + 2.0, 0.5, "two".to_string(), "part".to_string()),
+            (t + 4.5, 1.0, "three".to_string(), "part".to_string()),
+        ]
+    };
+    assert_eq!(ends("/At 0 /After /hold"), at(0.0));
+    assert_eq!(ends("/At 1 /After /hold"), at(1.0));
+    assert_eq!(ends("/After /loop"), [at(0.0), at(8.0)].concat());
+    assert_eq!(ends("/At 0 /Speed 2"), []);
+    // Two at another speed, a frame apart, do not vouch for each other.
+    assert_eq!(
+        ends("/At 0 /Speed 2 >> place /part << /At 0.05 /Speed 2"),
+        []
+    );
+    // The scene goes on past the component's length.
+    assert_eq!(ends("/At -9 /After /run"), at(-9.0));
 }

@@ -9,7 +9,7 @@
 //! nested checkpoints instead; see [`Mode`].
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -93,7 +93,8 @@ pub struct Options {
     pub fps: Option<f64>,
     /// Override the declared duration, in seconds.
     pub duration: Option<f64>,
-    /// Override the declared seed.
+    /// Override the declared seed, in the code before `animation` too: what
+    /// the declaration computes from random numbers follows it.
     pub seed: Option<i64>,
     /// Values for the program's `param` lookups.
     pub params: BTreeMap<String, Param>,
@@ -530,6 +531,8 @@ pub struct Movie {
     /// [`Movie::setup_warnings`]: how many, and the top few, topmost last.
     setup_left: (usize, Vec<String>),
     setup_steps: u64,
+    /// Loading read the sound: see [`Movie::setup_read_song`].
+    setup_song: bool,
     /// Counts the host's changes to signals and events, so that a failure
     /// after one is looked into again.
     inputs: u64,
@@ -871,7 +874,7 @@ impl Movie {
         let signals = options.signals.view();
         // Pass 1, the probe: run just far enough to read the declaration,
         // which decides the canvas the real interpreter is built with.
-        let probed = probe(source, options, signals.clone())?;
+        let probed = probe(source, options, options.seed, signals.clone())?;
         let mut decl = Declaration::read(probed.decl.as_ref())?;
         if let Some(fps) = options.fps {
             decl.fps = fps;
@@ -967,12 +970,7 @@ impl Movie {
             .map_err(|e| Error::new(Phase::Load, "options", e.to_string()))?;
         // The page starts transparent; each frame paints its own ground.
         interp.set_transparent_background();
-        run(
-            &mut interp,
-            &ctx,
-            Phase::Setup,
-            &format!("{} srand {} noiseseed", decl.seed, decl.seed),
-        )?;
+        seed_random(&mut interp, &ctx, decl.seed)?;
         load_prelude(&mut interp, &ctx)?;
         load_movie(&mut interp, &ctx, source)?;
         let setup_steps = interp.steps_used();
@@ -1007,6 +1005,7 @@ impl Movie {
         }
         let mut byte_font_text = ByteFontReport::default();
         collect_byte_font_text(interp.utf8_text_findings(), &mut byte_font_text, true);
+        run(&mut interp, &ctx, Phase::Setup, "userdict null .tempos")?;
         let beats = storyboard_beats(&interp);
         // `reelduration` guessed which names were transitions; everything is
         // defined now, so a wrong guess is an error, not a longer film.
@@ -1111,6 +1110,7 @@ impl Movie {
         let checkpoint_every = ((tick_rate * 2.0).max(total_ticks / 64.0).ceil() as u64).max(1);
         let duration_ticks = total_ticks as u64;
         let params = ctx.borrow().params_seen.clone();
+        let setup_song = probed.song || ctx.borrow().reads.song();
         let mut movie = Movie {
             interp,
             ctx,
@@ -1180,6 +1180,7 @@ impl Movie {
             culprits: Vec::new(),
             setup_left,
             setup_steps,
+            setup_song,
             inputs: 0,
         };
         if mode == Mode::Persistent {
@@ -1190,6 +1191,61 @@ impl Movie {
 
     pub fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    /// Names a component was given in /Params and never read, each close to
+    /// one it reads (`/Stile` for `/Style`), one line each, for `check` (#793).
+    /// Names close to nothing are left out: a movie may give several
+    /// components one set, each reading what it knows. Ask after some frames
+    /// are drawn: a component may read a parameter as late as its scene.
+    pub fn param_notes(&self) -> Vec<String> {
+        crate::options::param_notes(&self.ctx.borrow())
+    }
+
+    /// A remark for a movie that declares a `/Seed` and computes its
+    /// declaration from random numbers: the declaration was read at the default
+    /// seed, before that `/Seed` was known, and comes out otherwise at the seed the
+    /// frames use. `None` when it is the same, or when [`Options::seed`] was
+    /// given, which both take. Reads the declaration again to find out.
+    pub fn seed_note(&self) -> Option<String> {
+        let (source, options) = self.retrace.as_deref()?;
+        let seed = self.meta.seed;
+        if options.seed.is_some() || seed == 1 {
+            return None;
+        }
+        let there = catch_panic(Phase::Load, || {
+            let probed = probe(source, options, Some(seed), options.signals.view())?;
+            Declaration::read(probed.decl.as_ref())
+        });
+        let there = there.ok()?.ok()?;
+        let here = &self.meta;
+        let mut moved = Vec::new();
+        if options.duration.is_none() && there.duration != here.duration {
+            moved.push(format!(
+                "/Duration ({:.3} s, and {:.3} s at seed {seed})",
+                here.duration, there.duration
+            ));
+        }
+        for (key, same) in [
+            ("/Cuts", there.cuts == here.cuts),
+            ("/Cues", there.cues == here.cues),
+            ("/Bleed", there.bleed == here.bleed),
+            (
+                "/TypeFloor",
+                there.type_floor == here.type_floor
+                    && there.type_floor_spans == here.type_floor_spans,
+            ),
+        ] {
+            if !same {
+                moved.push(key.to_string());
+            }
+        }
+        (!moved.is_empty()).then(|| {
+            format!(
+                "the declaration depends on random numbers and was read at the default seed, before its /Seed {seed} was known, while the frames use seed {seed}. Different there: {}. `--seed {seed}` gives both the same seed; so does computing them from a seed written in the code, not from `movieseed` or `rand`",
+                moved.join(", ")
+            )
+        })
     }
 
     /// Interpreter steps the most recent frame took. Counted only when the
@@ -1841,10 +1897,8 @@ impl Movie {
             return Err((first, None));
         }
         let noted = self.ctx.borrow_mut().after_run.take();
-        let (text, steps) = noted.unwrap_or_else(|| {
-            let i = &self.interp;
-            (i.utf8_text_findings(), i.steps_used())
-        });
+        let (text, steps) =
+            noted.unwrap_or_else(|| (self.interp.utf8_text_findings(), self.interp.steps_used()));
         collect_byte_font_text(text, &mut self.byte_font_text, false);
         let printed = self.interp.captured_stdout();
         if !printed.is_empty() {
@@ -1901,20 +1955,11 @@ impl Movie {
                 message.push_str(&format!(" (called from `{}`)", f.outer));
             }
         }
-        let program = self.ctx.borrow().program.clone();
-        let taken = program
-            .and_then(|p| {
-                p.hint(
-                    &crate::redefined::Failure::Left(who),
-                    &[],
-                    &mut Lookup::new(&mut self.interp),
-                )
-            })
-            .map_or(String::new(), |t| format!("{t} "));
-        let mut e = Error::new(phase, "stackleft", message)
-        .hint(format!(
-            "{taken}`{who}` is called on an empty stack and must leave it empty. Something pushed a value nothing used: look for the values shown above. (The time is not passed as an operand; read it with `now`.)"
-        ));
+        let mut e = Error::new(phase, "stackleft", message);
+        let hint = format!(
+            "`{who}` is called on an empty stack and must leave it empty. Something pushed a value nothing used: look for the values shown above. (The time is not passed as an operand; read it with `now`.)"
+        );
+        e.hint = crate::options::with_replaced(&self.ctx, Some(hint));
         e.stack = stack;
         Err(e)
     }
@@ -2075,12 +2120,16 @@ impl Movie {
     /// What went wrong in setup without failing, one line each, for `check`
     /// to report: operands the program's top level left on the stack (#721).
     /// A scene or step that leaves one is a `stackleft` error, but what
-    /// setup leaves is dropped before the first frame. Empty when all is
-    /// well.
+    /// setup leaves is dropped before the first frame. And names it had
+    /// defined that a library loaded after them took over (#820). And a
+    /// `tempo` set there that is none (#841). Empty when all is well.
     pub fn setup_warnings(&self) -> Vec<String> {
+        let replaced = crate::options::replaced(&self.ctx.borrow());
+        let mut warnings: Vec<String> = replaced.into_iter().collect();
+        warnings.extend(self.ctx.borrow().tempos.warnings());
         let (left, top) = &self.setup_left;
         if *left == 0 {
-            return Vec::new();
+            return warnings;
         }
         let (s, them) = if *left == 1 {
             ("", "it")
@@ -2093,9 +2142,10 @@ impl Movie {
             let more = if *left > top.len() { "... " } else { "" };
             format!(" (top last: {more}{})", top.join(" "))
         };
-        vec![format!(
+        warnings.push(format!(
             "setup left {left} operand{s} on the stack{shown}, and nothing used {them}: a value pushed by mistake, or an operator given one operand too many (`arc` takes 5, artkit's `ellipsearc` 6). The frames do not see {them}. To find the line, put `count =` between the lines of setup and run `psanim frame`"
-        )]
+        ));
+        warnings
     }
 
     /// The event tracks the movie follows (`/name tempo`, `/name k
@@ -2119,9 +2169,18 @@ impl Movie {
         self.ctx.borrow().silent.used()
     }
 
+    /// For `psanim check`: whether loading the movie, the code before
+    /// `animation` or its setup, read any `audio.*` signal or event track.
+    /// If not, with another song it would have loaded the same.
+    #[doc(hidden)]
+    pub fn setup_read_song(&self) -> bool {
+        self.setup_song
+    }
+
     /// The steps the program's top level took, counted as
     /// [`Movie::last_frame_steps`] are.
-    pub(crate) fn setup_steps(&self) -> u64 {
+    #[doc(hidden)]
+    pub fn setup_steps(&self) -> u64 {
         self.setup_steps
     }
 
@@ -2144,6 +2203,19 @@ impl Movie {
         c.reel_ends
             .iter()
             .map(|e| (e.end, e.length, e.clip.clone()))
+            .collect()
+    }
+
+    /// For `psanim check`: where the transitions in the storyboards of placed
+    /// components end, in the movie's time, each with its length, the beat it
+    /// leads into and the component's name, found as [`Movie::reel_joins`]
+    /// are. A component on a clock of another speed is not listed.
+    #[doc(hidden)]
+    pub fn component_transitions(&self) -> Vec<(f64, f64, String, String)> {
+        let c = self.ctx.borrow();
+        c.part_ends
+            .iter()
+            .map(|e| (e.end, e.length, e.beat.clone(), e.part.clone()))
             .collect()
     }
 
@@ -2697,6 +2769,16 @@ fn configure(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, options: &Options) -> 
     Ok(())
 }
 
+/// Start `rand` and the noise operators from `seed`, before the program runs.
+fn seed_random(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, seed: i64) -> Result<(), Error> {
+    run(
+        interp,
+        ctx,
+        Phase::Setup,
+        &format!("{seed} srand {seed} noiseseed"),
+    )
+}
+
 fn host_params(params: &BTreeMap<String, Param>) -> BTreeMap<String, Value> {
     params
         .iter()
@@ -2854,16 +2936,32 @@ const MOVIE_FILE: &str = "<movie>";
 
 /// The name the prelude is read under: a frame that carries it is the
 /// engine's own plumbing, and is left out of a backtrace.
-const PRELUDE_FILE: &str = "<psanim prelude>";
+pub(crate) const PRELUDE_FILE: &str = "<psanim prelude>";
 
 /// Run the movie's source (its setup), named so that its procedures know
 /// their lines.
 fn load_movie(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, source: &str) -> Result<(), Error> {
-    ctx.borrow_mut().program = Some(Rc::new(crate::redefined::Program::new(source)));
     interp.set_main_file_name(Some(MOVIE_FILE));
     let r = run(interp, ctx, Phase::Setup, source);
     interp.set_main_file_name(None);
     r
+}
+
+/// Whether `name`, to the code that failed, is still the prelude's or a
+/// library's (`.base` in the prelude holds them), not the movie's own.
+fn is_psanims(interp: &mut Interp, name: &str) -> bool {
+    // An operator is what it is; a native word's name may have another.
+    if matches!(interp.lookup(name), Some(Value::Other(o)) if o.type_name() == "operatortype") {
+        return true;
+    }
+    // systemdict on top, so the movie's own `load` or `eq` are not used.
+    let probe = format!(
+        "systemdict begin userdict /.base get dup /{name} known {{ /{name} get /{name} load eq }} {{ pop false }} ifelse end"
+    );
+    let same =
+        interp.run_str(&probe).is_ok() && matches!(interp.pop_value(), Ok(Value::Bool(true)));
+    interp.clear_operands();
+    same
 }
 
 fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsError) -> Error {
@@ -2875,7 +2973,7 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     // line of the engine's own one-line driver.
     if phase == Phase::Setup {
         e.line = d.line;
-        e.file = d.file.clone();
+        e.file = d.file;
     }
     e.message = match (&d.command, d.limit, &d.detail) {
         (_, Some(limit), _) => format!("the {} budget ran out ({limit})", phase.name()),
@@ -2922,6 +3020,8 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         .backtrace
         .iter()
         .filter(|f| f.file.as_deref() != Some(PRELUDE_FILE))
+        // A library's private procedure: it has no file, a movie's has.
+        .filter(|f| f.file.is_some() || !f.procedure.as_deref().is_some_and(|n| n.starts_with('.')))
         .filter(|f| {
             !f.excerpt.split_whitespace().any(|w| {
                 let w = w.trim_start_matches(['{', '>', '-']);
@@ -2955,147 +3055,34 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     stack.reverse();
     e.stack = stack;
     interp.clear_operands();
+    // A word of psanim's that found too few operands, not the operator it
+    // found that out in.
+    let short = (d.command.as_deref())
+        .filter(|_| e.kind == "stackunderflow")
+        .and_then(|c| crate::short::word(&d.backtrace, c))
+        .filter(|s| {
+            let after = (interp.utf8_text_findings(), interp.steps_used());
+            ctx.borrow_mut().after_run = Some(after);
+            // (The operator that failed is what it is, whatever its name
+            // means now.)
+            s.names()
+                .all(|name| d.command.as_deref() == Some(name) || is_psanims(interp, name))
+        });
+    if let Some(s) = short {
+        e.message = format!("stackunderflow in `{}`", s.word.name);
+    }
     // The program's own message needs no gloss.
     e.hint = if is_raised {
         None
     } else {
-        hint.or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
+        hint.or_else(|| short.map(crate::short::hint))
+            .or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
             .or_else(|| explain(d.name, d.command.as_deref()))
     };
-    ctx.borrow_mut().after_run = Some((interp.utf8_text_findings(), interp.steps_used()));
-    if !is_raised && let Some(taken) = redefined_hint(interp, ctx, phase, &d) {
-        e.hint = Some(match e.hint.take() {
-            Some(h) => format!("{taken} {h}"),
-            None => taken,
-        });
+    if e.limit.is_none() {
+        e.hint = crate::options::with_replaced(ctx, e.hint);
     }
     e
-}
-
-/// The sentence for an error in code that uses a name the movie has given
-/// its own definition (#784), if this is one. Called once the operands are
-/// off the stack.
-fn redefined_hint(
-    interp: &mut Interp,
-    ctx: &Rc<RefCell<Ctx>>,
-    phase: Phase,
-    d: &pscat::host::ErrorDetails,
-) -> Option<String> {
-    use crate::redefined::{Failure, Running};
-    let program = ctx.borrow().program.clone()?;
-    let command = d.command.as_deref().filter(|c| !is_sentence(c));
-    let line = d
-        .line
-        .filter(|_| phase == Phase::Setup && d.file.as_deref().is_none_or(|f| f == MOVIE_FILE));
-    let failure = match d.name {
-        // Not about an operand: the text does not scan, the host stopped
-        // it, or a file is not there.
-        "syntaxerror" | "interrupt" | "ioerror" | "undefinedfilename" | "invalidfileaccess" => {
-            return None;
-        }
-        "limitexceeded" | "limitcheck" | "execstackoverflow" | "dictstackoverflow" => {
-            Failure::Endless
-        }
-        "undefined" if command.is_some_and(|c| interp.lookup(c).is_none()) => Failure::Undefined {
-            name: command?,
-            line,
-        },
-        _ => Failure::Operand {
-            command,
-            outer: d
-                .backtrace
-                .iter()
-                .rev()
-                .find_map(|f| f.procedure.as_deref()),
-            line,
-        },
-    };
-    let running: Vec<Running> = d
-        .backtrace
-        .iter()
-        .filter(|f| f.file.as_deref() == Some(MOVIE_FILE))
-        .filter_map(|f| {
-            Some(Running {
-                procedure: f.procedure.as_deref(),
-                element: f.element,
-                line: f.line?,
-                excerpt: &f.excerpt,
-            })
-        })
-        .collect();
-    program.hint(&failure, &running, &mut Lookup::new(interp))
-}
-
-/// What names mean to the code that failed, each looked up once.
-struct Lookup<'a> {
-    interp: &'a mut Interp,
-    redefined: HashMap<String, bool>,
-    kinds: HashMap<String, Option<crate::redefined::Kind>>,
-}
-
-impl<'a> Lookup<'a> {
-    fn new(interp: &'a mut Interp) -> Lookup<'a> {
-        Lookup {
-            interp,
-            redefined: HashMap::new(),
-            kinds: HashMap::new(),
-        }
-    }
-}
-
-impl crate::redefined::Names for Lookup<'_> {
-    fn redefined(&mut self, name: &str) -> bool {
-        if let Some(yes) = self.redefined.get(name) {
-            return *yes;
-        }
-        let yes = is_redefined(self.interp, name);
-        self.redefined.insert(name.to_string(), yes);
-        yes
-    }
-
-    fn bindable(&mut self, name: &str) -> bool {
-        matches!(
-            asked(self.interp, name, ".bindable"),
-            Some(Value::Bool(true))
-        )
-    }
-
-    fn kind(&mut self, name: &str) -> Option<crate::redefined::Kind> {
-        use crate::redefined::Kind;
-        if let Some(kind) = self.kinds.get(name) {
-            return *kind;
-        }
-        let kind = match asked(self.interp, name, ".whatis") {
-            Some(Value::Int(1)) => Some(Kind::Number),
-            Some(Value::Int(2)) => Some(Kind::Text),
-            Some(Value::Int(3)) => Some(Kind::Data),
-            Some(Value::Int(4)) => Some(Kind::Code),
-            _ => None,
-        };
-        self.kinds.insert(name.to_string(), kind);
-        kind
-    }
-}
-
-/// Whether `name`, as code running now would find it, is something other
-/// than the operator or the procedure it was: PostScript's or psanim's (a
-/// library's too, once it is loaded; `.base` in the prelude holds what the
-/// prelude and the libraries defined). False for a name that was neither.
-fn is_redefined(interp: &mut Interp, name: &str) -> bool {
-    matches!(asked(interp, name, ".redefined"), Some(Value::Bool(true)))
-}
-
-/// What the prelude's `question` answers about `name`, with the stack as it
-/// was.
-fn asked(interp: &mut Interp, name: &str, question: &str) -> Option<Value> {
-    let below = interp.operand_count();
-    interp.push_name(name);
-    let answer = interp
-        .run_str(question)
-        .ok()
-        .and_then(|_| interp.pop_value().ok());
-    while interp.operand_count() > below && interp.pop_value().is_ok() {}
-    answer
 }
 
 /// What the probe pass found out.
@@ -3108,12 +3095,27 @@ struct Probed {
     /// That code printed something. (The text is dropped with the probe's
     /// interpreter: the real pass prints it again, once.)
     printed: bool,
+    /// That code read the sound (`audio.*`).
+    song: bool,
 }
 
 /// Run the program in a throwaway interpreter until `animation` is called,
 /// and return the dictionary it was given. A program that never calls it
 /// runs to its end here and gets the defaults.
-fn probe(source: &str, options: &Options, signals: Signals) -> Result<Probed, Error> {
+///
+/// `seed` is the one asked for ([`Options::seed`]), so what the declaration
+/// computes from random numbers is what the film will draw (#781). With
+/// `None` the pass runs on a new interpreter's own state, whatever `/Seed`
+/// the program declares: it is not known until the pass has read it
+/// ([`Movie::seed_note`] says when that shows). That state is seed 1, but 0
+/// for PSCat's noise operators (`gnoise2`), whose frames then use 1; seeding
+/// them here would change the length of films rendered with no seed asked for.
+fn probe(
+    source: &str,
+    options: &Options,
+    seed: Option<i64>,
+    signals: Signals,
+) -> Result<Probed, Error> {
     let mut interp = Interp::with_page(64, 64).expect("a small page");
     let ctx = Rc::new(RefCell::new(Ctx::new()));
     {
@@ -3129,6 +3131,10 @@ fn probe(source: &str, options: &Options, signals: Signals) -> Result<Probed, Er
     interp
         .set_limits(options.budget.setup)
         .map_err(|e| Error::new(Phase::Load, "options", e.to_string()))?;
+    if let Some(seed) = seed {
+        ctx.borrow_mut().seed = seed;
+        seed_random(&mut interp, &ctx, seed)?;
+    }
     load_prelude(&mut interp, &ctx)?;
     let started = options.clock.map(|clock| clock());
     load_movie(&mut interp, &ctx, source)?;
@@ -3138,7 +3144,9 @@ fn probe(source: &str, options: &Options, signals: Signals) -> Result<Probed, Er
         .map(|(clock, started)| clock() - started);
     let decl = ctx.borrow_mut().decl.take();
     let called = decl.is_some();
+    let song = ctx.borrow().reads.song();
     Ok(Probed {
+        song,
         seconds: seconds.filter(|_| called),
         printed: called && !interp.captured_stdout().is_empty(),
         decl,
@@ -3172,7 +3180,7 @@ struct Declaration {
     motion_blur: Option<MotionBlur>,
 }
 
-const DECLARATION_KEYS: &[&str] = &[
+pub(crate) const DECLARATION_KEYS: &[&str] = &[
     "Size",
     "Duration",
     "FPS",
@@ -3299,7 +3307,7 @@ impl Declaration {
                         Error::new(
                             Phase::Load,
                             "declaration",
-                            format!("/Cues in the animation dictionary must be {e}"),
+                            format!("/Cues in the animation dictionary{e}"),
                         )
                     })?;
                 }
@@ -3411,11 +3419,16 @@ impl Declaration {
             }
         }
         d.declared_fps = d.fps;
-        if d.step_rate == 0.0 {
+        let own_rate = d.step_rate != 0.0;
+        if !own_rate {
             d.step_rate = d.fps;
         }
         if !(d.step_rate.is_finite() && d.step_rate > 0.0 && d.step_rate <= 10_000.0) {
-            return Err(bad("StepRate", "above 0 and at most 10000"));
+            return Err(if own_rate {
+                bad("StepRate", "above 0 and at most 10000")
+            } else {
+                bad("FPS", "above 0 and at most 1000")
+            });
         }
         if let Some(n) = samples.filter(|n| *n >= 2) {
             d.motion_blur = Some(MotionBlur {
@@ -3897,5 +3910,56 @@ mod tests {
         assert_eq!(grey(&mut other), half);
         assert!((100..160).contains(&half));
         assert_eq!(options.signals.value("level", 2.0), Some(0.5));
+    }
+
+    /// #809: a movie whose loading read nothing of the song is not loaded
+    /// again to ask whether its length comes from it.
+    #[test]
+    fn a_movie_says_whether_loading_it_read_the_song() {
+        let options = Options {
+            signals: Signals::from_csv(
+                "t,audio.level,audio.band.0,audio.beat!,own,own!\n0,0,0,1,1,1\n4,1,1,1,1,1\n",
+            )
+            .unwrap(),
+            ..Options::default()
+        };
+        let read = |before: &str, after: &str, scene: &str| {
+            let src = format!(
+                "{before} << /Size [8 8] /Duration 4 /FPS 2 >> animation {after}
+                 /scene {{ {scene} }} def"
+            );
+            let mut m = Movie::load(&src, &options).unwrap_or_else(|e| panic!("{src}: {e}"));
+            m.render_at(1.0).unwrap_or_else(|e| panic!("{src}: {e}"));
+            m.setup_read_song()
+        };
+        for reads in [
+            "/audio.level signal pop",
+            "/audio.level hassignal pop",
+            "1 { /audio.level 1 signalat pop } attime",
+            "/audio.band 4 signalbank pop",
+            "/audio.beat 1 eventtime pop",
+            "/audio.beat tempo 4 counts pop",
+            "/audio.beat eventcount pop",
+            "/pkaudio use audiobeats pop",
+            "/pkaudio use audioquiet pop",
+            "/pkaudio use 4 bandgains pop",
+            "/pkaudio use /own 0 1 audiophase pop",
+            "/c << /Duration /audio.beat 1 eventtime /Scene { } >> component",
+            "/c << /Duration 2 /Setup { /audio.level signal pop } /Scene { } >> component",
+        ] {
+            assert!(read(reads, "", ""), "before `animation`: {reads}");
+            assert!(read("", reads, ""), "in setup: {reads}");
+        }
+        for not in [
+            "",
+            "/own signal pop /own 1 eventtime pop /own hassignal pop",
+            "/own tempo 4 counts pop",
+            "/pkaudio use",
+        ] {
+            assert!(!read(not, not, ""), "{not}");
+        }
+        // The song in the scene is the picture's, not the length's.
+        assert!(!read("", "", "/audio.level signal pop"));
+        assert!(!read("", "/pkaudio use", "audiobeats pop"));
     }
 }
