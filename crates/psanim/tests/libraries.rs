@@ -1237,7 +1237,7 @@ fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
 /// a gsave or clip of its own; run at t = 0.5 (#700). A procedure carried
 /// in a dictionary (a skin slot, a paint stroke, a credits record) counts
 /// too, though the API's stack effects do not show it.
-const PROC_WORDS: [(&str, &str, bool); 23] = [
+const PROC_WORDS: [(&str, &str, bool); 26] = [
     ("", "{ BODY } inplot", true),
     ("", "0 0 moveto 90 50 lineto 1 4 { BODY } revealalong", true),
     (
@@ -1275,6 +1275,21 @@ const PROC_WORDS: [(&str, &str, bool); 23] = [
     (
         "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto BODY } /Paint { pop } >> ] paintplan def",
         "plan painttip",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Paint { pop } /Ease { BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Paint { pop } /Ease { BODY } >> ] paintplan def",
+        "plan painttip",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Paint { pop } /Ease { BODY } >> ] paintplan def",
+        "plan paintpen",
         true,
     ),
     // A soak is laid pass by pass, never shown live.
@@ -4431,18 +4446,25 @@ fn charts_of_parts_and_cells_take_what_is_empty_and_refuse_what_is_wrong() {
         ("[0] [0 1] plotregion", "/rangecheck"),
         ("[0 (a)] [0 1] plotregion", "/typecheck"),
         ("plotbox [0 1] << /Prefix 7 >> ruler", "/typecheck"),
+        // Found only as the marks are drawn, inside the word's gsave (#824).
+        ("[1] plotbox << /Roles [[0 1 (a)]] >> waffle", "/typecheck"),
+        ("[[1 2]] << /Roles [[0 1 (a)]] >> bars", "/typecheck"),
     ];
     for (expr, error) in wrong {
         let out = eval_at(
             "",
             &format!(
-                "{PLOT} 0.2 setalpha countdictstack == {{ {expr} }} stopped == countdictstack == currentalpha == $error /errorname get == clear"
+                "{PLOT} 0.2 setalpha /open {{ countdictstack =only ( ) print .motiondepth == }} def
+                 open {{ {expr} }} stopped == open currentalpha == $error /errorname get == clear"
             ),
             0.0,
         );
         let l: Vec<&str> = out.lines().collect();
         assert_eq!(l[1], "true", "{expr}: {out}");
-        assert_eq!(l[0], l[2], "{expr}: dictionaries left open: {out}");
+        assert_eq!(
+            l[0], l[2],
+            "{expr}: dictionaries or gsaves left open: {out}"
+        );
         assert!(
             (l[3].parse::<f64>().unwrap() - 0.2).abs() < 1e-6,
             "{expr}: {out}"
@@ -5971,6 +5993,145 @@ fn barcues_never_cues_a_short_rise_before_its_bar_starts() {
         0.0,
     );
     assert_eq!(nums(&out), vec![1.0, 1.0], "{out}");
+}
+
+/// The boxes `rectfill` is given, and the colour of each, in the chart
+/// words `chart` over `[-10 10]` across 40..140.
+fn filled(chart: &str) -> Vec<Vec<f64>> {
+    let said = "/.rf /rectfill load def
+        /rectfill { 4 copy currentrgbcolor 7 array astore == .rf } bind def
+        /pkstage use";
+    let src = format!(
+        "{}<< /accent [1 0 0] /line [0 0 1] >> usetheme
+         /scene {{ [40 0 100 40] [-10 10] [0 1] plotframe {chart} }} def",
+        HEAD.replacen("/pkstage use", said, 1)
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    m.take_output();
+    m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    m.take_output()
+        .lines()
+        .map(nums)
+        .filter(|n| n.len() == 7 && n[2] < 150.0)
+        .collect()
+}
+
+#[test]
+fn hbars_stand_on_zero_and_dim_as_bars_do() {
+    // From zero, at 90, right for 5 and left for -5; as one-part bars do.
+    let rows = filled("[5 -5] << /Values false >> hbars");
+    let x = |r: &Vec<f64>| (r[0].round(), r[2].round());
+    assert_eq!(
+        rows.iter().map(x).collect::<Vec<_>>(),
+        [(90.0, 25.0), (65.0, 25.0)]
+    );
+    let parts = filled("[[5] [-5]] << /Values false >> hbars");
+    assert_eq!(
+        parts.iter().map(x).collect::<Vec<_>>(),
+        [(90.0, 25.0), (65.0, 25.0)]
+    );
+    // /Dim draws those muted, /Accent all but those.
+    for word in ["bars", "hbars"] {
+        let red = |opts: &str| -> Vec<bool> {
+            let rows = filled(&format!("[5 5 5] << /Values false {opts} >> {word}"));
+            rows.iter().map(|r| r[4] == 1.0).collect()
+        };
+        assert_eq!(red(""), [true, true, true], "{word}");
+        assert_eq!(red("/Dim [0 2]"), [false, true, false], "{word}");
+        assert_eq!(red("/Accent [1]"), [false, true, false], "{word}");
+        assert_eq!(
+            red("/Accent [0 1] /Dim [1]"),
+            [true, false, false],
+            "{word}"
+        );
+        assert_eq!(red("/Accent []"), [false, false, false], "{word}");
+    }
+}
+
+#[test]
+fn bars_stay_on_an_axis_that_stops_short_of_zero_or_runs_backward() {
+    // Where the one bar of value `v` is while it rises, along the value
+    // axis (100 long from 40), as bars of one part have it.
+    let at = |word: &str, range: &str, v: &str, u: f64| -> Vec<(f64, f64)> {
+        let (frame, i) = match word {
+            "bars" => (format!("[0 40 40 100] [0 1] [{range}] plotframe"), 1),
+            _ => (format!("[40 0 100 40] [{range}] [0 1] plotframe"), 0),
+        };
+        let run = |value: &str| {
+            let rows = filled(&format!(
+                "{frame} [{value}] << /Values false /Grow {u} /Ease /linear /Stagger 0 >> {word}"
+            ));
+            let ends = rows.iter().map(|r| {
+                let (a, b) = (r[i], r[i] + r[i + 2]);
+                (a.min(b).round(), a.max(b).round())
+            });
+            ends.filter(|(a, b)| a != b).collect::<Vec<_>>()
+        };
+        let flat = run(v);
+        assert_eq!(flat, run(&format!("[{v}]")), "{word} {range} {v} at {u}");
+        flat
+    };
+    for word in ["bars", "hbars"] {
+        assert_eq!(at(word, "10 20", "15", 0.5), [], "{word}");
+        assert_eq!(at(word, "10 20", "15", 1.0), [(40.0, 90.0)], "{word}");
+        assert_eq!(at(word, "-10 -2", "-6", 1.0), [(90.0, 140.0)], "{word}");
+        assert_eq!(at(word, "-10 -2", "-6", 0.2), [], "{word}");
+        assert_eq!(at(word, "-10 10", "-5", 1.0), [(65.0, 90.0)], "{word}");
+        assert_eq!(at(word, "50 0", "20", 1.0), [(100.0, 140.0)], "{word}");
+    }
+}
+
+#[test]
+fn the_number_of_a_row_that_runs_left_keeps_clear_of_its_name() {
+    for value in ["-10", "[-10]"] {
+        let mut m = load(&format!(
+            "/scene {{ [60 20 120 60] [-10 10] [0 1] plotframe
+               [{value}] << /Names [(Rent)] /Size 10 >> hbars }} def"
+        ));
+        m.set_text_check(true);
+        m.render_at(0.0).unwrap();
+        let text = m.frame_text();
+        let of = |s: &str| text.iter().find(|t| t.text == s).unwrap().bbox;
+        // The name ends at the frame's left edge, the number starts right of
+        // zero, half-way across.
+        assert!(of("Rent")[2] <= 60.0, "{value}: {text:?}");
+        assert!(of("-10")[0] > 120.0, "{value}: {text:?}");
+    }
+}
+
+#[test]
+fn a_heatmaps_range_may_run_backward() {
+    for (values, up, down) in [
+        ("1 10 100", "1 100 /log", "100 1 /log"),
+        ("0 5 10", "0 10", "10 0"),
+    ] {
+        let grey = |range: &str| -> Vec<f64> {
+            let cells = filled(&format!(
+                "[[{values}]] [40 0 90 30] << /Range [{range}] /Gap 0 /Roles [[0 0 0] [1 1 1]] >> heatmap"
+            ));
+            cells.iter().map(|c| (c[4] * 100.0).round()).collect()
+        };
+        assert_eq!(grey(up)[0], 0.0);
+        assert_eq!(grey(up)[2], 100.0);
+        let mut back = grey(down);
+        back.reverse();
+        assert_eq!(back, grey(up));
+    }
+}
+
+#[test]
+fn a_turned_pixel_face_has_the_size_any_turned_face_has() {
+    // It failed with an undefinedresult (#824): the face's own matrix has a
+    // zero where its unit is read.
+    let turned = "/Turned /Phosphor pixelface dup length dict copy
+        dup /FontName /Turned put dup /FontMatrix [0 0.0625 -0.0625 0 0 0] put definefont pop";
+    let size = |face: &str| eval_at(turned, &format!("{face} setfont fontsize =="), 0.0);
+    assert_eq!(
+        nums(&size("/Turned findfont 40 scalefont")),
+        nums(&size("/Helvetica findfont [0 40 -40 0 0 0] makefont"))
+    );
+    assert_eq!(nums(&size("/Phosphor pixelface 40 scalefont")), [40.0]);
+    eval_at(turned, "/Turned 40 face (AB) [50 20 90 90] /c showin", 0.0);
 }
 
 #[test]

@@ -28,8 +28,13 @@
 /vh nh n mul vgap n 1 sub mul add m 2 mul add def % and its height
 % stage boundaries, in seconds
 /paired times length n eq n 0 gt and { times 0 get type /arraytype eq } { false } ifelse def
+paired { times {
+  dup type dup /arraytype eq exch /packedarraytype eq or { length 2 ge } { pop false } ifelse
+  not { (pipeline: each of /Times is [start end], or each is a number) raise } if
+} forall } if
 /bounds paired { [] } { [
   times length n 1 add eq { times aload pop } {
+    n 0 eq { (pipeline: /Stages is empty: it needs the name of a stage, [ (build) ... ]) raise } if
     0 1 n { /i exch def lead i secs lead sub mul n div add } for
   } ifelse
 ] } ifelse def

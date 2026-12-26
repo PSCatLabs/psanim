@@ -11,6 +11,7 @@
 //! It would rather miss a case than be wrong: where it cannot tell (text
 //! drawn as outlines, a movie with a `step` or a kept canvas), it is silent.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -70,13 +71,20 @@ pub const BUDGET: Duration = Duration::from_millis(500);
 const PAST: u64 = 4;
 /// The most strings of a frame that are compared.
 const STRINGS: usize = 400;
+/// The most pairs kept, and the most frames kept for all of them together:
+/// a movie of `check --all` may draw other strings in every frame (#824).
+const KEPT: usize = 1000;
+const TIMES: usize = 500_000;
 /// The most notes.
 const LIST: usize = 5;
 
 /// The pairs of strings whose boxes lie over each other, and in which of
-/// the frames drawn.
+/// the frames drawn: the first [`KEPT`] pairs and [`TIMES`] frames of them.
 #[derive(Default)]
-pub struct Suspects(BTreeMap<(String, String), BTreeSet<u64>>);
+pub struct Suspects {
+    pairs: BTreeMap<(String, String), BTreeSet<u64>>,
+    times: usize,
+}
 
 /// The letters and digits of a string, in lower case: what it says.
 fn says(text: &str) -> String {
@@ -132,6 +140,9 @@ fn differ(a: &str, b: &str) -> bool {
 impl Suspects {
     /// Take in the strings the frame `index` drew.
     pub fn add(&mut self, index: u64, text: &[DrawnText]) {
+        if self.times >= TIMES {
+            return;
+        }
         let list: Vec<(&DrawnText, String)> = text
             .iter()
             .filter(|t| t.text.len() <= psanim::Signals::MAX_TEXT)
@@ -143,10 +154,17 @@ impl Suspects {
             for (b, sb) in &list[i + 1..] {
                 if over(a, b) && differ(sa, sb) {
                     let key = if a.text <= b.text { (a, b) } else { (b, a) };
-                    self.0
-                        .entry((key.0.text.clone(), key.1.text.clone()))
-                        .or_default()
-                        .insert(index);
+                    let key = (key.0.text.clone(), key.1.text.clone());
+                    let room = self.pairs.len() < KEPT;
+                    let frames = match self.pairs.entry(key) {
+                        Entry::Occupied(e) => e.into_mut(),
+                        Entry::Vacant(e) if room => e.insert(BTreeSet::new()),
+                        Entry::Vacant(_) => continue,
+                    };
+                    self.times += usize::from(frames.insert(index));
+                    if self.times >= TIMES {
+                        return;
+                    }
                 }
             }
         }
@@ -371,7 +389,7 @@ pub fn look(
     deadline: Option<Instant>,
 ) -> Report {
     let mut report = Report {
-        pairs: suspects.0.len(),
+        pairs: suspects.pairs.len(),
         ..Report::default()
     };
     let late = || deadline.is_some_and(|d| Instant::now() >= d);
@@ -397,7 +415,7 @@ pub fn look(
         matte,
         faint_second: false,
     };
-    let mut pairs: Vec<_> = suspects.0.iter().collect();
+    let mut pairs: Vec<_> = suspects.pairs.iter().collect();
     // A cross-fade is in a few frames: those pairs first, before the time is
     // spent on texts that lie over each other all along.
     pairs.sort_by_key(|(_, frames)| frames.len());

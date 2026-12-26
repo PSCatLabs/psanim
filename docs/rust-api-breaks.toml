@@ -1,0 +1,14 @@
+# Breaks in the Rust API that a release makes on purpose without having
+# deprecated the item first. `scripts/semver_check.py` reads this file at
+# every release: a minor release with a break that is neither here nor was
+# `#[deprecated]` in the version before fails (docs/RELEASING.md, "The Rust
+# API check"). It prints the entry to add; the pull request that makes the
+# break adds it, and CHANGELOG.md tells users.
+#
+#     [[break]]
+#     release = "0.4.0"                    # the release it goes out in
+#     item = "psanim::Movie::some_method"  # as the check names it
+#     why = "What it became, and why it could not be deprecated first."
+#
+# `compatible = true` is for a change the listing shows and that breaks no
+# caller. A patch release takes only those.

@@ -568,7 +568,8 @@ impl Signals {
     /// first of which is time in seconds; each other column is a signal.
     /// Empty cells are skipped, so signals can be sampled at different
     /// times. A column whose header ends in `!` is an event track instead:
-    /// every row with a non-empty cell in it is an event at that row's time.
+    /// every row with a non-empty cell in it is an event at that row's time,
+    /// and a column with none is the same as no column (#827).
     /// A column whose header ends in `$` is a text signal: each non-empty
     /// cell is its text from that row's time until the next one's (cut to
     /// [`Signals::MAX_TEXT`] bytes), and before the first there is none.

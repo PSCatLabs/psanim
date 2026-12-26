@@ -35,6 +35,8 @@
 /Report false param dup type /booleantype ne { 0 ne } if /tm-report exch def  % print the result as setup ends
 
 % ---- the run: before the declaration, because its length is the film's ----------------
+tm-table length 0 eq { (turing: /Table is empty: it needs a row, [state reads writes move next]) raise } if
+tm-table { length 5 lt { (turing: each row of /Table is [state reads writes move next]) raise } if } forall
 /tm-start tm-start null eq { tm-table 0 get 0 get } { tm-start } ifelse def
 /tm-rule { % state symbol -> the index of the row for it, or -1
   /tm-q exch def /tm-p exch def

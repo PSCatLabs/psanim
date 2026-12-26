@@ -435,6 +435,77 @@ fn the_files_a_film_reads_are_watched() {
     w.shows("signals mended", [0, 0, 0]);
 }
 
+/// An event column with no marked cell is the same as no column, in `watch`
+/// and in `render` (#827): pkaudio's beats are then its own, from the
+/// onsets, and with no onsets there are none.
+#[test]
+fn an_event_column_with_no_events_reads_as_no_column() {
+    let d = scratch("no_events");
+    // Four hits; red the beats, green the onsets, blue the file's own beats.
+    let csv = |onset: Option<bool>, beat: Option<&[u32]>| {
+        let mut out = "t,audio.level".to_string();
+        out += onset.map_or("", |_| ",audio.onset!");
+        out += beat.map_or("", |_| ",audio.beat!");
+        for k in 0..=40_u32 {
+            let level = if k < 5 {
+                0.0
+            } else {
+                0.9 - 0.15 * f64::from(k % 5)
+            };
+            out += &format!("\n{},{level}", f64::from(k) / 20.0);
+            let hit = |on: bool| if on { ",x" } else { "," };
+            out += onset.map_or("", |any| hit(any && [5, 15, 25, 35].contains(&k)));
+            out += beat.map_or("", |b| hit(b.contains(&k)));
+        }
+        out + "\n"
+    };
+    std::fs::write(
+        d.join("a.ps"),
+        film(
+            "audiobeats 20 mul 255 div /audio.onset eventcount 20 mul 255 div
+             /audio.beat eventcount 20 mul 255 div",
+            "/pkaudio use",
+        ),
+    )
+    .unwrap();
+    std::fs::write(d.join("s.csv"), csv(None, None)).unwrap();
+    let w = Watch::start(&d, &["a.ps", "--signals", "s.csv"]);
+    let loaded = w.state_when("the first film", |s| s["film"]["gen"].is_u64());
+    let mut shown = loaded["film"]["gen"].as_u64().unwrap();
+    let mut drawn = |name: &str, csv: String| -> ([u8; 4], Vec<u8>) {
+        std::fs::write(d.join("s.csv"), &csv).unwrap();
+        // The film read from this file: a version not shown before.
+        let s = w.state_when(name, |s| {
+            s["film"]["gen"].as_u64().is_some_and(|g| g > shown)
+        });
+        shown = s["film"]["gen"].as_u64().unwrap();
+        let r = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .current_dir(&d)
+            .args(["render", "a.ps", "--signals", "s.csv", "-q", "-o", name])
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let mut frames: Vec<PathBuf> = std::fs::read_dir(d.join(name))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        frames.sort();
+        assert_eq!(frames.len(), 20);
+        (w.frame(19).picture().1, std::fs::read(&frames[19]).unwrap())
+    };
+    let missing = drawn("beat_missing", csv(Some(true), None));
+    assert_eq!(missing.0, [80, 80, 0, 255], "four accents");
+    let empty = drawn("beat_empty", csv(Some(true), Some(&[])));
+    assert!(empty == missing, "{:?}", empty.0);
+    let one = drawn("beat_one", csv(Some(true), Some(&[15])));
+    assert_eq!(one.0, [20, 80, 20, 255], "the file's own");
+    assert!(one.1 != missing.1);
+    let missing = drawn("onset_missing", csv(None, None));
+    assert_eq!(missing.0, [0, 0, 0, 255]);
+    let empty = drawn("onset_empty", csv(Some(false), None));
+    assert!(empty == missing, "{:?}", empty.0);
+}
+
 /// The film shown and the options kept for the next version are one copy of
 /// the signals, beside the one the movies share (#787): 32 MB each here. A
 /// save used to add two more to the four there were.

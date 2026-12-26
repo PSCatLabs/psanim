@@ -359,6 +359,107 @@ fn a_sixteen_bar_movie_shows_the_sweep_moving_left_to_right() {
     }
 }
 
+/// An event column with no marked cell is the same as no column (#827), so
+/// a sound the analyzer found no beat in moves pkaudio's words the same from
+/// its file as on a live host, which gives no `audio.beat`.
+#[test]
+fn an_event_column_with_no_events_is_no_column() {
+    let a = fx::analyze(&fx::notes(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
+    let csv = a.csv();
+    // The fixture's CSV ends in `audio.onset!`: a column more, `cell(t)` in
+    // each row, and the onsets' cells left out or blank.
+    let with = |name: &str, cell: &dyn Fn(f64) -> &'static str| -> String {
+        let mut out = String::new();
+        for (i, l) in csv.lines().enumerate() {
+            let t = l.split(',').next().unwrap().parse().unwrap_or(0.0);
+            let end = if i == 0 { name } else { cell(t) };
+            out += &format!("{l},{end}\n");
+        }
+        out
+    };
+    let onsets = |keep: bool| -> String {
+        csv.lines()
+            .enumerate()
+            .map(|(i, l)| {
+                let (rest, last) = l.rsplit_once(',').unwrap();
+                match (keep, i) {
+                    (true, 0) => format!("{rest},{last}\n"),
+                    (true, _) => format!("{rest},\n"),
+                    (false, _) => format!("{rest}\n"),
+                }
+            })
+            .collect()
+    };
+    let src = "<< /Size [8 8] /Duration 10 /FPS 20 >> animation /pkaudio use
+               /scene { [ audiobeats sinceaudiobeat 0.3 beatpulse audiotempo audiobeatphase
+                          0 audiobeattime 0.3 onsetpulse /audio.beat eventcount
+                          /audio.beat 0 eventtime /audio.onset eventcount ] == } def";
+    let movie = |csv: &str| {
+        let opts = Options {
+            signals: Signals::from_csv(csv).unwrap(),
+            ..Options::default()
+        };
+        Movie::load(src, &opts).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let said = |mut m: Movie| -> Vec<String> {
+        (0..200)
+            .map(|k| {
+                m.render_at(k as f64 / 20.0).unwrap();
+                m.take_printed().text
+            })
+            .collect()
+    };
+    let missing = said(movie(&csv));
+    assert!(csv.lines().next().unwrap().ends_with("audio.onset!"));
+    // The last frame has beats of pkaudio's own, and none of the file's.
+    let last: Vec<f64> = missing[199]
+        .trim_matches(|c: char| "[] \n".contains(c))
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert!(
+        last[0] > 5.0 && last[7] == 0.0 && last[8] == 1e6,
+        "{last:?}"
+    );
+    assert_eq!(said(movie(&with("audio.beat!", &|_| ""))), missing);
+    // A live host's readings and onsets, each given at its time.
+    let file = Signals::from_csv(&csv).unwrap();
+    let mut live = Movie::load(src, &Options::default()).unwrap();
+    let (mut row, mut onset) = (0, 0);
+    let level = &file.tracks[audio::LEVEL].samples;
+    let heard = &file.events[audio::ONSET];
+    for (k, want) in missing.iter().enumerate() {
+        let t = k as f64 / 20.0;
+        while row < level.len() && level[row].0 <= t {
+            let at = level[row].0;
+            live.record_signal(audio::LEVEL, at, level[row].1);
+            live.record_signal_bank(audio::BAND, at, &file.bank(audio::BAND, at, 16));
+            row += 1;
+        }
+        while onset < heard.len() && heard[onset] <= t {
+            live.push_event(audio::ONSET, heard[onset]);
+            onset += 1;
+        }
+        live.render_at(t).unwrap();
+        assert_eq!(&live.take_printed().text, want, "live at {t}");
+    }
+    // One event, and the file's beats are the only ones.
+    let one = with("audio.beat!", &|t| if t == 2.0 { "x" } else { "" });
+    let one = &said(movie(&one))[199];
+    assert!(
+        one.trim_start_matches('[').trim().starts_with("1 "),
+        "{one}"
+    );
+    // No onsets: the same, blank or missing, and nothing in their place.
+    let none = said(movie(&onsets(false)));
+    assert_eq!(said(movie(&onsets(true))), none);
+    assert!(
+        none[199].contains(" 0 1000000.0 0]") || none[199].contains(" 0 1000000 0]"),
+        "{}",
+        none[199]
+    );
+}
+
 /// The resolution rule: a producer's bins must be narrower than its
 /// narrowest band. A 2048-sample window at 48 kHz has 23 Hz bins, wider
 /// than the lowest of 16 bands (40 to 58 Hz): a tone there spills into
