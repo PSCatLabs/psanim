@@ -67,7 +67,9 @@ const CACHE_SAMPLES = 16 << 20;
 /** A key frame every this many seconds. */
 const KEY_EVERY = 2;
 
-// ---- the mix: mix.rs, line for line, so the numbers are its numbers ----
+// ---- the mix: mix.rs's arithmetic, step for step, so the numbers are its
+// numbers. mix.rs makes it in blocks (#704); here the whole of it is held,
+// as Web Audio gives the soundtrack whole. ----
 
 /** sin(2πx) (psanim::voice::sin2pi): the voices' own sine, so a pan's
  * gains are the native mix's to the bit. */
@@ -105,7 +107,7 @@ export function place(t, shown, start, fps, tickRate, persistent) {
 
 /**
  * Turn the interleaved stereo `buf` (a Float32Array) down where it would
- * pass `ceiling`, looking ahead (mix.rs limit): no sample passes it, and
+ * pass `ceiling`, looking ahead (mix.rs Limiter): no sample passes it, and
  * below it nothing changes.
  */
 export function limit(buf, ceiling = CEILING, rate = RATE) {
@@ -148,7 +150,7 @@ export function limit(buf, ceiling = CEILING, rate = RATE) {
 }
 
 /**
- * The mix (mix.rs Mix::render): `placed` ([{ at, name, opts }], `at` in
+ * The mix (mix.rs Mix::stream): `placed` ([{ at, name, opts }], `at` in
  * seconds) over `seconds` of interleaved stereo at `rate`, limited.
  * `samples(name, opts)` gives a sound's samples at /Gain 1 (a
  * Float32Array); the mix applies /Gain and /Pan. `under` is what they are

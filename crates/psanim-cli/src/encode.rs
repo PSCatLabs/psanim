@@ -451,10 +451,19 @@ impl Soundtrack {
 
     /// The soundtrack as it is muxed (lined up, padded, cut and faded as
     /// [`Soundtrack::filter`] has it), decoded to interleaved stereo at
-    /// `rate`: what `render` mixes a movie's sounds over (#475). Polls
-    /// `stopped` (Ctrl-C) while ffmpeg decodes, and once it is up kills
-    /// ffmpeg and stops (#576): a long soundtrack takes seconds.
-    pub fn decode(&self, rate: u32, stopped: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
+    /// `rate`: what `render` mixes a movie's sounds over (#475). It is
+    /// given to `take` as ffmpeg writes it, in blocks of any length, so it
+    /// is never all in memory (#704); an error of `take`'s stops ffmpeg
+    /// and is this one's, and so is an ffmpeg that fails after some of the
+    /// blocks. Polls `stopped` (Ctrl-C) while ffmpeg decodes, and once it
+    /// is up kills ffmpeg and stops (#576): a long soundtrack takes
+    /// seconds.
+    pub fn stream(
+        &self,
+        rate: u32,
+        stopped: &dyn Fn() -> bool,
+        take: &mut crate::mix::Sink,
+    ) -> Result<(), String> {
         let mut chain = self.filter_on(0);
         if self.channels() == Some(1) {
             // A mono file on both sides at its own level, as a player plays
@@ -469,9 +478,24 @@ impl Soundtrack {
             .args(["-filter_complex", &chain, "-map", "[a]"])
             .args(["-f", "f32le", "-ac", "2", "-ar", &rate.to_string(), "-"]);
         let interrupted = || "interrupted while ffmpeg read the soundtrack".to_string();
-        let (status, out, said) = run_stoppable(&mut cmd, stopped)
-            .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", self.path.display()))?
-            .ok_or_else(interrupted)?;
+        let mut refused = None;
+        let (mut held, mut block) = (Vec::new(), Vec::new());
+        let ran = run_streaming(&mut cmd, stopped, &mut |bytes| {
+            // A pipe is read in any lengths: a part of a sample waits.
+            held.extend_from_slice(bytes);
+            let whole = held.as_chunks::<4>().0;
+            let used = 4 * whole.len();
+            block.clear();
+            block.extend(whole.iter().map(|b| f32::from_le_bytes(*b)));
+            held.drain(..used);
+            refused = take(&block).err();
+            refused.is_none()
+        })
+        .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", self.path.display()))?;
+        if let Some(e) = refused {
+            return Err(e);
+        }
+        let (status, said) = ran.ok_or_else(interrupted)?;
         // An ffmpeg the terminal's Ctrl-C reached too may have ended early
         // with what it had: never mixed as the whole soundtrack.
         if stopped() {
@@ -484,12 +508,7 @@ impl Soundtrack {
                 String::from_utf8_lossy(&said).trim()
             ));
         }
-        Ok(out
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect())
+        Ok(())
     }
 }
 
@@ -1114,19 +1133,20 @@ impl Encoder {
     }
 
     /// Finish the video at `out` (the path [`Encoder::start`] was given)
-    /// with `mix` as its sound in place of any soundtrack it was started
-    /// with: interleaved stereo at `rate` (#475). ffmpeg
+    /// with what `mix` gives as its sound in place of any soundtrack it was
+    /// started with: interleaved stereo at `rate` (#475). ffmpeg
     /// has finished the pictures by then; a second ffmpeg copies them as
-    /// they are and encodes `mix` beside them into a file of its own,
-    /// which then takes the target's place, so the target is the video
-    /// with its sound or untouched. `Ok(false)` when the video was written
-    /// in place (a FIFO, `/dev/null`): it went out without the mix.
+    /// they are and encodes the sound beside them, as `mix` makes it, into
+    /// a file of its own, which then takes the target's place, so the
+    /// target is the video with its sound or untouched. `Ok(false)` when
+    /// the video was written in place (a FIFO, `/dev/null`): it went out
+    /// without the mix, and `mix` was not called.
     pub fn finish_with_mix(
         self,
         format: Format,
         named: bool,
         out: &Path,
-        mix: &[f32],
+        mix: &mut crate::mix::Feed,
         rate: u32,
         credit: &crate::credit::Credit,
     ) -> Result<bool, String> {
@@ -1161,14 +1181,16 @@ impl Encoder {
             Box::new(crate::interrupt::caught),
             patience,
         )?);
-        // In pieces, so a long film's mix is not held twice.
-        for piece in mix.chunks(1 << 16) {
-            if crate::interrupt::caught() {
-                // The job, dropped, stops ffmpeg and removes its file.
-                return Err("interrupted while ffmpeg added the sounds to the video".into());
+        mix(&mut |samples| {
+            for piece in samples.chunks(1 << 16) {
+                if crate::interrupt::caught() {
+                    // The job, dropped, stops ffmpeg and removes its file.
+                    return Err("interrupted while ffmpeg added the sounds to the video".into());
+                }
+                second.write(&crate::mix::f32le(piece), Vec::new)?;
             }
-            second.write(&crate::mix::f32le(piece), Vec::new)?;
-        }
+            Ok(())
+        })?;
         second.finish()?;
         // The video without the mix, a temporary file, goes.
         drop(video);

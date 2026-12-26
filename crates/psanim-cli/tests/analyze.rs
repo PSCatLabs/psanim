@@ -228,6 +228,42 @@ fn eight_threads_render_in_the_memory_of_one() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// A film's sound is mixed, limited and put in the film a part at a time
+/// (#704): ten minutes of soundtrack with six cues over it that pass the
+/// ceiling every ten seconds. The mix alone is 230 MB, and with the
+/// limiter's arrays it took over 700.
+#[test]
+fn a_long_films_sound_is_mixed_in_little_memory() {
+    let d = dir("mix");
+    let wav = d.join("long.wav");
+    ten_minutes(&wav);
+    let ps = d.join("m.ps");
+    std::fs::write(
+        &ps,
+        "<< /Size [16 16] /Duration 600 /FPS 1
+            /Cues [ 0 10 590 { /t exch def 6 { [ t /thud ] } repeat } for ] >> animation
+         /scene { 0 0 16 16 rectfill } def",
+    )
+    .unwrap();
+    let film = d.join("m.mkv");
+    let args = [
+        os("render"),
+        ps.as_os_str(),
+        os("--audio"),
+        wav.as_os_str(),
+        os("--format"),
+        os("ffv1"),
+        os("-o"),
+        film.as_os_str(),
+    ];
+    let (code, said, most) = run_within(&d.join("cache"), "256", &args);
+    assert_eq!(code, 0, "{said}");
+    if let Some(most) = most {
+        assert!(most < 160 << 20, "it had {} MiB", most >> 20);
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 /// A round of the analysis is refused before it is made, not after (#734):
 /// a quarter of an hour at 1 kHz comes in one round, and its million rows
 /// of 64 bands would take over 500 MB.
