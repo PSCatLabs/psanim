@@ -1059,6 +1059,8 @@ impl Movie {
             decl.step_rate
         };
         ctx.borrow_mut().setup_sim = None;
+        // From here on only if asked for (`set_option_check`).
+        ctx.borrow_mut().note_options = false;
         ctx.borrow_mut().step_rate = if mode == Mode::Pure {
             decl.fps
         } else {

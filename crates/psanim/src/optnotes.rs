@@ -225,19 +225,15 @@ impl Source {
             .collect()
     }
 
-    /// The keys worth offering: the ones it reads that its entry names or,
-    /// when that names none, the entries it refers to.
+    /// The keys worth offering: the ones it knows that its entry names, or
+    /// the entries that refers to (`/Speed`, for `creditsduration`).
     fn offered(&self, word: &str) -> BTreeSet<&'static str> {
         let known = self.known(word);
-        let named = |e: &'static api::ApiEntry| {
-            let known = &known;
-            keys_in(e.summary).filter(move |k| known.contains(k))
-        };
-        let own: BTreeSet<&str> = api::lookup(word).into_iter().flat_map(named).collect();
-        if own.is_empty() {
-            return self.referred(word).into_iter().flat_map(named).collect();
-        }
-        own
+        (api::lookup(word).into_iter())
+            .chain(self.referred(word))
+            .flat_map(|e| keys_in(e.summary))
+            .filter(|k| known.contains(k))
+            .collect()
     }
 }
 

@@ -55,6 +55,21 @@ fn an_option_a_word_does_not_know_is_named_with_the_nearest() {
         assert_eq!(w.len(), 1, "{scene}: {w:?}");
         assert!(w[0].contains(says), "{scene}: {w:?}");
     }
+    // The keys of the word whose options it takes are offered as well.
+    let shared = "/s [ [ /name (A) ] ] def";
+    for (scene, says) in [
+        (
+            "(a) [0 0 90 30] << /Algn /left >> /words 0.1 << /Motion /rise >> kineticparagraph",
+            "did you mean /Align?",
+        ),
+        (
+            "s << /Box [0 0 90 90] /Spede 9 >> creditsduration pop",
+            "did you mean /Speed?",
+        ),
+    ] {
+        let w = warned(shared, scene);
+        assert!(w.len() == 1 && w[0].contains(says), "{scene}: {w:?}");
+    }
     // In setup too, a component's included.
     let w = warned(
         "/h [ [ /name (A) ] ] << /Fnial (x) >> creditsheight def",
@@ -120,4 +135,17 @@ fn what_a_word_takes_is_not_remarked_on() {
         warned("", "[0 0 50 50] << /Badge (n) >> panel pop").len(),
         1
     );
+}
+
+/// Frames are looked at only when asked: a render notes nothing.
+#[test]
+fn frames_are_noted_only_when_asked() {
+    let src = "<< /Size [90 60] /Duration 1 /FPS 10 >> animation /pkchart use
+        /scene { [1 2] << /Rol /accent >> bars } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    m.render_frame(0).unwrap();
+    assert_eq!(m.option_warnings(src), [""; 0]);
+    m.set_option_check(true);
+    m.render_frame(1).unwrap();
+    assert_eq!(m.option_warnings(src).len(), 1);
 }
