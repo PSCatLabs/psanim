@@ -99,6 +99,21 @@ to measure and once to show, would run the body's side effects twice
 as a layer, as without the key. It is opt-in for the same reason as
 `/Box`: a placed layer is resampled and the vector drawing is not.
 
+Two things were looked at and left out (#37). *The drawing's own axes on
+the layer path, without a box*: the offsets already have them with any
+`/Box` (they read its axes and units, not its place or size), `kinetic`
+has them with `/Vector true`, and a line of type has `textbox`. What is
+left is an unknown drawing, turned, under a wipe, a mask or a scale along
+one axis. That needs the ink measured along the turned axes, wipes and
+masks turned in the compositor, and a new key; turning the offset alone
+would leave `/mask-up` and `/unfold` in the canvas's directions under that
+key. *A clip the body sets, kept past a mask or wipe given its box*:
+PostScript cannot take one clip away and leave another, so the mask would
+have to be painted on a layer, for every such motion, since a body's clip
+is not known before it runs. The clip would still be where the drawing
+moves, not where it rests, and there is none at all while the drawing is
+absent.
+
 A motion's body may fail. When a `stopped` around the motion catches the
 error, the motion ends what it opened (its layers, its pose, its clip and
 change of coordinates, and the layers of effects inside the body) and

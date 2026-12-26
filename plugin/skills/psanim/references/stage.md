@@ -156,7 +156,8 @@ dictionary, `<< /Motion /rise /Seconds 0.8 /Ease /cubic-out /Box [x y w h] >>`
   from the right, moving left.
 - A motion moves in the frame's own directions whatever transformation
   is in force: `/rise` under `90 rotate` still rises up the screen.
-  Give it the drawing's box to move in the drawing's own directions.
+  Give it the drawing's box to move in the drawing's own directions
+  ("In the drawing's own directions", below).
 - `/mask-up` is the kinetic-type line reveal: the thing rises into its
   own box from below, cut off at the box's edge. `/unfold` grows from the
   bottom edge (bars); `/unroll` from the left (rules).
@@ -171,16 +172,47 @@ drawing stays sharp while it scales (no soft `/zoom` or `/pop`), and under
 a rotation `/rise` rises along the drawing's own up. Offsets are then in
 the box's units, so under `2 2 scale` a `/slide-left` travels twice as
 far; `/blur` and a wipe's `/feather` stay in canvas units. A wipe or
-`/mask` is a clip (a body's own clip, set without `gsave`, then lasts
-only to the motion's end, not past it as at rest); an opacity below 1, a
-blur or a feathered wipe still draws the moving thing on a layer, so a
-fading motion costs what it did. Give the box
+`/mask` is a clip; an opacity below 1, a blur or a feathered wipe still
+draws the moving thing on a layer, so a fading motion costs what it did.
+Give the box
 the drawing really has (a `showin` box, a node's box): the pivot and
 `/dxrel` are read from it, not measured. Build any path inside the
 braces (a path made before the motion stays where it was), and give
 `kinetic`, which hands one spec to every glyph, `/Vector true` instead
 (below): it makes each glyph's box itself. At
 rest the drawing is exactly as without a motion, as always.
+
+**In the drawing's own directions.** What to give a turned drawing:
+- a line of type: `/Box (text) textbox`, read at the point it is shown from;
+- type in `kinetic`: `/Vector true`, which gives each unit its own box;
+- a card, a node, a plate: the box it was drawn in;
+- a drawing whose box is not known: for `/rise /fall /slide-left
+  /slide-right /drop /shake`, any box. They only move the drawing, and
+  take the box's directions and units, not its place or size, so
+  `/Box [0 0 1 1]` will do. The turns and the even scales about the centre
+  (`/pop /grow /zoom /spin /pulse /wobble /tada`) look the same either way
+  and need none. The rest (`/flip /unfold /unroll /jump /squash`, the
+  wipes and the masks) need the real box.
+
+```postscript
+ground /title 40 face /fg ink
+gsave 120 60 translate 90 rotate 0 0 moveto
+  0.3 << /Motion /mask-up /Box (SIDEWAYS) textbox >> { 0 0 moveto (SIDEWAYS) show } enters
+grestore
+gsave 260 60 translate 90 rotate 0 0 moveto
+  (LETTERS) /glyphs 0.06 << /Motion /mask-up /Vector true >> kinetic
+grestore
+gsave 420 180 translate 30 rotate /accent ink
+  0.6 << /Motion /drop /Box [0 0 1 1] >> { 0 0 40 0 360 arc fill } enters
+grestore
+```
+
+**A clip the body sets** without `gsave` is not a way to clip what comes
+after a motion: while the drawing is absent the body does not run, and
+nothing is clipped. While it moves, a motion with a `/Box` (or an offset
+with `/Vector`) leaves the body's clip where the drawing is, not where it
+rests, and with a `/Box` a wipe or `/mask` ends it with its own. Set a
+clip that is to last before the motion.
 
 **Sharp without a box.** `/Vector true` (and no `/Box`) keeps a motion
 that only moves the drawing sharp: a pose that is only an offset is a
