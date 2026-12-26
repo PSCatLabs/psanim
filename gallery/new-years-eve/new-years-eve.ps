@@ -230,7 +230,7 @@
   line { /c exch def /cell c 58 eq { 0.30 } { 0.62 } ifelse 140 mul def
     1 string dup 0 c put x cell 2 div add 320 140 sayat /x x cell add def } forall
   0.72 0.76 0.95 setrgbcolor
-  (until midnight) leftx 246 46 sayat } def
+  days 0 gt year 0 gt and { (until ) year 8 string cvs strcat } { (until midnight) } ifelse leftx 246 46 sayat } def
 /lastten { % t: one numeral a second, large; it lands and settles
   /s2 exch def /n s2 neg ceiling cvi def /f s2 n add def             % f: how far into this second
   /k 1 f 0.22 div 1 min sub dup mul 0.35 mul 1 add def
