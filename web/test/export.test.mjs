@@ -6,10 +6,23 @@
 //   node --test web/test/*.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { place, panGains, sin2pi, mix, limit, bed, effect, exportVideo, loadSoundtrack, toI420, RATE } from "../export.js";
+import { place, panGains, sin2pi, soundBlocks, effect, exportVideo, loadSoundtrack, toI420, RATE } from "../export.js";
 import { muxMp4, muxWebm } from "../mux.js";
+import * as whole from "./whole-mix.mjs";
 
 const CEILING = Math.fround(0.8912509381337456);
+
+/** The whole of the film's sound, gathered from its blocks. */
+function sound(seconds, options) {
+  const parts = Array.from(soundBlocks(seconds, options), (b) => b.slice());
+  const out = new Float32Array(parts.reduce((k, b) => k + b.length, 0));
+  let at = 0;
+  for (const b of parts) {
+    out.set(b, at);
+    at += b.length;
+  }
+  return out;
+}
 
 test("a sound is never before its frame and at most a frame after (mix.rs place)", () => {
   const [fps, rate] = [30, 60];
@@ -44,10 +57,13 @@ test("the mix places, pans and cuts (mix.rs the_mix_places_pans_and_cuts)", () =
     tone: Float32Array.from({ length: 19200 }, (_, i) => Math.fround(Math.sin(i / 10) * 0.8)),
   };
   const asked = [];
-  const out = mix([
-    { at: 0.25, name: "click", opts: { Pan: -1, Gain: 0.4 } },
-    { at: 0.25, name: "tone", opts: { Gain: 0.4 } },
-  ], 0.5, (name, opts) => { asked.push([name, opts]); return voices[name]; });
+  const out = sound(0.5, {
+    placed: [
+      { at: 0.25, name: "click", opts: { Pan: -1, Gain: 0.4 } },
+      { at: 0.25, name: "tone", opts: { Gain: 0.4 } },
+    ],
+    samples: (name, opts) => { asked.push([name, opts]); return voices[name]; },
+  });
   assert.equal(out.length, 2 * 24000);
   assert.ok(out.subarray(0, 2 * 12000).every((v) => v === 0), "silence before 0.25 s");
   const c = Math.SQRT1_2;
@@ -59,20 +75,60 @@ test("the mix places, pans and cuts (mix.rs the_mix_places_pans_and_cuts)", () =
   assert.ok(Math.abs(out[2 * 23999]) < 1e-3 && Math.abs(out[2 * 23999 + 1]) < 1e-3);
   assert.ok(out.every((v) => Math.abs(v) <= CEILING));
   // A sound at or past the end is not made.
-  const none = mix([{ at: 0.5, name: "tone", opts: {} }], 0.5, () => assert.fail("made"));
+  const none = sound(0.5, { placed: [{ at: 0.5, name: "tone", opts: {} }], samples: () => assert.fail("made") });
   assert.ok(none.every((v) => v === 0));
 });
 
 test("the limiter never lets a sample past the ceiling, and leaves a quiet mix alone", () => {
   let seed = 7;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * 2 - 1;
-  const loud = Float32Array.from({ length: 2 * RATE }, (_, i) => rnd() * (i > RATE ? 3 : 0.5));
-  limit(loud);
+  const loud = sound(1, { placed: [], soundtrack: [Float32Array.from({ length: RATE }, (_, i) => rnd() * (i > RATE / 2 ? 3 : 0.5))] });
+  assert.equal(loud.length, 2 * RATE);
   assert.ok(loud.every((v) => Math.abs(v) <= CEILING), "past the ceiling");
-  const quiet = Float32Array.from({ length: 2 * 4800 }, () => rnd() * 0.5);
-  const copy = quiet.slice();
-  limit(quiet);
-  assert.deepEqual(quiet, copy);
+  const quiet = Float32Array.from({ length: 4800 }, () => rnd() * 0.5);
+  const same = sound(0.1, { placed: [], soundtrack: [quiet] });
+  assert.deepEqual(same.filter((_, i) => i % 2 === 0), quiet);
+});
+
+/** Whether two tracks are the same to the bit, or where they part. */
+function sameBits(a, b, what) {
+  assert.equal(a.length, b.length, what);
+  const [x, y] = [a, b].map((t) => new Uint32Array(t.buffer, t.byteOffset, t.length));
+  assert.equal(x.findIndex((v, i) => v !== y[i]), -1, `${what}: the first sample that differs`);
+}
+
+test("the sound made in blocks is the one made whole, to the bit (#803)", () => {
+  let seed = 803;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const noise = (n, level) => Float32Array.from({ length: n }, () => (rnd() - 0.5) * level);
+  const voices = { tick: noise(300, 1.6), thud: noise(9000, 1.6), hum: noise(30000, 0.6), none: noise(0, 1) };
+  const samples = (name) => voices[name];
+  // In no order of time, ten to a moment and anywhere, some past the end.
+  const placed = Array.from({ length: 60 }, (_, k) => ({
+    at: k % 2 ? rnd() * 1.3 : (k % 3) * 0.25, name: Object.keys(voices)[k % 4],
+    opts: k % 5 ? { Gain: rnd(), Pan: rnd() * 2 - 1 } : undefined,
+  }));
+  const byTime = placed.toSorted((a, b) => a.at - b.at);
+  const [n, long] = [57600, 70000];
+  assert.notDeepEqual(whole.mix(byTime, n / RATE, samples), whole.mix(placed, n / RATE, samples), "the order matters");
+  const peaks = noise(n, 1);   // over the ceiling here and there, the first and last too
+  for (const i of [0, 1, 239, 240, 241, 242, 5000, 5100, 5239, 5240, 30000, n - 1]) peaks[i] = 1 + rnd() * 3;
+  peaks[40000] = NaN;
+  const quietStart = noise(long, 1).map((v, i) => (i > 30000 ? v * 3 : v));
+  const songs = [null, [noise(long, 1), noise(long, 3)], [noise(20000, 1)], [new Float32Array(0)], [peaks], [quietStart]];
+  for (const [k, song] of songs.entries()) {
+    for (const frames of [n, 5241, 481, 240, 1, 0]) {
+      const seconds = frames / RATE;
+      for (const block of [1 << 18, 4096, 241, 240, 7]) {
+        const what = `song ${k}, ${frames} frames by ${block}`;
+        const bed = () => song && whole.bed(song, seconds);
+        const o = { soundtrack: song, samples, block };
+        if (song) sameBits(sound(seconds, o), bed(), `${what}, alone`);
+        sameBits(sound(seconds, { ...o, placed }), whole.mix(placed, seconds, samples, RATE, bed()), `${what}, mixed`);
+        if (song) sameBits(sound(seconds, { ...o, placed: [] }), whole.mix([], seconds, samples, RATE, bed()), `${what}, limited`);
+      }
+    }
+  }
 });
 
 test("frames are converted to BT.709 limited range, flattened and padded to even", () => {
@@ -318,22 +374,23 @@ test("an MP4 counts as carrying its sound only where the AAC priming can be meas
 
 test("the soundtrack is lined up as `render --audio`: from 0, silence after it, or cut with a 50 ms fade (#722)", () => {
   const ones = (n, v = 1) => new Float32Array(n).fill(v);
+  const bed = (soundtrack, seconds) => sound(seconds, { soundtrack });
   // Shorter: as it is, then silence; a mono file on both sides at its own level.
-  const short = bed([ones(1000, 0.5)], 0.1, 48000);
+  const short = bed([ones(1000, 0.5)], 0.1);
   assert.equal(short.length, 9600);
   assert.ok(short.subarray(0, 2000).every((v) => v === 0.5));
   assert.ok(short.subarray(2000).every((v) => v === 0));
   // As long as the film: no fade.
-  assert.ok(bed([ones(4800)], 0.1, 48000).every((v) => v === 1));
+  assert.ok(bed([ones(4800)], 0.1).every((v) => v === 1));
   // Longer: a straight line down over the last 50 ms, each side its own.
-  const long = bed([ones(96000), ones(96000, -0.5)], 1, 48000);
+  const long = bed([ones(96000), ones(96000, -0.5)], 1);
   assert.equal(long.length, 96000);
   const at = (i) => [long[2 * i], long[2 * i + 1]];
   assert.deepEqual(at(48000 - 2400), [1, -0.5]);
   assert.deepEqual(at(48000 - 1200), [0.5, -0.25]);
   assert.ok(Math.abs(at(47999)[0] - 1 / 2400) < 1e-6);
   // A film shorter than two fades: the fade is half of it.
-  const brief = bed([ones(4800)], 0.05, 48000);
+  const brief = bed([ones(4800)], 0.05);
   assert.equal(brief[2 * 1200], 1);
   assert.equal(brief[2 * 1800], 0.5);
 });
@@ -420,6 +477,73 @@ test("exportVideo muxes the soundtrack, opens with the signals, and mixes the cu
   await assert.rejects(run(broken, { sounds: { boop: new Error("cannot fetch the sound file") } }), /cannot fetch the sound file/);
   assert.equal(broken.frames, 0);
   await run(fakeEngine({ cues: [cues[0]] }), { sounds: { boop: new Error("cannot fetch the sound file") } });
+});
+
+/** An AudioEncoder that takes a piece every `ms` and gives its packet then:
+ * `seen` has each AudioData's time and length, and the longest its queue
+ * was. After `failAt` pieces it fails. `dequeue: false`: it never says so. */
+function slowAudioEncoder({ ms = 0, failAt = Infinity, dequeue = true, onPiece } = {}) {
+  const seen = { pieces: [], most: 0, closed: 0 };
+  const Encoder = class {
+    constructor({ output, error }) { Object.assign(this, { output, error, state: "configured", encodeQueueSize: 0, done: 0, idle: Promise.resolve() }); }
+    static async isConfigSupported() { return { supported: true }; }
+    configure() {}
+    encode(d) {
+      if (this.state === "closed") throw new Error("InvalidStateError");
+      seen.pieces.push([d.timestamp, d.data.length]);
+      seen.most = Math.max(seen.most, ++this.encodeQueueSize);
+      onPiece?.(seen.pieces.length);
+      const { timestamp } = d;
+      this.idle = this.idle.then(() => new Promise((r) => setTimeout(r, ms))).then(() => {
+        if (this.state === "closed") return;
+        this.encodeQueueSize--;
+        if (++this.done === failAt) {
+          this.state = "closed";
+          this.error(new Error("the encoder broke"));
+          return;
+        }
+        this.output({ byteLength: 1, copyTo() {}, timestamp, duration: 0 }, {});
+        if (dequeue) this.ondequeue?.();
+      });
+    }
+    async flush() { await this.idle; }
+    close() { this.state = "closed"; seen.closed++; }
+  };
+  return { seen, Encoder };
+}
+
+test("the audio encoder is fed as it takes the sound, and a stop or its failure ends the wait (#803)", async () => {
+  const seconds = 12;   // over two blocks
+  const run = (o, options = {}) => {
+    const { seen, Encoder } = slowAudioEncoder(o);
+    const engine = fakeEngine({ frames: 12, fps: 1, duration: seconds, cues: [{ t: 0, name: "tick", opts: {} }, { t: 11.95, name: "tick", opts: {} }] });
+    return withGlobals({ ...fakeCodecs().globals, AudioEncoder: Encoder },
+      () => exportVideo(engine, "% m", { format: "webm", ...options }).then((r) => ({ r, seen }), (e) => ({ e, seen })));
+  };
+  const want = Array.from({ length: 120 }, (_, k) => [k * 100000, 9600]);
+  for (const o of [{}, { dequeue: false }]) {
+    const { r, e, seen } = await run(o);
+    assert.equal(e, undefined);
+    assert.equal(r.audio, "opus");
+    assert.deepEqual(seen.pieces, want, "a tenth of a second at a time, as before");
+    assert.ok(seen.most > 1 && seen.most <= 9, `${seen.most} waited`);
+    assert.equal(seen.closed, 1);
+  }
+  // Stopped while the encoder is busy: no more pieces, and it is closed.
+  const stop = new AbortController();
+  let { e, seen } = await run({ ms: 5, onPiece: (k) => { if (k === 20) setTimeout(() => stop.abort(), 0); } }, { signal: stop.signal });
+  assert.equal(e?.name, "AbortError");
+  assert.ok(seen.pieces.length < 30, `${seen.pieces.length} pieces`);
+  assert.equal(seen.closed, 1);
+  // An encoder that keeps up lets the stop in too: between blocks.
+  const soon = new AbortController();
+  ({ e, seen } = await run({ onPiece: (k) => { if (k === 1) setTimeout(() => soon.abort(), 0); } }, { signal: soon.signal }));
+  assert.equal(e?.name, "AbortError");
+  assert.ok(seen.pieces.length < 120, `${seen.pieces.length} pieces`);
+  // Its own failure is the export's.
+  ({ e, seen } = await run({ failAt: 15 }));
+  assert.equal(e?.message, "the encoder broke");
+  assert.ok(seen.pieces.length < 30, `${seen.pieces.length} pieces`);
 });
 
 test("a soundtrack that cannot be fetched or decoded says why (#722)", async () => {
