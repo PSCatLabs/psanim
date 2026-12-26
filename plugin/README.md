@@ -122,8 +122,7 @@ starts nothing: build psanim from this repository (`cargo build --release
 finds `psanim.exe` that way; CI tests the Windows launcher (`.cmd` and
 `.ps1`), but psanim has no prebuilt Windows binary.
 
-`psanim mcp` first ships in psanim 0.3.0. Until that release is published
-the download has nothing to fetch, so build psanim from source.
+`psanim mcp` came with psanim 0.3.0: an older one is passed over.
 
 ## Where files are saved, and what movies may read
 

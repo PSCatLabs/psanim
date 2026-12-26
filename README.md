@@ -81,7 +81,7 @@ when it arrives and by what motion.
   canvases for paintings; motion blur; parameters, signals and events
   from outside; budgets and file confinement for programs you did not
   write.
-- **A core vocabulary of about 160 words** added to PostScript: a clock (`now`),
+- **A core vocabulary of about 180 words** added to PostScript: a clock (`now`),
   time scopes that re-base it for a procedure (`during`, `delayed`,
   `looped`, `staggered`), eased values (`tween`, `between`,
   `keyframes`), arc-length path operations (`trimpath`, `pathpoint`,
@@ -146,8 +146,7 @@ carries the command-line tool for macOS on Apple silicon and Linux x86_64
 (glibc 2.28 or newer), the browser engine with its player, and
 `SHA256SUMS`; download, check, unpack, and put `psanim` on `PATH`.
 
-From the registries, once the owner has turned each on
-([docs/RELEASING.md](docs/RELEASING.md)):
+From the registries:
 
 ```sh
 cargo install psanim-cli --locked    # the CLI from crates.io; the binary is `psanim`
@@ -176,10 +175,10 @@ pull request, not a release. The gate and the releases use the pinned
 
 ```sh
 cargo build --release                # target/release/psanim
-scripts/test.sh                      # about 500 tests; renders thousands of frames
+scripts/test.sh                      # more than 1400 tests; renders thousands of frames
                                      # (cargo-nextest if installed, else cargo test --release)
 
-# 3. optional
+# optional
 scripts/build_wasm.sh                # web/psanim.wasm (needs: rustup target add wasm32-unknown-unknown)
 scripts/build_gallery.sh             # render every gallery film into site/gallery/
 scripts/compare_renders.sh OLD NEW   # two binaries, every film, widget and catalog element, frame by frame
@@ -241,13 +240,13 @@ tools, where files are saved, the limits.
 
 ## Status
 
-A first version: the engine, CLI, browser build, gallery and docs work.
+Before 1.0: the engine, CLI, browser build, gallery and docs work.
 CI runs the test suite on Linux, macOS and Windows; [the
 roadmap](docs/roadmap.md), "Platform", says what runs where and what has
 not been run. It depends on PSCat 0.8.0 from crates.io (which carries the host API,
 [PSCatLabs/pscat#1410](https://github.com/PSCatLabs/pscat/pull/1410)), is
-published there as `psanim` and `psanim-cli` by the release pipeline once
-the owner turns that on, and has the limits listed in [the roadmap](docs/roadmap.md).
+published there as `psanim` and `psanim-cli` and on npm as `psanim` since
+0.3.0, and has the limits listed in [the roadmap](docs/roadmap.md).
 
 ## License
 

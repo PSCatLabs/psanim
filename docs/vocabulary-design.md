@@ -235,7 +235,7 @@ libraries are about 2,000 lines of PostScript.
   bare name is accepted where the dictionary would hold one common
   option (`a b /elbow edge`).
 - Animated quantities are plain numbers the caller computes (`/Draw`,
-  `/Grow`, `/Reveal`, `u marker`), almost always with `tween` or `ramp`.
+  `/Grow`, `/Reveal`, `box u marker`), almost always with `tween` or `ramp`.
   No library word owns a clock. This keeps every word usable under any
   time scope, script or signal.
 - Library words that run a caller's procedure never leave a dictionary

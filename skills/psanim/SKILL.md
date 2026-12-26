@@ -109,7 +109,9 @@ the movie as `source` or `path`, and a film's soundtrack as `audio` (with
 `audio_offset`) to `check`, `sheet` and `frame` as well as the render:
 without it their `audio.*` signals are silent and you judge another film. When the tools are there, use them; the
 command line works the same and is what the commands above show. Without
-the plugin, build psanim from the repository and put it on `PATH`.
+the plugin, install the command: `cargo install psanim-cli --locked`, or
+a release's archive (macOS on Apple silicon, Linux x86_64) from
+<https://github.com/PSCatLabs/psanim/releases>.
 - A persistent movie (`/Persist true`) repaints from frame 0 for every
   `check`, `sheet` and `frame`: expect each to cost the film up to that
   moment.
@@ -292,7 +294,7 @@ number still passes `check`). So:
 
 1. **Time: a `script`, not a list of seconds.** `seconds { ... } then`
    starts a step where the last one said the next should; inside it the
-   clock starts from 0, so `entering`, `0 0.6 tween` and `edge /Draw` are
+   clock starts from 0, so `entering`, `0 0.6 /cubic-out tween` and `edge /Draw` are
    written from zero. For a long film, a `storyboard` of named beats,
    each beat a script. The only absolute times should be things that
    belong to the whole film (the title, a closing `spotlight`). A film

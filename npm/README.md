@@ -118,8 +118,8 @@ the module.
 
 ## Versions
 
-The package's version is psanim's: `psanim@0.3.0` is the engine of psanim
-0.3.0, the same one in that release's command-line archives. Release
+The package's version is psanim's: `psanim@X.Y.Z` is the engine of psanim
+X.Y.Z, the same one in that release's command-line archives. Release
 candidates are not published to npm: each one's GitHub pre-release carries
 the package as a tarball, which `npm install` takes by its URL.
 
