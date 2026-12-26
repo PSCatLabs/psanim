@@ -2375,6 +2375,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     }
     notes.extend(meta.preamble_warning());
     notes.extend(movie.seed_note());
+    notes.extend(movie.param_notes());
     if !meta.shadowed.is_empty() {
         warnings.push(shadowed_warning(&meta));
     }

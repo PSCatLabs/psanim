@@ -2292,11 +2292,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let mut c = ctx.borrow_mut();
         // Inside a component, its own parameters and nothing of the host's.
         if let Some(comp) = c.comps.last() {
-            let v = comp
-                .params
-                .iter()
-                .find(|(k, _)| *k == name)
-                .map_or(default, |(_, v)| v.clone());
+            let given = comp.params.iter().find(|(k, _)| *k == name);
+            let read = given.is_some();
+            let v = given.map_or(default, |(_, v)| v.clone());
+            crate::options::note_param(&mut c, &name, read);
             drop(c);
             i.push_value(&v)?;
             return Ok(());
@@ -2366,6 +2365,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             dur,
             seed,
             params,
+            asked: Default::default(),
             scale,
             rect,
         });
@@ -2394,6 +2394,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let speed = i.pop_f64()?;
         let at = i.pop_f64()?;
         ctx.borrow().note_times(&[at]);
+        crate::options::one_of(ctx, "place", "Before", &before, &["hide", "hold"])?;
+        crate::options::one_of(
+            ctx,
+            "place",
+            "After",
+            &after,
+            &["hide", "hold", "loop", "run"],
+        )?;
         let placing = Placing {
             at,
             speed,

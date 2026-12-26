@@ -68,7 +68,8 @@ Scene options, all optional:
 Playlist options: `/Size [w h]` (the screen; default the movie's),
 `/Safe 0.05`, `/Background` (a colour or a procedure; the ground every
 scene is drawn over), `/Transition`, `/Guides true`, `/Day`, `/Time`,
-`/Clock`, `/Duration`. `psanim api playlist` has the details.
+`/Clock`, `/Duration`, `/Seed`. `psanim api playlist` has the details.
+An option that is in neither list is an error.
 
 Every scene is drawn over its own ground, full bleed, so wipes, pushes
 and irises work as they do in a reel; a scene that declares its own

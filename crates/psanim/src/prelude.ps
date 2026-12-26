@@ -1133,6 +1133,7 @@ end
   end
   .compcur exch /pub exch put
   .compcur /view get { .viewpop } if
+  .compcur /who get .compcur /src get .nearparams
   .comppop
   .compst /n 2 copy get 1 sub put
   .compst /a get .compst /n get get dup /who get exch /sp get .compstack not { .compfail } if
@@ -1340,6 +1341,7 @@ end
       pn-e 0 get 0 le { (playlist: a scene is held for more than 0 seconds) .comperror } if
       pn-e length 3 eq { pn-e 2 get } { << >> } ifelse /pn-eo exch def
       pn-eo type /dicttype ne { (playlist: a scene's options are a dictionary: [8 /name << /Params << >> >>]) .comperror } if
+      pn-eo /scene .optcheck
       pn-eo /Orientation null .dget dup null eq { pop true } { pp-land { /landscape } { /portrait } ifelse eq } ifelse {
         /pn-skip false def
         << /sc-hold pn-e 0 get /sc-what pn-e 1 get /sc-opts pn-eo
@@ -1424,6 +1426,7 @@ end
   32 dict begin
     /pp-o exch def  /pp-a exch def  /pp-n exch def
     pp-o type /dicttype ne { (playlist: the options are a dictionary: << /Safe 0.05 >>, or << >>) .comperror } if
+    pp-o /playlist .optcheck
     pp-o /Size [ width height ] .dget aload pop /pp-h exch def /pp-w exch def
     pp-o /Safe 0 .dget /pp-safe exch def
     pp-safe 0 lt pp-safe 0.4 gt or { (playlist: /Safe is the fraction of each edge kept clear, 0 to 0.4) .comperror } if

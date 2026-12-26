@@ -128,6 +128,10 @@ fn exercise(
             .iter()
             .any(|p| p != first);
     }
+    // `check`'s note on a misspelt parameter: none of these has one (#793).
+    if let Some(n) = movie.param_notes().first() {
+        return Err(format!("{what}: {n}"));
+    }
     if !any_ink {
         return Err(format!("{what}: every sampled frame is one flat colour"));
     }
