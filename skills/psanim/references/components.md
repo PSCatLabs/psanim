@@ -305,8 +305,8 @@ the component blends with the component only, not with the movie under it.
 << /Size [640 200] /Duration 2 /Background [0.9 0.92 0.96] >> animation
 /clock /clock-analog component
 /scene {
-  gsave 0 1 tween setalpha /clock << /Box [20 20 160 160] >> place grestore
-  0 1 tween {
+  gsave 0 1 /quad-out tween setalpha /clock << /Box [20 20 160 160] >> place grestore
+  0 1 /quad-out tween {
     /clock << /Box [240 20 160 160] >> place
     0.1 setgray 440 90 moveto /Helvetica findfont 24 scalefont setfont (local time) show
   } faded
