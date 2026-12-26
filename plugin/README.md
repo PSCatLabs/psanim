@@ -52,7 +52,8 @@ measures how many frames early or late the picture changes
   time: an hour fits in 320 MiB. The copy of the signals that the rendering
   threads share comes on top and is not counted (0.4 GB in all for an hour,
   on 1 thread or 4).
-- **A WAV file needs no ffmpeg**; anything else needs `ffmpeg` and
+- **A PCM or float WAV file needs no ffmpeg**; anything else (a compressed
+  WAV too) needs `ffmpeg` and
   `ffprobe` on the server's `PATH`. Without them, or when the file holds
   no audio, the call fails and says so: it does not return a still drawn
   in silence.

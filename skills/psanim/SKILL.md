@@ -218,7 +218,8 @@ print it: `now ==` or `(here) =` in the program shows up in the output of
 The core vocabulary above is enough for anything, and for most films it
 is too low: an entrance is three tweens, a diagram is arithmetic. The
 `pk` libraries are the level to write at. Load them in setup, after
-`animation` (before it only when `/Duration` is computed with them):
+`animation` (before it only when the declaration is computed with them:
+a `/Duration`, a visualizer's `/Size`, a chart's `/Cues`):
 
 ```postscript partial
 /pkstage use /pkmotion use       % almost always; the others load these

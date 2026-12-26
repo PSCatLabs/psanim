@@ -92,7 +92,8 @@ when it arrives and by what motion.
   preview that follows the file), `frame`, `sheet`,
   `render` (MP4, WebM, GIF, PNG sequence), `analyze` (a sound file),
   `bench`, `api`. Everything has
-  `--json`. `psanim mcp` serves them as MCP tools for agents.
+  `--json`. `psanim mcp` serves `check`, `sheet`, `frame`, `render` and
+  `api` as MCP tools for agents.
 - **A browser build** (`crates/psanim-wasm`, `web/`): the same engine in
   WebAssembly, a `<psanim-player>` element, a playground, and
   `<psanim-widget>` for movies that keep running in a page with live

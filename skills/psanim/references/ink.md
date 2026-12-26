@@ -299,8 +299,8 @@ one after another, given `/Write` and a `/Speed`.
   sixth digit (Directions' `/End`, 43.439 s, by 0.00007 s between
   `--scale 0.25` and 1), so a stroke that ends exactly on a frame boundary
   can finish a frame earlier or later at another size. Both work before
-  `animation`, which is how `/Duration` can come from `/End`: the one case
-  where the `use`, the lettering and the plan belong above it.
+  `animation`, which is how `/Duration` can come from `/End`: then the
+  `use`, the lettering and the plan belong above it.
 - **Pace.** `/Speed` is in the path's units a second, and longer strokes
   take longer, as by hand. Lettering reads as writing at 6 to 10 times its
   `/Size` a second, the lines of a diagram at 500 to 700. `/For 3` or `/Until 8` in its
@@ -311,7 +311,8 @@ one after another, given `/Write` and a `/Speed`.
   and between two entries. In a drawing whose strokes are far apart the
   pen would cross the page in a frame or two: `/Lift [0.05 2500]` adds the
   time the way takes at 2500 units a second. No stroke takes less than
-  `/Least` (0.04 s: a dot gets a frame of its own, with the pen on it).
+  `/Least` (0.04 s: at 25 frames a second or more a dot gets a frame of its
+  own, with the pen on it; at fewer, give a frame's length).
   A number in the list is the whole gap instead: leave one after each idea.
 - **The pen.** `plan paintpen` gives `x y k down true` from the start of
   the first stroke to the end of the last, on its way to the next stroke

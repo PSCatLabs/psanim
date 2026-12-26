@@ -1,7 +1,7 @@
 # Widgets: psanim programs that keep running
 
-A widget is a small psanim program that lives in a web page (or, later, on
-a desktop) and keeps running: a clock, a build-status light, a weather
+A widget is a small psanim program that lives in a web page, or on a Mac's
+menu bar or desktop, and keeps running: a clock, a build-status light, a weather
 glass, a spinner beside a form. This note says what a widget is, how a
 host talks to it, and what exists today. It ends with a brainstorm about
 how far the idea could go.

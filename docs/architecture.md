@@ -33,7 +33,7 @@ Four crates:
 | Crate | What it is | Depends on |
 |---|---|---|
 | `psanim` | The engine. Portable: no processes, no clock, no files of its own. | `pscat`, `serde_json` |
-| `psanim-cli` | The `psanim` command. The only place video encoding lives. | `psanim`, an `ffmpeg` on PATH for video |
+| `psanim-cli` | The `psanim` command. The only place that runs `ffmpeg` (a page saves a video with the browser's own encoders, `web/export.js`). | `psanim`, an `ffmpeg` on PATH for video |
 | `psanim-wasm` | A C ABI over `Movie` for `wasm32-unknown-unknown`. | `psanim` |
 | `psanim-ffi` | The same operations as a static library for native hosts, each movie on a thread of its own ([rust.md](rust.md#from-c-swift-or-another-native-host)). | `psanim` |
 

@@ -685,8 +685,7 @@ covered in Node), and a feed left running for hours.
 
 **The visualizers page (#308)** was run in Chrome 158 only (headless, driven
 by Playwright), on a Mac (Apple silicon), served from the built site's
-files, with a generated 90 s test song (a WAV; no song is in the
-repository):
+files, with a generated 90 s test song (a WAV):
 
 - The file picker, a URL on the same site, a URL on another origin with
   CORS (heard: its mean level 0.7), and one without CORS (the element

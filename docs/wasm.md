@@ -146,8 +146,9 @@ and `docs/RELEASING.md` says how it is published.
 error panel showing the engine's own message. Serve `psanim.js`,
 `drivers.js`, `widget-core.js`, `widget-worker.js` and `psanim.wasm`
 beside `player.js`: a page with only `player.js` and `psanim.js` does not
-load. Saving a video (below) also needs `export.js`, `export-worker.js`
-and `mux.js` there.
+load. A player with `sound` or `audio` also needs `sound-out.js` and
+`audio-context.js`, and saving a video (below) `export.js`,
+`export-worker.js` and `mux.js`.
 
 The player renders in a Worker of its own where the browser has
 `OffscreenCanvas` and module Workers, so a heavy frame does not hold up
