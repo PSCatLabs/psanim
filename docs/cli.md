@@ -1240,7 +1240,9 @@ The default check finds these too, not only `--all`: from a frame that drew
 both strings it looks further, to where one takes over from the other. It
 takes half a second at most, out of what the scan for pops left of its 4 s
 (with `--all`, 4 s of its own; with `--sweep N`, no limit), and looks at 12
-pairs at most. A movie with no strings over each other pays nothing. `--json` has `overlap_scan`: the
+pairs at most, those in the fewest frames first; where that is not all of
+them, `--all` may find more. A movie with no strings over each other pays
+nothing. `--json` has `overlap_scan`: the
 pairs found, how many were looked at, and the milliseconds.
 
 It rather misses a case than is wrong. Not noted: one string drawn twice or
