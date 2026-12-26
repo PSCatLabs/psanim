@@ -2288,7 +2288,7 @@ pub const API: &[ApiEntry] = &[
         "pkaudio",
         "audiorise",
         "d  audiorise  u",
-        "How far d seconds have gone since the sound came back, 0 to 1: 0 at the first `audio.level` reading above /QuietLevel after `audioquiet` was true, rising straight to 1 over d seconds, whatever d and however short the quiet was. 0 while `audioquiet`, reading nothing that changes, so a quiet frame can sleep; 1 from d seconds after the restart, and through a dip shorter than the hold (no quiet). A reading above /QuietLevel counts until the next one, however short /QuietFor is, as in `audiophase`. For a picture that comes up from its rest instead of jumping to full on the first frame of sound: `/up 0.3 audiorise def`, then multiply a brightness by it (eased, if wanted). A signal a host sets, not records, stands heard: 1. d must be above 0.",
+        "How far d seconds have gone since the sound came back, 0 to 1: 0 at the first `audio.level` reading above /QuietLevel after `audioquiet` was true, rising straight to 1 over d seconds, whatever d and however short the quiet was. 0 in the quiet, reading nothing that changes, so a quiet frame can sleep; 1 from d seconds after the restart, and through a dip shorter than the hold (no quiet). A reading above /QuietLevel counts until the next one, however short /QuietFor is, as in `audiophase` (so with one shorter than the time between readings `audioquiet` can be true up to a reading before the rise is 0). For a picture that comes up from its rest instead of jumping to full on the first frame of sound: `/up 0.3 audiorise def`, then multiply a brightness by it (eased, if wanted). A signal a host sets, not records, stands heard: 1. d must be above 0.",
     ),
     e(
         "pkaudio",

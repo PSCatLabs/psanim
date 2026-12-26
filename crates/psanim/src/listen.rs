@@ -1087,24 +1087,18 @@ impl Peak {
         heard_until: f64::NEG_INFINITY,
     };
 
-    /// Until when, at most `t` (the band's next reading), the sound is
-    /// heard with no quiet since the reading at `at`. Once the hold of the
-    /// readings up to `at` has run out, it goes on through the level
-    /// readings from the one standing at `at`: each above the gate is heard
-    /// until the next, and for the hold (#802).
+    /// Until when, at most `t` (the band's next reading), the sound heard at
+    /// `at` goes on: for the hold, and, when the level standing at `at` is
+    /// above the gate, until its first reading that is not (each is heard
+    /// until the next, however short the hold: #802).
     fn heard(&self, t: f64, level: Level, rule: &PeakRule) -> f64 {
         let mut until = self.heard_until;
         if let (true, Level::Recorded(r)) = (until < t, level) {
+            let from = r.partition_point(|x| x.0 <= self.at);
             let to = r.partition_point(|x| x.0 <= t);
-            let from = r.partition_point(|x| x.0 <= self.at).saturating_sub(1);
-            for j in from..to {
-                if r[j].0 > self.at.max(until) {
-                    break;
-                }
-                if r[j].1 > rule.gate {
-                    let next = r[..to].get(j + 1).map_or(t, |x| x.0);
-                    until = until.max(next).max(r[j].0 + rule.hold);
-                }
+            if from > 0 && r[from - 1].1 > rule.gate {
+                let quiet = (from..to).find(|&j| r[j].1 <= rule.gate);
+                until = quiet.map_or(t, |j| r[j].0.max(r[j - 1].0 + rule.hold));
             }
         }
         until.min(t)
@@ -2437,45 +2431,48 @@ mod tests {
 
     #[test]
     fn the_remembered_peak_answers_as_a_fresh_one_live_or_not() {
-        let mut whole = Signals::default();
-        two_bands(&mut whole, 4.0, 8.0);
-        let mut times: Vec<f64> = (0..160).map(|k| k as f64 * 0.05 + 0.003).collect();
-        times.extend((0..160).rev().map(|k| k as f64 * 0.05));
-        for &g in &times {
-            let fresh = whole.clone();
-            let a = band_gains(&whole, 3, PEAKS, 4.0, 1.0, g);
-            assert_eq!(a, band_gains(&fresh, 3, PEAKS, 4.0, 1.0, g), "at {g}");
-        }
-        // Live: rows arrive 50 ms late, and a frame may land between a
-        // row's bands and its level. Each frame answers as the whole file.
-        let mut live = Signals::default();
-        let mut row = 0;
-        for f in 0..240 {
-            let g = f as f64 / 30.0;
-            while (row as f64) * 0.01 <= g - 0.05 {
-                let t = row as f64 * 0.01;
-                live.record_bank(
-                    audio::BAND,
-                    t,
-                    &[if t <= 1.0 { 0.8 } else { 0.0 }, 0.2, 0.0],
-                );
-                if f % 3 != 0 || (row as f64 + 1.0) * 0.01 <= g - 0.05 {
-                    live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
-                } else {
-                    // A frame between this row's bands and its level.
-                    let want = band_gains(&whole.clone(), 3, PEAKS, 4.0, 1.0, t);
-                    assert_eq!(
-                        band_gains(&live, 3, PEAKS, 4.0, 1.0, g),
-                        want,
-                        "frame {f}, row {t}"
-                    );
-                    live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
-                }
-                row += 1;
+        for hold in [0.0, 0.005, 1.5] {
+            let rule = PeakRule { hold, ..PEAKS };
+            let mut whole = Signals::default();
+            two_bands(&mut whole, 4.0, 8.0);
+            let mut times: Vec<f64> = (0..160).map(|k| k as f64 * 0.05 + 0.003).collect();
+            times.extend((0..160).rev().map(|k| k as f64 * 0.05));
+            for &g in &times {
+                let fresh = whole.clone();
+                let a = band_gains(&whole, 3, rule, 4.0, 1.0, g);
+                assert_eq!(a, band_gains(&fresh, 3, rule, 4.0, 1.0, g), "at {g}");
             }
-            let last = (row as f64 - 1.0) * 0.01;
-            let want = band_gains(&whole.clone(), 3, PEAKS, 4.0, 1.0, last);
-            assert_eq!(band_gains(&live, 3, PEAKS, 4.0, 1.0, g), want, "frame {f}");
+            // Live: rows arrive 50 ms late, and a frame may land between a
+            // row's bands and its level. Each frame answers as the whole file.
+            let mut live = Signals::default();
+            let mut row = 0;
+            for f in 0..240 {
+                let g = f as f64 / 30.0;
+                while (row as f64) * 0.01 <= g - 0.05 {
+                    let t = row as f64 * 0.01;
+                    live.record_bank(
+                        audio::BAND,
+                        t,
+                        &[if t <= 1.0 { 0.8 } else { 0.0 }, 0.2, 0.0],
+                    );
+                    if f % 3 != 0 || (row as f64 + 1.0) * 0.01 <= g - 0.05 {
+                        live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
+                    } else {
+                        // A frame between this row's bands and its level.
+                        let want = band_gains(&whole.clone(), 3, rule, 4.0, 1.0, t);
+                        assert_eq!(
+                            band_gains(&live, 3, rule, 4.0, 1.0, g),
+                            want,
+                            "frame {f}, row {t}"
+                        );
+                        live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
+                    }
+                    row += 1;
+                }
+                let last = (row as f64 - 1.0) * 0.01;
+                let want = band_gains(&whole.clone(), 3, rule, 4.0, 1.0, last);
+                assert_eq!(band_gains(&live, 3, rule, 4.0, 1.0, g), want, "frame {f}");
+            }
         }
     }
 }
