@@ -1,6 +1,6 @@
 # The `psanim` command
 
-```
+```text unchecked
 psanim <command> <program.ps> [options]
 ```
 

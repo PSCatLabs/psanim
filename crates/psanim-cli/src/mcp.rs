@@ -261,8 +261,12 @@ fn canonical_dir(raw: &str, what: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn parse_config(args: &[String]) -> Result<Config, String> {
-    let mut nums: HashMap<&str, u64> = HashMap::new();
+/// The server's options as given: the numbers, `--out-root` and each
+/// `--allow-read`, the directories not looked at yet.
+type Flags = (HashMap<&'static str, u64>, Option<String>, Vec<String>);
+
+fn parse_flags(args: &[String]) -> Result<Flags, String> {
+    let mut nums = HashMap::new();
     for o in NUM_OPTS {
         let var = env_name(o.flag);
         let v = match std::env::var(&var) {
@@ -300,6 +304,11 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
             },
         }
     }
+    Ok((nums, out_root_arg, allow))
+}
+
+fn parse_config(args: &[String]) -> Result<Config, String> {
+    let (nums, out_root_arg, allow) = parse_flags(args)?;
     let out_root = match out_root_arg {
         Some(raw) => Ok(canonical_dir(&raw, "--out-root")?),
         None => match std::env::current_dir().and_then(canonicalize) {
@@ -349,14 +358,31 @@ fn print(text: &str) {
     let _ = writeln!(out, "{text}");
 }
 
+/// What `--help` or `--version` among `args` prints, in place of serving.
+fn told(args: &[String]) -> Option<String> {
+    let has = |short, long| args.iter().any(|a| a == short || a == long);
+    if has("-h", "--help") {
+        Some(USAGE.to_string())
+    } else if has("-V", "--version") {
+        Some(format!("psanim-mcp {}", env!("CARGO_PKG_VERSION")))
+    } else {
+        None
+    }
+}
+
+/// Whether the server takes `args`, for the test of the docs' commands.
+#[cfg(test)]
+pub fn takes(args: &[String]) -> Result<(), String> {
+    match told(args) {
+        Some(_) => Ok(()),
+        None => parse_flags(args).map(|_| ()),
+    }
+}
+
 /// `psanim mcp [options]`.
 pub fn run(args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        print(USAGE);
-        return ExitCode::SUCCESS;
-    }
-    if args.iter().any(|a| a == "-V" || a == "--version") {
-        print(&format!("psanim-mcp {}", env!("CARGO_PKG_VERSION")));
+    if let Some(text) = told(args) {
+        print(&text);
         return ExitCode::SUCCESS;
     }
     let cfg = match parse_config(args) {
