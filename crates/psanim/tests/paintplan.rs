@@ -785,6 +785,31 @@ const SHOW: &str = "{ dup /Length get 100 mul round cvi =only ( ) print
     /Path get length =only ( ; ) print } forall";
 
 #[test]
+fn capture_counts_the_chords_it_measures_against_the_frame_budget() {
+    // 500 curves of 200 chords: a step for every 16 (#674, #824).
+    let steps = |curve: &str, max: u64| {
+        let src = format!(
+            "<< /Size [200 100] /Duration 1 /FPS 2 >> animation /pkink use
+             /scene {{ newpath 0 0 moveto 500 {{ {curve} curveto }} repeat capture pop }} def"
+        );
+        let mut opts = Options::default();
+        opts.budget.frame = psanim::Limits::none().with_max_steps(max);
+        let mut m = Movie::load(&src, &opts).unwrap();
+        m.render_frame(0)
+            .map(|_| ())
+            .map(|()| m.last_frame_steps())
+            .map_err(|e| e.limit)
+    };
+    let (dots, curves) = ("0 0 0 0 0 0", "0 900 900 -900 0 0");
+    let flat = steps(dots, 1_000_000).unwrap();
+    let took = steps(curves, 1_000_000).unwrap() - flat;
+    let work = 100_000 / 16;
+    assert!((work - 200..work + 200).contains(&took), "{took}");
+    assert!(steps(dots, flat + 1000).is_ok());
+    assert_eq!(steps(curves, flat + 1000), Err(Some("steps")));
+}
+
+#[test]
 fn capture_splits_the_path_into_measured_strokes() {
     for (path, want) in [
         // Two open strokes, and the trailing moveto, which marks nothing.
