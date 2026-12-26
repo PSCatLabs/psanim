@@ -693,7 +693,8 @@ Nothing published is deleted or replaced. Tags are never moved or deleted.
 
 These change repository settings. Steps 1 to 3 and 5 are the owner's
 (1081450 is `gh api users/jeromebanks --jq .id`); step 4 is applied by the
-`sdlcify` skill, which an agent may run.
+`sdlcify` skill, which an agent may run. All five are in place (read back
+on 26 December 2026); they are kept here for a repository set up anew.
 
 1. **The `release` environment**, with the owner as its required
    reviewer. Self-review is allowed (the owner may push the tag and
@@ -713,8 +714,8 @@ These change repository settings. Steps 1 to 3 and 5 are the owner's
    ```
 
 2. **Let the site deploy from release tags.** The `github-pages`
-   environment admits only `main` today, so a tag's deploy would be
-   refused. Add the tag rule (keep `main`, for a manual deploy from it):
+   environment admits only `main` until it has a tag rule, and refuses a
+   tag's deploy. Add the rule (keep `main`, for a manual deploy from it):
 
    ```sh
    gh api -X POST repos/PSCatLabs/psanim/environments/github-pages/deployment-branch-policies -f name='v*' -f type=tag
