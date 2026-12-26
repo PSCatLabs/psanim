@@ -260,10 +260,9 @@ pub fn unpremultiply_into(premul: &[u8], out: &mut Vec<u8>) {
 
 /// Whether this ffmpeg has the encoder `name`.
 fn has_encoder(name: &str) -> bool {
-    Command::new("ffmpeg")
+    tool("ffmpeg")
         .args(["-hide_banner", "-encoders"])
-        .stderr(Stdio::null())
-        .output()
+        .answer(QUIET, &crate::interrupt::caught)
         .is_ok_and(|o| {
             String::from_utf8_lossy(&o.stdout)
                 .lines()
@@ -296,10 +295,9 @@ impl AacCoder {
         if !sound || format.audio_codec() != Some("aac") {
             return AacCoder::TwoLoop;
         }
-        let help = Command::new("ffmpeg")
+        let help = tool("ffmpeg")
             .args(["-hide_banner", "-h", "encoder=aac"])
-            .stderr(Stdio::null())
-            .output();
+            .answer(QUIET, &crate::interrupt::caught);
         match help {
             Ok(o) => AacCoder::from_help(&String::from_utf8_lossy(&o.stdout)),
             Err(_) => AacCoder::TwoLoop,
@@ -322,10 +320,10 @@ impl AacCoder {
 
 /// The version ffmpeg gives itself (`9.1`, `N-125000-g...`), for a message.
 fn ffmpeg_version() -> String {
-    Command::new("ffmpeg")
+    // For a message, which an ffmpeg that hangs does not hold up for long.
+    tool("ffmpeg")
         .arg("-version")
-        .stderr(Stdio::null())
-        .output()
+        .answer(Duration::from_secs(10), &|| false)
         .ok()
         .and_then(|o| {
             let said = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -365,7 +363,7 @@ impl Soundtrack {
     /// file holds no audio it can read (the caller's mistake);
     /// `Err(Err(..))` when ffprobe itself cannot run (the machine's).
     pub fn probe(path: &Path, stopped: &dyn Fn() -> bool) -> Result<f64, Result<String, String>> {
-        let out = Command::new("ffprobe")
+        let out = tool("ffprobe")
             .args(["-v", "error", "-select_streams", "a:0"])
             .args([
                 "-show_entries",
@@ -373,7 +371,7 @@ impl Soundtrack {
             ])
             .args(["-of", "json"])
             .arg(path)
-            .output()
+            .answer(QUIET, stopped)
             .map_err(|e| {
                 Err(format!(
                     "--audio needs ffprobe (installed with ffmpeg): {e}"
@@ -419,7 +417,7 @@ impl Soundtrack {
             true
         })
         .map_err(|e| {
-            if stopped() {
+            if stopped() || is_stuck(&e) {
                 Err(e)
             } else {
                 Ok(format!(
@@ -466,11 +464,6 @@ impl Soundtrack {
         f + "[a]"
     }
 
-    /// How many channels the file's first audio stream has, from `ffprobe`.
-    fn channels(&self) -> Option<u32> {
-        channels_of(&self.path)
-    }
-
     /// The soundtrack as it is muxed (lined up, padded, cut and faded as
     /// [`Soundtrack::filter`] has it), decoded to interleaved stereo at
     /// `rate`: what `render` mixes a movie's sounds over (#475). It is
@@ -487,14 +480,19 @@ impl Soundtrack {
         take: &mut crate::mix::Sink,
     ) -> Result<(), String> {
         let mut chain = self.filter_on(0);
-        if self.channels() == Some(1) {
+        if channels_of(&self.path, stopped)? == Some(1) {
             // A mono file on both sides at its own level, as a player plays
             // the mono track muxed without sounds: ffmpeg's own upmix would
             // put it 3 dB down on each.
             chain.truncate(chain.len() - "[a]".len());
             chain += ",pan=stereo|c0=c0|c1=c0[a]";
         }
-        let mut cmd = Command::new("ffmpeg");
+        // Nothing comes while ffmpeg skips into the file, so the skipped
+        // sound's own length is allowed for it: no machine that can play
+        // the file is as slow as that.
+        let skipped = (self.start - self.offset).clamp(0.0, 1e7);
+        let limit = quiet() + Duration::from_secs_f64(skipped);
+        let mut cmd = tool("ffmpeg");
         cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
             .arg(&self.path)
             .args(["-filter_complex", &chain, "-map", "[a]"])
@@ -502,7 +500,7 @@ impl Soundtrack {
         let interrupted = || "interrupted while ffmpeg read the soundtrack".to_string();
         let mut refused = None;
         let (mut held, mut block) = (Vec::new(), Vec::new());
-        let ran = run_streaming(&mut cmd, stopped, &mut |bytes| {
+        let ran = run_streaming(&mut cmd, limit, stopped, &mut |bytes| {
             // A pipe is read in any lengths: a part of a sample waits.
             held.extend_from_slice(bytes);
             let whole = held.as_chunks::<4>().0;
@@ -511,13 +509,21 @@ impl Soundtrack {
             block.extend(whole.iter().map(|b| f32::from_le_bytes(*b)));
             held.drain(..used);
             refused = take(&block).err();
-            refused.is_none()
+            if refused.is_none() {
+                Heard::New
+            } else {
+                Heard::Enough
+            }
         })
         .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", self.path.display()))?;
         if let Some(e) = refused {
             return Err(e);
         }
-        let (status, said) = ran.ok_or_else(interrupted)?;
+        let (status, said) = match ran {
+            Ending::Exited(status, said) => (status, said),
+            Ending::Stopped => return Err(interrupted()),
+            Ending::Stuck => return Err(stuck_reading(&self.path)),
+        };
         // An ffmpeg the terminal's Ctrl-C reached too may have ended early
         // with what it had: never mixed as the whole soundtrack.
         if stopped() {
@@ -534,17 +540,28 @@ impl Soundtrack {
     }
 }
 
-/// How many channels a file's first audio stream has, from `ffprobe`.
-fn channels_of(path: &Path) -> Option<u32> {
-    let out = Command::new("ffprobe")
+/// How many channels a file's first audio stream has, from `ffprobe`: none
+/// when it does not say. An error when ffprobe hangs, or `stopped` is up.
+fn channels_of(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Option<u32>, String> {
+    let out = tool("ffprobe")
         .args(["-v", "error", "-select_streams", "a:0"])
         .args(["-show_entries", "stream=channels", "-of", "csv=p=0"])
         .arg(path)
-        .output()
-        .ok()?;
-    first_record(&String::from_utf8_lossy(&out.stdout))
-        .parse()
-        .ok()
+        .answer(QUIET, stopped);
+    match out {
+        Ok(out) => Ok(first_record(&String::from_utf8_lossy(&out.stdout))
+            .parse()
+            .ok()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// [`channels_of`] a file ffmpeg can read as a sound: 1 to 64.
+fn sound_channels(path: &Path, stopped: &dyn Fn() -> bool) -> Result<u32, String> {
+    channels_of(path, stopped)?
+        .filter(|c| (1..=64).contains(c))
+        .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))
 }
 
 /// The first stream's record in ffprobe's `-of csv=p=0` output. A
@@ -561,11 +578,8 @@ pub fn first_record(text: &str) -> &str {
 /// audio stream of 1 to 64 channels in it, what [`decode_mono`] needs
 /// first. Checked before a render's first frame for the files only a
 /// step's `sound` may name, which are decoded once the frames are done.
-pub fn probe_mono(path: &Path) -> Result<(), String> {
-    channels_of(path)
-        .filter(|c| (1..=64).contains(c))
-        .map(|_| ())
-        .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))
+pub fn probe_mono(path: &Path, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+    sound_channels(path, stopped).map(|_| ())
 }
 
 /// A sound file of a sound map (#194) decoded to mono at `rate`: the mean
@@ -577,9 +591,7 @@ pub fn decode_mono(
     max_seconds: f64,
     stopped: &dyn Fn() -> bool,
 ) -> Result<Vec<f32>, String> {
-    let channels = channels_of(path)
-        .filter(|c| (1..=64).contains(c))
-        .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))?;
+    let channels = sound_channels(path, stopped)?;
     let mut samples = Vec::new();
     decode_blocks(path, channels, rate, max_seconds, stopped, &mut |block| {
         samples.extend_from_slice(block);
@@ -602,7 +614,7 @@ pub fn decode_blocks(
     stopped: &dyn Fn() -> bool,
     take: &mut dyn FnMut(&[f32]) -> bool,
 ) -> Result<(), String> {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = tool("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(path)
         .args(["-map", "0:a:0", "-af", "asetpts=PTS-STARTPTS"])
@@ -613,7 +625,7 @@ pub fn decode_blocks(
     let frame = 4 * channels as usize;
     // A pipe is read in any lengths: what it has of the next frame waits.
     let (mut held, mut block) = (Vec::new(), Vec::new());
-    let (status, said) = run_streaming(&mut cmd, stopped, &mut |bytes| {
+    let ran = run_streaming(&mut cmd, quiet(), stopped, &mut |bytes| {
         held.extend_from_slice(bytes);
         let whole = held.len() - held.len() % frame;
         block.clear();
@@ -623,10 +635,18 @@ pub fn decode_blocks(
             (sum / f64::from(channels)) as f32
         }));
         held.drain(..whole);
-        take(&block)
+        if take(&block) {
+            Heard::New
+        } else {
+            Heard::Enough
+        }
     })
-    .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", path.display()))?
-    .ok_or_else(interrupted)?;
+    .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", path.display()))?;
+    let (status, said) = match ran {
+        Ending::Exited(status, said) => (status, said),
+        Ending::Stopped => return Err(interrupted()),
+        Ending::Stuck => return Err(stuck_reading(path)),
+    };
     if stopped() {
         return Err(interrupted());
     }
@@ -640,33 +660,191 @@ pub fn decode_blocks(
     Ok(())
 }
 
-/// How a process ended, and all it wrote to stdout and to stderr.
-pub(crate) type Ran = (ExitStatus, Vec<u8>, Vec<u8>);
+/// How long an ffmpeg or ffprobe that psanim waits for may give no sign of
+/// getting on before it is stopped (#826): five minutes, as an encoder has
+/// ([`STALLED`]).
+pub(crate) const QUIET: Duration = Duration::from_secs(300);
 
-/// [`run_streaming`], keeping all `cmd` writes to stdout.
-pub(crate) fn run_stoppable(
-    cmd: &mut Command,
-    stopped: &dyn Fn() -> bool,
-) -> std::io::Result<Option<Ran>> {
-    let mut out = Vec::new();
-    let ran = run_streaming(cmd, stopped, &mut |bytes| {
-        out.extend_from_slice(bytes);
-        true
-    })?;
-    Ok(ran.map(|(status, err)| (status, out, err)))
+/// The most one look at a process adds to how long it has been quiet:
+/// psanim suspended, or kept from running by a busy machine, is not a
+/// process that hangs.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// How long psanim has waited for a process with nothing new from it. Only
+/// the waiting counts, not what psanim does with what came.
+struct Quiet {
+    waited: Duration,
+    since: Instant,
+}
+
+impl Quiet {
+    fn new() -> Quiet {
+        Quiet {
+            waited: Duration::ZERO,
+            since: Instant::now(),
+        }
+    }
+
+    /// The wait up to `now` counts, up to [`LOOK`] of it.
+    fn wait(&mut self, now: Instant) {
+        self.waited += now.saturating_duration_since(self.since).min(LOOK);
+        self.since = now;
+    }
+}
+
+/// `ffmpeg` or `ffprobe` as found on PATH; in a test that says so
+/// (`tests::StandIn`), a stand-in's.
+pub(crate) fn tool(name: &str) -> Command {
+    #[cfg(test)]
+    if let Some(cmd) = tests::StandIn::tool(name) {
+        return cmd;
+    }
+    Command::new(name)
+}
+
+/// [`QUIET`]; in a test with a stand-in, its shorter one.
+pub(crate) fn quiet() -> Duration {
+    #[cfg(test)]
+    if let Some(limit) = tests::StandIn::limit() {
+        return limit;
+    }
+    QUIET
+}
+
+/// What came of a part of a process's output.
+pub(crate) enum Heard {
+    /// It got on.
+    New,
+    /// It says what it said before.
+    Same,
+    /// No more is wanted: stop it.
+    Enough,
+}
+
+/// How a process that was waited for ended.
+pub(crate) enum Ending {
+    /// By itself: its status, and the last it wrote to stderr.
+    Exited(ExitStatus, Vec<u8>),
+    /// Killed: `stopped` came up, or what it gave was refused.
+    Stopped,
+    /// Killed: nothing new came of it for as long as it is given.
+    Stuck,
+}
+
+/// What ffmpeg's `-progress pipe:1` reports say of how far it is: the
+/// sound's time and the bytes written. The speed and the rate change in a
+/// stuck ffmpeg's reports too.
+#[derive(Default)]
+pub(crate) struct Reports {
+    line: Vec<u8>,
+    at: [Vec<u8>; 2],
+}
+
+impl Reports {
+    /// Read more of them.
+    pub(crate) fn read(&mut self, bytes: &[u8]) -> Heard {
+        let mut heard = Heard::Same;
+        for &b in bytes {
+            if b != b'\n' {
+                self.line.push(b);
+                continue;
+            }
+            let line = std::mem::take(&mut self.line);
+            for (key, at) in [&b"out_time_us="[..], b"total_size="]
+                .iter()
+                .zip(&mut self.at)
+            {
+                if line.starts_with(key) && *at != line {
+                    at.clone_from(&line);
+                    heard = Heard::New;
+                }
+            }
+        }
+        heard
+    }
+}
+
+const STUCK_WORDS: &str = "stopped making progress";
+
+/// What is said of an ffmpeg stopped while `it` did something, such as
+/// `it measured the loudness of the film`.
+pub(crate) fn stuck_error(it: &str) -> String {
+    format!(
+        "ffmpeg {} {STUCK_WORDS} while {it}, and was stopped: it went on running for minutes \
+         with nothing to show for it. Try another version of ffmpeg",
+        ffmpeg_version()
+    )
+}
+
+fn stuck_reading(path: &Path) -> String {
+    stuck_error(&format!("it read {}", path.display())) + ", or convert the file"
+}
+
+/// Whether an error is one of an ffmpeg or ffprobe that was stopped for
+/// hanging: the machine's fault, not the file's.
+pub(crate) fn is_stuck(e: &str) -> bool {
+    e.contains(STUCK_WORDS)
+}
+
+/// A question to ffmpeg or ffprobe.
+pub(crate) trait Answer {
+    /// What `Command::output` gives; an error, and the process gone, when it
+    /// has not ended after `limit`, or `stopped` comes up. The last argument is
+    /// what the question is about.
+    fn answer(
+        &mut self,
+        limit: Duration,
+        stopped: &dyn Fn() -> bool,
+    ) -> std::io::Result<std::process::Output>;
+}
+
+impl Answer for Command {
+    fn answer(
+        &mut self,
+        limit: Duration,
+        stopped: &dyn Fn() -> bool,
+    ) -> std::io::Result<std::process::Output> {
+        let mut stdout = Vec::new();
+        #[cfg(test)]
+        let limit = tests::StandIn::answers().map_or(limit, |l| l.min(limit));
+        let ran = run_streaming(self, limit, stopped, &mut |bytes| {
+            stdout.extend_from_slice(bytes);
+            // The limit is for the whole answer: one that never ends is none.
+            Heard::Same
+        })?;
+        let program = Path::new(self.get_program())
+            .file_name()
+            .unwrap_or_default()
+            .display();
+        let about = self.get_args().last().unwrap_or_default().display();
+        match ran {
+            Ending::Exited(status, stderr) => Ok(std::process::Output {
+                status,
+                stdout,
+                stderr,
+            }),
+            Ending::Stopped => Err(std::io::Error::other(format!(
+                "interrupted while {program} was asked about {about}"
+            ))),
+            Ending::Stuck => Err(std::io::Error::other(format!(
+                "{program} {STUCK_WORDS} while it was asked about {about}, and was stopped: \
+                 no answer came for minutes"
+            ))),
+        }
+    }
 }
 
 /// Run `cmd` with no stdin, giving what it writes to stdout to `take` as
-/// it comes, and poll `stopped` while it runs: once that is up, or `take`
-/// says no (false), kill it (on Windows with what it started, through its
-/// Job Object) and return `Ok(None)`; else how it ended, and the last it
-/// wrote to stderr. A `cmd` faster than `take` waits for it, so little is
-/// held here.
+/// it comes, and poll `stopped` while it runs: once that is up, `take` has
+/// enough, or `limit` was waited with nothing new from it, kill it (on
+/// Windows with what it started, through its Job Object). A `cmd` faster
+/// than `take` waits for it, so little is held here.
 pub(crate) fn run_streaming(
     cmd: &mut Command,
+    limit: Duration,
     stopped: &dyn Fn() -> bool,
-    take: &mut dyn FnMut(&[u8]) -> bool,
-) -> std::io::Result<Option<(ExitStatus, Vec<u8>)>> {
+    take: &mut dyn FnMut(&[u8]) -> Heard,
+) -> std::io::Result<Ending> {
     #[cfg(windows)]
     crate::group::prepare_job(cmd);
     let mut child = cmd
@@ -698,16 +876,29 @@ pub(crate) fn run_streaming(
         kept
     });
     let mut open = true;
+    let mut quiet = Quiet::new();
     loop {
-        let mut go = !stopped();
-        if go && open {
-            match block.recv_timeout(TICK) {
-                Ok(bytes) => go = take(&bytes),
+        let mut end = stopped().then_some(Ending::Stopped);
+        if end.is_none() && open {
+            let got = block.recv_timeout(TICK);
+            quiet.wait(Instant::now());
+            match got {
+                Ok(bytes) => match take(&bytes) {
+                    Heard::New => quiet = Quiet::new(),
+                    Heard::Same => quiet.since = Instant::now(),
+                    Heard::Enough => end = Some(Ending::Stopped),
+                },
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => open = false,
+                Err(RecvTimeoutError::Disconnected) => {
+                    open = false;
+                    quiet = Quiet::new();
+                }
             }
         }
-        if !go {
+        if end.is_none() && quiet.waited >= limit {
+            end = Some(Ending::Stuck);
+        }
+        if let Some(end) = end {
             #[cfg(windows)]
             if let Some(job) = &job {
                 job.terminate();
@@ -716,13 +907,14 @@ pub(crate) fn run_streaming(
             let _ = child.wait();
             // The readers end when the pipes close; not waited for, in case
             // something ffmpeg started still holds one.
-            return Ok(None);
+            return Ok(end);
         }
         if !open {
             if let Some(status) = child.try_wait()? {
-                return Ok(Some((status, err.join().unwrap_or_default())));
+                return Ok(Ending::Exited(status, err.join().unwrap_or_default()));
             }
             std::thread::sleep(TICK);
+            quiet.wait(Instant::now());
         }
     }
 }
@@ -740,13 +932,19 @@ fn read(r: &mut impl std::io::Read, b: &mut [u8]) -> std::io::Result<usize> {
     }
 }
 
-pub fn ffmpeg_available() -> bool {
-    Command::new("ffmpeg")
+/// Why ffmpeg cannot write a video here, if it cannot.
+fn ffmpeg_missing() -> Option<String> {
+    let version = tool("ffmpeg")
         .arg("-version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .answer(QUIET, &crate::interrupt::caught);
+    match version {
+        Ok(o) if o.status.success() => None,
+        Err(e) if is_stuck(&e.to_string()) => Some(e.to_string()),
+        _ => Some(
+            "ffmpeg was not found on PATH; install it to write video, or give a directory name to write a PNG sequence"
+                .into(),
+        ),
+    }
 }
 
 /// The frames an encoder takes: opaque RGBA of this size, at this rate.
@@ -1054,11 +1252,8 @@ impl Encoder {
                 count: 0,
             });
         }
-        if !ffmpeg_available() {
-            return Err(
-                "ffmpeg was not found on PATH; install it to write video, or give a directory name to write a PNG sequence"
-                    .into(),
-            );
+        if let Some(why) = ffmpeg_missing() {
+            return Err(why);
         }
         if let Some(encoder) = format.needs_encoder()
             && !has_encoder(encoder)
@@ -1634,8 +1829,10 @@ mod tests {
     #[test]
     fn a_decode_ends_on_ctrl_c() {
         let started = Instant::now();
-        let got = run_stoppable(&mut deaf_encoder(), &*stop_after(300)).unwrap();
-        assert!(got.is_none());
+        let got = run_streaming(&mut deaf_encoder(), QUIET, &*stop_after(300), &mut |_| {
+            Heard::New
+        });
+        assert!(matches!(got.unwrap(), Ending::Stopped));
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "{:?}",
@@ -1650,9 +1847,278 @@ mod tests {
             c.arg("said");
             c
         };
-        let (status, out, _) = run_stoppable(&mut echo, &|| false).unwrap().unwrap();
-        assert!(status.success());
-        assert_eq!(String::from_utf8_lossy(&out).trim(), "said");
+        let said = echo.answer(QUIET, &|| false).unwrap();
+        assert!(said.status.success());
+        assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "said");
+    }
+
+    /// The same process with nobody to stop it is stopped once it was quiet
+    /// for as long as it is given (#826), though it says the same again and
+    /// again.
+    #[test]
+    fn a_process_that_hangs_is_stopped() {
+        let limit = Duration::from_millis(300);
+        for mut cmd in [deaf_encoder(), stuck_encoder()] {
+            let started = Instant::now();
+            let mut reports = Reports::default();
+            let got = run_streaming(&mut cmd, limit, &|| false, &mut |b| reports.read(b)).unwrap();
+            assert!(matches!(got, Ending::Stuck));
+            let took = started.elapsed();
+            assert!(took >= limit && took < Duration::from_secs(20), "{took:?}");
+        }
+    }
+
+    /// Only waiting counts, and no look at the process for more than a
+    /// second: a psanim suspended for an hour, or held up by a busy
+    /// machine, does not take ffmpeg for stuck.
+    #[test]
+    fn a_suspended_psanim_does_not_count_the_time() {
+        let mut quiet = Quiet::new();
+        let mut now = quiet.since;
+        for _ in 0..100 {
+            now += TICK;
+            quiet.wait(now);
+        }
+        assert_eq!(quiet.waited, 100 * TICK);
+        now += Duration::from_secs(3600);
+        quiet.wait(now);
+        assert_eq!(quiet.waited, 100 * TICK + LOOK);
+    }
+
+    /// Reports in any pieces; only the sound's time and the bytes count.
+    #[test]
+    fn progress_reports_that_say_the_same_are_no_progress() {
+        let mut r = Reports::default();
+        let mut new = |text: &str| matches!(r.read(text.as_bytes()), Heard::New);
+        assert!(new("out_time_us=N/A\ntotal_size=N/A\nprogress=continue\n"));
+        assert!(!new("speed=2x\nout_time_us=N/A\ntotal_size=N/A\nout_ti"));
+        assert!(new("me_us=5\n"));
+        assert!(!new("out_time_us=5\nspeed=1x\nprogress=continue\n"));
+        assert!(new("total_size=8\n"));
+    }
+
+    thread_local! {
+        static STAND_IN: std::cell::RefCell<Option<(PathBuf, [Duration; 2])>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Shell scripts in place of ffmpeg and ffprobe, and a limit shorter
+    /// than [`QUIET`], for what this thread runs until it is dropped.
+    pub(super) struct StandIn(PathBuf);
+
+    impl StandIn {
+        /// `ffprobe` answers that a file has one channel, and a short
+        /// question has a minute, for a busy machine; unless `ffmpeg`, the
+        /// script, is for both, and `limit` with it.
+        #[cfg(unix)]
+        fn new(name: &str, limit: f64, ffmpeg: &str, both: bool) -> StandIn {
+            let dir =
+                std::env::temp_dir().join(format!("psanim-standin-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            // The error of a run that hangs asks for the version.
+            let version = if both {
+                ""
+            } else {
+                "[ \"$*\" = -version ] && exit\n"
+            };
+            std::fs::write(dir.join("ffmpeg"), format!("{version}{ffmpeg}")).unwrap();
+            let probe = if both { ffmpeg } else { "echo 1\n" };
+            std::fs::write(dir.join("ffprobe"), probe).unwrap();
+            let answers = if both { limit } else { 60.0 };
+            let limits = [limit, answers].map(Duration::from_secs_f64);
+            STAND_IN.set(Some((dir.clone(), limits)));
+            StandIn(dir)
+        }
+
+        pub(super) fn tool(name: &str) -> Option<Command> {
+            STAND_IN.with_borrow(|s| {
+                s.as_ref().map(|(dir, _)| {
+                    // Run by `sh`, not by itself: Linux runs no file that
+                    // another thread's new process still holds open.
+                    let mut c = Command::new("sh");
+                    c.arg(dir.join(name));
+                    c
+                })
+            })
+        }
+
+        pub(super) fn limit() -> Option<Duration> {
+            STAND_IN.with_borrow(|s| s.as_ref().map(|s| s.1[0]))
+        }
+
+        /// The limit for a short question.
+        pub(super) fn answers() -> Option<Duration> {
+            STAND_IN.with_borrow(|s| s.as_ref().map(|s| s.1[1]))
+        }
+    }
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            STAND_IN.set(None);
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The soundtrack `song.mp3`, ten seconds of it under a film of two,
+    /// `skip` seconds in.
+    #[cfg(unix)]
+    fn song(skip: f64) -> Soundtrack {
+        Soundtrack {
+            path: "song.mp3".into(),
+            offset: -skip,
+            start: 0.0,
+            seconds: 2.0,
+            source_seconds: 10.0,
+            gain_db: 0.0,
+            credit: Default::default(),
+        }
+    }
+
+    /// Every ffmpeg a render waits for is stopped when it hangs, and the
+    /// error names the file or the pass (#826).
+    #[cfg(unix)]
+    #[test]
+    fn each_ffmpeg_that_hangs_is_stopped_and_named() {
+        use crate::loudness::{measure_file, normalize};
+        let never = || false;
+        let file = Path::new("hit.wav");
+        let hang = "exec sleep 60\n";
+        // It gave some of the sound, then no more.
+        let half = "printf 'abcdefgh'; exec sleep 60\n";
+        // The main loop goes on reporting; the work does not.
+        let same = "while :; do echo out_time_us=8; echo speed=1x; echo progress=continue; sleep 0.05; done\n";
+        type Run<'a> = &'a dyn Fn() -> Option<String>;
+        let decode: Run = &|| decode_mono(file, 48_000, 10.0, &never).err();
+        let sound: Run = &|| song(0.0).stream(48_000, &never, &mut |_| Ok(())).err();
+        let film: Run = &|| measure_file(file, &never).err();
+        let mix: Run = &|| normalize(4, &mut |sink| sink(&[0.5; 8]), -14.0, &never).err();
+        for (name, script, run, says) in [
+            ("decode", hang, decode, "it read hit.wav"),
+            ("decode-half", half, decode, "it read hit.wav"),
+            ("sound", hang, sound, "it read song.mp3"),
+            ("film", hang, film, "it measured the loudness of the film"),
+            (
+                "film-same",
+                same,
+                film,
+                "it measured the loudness of the film",
+            ),
+            ("mix", hang, mix, "it measured the loudness of the mix"),
+        ] {
+            let _in = StandIn::new(name, 0.4, script, false);
+            let started = Instant::now();
+            let e = run().unwrap_or_else(|| panic!("{name}: no error"));
+            assert!(e.contains(says) && is_stuck(&e), "{name}: {e}");
+            assert!(started.elapsed() < Duration::from_secs(30), "{name}");
+        }
+        // The pass after the measurement, and an ffprobe that hangs.
+        let measured = "case \"$*\" in *measured_I*) exec sleep 60;; esac\n\
+            echo '{\"input_i\":\"-20\",\"input_tp\":\"-3\",\"input_lra\":\"1\",\"input_thresh\":\"-30\",\"target_offset\":\"0\"}' >&2\n";
+        let standin = StandIn::new("pass", 3.0, measured, false);
+        let e = mix().unwrap();
+        assert!(
+            e.contains("it brought the mix to the loudness asked for"),
+            "{e}"
+        );
+        drop(standin);
+        let _in = StandIn::new("probe", 0.4, hang, true);
+        for e in [
+            decode().unwrap(),
+            probe_mono(file, &never).unwrap_err(),
+            Soundtrack::probe(file, &never).unwrap_err().unwrap_err(),
+            ffmpeg_missing().unwrap().replace("-version", "hit.wav"),
+        ] {
+            assert!(e.contains("asked about hit.wav") && is_stuck(&e), "{e}");
+        }
+    }
+
+    /// Such an end is the machine's fault (exit 3), not that of the sound map
+    /// or the movie, and no video is left (#826).
+    #[cfg(unix)]
+    #[test]
+    fn a_render_whose_ffmpeg_hangs_fails_as_the_machines_fault() {
+        let dir = std::env::temp_dir().join(format!("psanim-hangs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, text: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, text).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        file("hit.wav", "");
+        let map = file("map.json", r#"{"hit": "hit.wav"}"#);
+        let cued = file(
+            "cued.ps",
+            "<< /Size [64 48] /Duration 1 /FPS 10 /Cues [ [ 0.5 /hit ] ] >> animation\n/scene { } def\n",
+        );
+        // Only a step may name the file: it is probed, not read.
+        let stepped = file(
+            "stepped.ps",
+            "<< /Size [64 48] /Duration 1 /FPS 10 >> animation\n/setup { } def /step { } def /scene { } def\n",
+        );
+        let out = dir.join("film.mp4").to_string_lossy().into_owned();
+        // It says its version and its encoders, and hangs when it is to read.
+        let reads = "case \"$*\" in *f32le*) exec sleep 60;; esac; echo ' V libx264 '\n";
+        for (movie, script, both, says) in [
+            (&cued, reads, false, "it read"),
+            (
+                &stepped,
+                "case \"$*\" in *-select_streams*) exec sleep 60;; esac; echo ' V libx264 '\n",
+                true,
+                "asked about",
+            ),
+        ] {
+            // Long enough for the questions that are answered.
+            let limit = if both { 5.0 } else { 0.5 };
+            let _in = StandIn::new("render", limit, script, both);
+            let args = [movie.as_str(), "--sounds", &map, "-q", "-o", &out].map(String::from);
+            let fail = crate::cmd_render(&args).expect_err("it fails");
+            let (code, body) = crate::failure(&fail);
+            let e = body["error"]["message"].as_str().unwrap();
+            assert!(e.contains(says) && is_stuck(e), "{movie}: {e}");
+            assert_eq!(code, 3, "{movie}: {e}");
+            assert!(!Path::new(&out).exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An ffmpeg that is slow is left to finish, however long it takes in
+    /// all: sound that comes a little at a time, reports that move, and a
+    /// silence while it skips into the file.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_ffmpeg_is_waited_for() {
+        let never = || false;
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let bit = "for i in 1 2 3 4 5 6 7 8 9; do printf 'abcdefgh'; sleep 0.5; done\n";
+                let _in = StandIn::new("slow", 3.0, bit, false);
+                let started = Instant::now();
+                let x = decode_mono(Path::new("hit.wav"), 48_000, 10.0, &never).unwrap();
+                assert_eq!(x.len(), 18);
+                assert!(started.elapsed() > Duration::from_secs(3));
+            });
+            s.spawn(|| {
+                let bit = "for i in 1 2 3 4 5 6 7 8 9; do echo out_time_us=$i; echo progress=continue; sleep 0.5; done\n\
+                    echo 'Summary: ' >&2; echo '    I: -18.2 LUFS' >&2\n";
+                let _in = StandIn::new("slow-reports", 3.0, bit, false);
+                let m = crate::loudness::measure_file(Path::new("film.mp4"), &never).unwrap();
+                assert_eq!(m.integrated, Some(-18.2));
+            });
+            s.spawn(|| {
+                let bit = "sleep 3; printf 'abcdefgh'\n";
+                let _in = StandIn::new("slow-skip", 1.5, bit, false);
+                let mut n = 0;
+                let count = &mut |x: &[f32]| {
+                    n += x.len();
+                    Ok(())
+                };
+                song(8.0).stream(48_000, &never, count).unwrap();
+                assert_eq!(n, 2);
+                // With nothing to skip, that is too long.
+                let e = song(0.0).stream(48_000, &never, &mut |_| Ok(()));
+                assert!(is_stuck(&e.unwrap_err()));
+            });
+        });
     }
 
     /// A frame's write that the encoder never takes ends soon after the

@@ -407,7 +407,8 @@ impl Mix {
             if stopped() {
                 return Err("interrupted while ffprobe read the --sounds map's files".into());
             }
-            crate::encode::probe_mono(&e.file).map_err(|m| format!("--sounds /{name}: {m}"))?;
+            crate::encode::probe_mono(&e.file, stopped)
+                .map_err(|m| format!("--sounds /{name}: {m}"))?;
         }
         Ok(())
     }

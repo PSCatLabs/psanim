@@ -14,12 +14,13 @@
 } bind def
 % font .fontunit -> u     the unit its face is drawn in, as a part of the size:
 %   0.001, but a Type 3 face may have a grid of its own (Phosphor's is 1/16).
-%   A scaled font does not say, so ask the face registered under its name
+%   A scaled font does not say, so ask the face registered under its name.
+%   A face turned on its side has nothing in the entry read here: 0.001
 /.fontunit {
   dup /FontType known { dup /FontType get 3 eq } { false } ifelse
   1 index /FontName known and {
     /FontName get FontDirectory exch 2 copy known
-      { get /FontMatrix get 0 get } { pop pop 0.001 } ifelse
+      { get /FontMatrix get 0 get dup 0 eq { pop 0.001 } if } { pop pop 0.001 } ifelse
   } { pop 0.001 } ifelse
 } bind def
 % (str) showright -      show ending at the current point

@@ -21,11 +21,10 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::encode::run_stoppable;
+use crate::encode::{Ending, Reports, quiet, run_streaming, stuck_error, tool};
 use crate::mix::{Feed, RATE, Sink, f32le, wav_f32_head};
 
 /// The highest true peak a normalized film may have, in dBTP: the
@@ -153,15 +152,22 @@ const PART: usize = 1 << 16;
 
 const INTERRUPTED: &str = "interrupted while the sound's loudness was measured";
 
-/// Run ffmpeg with `args`, at the log level its filters' reports need:
-/// what it said.
-fn ffmpeg(args: &[&str], stopped: &dyn Fn() -> bool) -> Result<String, String> {
-    let mut cmd = Command::new("ffmpeg");
+/// Run ffmpeg with `args` for the pass `pass` (`it measured ...`), at the
+/// log level its filters' reports need: what it said. It is followed by its
+/// progress reports, and stopped when they show none for minutes (#826).
+fn ffmpeg(pass: &str, args: &[&str], stopped: &dyn Fn() -> bool) -> Result<String, String> {
+    let mut cmd = tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostats", "-loglevel", "info"])
+        .args(["-progress", "pipe:1"])
         .args(args);
-    let (status, _, err) = run_stoppable(&mut cmd, stopped)
-        .map_err(|e| format!("cannot start ffmpeg to measure loudness: {e}"))?
-        .ok_or(INTERRUPTED)?;
+    let mut reports = Reports::default();
+    let ran = run_streaming(&mut cmd, quiet(), stopped, &mut |b| reports.read(b))
+        .map_err(|e| format!("cannot start ffmpeg to measure loudness: {e}"))?;
+    let (status, err) = match ran {
+        Ending::Exited(status, err) => (status, err),
+        Ending::Stopped => return Err(INTERRUPTED.into()),
+        Ending::Stuck => return Err(stuck_error(pass)),
+    };
     if stopped() {
         return Err(INTERRUPTED.into());
     }
@@ -248,6 +254,7 @@ pub fn normalize(
     let input = wav.arg();
     let measure = |aim: f64| -> Result<Value, String> {
         let said = ffmpeg(
+            "it measured the loudness of the mix",
             &["-i", &input, "-af", &filter(aim, None), "-f", "null", "-"],
             stopped,
         )?;
@@ -285,6 +292,7 @@ pub fn normalize(
         let (out, made) = Temp::new("f32le")?;
         drop(made);
         let said = ffmpeg(
+            "it brought the mix to the loudness asked for",
             &[
                 "-y",
                 "-i",
@@ -352,6 +360,7 @@ pub fn normalize(
 pub fn measure_file(path: &Path, stopped: &dyn Fn() -> bool) -> Result<Measured, String> {
     let file = path.to_string_lossy().into_owned();
     let said = ffmpeg(
+        "it measured the loudness of the film",
         &[
             "-i",
             &file,

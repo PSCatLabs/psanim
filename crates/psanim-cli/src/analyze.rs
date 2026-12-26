@@ -43,10 +43,10 @@ use std::fmt::Write as _;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::SystemTime;
 
 use crate::cache;
+use crate::encode::{Answer, QUIET, is_stuck, tool};
 use psanim::Signals;
 use psanim::audio;
 use sha2::{Digest, Sha256};
@@ -404,16 +404,21 @@ pub fn read_wav(from: &mut (impl Read + Seek), len: u64) -> Result<Option<Wav>, 
 /// The sample rate and channels of a file's first audio stream, from
 /// ffprobe.
 fn probe(path: &Path) -> Result<(u32, u32), Failure> {
-    let out = Command::new("ffprobe")
+    let out = tool("ffprobe")
         .args(["-v", "error", "-select_streams", "a:0"])
         .args(["-show_entries", "stream=sample_rate,channels", "-of", "csv=p=0"])
         .arg(path)
-        .output()
+        .answer(QUIET, &crate::interrupt::caught)
         .map_err(|e| {
-            Failure::Machine(format!(
-                "{} is not a WAV file psanim reads itself, and ffprobe (installed with ffmpeg) cannot run: {e}",
-                path.display()
-            ))
+            let e = e.to_string();
+            Failure::Machine(if is_stuck(&e) {
+                e
+            } else {
+                format!(
+                    "{} is not a WAV file psanim reads itself, and ffprobe (installed with ffmpeg) cannot run: {e}",
+                    path.display()
+                )
+            })
         })?;
     let text = String::from_utf8_lossy(&out.stdout);
     let mut it = crate::encode::first_record(&text)
@@ -467,7 +472,7 @@ impl SoundFile {
         // No cut: 10 million seconds is longer than any file.
         crate::encode::decode_blocks(path, sound.channels, sound.rate, 1e7, stopped, take).map_err(
             |m| {
-                if m.starts_with("cannot start") || m.starts_with("interrupted") {
+                if m.starts_with("cannot start") || m.starts_with("interrupted") || is_stuck(&m) {
                     Failure::Machine(m)
                 } else {
                     Failure::File(m)

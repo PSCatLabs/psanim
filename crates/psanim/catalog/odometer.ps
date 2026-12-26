@@ -63,9 +63,14 @@ nw 1 sub -1 0 { /k exch def
 % at one time only the first and the last are seen: a jump from one to the other
 /endtime start over add def
 /finish from to ne { endtime } { null } ifelse def
+/trackless { (odometer: /Track is ) exch strcat (: it takes a keyframes list, [ time value time value /ease ... ]) strcat raise } def
 tracked {
+  track type dup /arraytype eq exch /packedarraytype eq or not { (not a list) trackless } if
+  track length 0 eq { (empty) trackless } if
+  track length 1 eq { (short of its last value) trackless } if
   /endtime null def /finish null def /ki 0 def /kv track 1 get def
   { ki track length ge { exit } if
+    ki 1 add track length ge { (short of its last value) trackless } if
     /kt track ki get def /kn track ki 1 add get def
     kt endtime ne { /was finish def /came kn kv ne def /first kn def } if
     /finish came kn first ne or { kt } { was } ifelse def
