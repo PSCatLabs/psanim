@@ -288,6 +288,31 @@ seconds later. Use `componentduration` to time the movie around one, and
 `componentvalue` for the moments inside it. An instance placed with /At
 and /Speed ends at /At + duration / /Speed.
 
+To fade one, set the opacity or use `faded`: `0.5 setalpha /x << >> place`
+and `0.5 { /x << >> place } faded` draw the same. Either way it is one
+picture at half opacity, no part showing through another, whatever
+opacities it sets for itself. Setting the opacity stays set, for what you
+draw next too, so end it with `1 setalpha` (or a `gsave` and `grestore`);
+`faded` leaves nothing behind. Use `faded` when the placement fades with
+other drawing, such as its label or the card behind it, or for any drawing
+of your own whose parts overlap: `setalpha` fades those mark by mark.
+Not both around one placement: the two multiply. Below full opacity it
+costs a layer, as `faded` does. On that layer an `/add` or `/screen` inside
+the component blends with the component only, not with the movie under it.
+
+```postscript
+%!PS
+<< /Size [640 200] /Duration 2 /Background [0.9 0.92 0.96] >> animation
+/clock /clock-analog component
+/scene {
+  gsave 0 1 tween setalpha /clock << /Box [20 20 160 160] >> place grestore
+  0 1 tween {
+    /clock << /Box [240 20 160 160] >> place
+    0.1 setgray 440 90 moveto /Helvetica findfont 24 scalefont setfont (local time) show
+  } faded
+} def
+```
+
 `place` keeps the component's shape, so a box of another shape leaves
 bars on two sides. The catalog's panels take /Width and /Height
 parameters so an instance can be made the shape of its box.

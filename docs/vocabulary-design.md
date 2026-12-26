@@ -231,6 +231,15 @@ libraries are about 2,000 lines of PostScript.
   mark with `1 setalpha` (#758). The marks that make a mask are the
   exception: they are not seen. A test draws the words that fade
   something at opacity 0 and looks for ink.
+- A component, a catalog entry included, need not follow that rule: it is
+  a film of its own and sets opacities as if it had the canvas to itself.
+  `place` applies the caller's opacity to the whole of it, on a layer when
+  that is below 1 and with none at 1 (#766). Multiplying in each entry was
+  the other way. It would have been some 200 lines, right at 0 but not at
+  0.5, where the parts of a clock or a phone show through each other, and
+  no help to the components users write, nor against `filmgrain` and
+  `vignette`, which take no opacity. A test places every entry and
+  visualizer at 0 and at 0.5.
 - Names are checked by a test against every PSCat library and against
   each other.
 - `credits` lives in pktype because it is set type measured with the
