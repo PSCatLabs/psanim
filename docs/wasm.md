@@ -514,6 +514,11 @@ runs one example's frame (a different one each time) read back blank
 after 5 s, so Firefox is not a CI step (#462). The release Firefox above
 was run by hand only.
 
+A sound check that finds no `AudioContext` running has checked nothing:
+it passes with "NOT VERIFIED", and the browser's summary counts such
+checks. `--sound-expect` says that the run's browsers have audio, and each
+of them then fails. CI passes it for Chromium and WebKit (#711).
+
 The same run checks `<psanim-widget fill>` (#435): a widget in a 400 by
 100 box gives a program that takes `/Aspect` the shape 4 and, when the
 box is made 300 wide, opens it once more at 3 (two loads in all); one

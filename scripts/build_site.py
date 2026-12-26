@@ -708,13 +708,18 @@ PACHINKO_GAMES = [
      "A recorded session of Abyss: the Lantern King beaten, then the Kraken"),
 ]
 
+def in_ci():
+    """Whether this is a CI run (GitHub sets both), whose site may be published."""
+    return any(os.environ.get(v, "").lower() not in ("", "0", "false") for v in ("CI", "GITHUB_ACTIONS"))
+
 def pachinko_film(name, program, session, poster_at):
     """Render a game's session into site/pachinko/NAME.mp4 (and .png) when
     the widget, the session or the engine changed since the last build (a
     few seconds; CI keeps no copy of site/pachinko, so a published build
     renders it every time). The render's report (`--json`) is kept beside
-    it, as the gallery keeps render.json. The report, or None if there is
-    no film."""
+    it, as the gallery keeps render.json. The report, or None if a render
+    failed: the page then says so. In CI that stops the build, so a page
+    without these films is never deployed (#711)."""
     dest = SITE / "pachinko"
     dest.mkdir(exist_ok=True)
     mp4, poster, stamp = dest / f"{name}.mp4", dest / f"{name}.png", dest / f".{name}.key"
@@ -733,7 +738,10 @@ def pachinko_film(name, program, session, poster_at):
                 [str(PSANIM), "frame", *common, "--at", poster_at, "-o", str(poster)]):
         done = subprocess.run(cmd, capture_output=True, text=True)
         if done.returncode != 0:
-            print(f"  (pachinko film {name} failed: {done.stderr.strip()[:200]})")
+            why = (done.stderr.strip() or done.stdout.strip())[:2000]   # with --json the error is on stdout
+            if in_ci():
+                sys.exit(f"the pachinko page's {name} did not render: psanim {cmd[1]} {program} exited {done.returncode}\n{why}")
+            print(f"  (pachinko film {name} failed: {why[:200]})")
             return None
         if cmd[1] == "render":
             report.write_text(done.stdout)

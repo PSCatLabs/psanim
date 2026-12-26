@@ -35,6 +35,11 @@
 //       without it) every browser of the run must offer, in this order
 //       (exportFormats() lists those that carry the sound first, #696);
 //       without it, one not offered is said as NOT VERIFIED
+//   --sound-expect
+//       every browser of the run has audio: a check that found no running
+//       AudioContext, no OfflineAudioContext or no soundtrack playing, and
+//       so verified nothing, fails. Without it such a check passes, says
+//       NOT VERIFIED, and is counted under the browser's results (#711)
 //   --export-colour-off webm
 //       formats whose colour this run's browsers are known to change in
 //       their encoder (Playwright's WebKit on Linux, VP9): the check says
@@ -471,7 +476,18 @@ const say = (line) => new Promise((r) => process.stdout.write(line + "\n", r));
 process.stdout.on("error", () => {});
 const stamp = () => `[${who} ${((Date.now() - t0) / 1000).toFixed(1)}s]`;
 const started = (name) => say(`${stamp()} start ${name}`);
+/** Whether check `c` verified nothing at all (its note starts so; a part not
+ * verified is said later in the note). With --sound-expect that is a failure:
+ * each such check is one of sound, in a browser that has none (#711). */
+const unverified = (c) => /^NOT VERIFIED:/.test(c.note ?? "");
+const judge = (c) => {
+  if (soundExpect && c.ok && unverified(c)) {
+    c.ok = false;
+    c.note += "; --sound-expect says this browser has audio";
+  }
+};
 const finished = (c) => {
+  judge(c);
   shown.add(c);
   return say(`${stamp()} ${c.ok ? "ok  " : "FAIL"} ${c.name}${c.note ? `: ${c.note}` : ""}`);
 };
@@ -1212,6 +1228,7 @@ async function soundColdCheck(browser, url, name) {
       if (!played.done) throw new Error(`nothing played after the one click: ${played.why} (${JSON.stringify(played.stats)})`);
       note += `, ${state} after; played from the one click`;
     } else {
+      if (soundExpect && state !== "running") throw new Error(`the context is ${state} after the click; --sound-expect says this browser has audio`);
       note += state === "running"
         ? `, running after (silent: no sound word)`
         : `, ${state} after: NOT VERIFIED that it runs (silent: no sound word)`;
@@ -2114,12 +2131,14 @@ const args = process.argv.slice(2);
 let playground = null;
 let playgroundOnly = false;
 let exportExpect = null;
+let soundExpect = false;
 let exportColourOff = [];
 const wanted = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--playground") playground = resolve(args[++i] ?? "");
   else if (args[i] === "--playground-only") playgroundOnly = true;
   else if (args[i] === "--export-expect") exportExpect = (args[++i] ?? "").split(",").filter(Boolean);
+  else if (args[i] === "--sound-expect") soundExpect = true;
   else if (args[i] === "--export-colour-off") exportColourOff = (args[++i] ?? "").split(",").filter(Boolean);
   else wanted.push(args[i]);
 }
@@ -2150,9 +2169,12 @@ for (const name of names) {
   ran++;
   console.log(`${r.version ?? name}\n  ${r.ua}`);
   for (const c of r.results) {
+    judge(c);
     console.log(`  ${c.ok ? "ok  " : "FAIL"} ${c.name}${c.note ? `: ${c.note}` : ""}`);
     if (!c.ok) failed++;
   }
+  const none = r.results.filter((c) => c.ok && unverified(c)).length;
+  if (none) console.log(`  ${none} of ${r.results.length} checks NOT VERIFIED: passed with nothing checked (--sound-expect fails them)`);
 }
 server.close();
 await exit(failed ? 1 : ran ? 0 : 2);
