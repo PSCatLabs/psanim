@@ -41,8 +41,6 @@ const SWITCHES: &[&str] = &[
     "quiet",
     "untrusted",
     "markdown",
-    "no-blur",
-    "keep-frames",
     "all",
     "sheet",
     "no-sounds",
@@ -197,6 +195,14 @@ impl Common {
         }
     }
 
+    /// The heap growth `--max-memory-mb` allows, in bytes, or `--untrusted`
+    /// by itself (1 GiB).
+    pub fn max_memory(&self) -> Option<usize> {
+        self.max_memory_mb
+            .map(|mb| mb.saturating_mul(1 << 20))
+            .or(self.untrusted.then_some(1 << 30))
+    }
+
     /// The engine options these flags ask for. `default_scale` applies when
     /// no size flag was given.
     pub fn options(&self, default_scale: Scale) -> Result<Options, String> {
@@ -221,28 +227,20 @@ impl Common {
             if let Some(s) = self.max_seconds {
                 l = l.with_max_time(std::time::Duration::from_secs_f64(s));
             }
-            if let Some(mb) = self.max_memory_mb {
-                l = l.with_max_memory(mb << 20);
+            if let Some(bytes) = self.max_memory() {
+                l = l.with_max_memory(bytes);
             }
             l
         };
         budget.setup = cap(budget.setup);
         budget.frame = cap(budget.frame);
-        if self.untrusted && self.max_memory_mb.is_none() {
-            budget.setup = budget.setup.with_max_memory(1 << 30);
-            budget.frame = budget.frame.with_max_memory(1 << 30);
-        }
-        let motion_blur = if self.has("no-blur") {
-            Some(None)
-        } else {
-            match (self.motion_blur, self.shutter) {
-                (Some(0), _) => Some(None),
-                (Some(samples), shutter) => Some(Some(MotionBlur {
-                    samples,
-                    shutter: shutter.unwrap_or(0.5),
-                })),
-                (None, _) => None,
-            }
+        let motion_blur = match (self.motion_blur, self.shutter) {
+            (Some(0), _) => Some(None),
+            (Some(samples), shutter) => Some(Some(MotionBlur {
+                samples,
+                shutter: shutter.unwrap_or(0.5),
+            })),
+            (None, _) => None,
         };
         Ok(Options {
             scale: self.scale.unwrap_or(default_scale),

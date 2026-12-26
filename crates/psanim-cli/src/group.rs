@@ -121,16 +121,15 @@ pub fn prepare_job(cmd: &mut Command) {
 impl Group {
     /// Kill the child and what it started, then reap the child.
     pub fn kill(&self, child: &mut Child) {
+        // The system call, not the `kill` program, which a server's PATH
+        // may not have (#734). The group's id is the child's pid
+        // (`prepare`), still the child's own: it is reaped only below.
         #[cfg(unix)]
-        {
-            use std::process::Stdio;
-            // The group's id is the child's pid (`prepare`).
-            let _ = Command::new("kill")
-                .arg("-KILL")
-                .arg(format!("-{}", child.id()))
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+        if let Ok(group @ 2..) = libc::pid_t::try_from(child.id()) {
+            // SAFETY: a plain system call on a process group's id.
+            unsafe {
+                libc::killpg(group, libc::SIGKILL);
+            }
         }
         #[cfg(windows)]
         self.job.terminate();

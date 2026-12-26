@@ -316,6 +316,11 @@ fn sync_leaves_the_rest_of_the_report_alone() {
             o[k].as_object_mut().unwrap().remove("ms");
         }
         o["movie"].as_object_mut().unwrap().remove("preamble_ms");
+        // A note made by the clock: a loaded machine crosses its 50 ms.
+        o["notes"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|n| !n.as_str().unwrap().contains("before `animation`"));
         for s in o["samples"].as_array_mut().unwrap() {
             s.as_object_mut().unwrap().remove("ms");
         }

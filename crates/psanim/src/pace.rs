@@ -8,6 +8,8 @@
 //! asked about, so the words go through [`crate::reads::Probe`] like any
 //! other read and answer alike in any frame order.
 
+use pscat::host::Value;
+
 use crate::signals::Signals;
 
 /// The time of an event that has not come, or never will: long after any
@@ -138,7 +140,7 @@ impl Signals {
         let Ok(k) = usize::try_from(k) else {
             return NEVER;
         };
-        let dropped = self.dropped.get(name);
+        let dropped = self.data().dropped.get(name);
         let gone = dropped.map_or(0, |d| d.count);
         if k < gone {
             return match dropped {
@@ -146,7 +148,8 @@ impl Signals {
                 _ => -NEVER,
             };
         }
-        self.events
+        self.data()
+            .events
             .get(name)
             .and_then(|times| times.get(k - gone))
             .copied()
@@ -162,7 +165,7 @@ impl Signals {
     pub(crate) fn beat_of(&self, name: &str, beat: f64, g: f64, read: BeatOf) -> f64 {
         match read {
             BeatOf::Length => {
-                let times = self.events.get(name).map_or(&[][..], Vec::as_slice);
+                let times = self.data().events.get(name).map_or(&[][..], Vec::as_slice);
                 beat_length(times).unwrap_or(beat)
             }
             // With no beat nothing is counted and nothing kicks.
@@ -175,8 +178,8 @@ impl Signals {
     /// The beat `g` is in, as `read` (the count or the kick) sees it; `None`
     /// on a track with no events.
     pub(crate) fn beat_at(&self, name: &str, beat: f64, g: f64, read: BeatOf) -> Option<Beat> {
-        let times = self.events.get(name).filter(|t| !t.is_empty())?;
-        let dropped = self.dropped.get(name).filter(|d| d.count > 0);
+        let times = self.data().events.get(name).filter(|t| !t.is_empty())?;
+        let dropped = self.data().dropped.get(name).filter(|d| d.count > 0);
         // The event at or before g (its place among the kept, 1 the first;
         // 0 the latest let go) and the one after it.
         let at = times.partition_point(|e| *e <= g);
@@ -232,6 +235,58 @@ impl Beat {
             (_, Some(k)) => k as f64 + part.max(0.0),
         }
     }
+}
+
+/// The tempos in force when setup ends, in the movie and in each of its
+/// components, that are none (#841). Kept for
+/// [`crate::Movie::setup_warnings`]: `-5 tempo` and `0 tempo` draw, and have
+/// since 0.3.0.
+#[derive(Debug, Default)]
+pub(crate) struct Tempos(Vec<(String, Value)>);
+
+impl Tempos {
+    /// The most kept.
+    const MOST: usize = 8;
+
+    /// The tempo of the component `who` (`/part`), or of the movie (empty).
+    pub fn note(&mut self, who: String, v: &Value) {
+        let fine = v.as_f64().is_some_and(|bpm| bpm.is_finite() && bpm > 0.0);
+        if !fine && self.0.len() < Self::MOST {
+            self.0.push((who, v.clone()));
+        }
+    }
+
+    pub fn warnings(&self) -> impl Iterator<Item = String> + '_ {
+        self.0.iter().map(|(who, v)| {
+            let place = if who.is_empty() {
+                String::new()
+            } else {
+                format!("in the component {who}, ")
+            };
+            let shown = crate::engine::short_repr(v);
+            let what = match v.as_f64() {
+                None => format!(
+                    "{}. `counts`, `countnow` and `kick` fail where they are read",
+                    no_tempo(v)
+                ),
+                Some(0.0) => format!(
+                    "`tempo` was given {shown}, and a tempo is a number of beats a minute above 0: `countnow` stands still at 0, and `counts` fails"
+                ),
+                Some(_) => format!(
+                    "`tempo` was given {shown}, and a tempo is a number of beats a minute above 0: `countnow` runs backward, and `counts` gives times below 0"
+                ),
+            };
+            format!("{place}{what}")
+        })
+    }
+}
+
+/// Why `v` is no operand for `tempo`.
+pub(crate) fn no_tempo(v: &Value) -> String {
+    format!(
+        "`tempo` was given {}, which is neither beats a minute (`120 tempo`) nor an event track's name (`/audio.beat tempo`)",
+        crate::engine::short_repr(v)
+    )
 }
 
 #[cfg(test)]

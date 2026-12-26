@@ -15,7 +15,8 @@ use pscat::{Interp, Page, PsError};
 
 use crate::contours;
 use crate::ctx::{
-    ClipMask, Ctx, FadeGroup, LayerEnd, MAX_LAYERS, MAX_SCOPES, Running, TimeScope, hash01, wiggle,
+    ClipMask, Ctx, FadeGroup, LayerEnd, MAX_LAYERS, MAX_SCOPES, ReelEnd, Running, TimeScope,
+    hash01, wiggle,
 };
 use crate::ease;
 use crate::groups::{groups_open, innermost_group};
@@ -394,10 +395,19 @@ pub(crate) fn eval_keys(ctx: &Shared, items: &[Value], t: f64) -> Result<Value, 
 }
 
 /// The current path, flattened, with a tolerance of about a device pixel.
-pub(crate) fn flat_path(i: &Interp, ctx: &Shared) -> Result<Vec<pathmath::Poly>, PsError> {
+pub(crate) fn flat_path(i: &mut Interp, ctx: &Shared) -> Result<Vec<pathmath::Poly>, PsError> {
     let path = i.current_path()?;
     let px = ctx.borrow().px_scale.max(1e-6);
-    Ok(pathmath::flatten(&path, 1.5 / px))
+    pathmath::flatten_metered(&path, 1.5 / px, &mut path_meter(i))
+}
+
+/// Chords, edges or points of a path the native words walk for one
+/// interpreter step.
+const PATH_ITEMS_PER_STEP: u64 = 16;
+
+/// Counts a walk over a path against the program's limits (#674).
+pub(crate) fn path_meter(i: &mut Interp) -> pathmath::Meter<impl FnMut(u64) -> OpResult> {
+    pathmath::Meter::new(|items| i.check_limits(items / PATH_ITEMS_PER_STEP))
 }
 
 /// A plane's dictionary as `onplane`, `projectpath` and `planepoint` take
@@ -982,6 +992,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     crate::terminal::install(interp, ctx);
     crate::particles::install(interp, ctx);
     crate::playlist::install(interp, ctx);
+    crate::options::install(interp, ctx);
+    crate::publish::install(interp, ctx);
     crate::ca::install(interp, ctx);
     crate::physics::install(interp, ctx);
     crate::sound::install(interp, ctx);
@@ -1369,9 +1381,11 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             let end = clip.start + clip.dur;
             ctx.borrow().note_times(&[clip.start, end]);
         }
-        if s.live {
-            ctx.borrow_mut()
-                .note_reel_joins(t, plan.iter().skip(1).map(|c| c.start));
+        // For `psanim check` alone: a render leaves this off.
+        if s.live && ctx.borrow().record_joins {
+            let starts = plan.iter().skip(1).map(|c| c.start).collect();
+            let ends = reel_ends(&plan, s.dur);
+            ctx.borrow_mut().note_reel_joins(t, starts, ends);
         }
         for (k, clip) in plan.iter().enumerate() {
             // A transition into this clip covers [start, start + lead).
@@ -1582,6 +1596,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     reg(interp, ctx, "sincelast", |i, ctx| {
+        if i.operand_count() == 0 {
+            return Err(PsError::StackUnderflow);
+        }
         let Ok(times) = i.pop_numbers() else {
             return fail(
                 ctx,
@@ -1671,7 +1688,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "resamplepath: there is no current path",
             );
         }
-        i.push_numbers(&pathmath::resample(&polys, n as usize));
+        let out = pathmath::resample_metered(&polys, n as usize, &mut path_meter(i))?;
+        i.push_numbers(&out);
         Ok(())
     });
     reg(interp, ctx, "resampleeach", |i, ctx| {
@@ -1701,7 +1719,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 ),
             );
         }
-        let each = contours::resample_each(&polys, n as usize);
+        let each = contours::resample_each(&polys, n as usize, &mut path_meter(i))?;
         i.push_value(&contour_value(&each))
     });
     reg(interp, ctx, "morphpath", |i, ctx| {
@@ -2287,11 +2305,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let mut c = ctx.borrow_mut();
         // Inside a component, its own parameters and nothing of the host's.
         if let Some(comp) = c.comps.last() {
-            let v = comp
-                .params
-                .iter()
-                .find(|(k, _)| *k == name)
-                .map_or(default, |(_, v)| v.clone());
+            let given = comp.params.iter().find(|(k, _)| *k == name);
+            let read = given.is_some();
+            let v = given.map_or(default, |(_, v)| v.clone());
+            crate::options::note_param(&mut c, &name, read);
             drop(c);
             i.push_value(&v)?;
             return Ok(());
@@ -2313,39 +2330,6 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // --- components (native halves; see prelude.ps) ----------------------
-    // .setupbegin / .setupend -    bracket one instance's setup (`.mkinst`).
-    //                           In the probe pass only, what the setup prints
-    //                           is not the program's own printing: `check`
-    //                           does not count it toward the preamble
-    //                           printing (#90), a movie as long as its
-    //                           instance having to make it above `animation`.
-    //                           What the program printed before is noted, and
-    //                           the output captured so far is dropped as the
-    //                           outermost setup ends. (The scene and a
-    //                           second pass are not bracketed: they print as
-    //                           they did.)
-    reg(interp, ctx, ".setupbegin", |i, ctx| {
-        let mut c = ctx.borrow_mut();
-        if c.probing {
-            if c.setup_depth == 0 && !i.captured_stdout().is_empty() {
-                c.own_printed = true;
-            }
-            c.setup_depth += 1;
-        }
-        Ok(())
-    });
-    reg(interp, ctx, ".setupend", |i, ctx| {
-        let mut c = ctx.borrow_mut();
-        if c.probing && c.setup_depth > 0 {
-            c.setup_depth -= 1;
-            if c.setup_depth == 0 {
-                // Also forgets a capture that hit its limit, which would
-                // hide the program's own printing after it.
-                i.capture_stdout();
-            }
-        }
-        Ok(())
-    });
     // t dur seed params unit rect .comppush -    open a component's clock:
     //                                  its movie time t of dur, its seed,
     //                                  the values its `param` lookups get
@@ -2394,6 +2378,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             dur,
             seed,
             params,
+            asked: Default::default(),
             scale,
             rect,
         });
@@ -2422,6 +2407,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let speed = i.pop_f64()?;
         let at = i.pop_f64()?;
         ctx.borrow().note_times(&[at]);
+        crate::options::one_of(ctx, "place", "Before", &before, &["hide", "hold"])?;
+        crate::options::one_of(
+            ctx,
+            "place",
+            "After",
+            &after,
+            &["hide", "hold", "loop", "run"],
+        )?;
         let placing = Placing {
             at,
             speed,
@@ -2775,6 +2768,27 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         c.silent.note(&probe, &c.signals, false);
         push_answer(i, c.ask(probe))
     });
+    // bpm who .temponote -   the tempo in force in the component who, or in
+    //                        the movie (null), when setup ends: kept for
+    //                        `check` if it is none
+    reg(interp, ctx, ".temponote", |i, ctx| {
+        let who = match i.pop_value()? {
+            Value::Null => String::new(),
+            v => crate::engine::short_repr(&v),
+        };
+        let v = i.pop_value()?;
+        ctx.borrow_mut().tempos.note(who, &v);
+        Ok(())
+    });
+    // bpm .tempook bpm       the tempo about to be used, if it is a number
+    reg(interp, ctx, ".tempook", |i, ctx| {
+        let v = i.pop_value()?;
+        i.push_value(&v)?;
+        if v.as_f64().is_some() {
+            return Ok(());
+        }
+        crate::options::fail_as(ctx, "tempo", PsError::Typecheck, crate::pace::no_tempo(&v))
+    });
     // /name bpm .trackcount -> n    countnow, kick and one counts on an event
     // track (/name tempo); bpm is the tempo where the track does not say.
     for (word, read) in [
@@ -2823,6 +2837,29 @@ pub(crate) struct ReelClip<'a> {
     /// The transition that leads into this clip and how long it lasts; it
     /// overlaps the end of the previous clip.
     pub lead: Option<(String, f64)>,
+}
+
+/// Where the transitions of a reel end, on its clock, for `psanim check`:
+/// from there the clip each leads into draws alone. Not one that ends where
+/// the next clip starts (that clip never does), nor past the reel's scope,
+/// `within` seconds long.
+fn reel_ends(plan: &[ReelClip], within: f64) -> Vec<ReelEnd> {
+    plan.iter()
+        .enumerate()
+        .filter_map(|(k, clip)| {
+            let length = clip.lead.as_ref()?.1;
+            let end = clip.start + length;
+            let next = plan.get(k + 1).map_or(clip.start + clip.dur, |c| c.start);
+            (end + 1e-9 < within.min(next)).then(|| ReelEnd {
+                end,
+                length,
+                clip: match clip.body {
+                    Value::Name(n) => format!("/{n}"),
+                    _ => (k + 1).to_string(),
+                },
+            })
+        })
+        .collect()
 }
 
 /// A path with `.` and `name/..` folded out, by its text alone (the file

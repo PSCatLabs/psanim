@@ -68,7 +68,8 @@ Scene options, all optional:
 Playlist options: `/Size [w h]` (the screen; default the movie's),
 `/Safe 0.05`, `/Background` (a colour or a procedure; the ground every
 scene is drawn over), `/Transition`, `/Guides true`, `/Day`, `/Time`,
-`/Clock`, `/Duration`. `psanim api playlist` has the details.
+`/Clock`, `/Duration`, `/Seed`. `psanim api playlist` has the details.
+An option that is in neither list is an error.
 
 Every scene is drawn over its own ground, full bleed, so wipes, pushes
 and irises work as they do in a reel; a scene that declares its own
@@ -167,10 +168,10 @@ and `/Time` (default midnight), which the movie takes from `param`:
 
 /morning { 0.9 0.6 0.2 setrgbcolor 0 0 width height rectfill
            0 setgray /Helvetica-Bold findfont 40 scalefont setfont
-           40 height 2 div moveto (Good morning) show } def
+           40 height 2 div 30 add moveto (Good morning) show } def
 /lunch   { 0.2 0.6 0.4 setrgbcolor 0 0 width height rectfill
            0 setgray /Helvetica-Bold findfont 40 scalefont setfont
-           40 height 2 div moveto (Lunch is served) show } def
+           40 height 2 div 50 sub moveto (Lunch is served) show } def
 
 /show [ [3 /morning] [1 /dissolve]
         [3 /lunch << /Days /weekdays /From (11:30) /To (14:00) >>] [1 /dissolve] ]

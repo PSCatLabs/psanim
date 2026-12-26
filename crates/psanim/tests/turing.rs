@@ -71,9 +71,8 @@ fn the_gallery_piece_adds_and_runs_the_busy_beaver() {
         ..Options::default()
     };
     let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"));
-    // The instances are made above `animation`: their report is no reason
-    // for `check` to warn that the preamble prints (#90).
-    assert!(!m.meta().preamble_printed);
+    // The instances are made above `animation`: their report is shown
+    // once, and is nothing for `check` to remark on (#90, #79).
     assert_eq!(m.meta().preamble_warning(), None);
     let got = runs(&m.take_output());
     assert_eq!(

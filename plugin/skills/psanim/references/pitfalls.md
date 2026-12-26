@@ -12,7 +12,7 @@
 - **The window is closed.** `a b { } during` draws nothing outside
   `a..b`. A sequence or reel shorter than `/Duration` leaves the tail
   empty: set `/Duration film reelduration`.
-- **A tween is at 0.** `0 0 between`-style mistakes: a scale of 0, an
+- **A tween is at 0.** `u 0 0 between`-style mistakes: a scale of 0, an
   alpha of 0, `0 0 trimpath`.
 
 ## It errors on some frames only
@@ -51,7 +51,8 @@ next small `fill` repaints the whole gradient area in a flat colour.
 The current `setalpha` applies to what is painted inside a layer, and
 then the layer's own opacity applies to the result. `0.5 setalpha` before
 `0.8 { ... } faded` gives 0.4. Set `1 setalpha` before a layer unless you
-mean it.
+mean it. A component you `place` in there is fainter in the same way, all
+of it alike.
 
 ## `faded` versus a transparency group, and what must not go inside one
 
@@ -97,8 +98,9 @@ the body ends (`groupnesting`), and a frame must not end with one open
 (`unclosedgroup`). An error caught with `stopped` does not close a group
 the failing code opened, any more than it closes a `gsave`, unless that
 code is the body of one of psanim's words (a motion, a time word such as
-`during`, a layer word such as `faded`, `within`): the word closes what
-its body left open before the `stopped` sees the error.
+`during`, a layer word such as `faded`, `within`, `onplane`) or the setup or
+scene of a component: the word closes what its body left open before the
+`stopped` sees the error.
 
 ## `stackunderflow` in a combinator
 
@@ -111,7 +113,13 @@ Operands in the wrong order. The procedure is always last:
 6 0.8 { ... } glowing       % radius, strength, body
 ```
 
-`psanim api NAME` prints the order.
+`psanim api NAME` prints the order. A word of psanim's that found too few
+operands is named with what it takes, wherever in it that came out:
+
+```
+stackunderflow in `waffle`
+hint: `waffle` found too few operands. It is called as `[ v ... ] box opts  waffle  -`: ...
+```
 
 ## `scene` left N operands on the stack
 
@@ -212,6 +220,13 @@ shadow psanim's own words for the rest of the program; `/index`, `/add`,
 `/count`, `/copy` shadow PostScript's. Prefix your names (`/bar-w`,
 `/cardframe`). psanim's own procedures are bound and keep working, but
 your code that expected the original will not.
+
+It goes the other way too: a name you defined **above** `/pkchart use` is
+the library's after it, if the library has a word of that name (`/ruler`,
+`/ink`, `/node`). So load the libraries first and define your names after.
+`check` has a warning of it, and an error in such a movie says it in its
+hint. A release adds words: in this order, a new one does not take the place
+of yours.
 
 ## The motion pops
 
@@ -323,21 +338,33 @@ Cures, in order:
    cachedlayer` so its texture is built once (ink.md). Chalk Proof went
    from about 30 to about 4 ms a frame.
 
-## `check` warns that the code before `animation` runs twice
+## `check` notes that the code before `animation` runs twice
 
 The declaration is read by a first pass that runs the program up to
 `animation`, so everything above it runs twice: once to find the canvas,
-once for real. Definitions are free; a table built in a loop, a library
-`use`, or a `print` above `animation` is paid for twice (and `check`
-warns when that code prints or takes more than 50 ms). Move it below
-`animation`. Only what `/Duration` is computed from needs to be above it: a
-`storyboard`, the arrays `reelduration` reads, a component's instance, or a
-`paintplan` whose `/End` is the length (with the `use` and the lettering it
-needs: there the few milliseconds are the price, and a warning about them
-can be left). What it prints is shown once. A component's setup is the
-exception to the print rule: a movie whose length is `/c componentduration`
-must make the instance above `animation`, and what that setup prints (a
-debug report) is not warned about (its time still counts).
+once for real. Definitions are free, and what is printed there is shown
+once. A table built in a loop or a library's `use` is paid for twice, and
+`check` notes that code when it takes more than 50 ms.
+
+What the declaration is computed from has to be above it: a `storyboard`,
+the arrays `reelduration` reads, a component's instance
+(`/c componentduration`), or a `paintplan` whose `/End` is the length, with
+the `use` and the lettering it needs. Move the rest below `animation`; if
+nothing is left to move, the note is only the price of a computed length.
+
+## `check` notes that the declaration was read at the default seed
+
+A `/Duration` (or `/Cues`, `/Cuts`, `/Bleed`, `/TypeFloor`) computed from
+random numbers (`rand`, `hash01`, a `sessionplan` seeded with `movieseed`)
+follows `--seed N`, which replaces any `/Seed` the movie declares. Without
+`--seed` the declaration is read at seed 1, because its `/Seed` is not
+known until it has been read; the frames then use that `/Seed`. So under
+`/Seed 7` a random length is seed 1's and the film can stop early or run
+on. Give the plan a seed written in the code (`session 7 << >>
+sessionplan`), or leave `/Seed` out and choose with `--seed`. For a length
+from PSCat's noise operators (`gnoise2`), call `noiseseed` yourself above
+`animation`: without `--seed` that first reading has them at 0, and
+`check` says nothing of it when there is no `/Seed`.
 
 ## `check` says cover 0 but the frame is not empty
 

@@ -1375,6 +1375,61 @@ fn a_render_job_takes_a_soundtrack_and_its_level() {
     assert!(l[0] < 0.03 && (l[5] - 0.9).abs() < 0.03, "{l:?}");
 }
 
+/// A cancelled render leaves none of its temporary files, the mix that
+/// `loudness` measures among them (#818).
+#[test]
+fn a_cancelled_render_leaves_no_temporary_files() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let ws = fresh_dir("cancel_leaves_nothing");
+    let tmp = ws.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let env = ["TMPDIR", "TMP", "TEMP"].map(|k| (k, tmp.as_os_str()));
+    let mut c = Client::start_with(&ws, &[], &env);
+    /// Every file under `d`.
+    fn files(d: &Path) -> Vec<PathBuf> {
+        let mut all = Vec::new();
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                all.extend(files(&p));
+            } else {
+                all.push(p);
+            }
+        }
+        all
+    }
+    let until = |what: &str, done: &dyn Fn(&[PathBuf]) -> bool| {
+        let started = Instant::now();
+        loop {
+            let now = files(&tmp);
+            if done(&now) {
+                return;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{what}: {now:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Long, so that the mix takes a while: its file is seen being made.
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": "<< /Size [16 16] /Duration 1200 /FPS 1 /Cues [[0 /tone]] >> animation /scene {} def",
+               "out_path": "a.mp4", "loudness": -14}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    until("the mix was never written", &|now| {
+        now.iter()
+            .any(|f| f.to_string_lossy().contains("psanim-loudness"))
+    });
+    c.call_ok("cancel_render", json!({"job_id": job}));
+    until("left behind", &|now| now.is_empty());
+}
+
 /// A cancel, and the time limit, while ffmpeg reads the sound stop ffmpeg
 /// too. A stand-in ffmpeg that never ends says when it runs, and which
 /// process it is.
@@ -1392,11 +1447,7 @@ fn stopping_a_still_stops_the_ffmpeg_that_reads_its_sound() {
         std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
-    // Asked for `sample_rate,channels`, then for `channels` alone.
-    script(
-        "ffprobe",
-        "case \"$*\" in *sample_rate*) echo 48000,1;; *) echo 1;; esac".to_string(),
-    );
+    script("ffprobe", "echo 48000,1".to_string());
     script(
         "ffmpeg",
         format!(
@@ -1404,12 +1455,8 @@ fn stopping_a_still_stops_the_ffmpeg_that_reads_its_sound() {
             pid_file.display()
         ),
     );
-    // The stand-ins first; the server finds `kill` on the rest.
-    let rest = std::env::var_os("PATH").unwrap_or_default();
-    let path =
-        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&rest)))
-            .unwrap();
-    let path = [("PATH", path.as_os_str())];
+    // The stand-ins alone: the server's PATH has no `kill` program (#734).
+    let path = [("PATH", bin.as_os_str())];
     let alive = |pid: &str| {
         Command::new("/bin/kill")
             .args(["-0", pid])
@@ -1460,4 +1507,86 @@ fn stopping_a_still_stops_the_ffmpeg_that_reads_its_sound() {
         }
     }
     panic!("every time limit came before ffmpeg ran");
+}
+
+/// The same on Windows, where the Job Object is what reaches ffmpeg: a
+/// cancel while it reads the sound leaves no ffmpeg (#734). The stand-in
+/// is a program built here, since only an `.exe` is found on `PATH`.
+#[cfg(windows)]
+#[test]
+fn stopping_a_still_stops_the_ffmpeg_that_reads_its_sound_on_windows() {
+    let ws = fresh_dir("audio_stop_windows");
+    std::fs::write(ws.join("song.ogg"), b"OggS and nothing else").unwrap();
+    let bin = ws.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let pid_file = ws.join("ffmpeg.pid");
+    let source = ws.join("standin.rs");
+    std::fs::write(
+        &source,
+        format!(
+            "fn main() {{
+                let me = std::env::current_exe().unwrap();
+                if me.file_stem().unwrap() == \"ffprobe\" {{
+                    println!(\"48000,1\");
+                    return;
+                }}
+                let new = {new:?};
+                std::fs::write(new, std::process::id().to_string()).unwrap();
+                std::fs::rename(new, {pid:?}).unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(300));
+            }}",
+            new = pid_file.with_extension("new"),
+            pid = pid_file
+        ),
+    )
+    .unwrap();
+    let ffmpeg = bin.join("ffmpeg.exe");
+    let built = Command::new("rustc")
+        .arg("-o")
+        .arg(&ffmpeg)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    std::fs::copy(&ffmpeg, bin.join("ffprobe.exe")).unwrap();
+    let running = |pid: &str| {
+        let out = Command::new("powershell.exe")
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!(
+                "if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ 'yes' }} else {{ 'no' }}"
+            ))
+            .output()
+            .unwrap();
+        match String::from_utf8_lossy(&out.stdout).trim() {
+            "yes" => true,
+            "no" => false,
+            other => panic!("PowerShell said '{other}'"),
+        }
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(60), "{what}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let mut c = Client::start_with(&ws, &[], &[("PATH", bin.as_os_str())]);
+    c.next += 1;
+    let id = c.next;
+    c.send(&json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                   "params": {"name": "frame",
+                              "arguments": {"source": LEVEL, "audio": "song.ogg"}}}));
+    wait("ffmpeg never ran", &|| pid_file.exists());
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    assert!(running(&pid), "ffmpeg {pid} ended by itself");
+    c.send(
+        &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                   "params": {"requestId": id, "reason": "test"}}),
+    );
+    wait("ffmpeg outlived the cancel", &|| !running(&pid));
+    c.call_ok("api", json!({"word": "now"}));
 }

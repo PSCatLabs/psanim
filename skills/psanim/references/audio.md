@@ -18,8 +18,8 @@ is still a function of time.
 take `--audio song.ogg` (the MCP tools take `audio`). Without it there is no
 beat and every level is 0, so you would be judging another film. The same
 goes for `--audio-offset`, if the film begins inside the song. `render`
-also puts the sound into the file. (A WAV needs no ffmpeg to be read;
-anything else does.)
+also puts the sound into the file. (A PCM or float WAV needs no ffmpeg to
+be read; anything else does.)
 
 The examples here run on [example-song.csv](example-song.csv), the analysis
 of 13 seconds of drums and bass at 100 beats a minute: half a second of
@@ -41,7 +41,7 @@ on.) Then draw the song on one picture, with [song-map.ps](../examples/song-map.
 from this skill:
 
 ```sh
-psanim frame song-map.ps --audio song.ogg --param len=30 -o map.png     # from=30: the next 30 s
+psanim frame song-map.ps --audio song.ogg --param len=30 -o map.png     # and --param from=30: the next 30 s
 ```
 
 Its rows are the song's 16 bands, the lowest at the bottom, and its lines
@@ -170,7 +170,7 @@ fast and settle, which is right for calm things: start those on the beat.
 
 ## React to a band
 
-`16 bandsheld` and `k steps dt bandheld` (pkaudio) are bands that rise at
+`16 steps dt bandsheld` and `k steps dt bandheld` (pkaudio) are bands that rise at
 once and fall in time. Raw readings (`/audio.band.1 signal`) flicker.
 
 ```postscript
@@ -252,7 +252,7 @@ psanim sheet film.ps --audio song.ogg --from 5.0 --to 5.8 --count 24 --cols 6 -o
    last 12 beats, where a drift shows; `--json` has them all, in `sync.looks`, with how much of the
    picture each `change` was: one far smaller than your other hits is on the
    beat and still not seen. A beat mostly falls between two
-   frames, and the count is from the later one, where `kick` is 1 and a cut
+   frames, and the count is from the later one, where `kick` is near its highest and a cut
    at `k beatat` shows: do not round a beat to the nearest frame yourself.
 2. **The sheet** shows every frame around one hit with the sound under it:
    the red line is the beat, the arrows are the frames. The hit is right
@@ -277,7 +277,8 @@ A widget that listens (`<psanim-widget audio="#song">` in a page, the `audio`
 feed of the Mac's menu-bar host) gets the levels and bands as they are heard
 and no `audio.beat`, since a beat to come is not known yet. Ask pkaudio for
 the beat: it follows the tempo live, and uses `audio.beat` where a file has
-one, so the same movie renders to a film.
+beats in it, so the same movie renders to a film. Where `analyze` found no
+beat (speech, a held chord) its column is empty, and pkaudio goes on as live.
 
 ```postscript
 %!PS
@@ -294,7 +295,8 @@ one, so the same movie renders to a film.
 } def
 ```
 
-- Its first beats come a few seconds late: the tempo has to be heard first.
+- For the first few seconds its beats are the loud onsets: the tempo has to
+  be heard first.
 - In a silence it should draw a still picture, so the host can sleep: read
   `beatpulse` and the held bands, which rest at 0, not `now` or `sinceevent`.
 - A finished film in a page is `<psanim-player src="film.ps" audio="song.ogg"
@@ -311,7 +313,8 @@ one, so the same movie renders to a film.
 - **The off-beat.** In syncopated music the beats can sit half way between
   the ones people tap. On the map, the bass row should rise at the lines.
 - **A beat that is not there.** In a break the count goes on; in speech or a
-  held chord there is none; random clicks may be given one.
+  held chord there is none (pkaudio's `beatpulse` still moves, on loud onsets
+  or a tempo of its own); random clicks may be given one.
 - **No bars.** Find the strong beat yourself and count from it:
   `countnow 3 sub 4 fmod` starts again from 0 on beats 3, 7, 11.
 - **Onsets are not beats.** `/audio.onset` marks every note and hat, hundreds

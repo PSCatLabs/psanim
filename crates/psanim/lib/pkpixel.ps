@@ -223,7 +223,7 @@
   end
 } bind def
 % picture pixelpicture -> cols
-/pixelpicture { 0 .pxrowscols } bind def
+/pixelpicture { dup pop 0 .pxrowscols } bind def
 
 % [ table ... ] .pxmkfont -> font    the later of two tables wins
 /.pxmkfont {

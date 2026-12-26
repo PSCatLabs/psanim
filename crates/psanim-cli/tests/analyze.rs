@@ -60,6 +60,293 @@ fn analyze_at(d: &Path, name: &str, samples: &[f32], rate: u32, extra: &[&str]) 
     std::fs::read_to_string(csv).unwrap()
 }
 
+/// Ten minutes of 48 kHz 16-bit stereo, a kick every half second: 115 MB,
+/// written a second at a time.
+fn ten_minutes(file: &Path) {
+    use std::io::Write;
+    let second: Vec<u8> = (0..48_000)
+        .flat_map(|i| {
+            let t = f64::from(i % 24_000) / 48_000.0;
+            let v = (20_000.0 * (400.0 * t).sin() * (-15.0 * t).exp()) as i16;
+            [v.to_le_bytes(), v.to_le_bytes()].concat()
+        })
+        .collect();
+    let data = 600 * second.len() as u32;
+    let mut f = std::io::BufWriter::new(std::fs::File::create(file).unwrap());
+    f.write_all(b"RIFF").unwrap();
+    f.write_all(&(36 + data).to_le_bytes()).unwrap();
+    f.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x02\0").unwrap();
+    f.write_all(&48_000u32.to_le_bytes()).unwrap();
+    f.write_all(&192_000u32.to_le_bytes()).unwrap();
+    f.write_all(b"\x04\0\x10\0data").unwrap();
+    f.write_all(&data.to_le_bytes()).unwrap();
+    for _ in 0..600 {
+        f.write_all(&second).unwrap();
+    }
+}
+
+/// `psanim args` under the memory limit `mb` MiB: its exit status, stderr,
+/// and the most memory it had, in bytes (Unix).
+#[allow(clippy::zombie_processes)] // `wait4` reaps it.
+fn run_within(cache: &Path, mb: &str, args: &[&std::ffi::OsStr]) -> (i32, String, Option<u64>) {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_psanim"));
+    c.args(args)
+        .args(["--max-memory-mb", mb])
+        .env("PSANIM_CACHE_DIR", cache)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    let mut said = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+    #[cfg(unix)]
+    {
+        // SAFETY: plain system calls on our own child, reaped only here.
+        let (status, used) = unsafe {
+            let mut status = 0;
+            let mut used: libc::rusage = std::mem::zeroed();
+            let pid = child.id() as libc::pid_t;
+            assert_eq!(libc::wait4(pid, &mut status, 0, &mut used), pid);
+            (status, used)
+        };
+        assert!(libc::WIFEXITED(status), "{said}");
+        let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
+        let most = used.ru_maxrss as u64 * unit;
+        (libc::WEXITSTATUS(status), said, Some(most))
+    }
+    #[cfg(not(unix))]
+    (child.wait().unwrap().code().unwrap_or(-1), said, None)
+}
+
+/// A long sound is analysed a part at a time, and what is kept counts
+/// against `--max-memory-mb` (#734): ten minutes, 115 MB in the file,
+/// fit in 96 MiB and are refused in 8, by a message that names the limit.
+#[test]
+fn a_long_sound_is_analysed_in_little_memory_or_refused() {
+    let d = dir("long");
+    let wav = d.join("long.wav");
+    ten_minutes(&wav);
+    let ps = d.join("m.ps");
+    std::fs::write(
+        &ps,
+        "<< /Size [16 16] /Duration 1 /FPS 10 >> animation /scene { (/audio.level) pop } def",
+    )
+    .unwrap();
+    let png = d.join("m.png");
+    let csv = d.join("out.csv");
+    let frame = [
+        os("frame"),
+        ps.as_os_str(),
+        os("--audio"),
+        wav.as_os_str(),
+        os("-o"),
+        png.as_os_str(),
+    ];
+    let analyze = [os("analyze"), wav.as_os_str(), os("-o"), csv.as_os_str()];
+    let cache = d.join("cache");
+    // Refused, and nothing kept: made now, then from the cache.
+    for args in [&frame[..], &analyze[..]] {
+        let (code, said, _) = run_within(&cache, "8", args);
+        assert_eq!(code, 2, "{said}");
+        for part in ["long.wav is too long", "8 MiB", "--max-memory-mb"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+    assert!(!csv.exists() && !cache.join("analysis").exists());
+    for (what, args) in [
+        ("made", &frame[..]),
+        ("from the cache", &frame[..]),
+        ("analyze", &analyze[..]),
+    ] {
+        let (code, said, most) = run_within(&cache, "96", args);
+        assert_eq!(code, 0, "{what}: {said}");
+        if let Some(most) = most {
+            assert!(most < 200 << 20, "{what}: {} MiB", most >> 20);
+        }
+    }
+    let (code, said, _) = run_within(&cache, "8", &frame);
+    assert_eq!(code, 2, "from the cache: {said}");
+    assert!(said.contains("8 MiB"), "{said}");
+    std::fs::remove_file(wav).unwrap();
+}
+
+/// The threads of a render share one copy of the signals (#775): 32 MB here,
+/// which each thread's movie used to hold twice. So eight threads render
+/// under a limit the copies would pass (the limit counts the whole process,
+/// so each thread was charged for the others'), in little more than one.
+#[test]
+fn eight_threads_render_in_the_memory_of_one() {
+    let d = dir("shared");
+    let csv = d.join("s.csv");
+    let mut rows = String::from("t,a,b,c,d,e,f,g,h,i,j\n");
+    for k in 0..200_000 {
+        rows += &format!("{k},1,2,3,4,5,6,7,8,9,{}\n", k % 7);
+    }
+    std::fs::write(&csv, rows).unwrap();
+    let ps = d.join("m.ps");
+    std::fs::write(
+        &ps,
+        "<< /Size [16 16] /Duration 8 /FPS 10 >> animation
+         /scene { /j signal 7 div setgray 0 0 16 16 rectfill } def",
+    )
+    .unwrap();
+    let render = |threads: &str| {
+        let out = d.join(format!("frames-{threads}"));
+        let args = [
+            os("render"),
+            ps.as_os_str(),
+            os("--signals"),
+            csv.as_os_str(),
+            os("--format"),
+            os("png"),
+            os("--threads"),
+            os(threads),
+            os("-o"),
+            out.as_os_str(),
+        ];
+        let (code, said, most) = run_within(&d.join("cache"), "24", &args);
+        assert_eq!(code, 0, "{threads} threads: {said}");
+        let mut frames: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
+        frames.sort();
+        let frames: Vec<Vec<u8>> = frames.iter().map(|f| std::fs::read(f).unwrap()).collect();
+        (frames, most)
+    };
+    let (one, alone) = render("1");
+    let (eight, together) = render("8");
+    assert_eq!(one.len(), 80);
+    assert!(one == eight, "the frames differ");
+    if let (Some(alone), Some(together)) = (alone, together) {
+        assert!(
+            together < alone + (64 << 20),
+            "{} MiB on 8 threads, {} on one",
+            together >> 20,
+            alone >> 20
+        );
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// A film's sound is mixed, limited and put in the film a part at a time
+/// (#704): ten minutes of soundtrack with six cues over it that pass the
+/// ceiling every ten seconds. The mix alone is 230 MB, and with the
+/// limiter's arrays it took over 700.
+#[test]
+fn a_long_films_sound_is_mixed_in_little_memory() {
+    let d = dir("mix");
+    let wav = d.join("long.wav");
+    ten_minutes(&wav);
+    let ps = d.join("m.ps");
+    std::fs::write(
+        &ps,
+        "<< /Size [16 16] /Duration 600 /FPS 1
+            /Cues [ 0 10 590 { /t exch def 6 { [ t /thud ] } repeat } for ] >> animation
+         /scene { 0 0 16 16 rectfill } def",
+    )
+    .unwrap();
+    let film = d.join("m.mkv");
+    let args = [
+        os("render"),
+        ps.as_os_str(),
+        os("--audio"),
+        wav.as_os_str(),
+        os("--format"),
+        os("ffv1"),
+        os("-o"),
+        film.as_os_str(),
+    ];
+    let (code, said, most) = run_within(&d.join("cache"), "256", &args);
+    assert_eq!(code, 0, "{said}");
+    if let Some(most) = most {
+        assert!(most < 160 << 20, "it had {} MiB", most >> 20);
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// A round of the analysis is refused before it is made, not after (#734):
+/// a quarter of an hour at 1 kHz comes in one round, and its million rows
+/// of 64 bands would take over 500 MB.
+#[test]
+fn an_analysis_too_large_is_refused_before_it_is_made() {
+    let d = dir("dense");
+    let wav = d.join("low.wav");
+    std::fs::write(&wav, fx::wav(&vec![0.1; 1_000_000], 1000)).unwrap();
+    let csv = d.join("out.csv");
+    let args = [
+        os("analyze"),
+        wav.as_os_str(),
+        os("-o"),
+        csv.as_os_str(),
+        os("--rate"),
+        os("1000"),
+        os("--bands"),
+        os("64"),
+    ];
+    let (code, said, most) = run_within(&d.join("cache"), "32", &args);
+    assert_eq!(code, 2, "{said}");
+    assert!(said.contains("32 MiB"), "{said}");
+    if let Some(most) = most {
+        assert!(most < 100 << 20, "{} MiB", most >> 20);
+    }
+}
+
+/// The kept analyses stay within 256 MiB (#734): a new one drops those not
+/// used for longest, and one that is read counts as used.
+#[test]
+fn the_kept_analyses_are_bounded() {
+    let d = dir("bounded");
+    let kept = d.join("cache").join("analysis");
+    let ps = d.join("m.ps");
+    std::fs::write(
+        &ps,
+        "<< /Size [16 16] /Duration 1 /FPS 10 >> animation /scene { } def",
+    )
+    .unwrap();
+    let see = |name: &str, at: f32| {
+        let wav = d.join(name);
+        std::fs::write(&wav, fx::wav(&[at; 4800], fx::RATE)).unwrap();
+        let png = d.join("m.png");
+        let args = [
+            os("frame"),
+            ps.as_os_str(),
+            os("--audio"),
+            wav.as_os_str(),
+            os("-o"),
+            png.as_os_str(),
+        ];
+        let (code, _, err) = run(&d.join("cache"), &args);
+        assert_eq!(code, 0, "{err}");
+    };
+    see("first.wav", 0.1);
+    let first = std::fs::read_dir(&kept).unwrap().next().unwrap().unwrap();
+    // Two of 120 MiB (all hole), used after the first was.
+    let hour = std::time::Duration::from_secs(3600);
+    let old = |c: &str, ago: u32| {
+        let f = kept.join(format!("{}-v2-b16-r100.csv", c.repeat(64)));
+        let made = std::fs::File::create(&f).unwrap();
+        made.set_len(120 << 20).unwrap();
+        made.set_modified(std::time::SystemTime::now() - hour * ago)
+            .unwrap();
+        f
+    };
+    let (a, b) = (old("a", 2), old("b", 3));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(first.path())
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - hour * 9)
+        .unwrap();
+    see("second.wav", 0.2);
+    assert!(a.exists() && b.exists(), "240 MiB and a little fit");
+    // Used again, the first is no longer the oldest; `b` is.
+    see("first.wav", 0.1);
+    let c = old("c", 1);
+    see("third.wav", 0.3);
+    assert!(first.path().exists() && a.exists() && c.exists());
+    assert!(!b.exists(), "the one not used for longest stayed");
+}
+
 fn onsets(s: &Signals) -> Vec<f64> {
     // Every event's time: walk back from the end.
     let (mut t, mut out) = (1e6, Vec::new());

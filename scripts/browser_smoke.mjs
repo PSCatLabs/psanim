@@ -35,6 +35,11 @@
 //       without it) every browser of the run must offer, in this order
 //       (exportFormats() lists those that carry the sound first, #696);
 //       without it, one not offered is said as NOT VERIFIED
+//   --sound-expect
+//       every browser of the run has audio: a check that found no running
+//       AudioContext, no OfflineAudioContext or no soundtrack playing, and
+//       so verified nothing, fails. Without it such a check passes, says
+//       NOT VERIFIED, and is counted under the browser's results (#711)
 //   --export-colour-off webm
 //       formats whose colour this run's browsers are known to change in
 //       their encoder (Playwright's WebKit on Linux, VP9): the check says
@@ -471,7 +476,18 @@ const say = (line) => new Promise((r) => process.stdout.write(line + "\n", r));
 process.stdout.on("error", () => {});
 const stamp = () => `[${who} ${((Date.now() - t0) / 1000).toFixed(1)}s]`;
 const started = (name) => say(`${stamp()} start ${name}`);
+/** Whether check `c` verified nothing at all (its note starts so; a part not
+ * verified is said later in the note). With --sound-expect that is a failure:
+ * each such check is one of sound, in a browser that has none (#711). */
+const unverified = (c) => /^NOT VERIFIED:/.test(c.note ?? "");
+const judge = (c) => {
+  if (soundExpect && c.ok && unverified(c)) {
+    c.ok = false;
+    c.note += "; --sound-expect says this browser has audio";
+  }
+};
 const finished = (c) => {
+  judge(c);
   shown.add(c);
   return say(`${stamp()} ${c.ok ? "ok  " : "FAIL"} ${c.name}${c.note ? `: ${c.note}` : ""}`);
 };
@@ -1212,6 +1228,7 @@ async function soundColdCheck(browser, url, name) {
       if (!played.done) throw new Error(`nothing played after the one click: ${played.why} (${JSON.stringify(played.stats)})`);
       note += `, ${state} after; played from the one click`;
     } else {
+      if (soundExpect && state !== "running") throw new Error(`the context is ${state} after the click; --sound-expect says this browser has audio`);
       note += state === "running"
         ? `, running after (silent: no sound word)`
         : `, ${state} after: NOT VERIFIED that it runs (silent: no sound word)`;
@@ -1652,7 +1669,12 @@ async function playerExportChecks(browser, url, browserName) {
         const before = at();
         const t0 = performance.now();
         let worst = 0;
-        const watch = setInterval(() => { if (!a.paused && !a.ended) worst = Math.max(worst, Math.abs(player.time - a.currentTime)); }, 20);
+        let n = 0;
+        const watch = setInterval(() => {
+          if (a.paused || a.ended) return;
+          worst = Math.max(worst, Math.abs(player.time - a.currentTime));
+          n++;
+        }, 20);
         for (const format of await player.constructor.exportFormats()) {
           const e = await player.exportVideo({ format });
           const bytes = new Uint8Array(await e.blob.arrayBuffer());
@@ -1663,7 +1685,7 @@ async function playerExportChecks(browser, url, browserName) {
         // At least a loop more, so both cues come round again.
         await new Promise((r) => setTimeout(r, 2200));
         clearInterval(watch);
-        return { files, before, after: at(), wall: (performance.now() - t0) / 1000, worst };
+        return { files, before, after: at(), wall: (performance.now() - t0) / 1000, worst, n };
       });
       files = r.files;
       if (!plays) return `NOT VERIFIED: the soundtrack did not start in this browser; ${files.length} files made`;
@@ -1672,6 +1694,8 @@ async function playerExportChecks(browser, url, browserName) {
       // (Each loop's return costs the sound a moment, about 0.1 s in WebKit.)
       ok(Math.abs(moved - r.wall) < 0.3 + 0.1 * r.wall, `the film moved ${moved.toFixed(2)} s in ${r.wall.toFixed(2)} s`);
       ok(r.after.played - r.before.played >= 2 && r.after.dropped === r.before.dropped, `cues: ${JSON.stringify([r.before, r.after])}`);
+      // 16 ms in CI's Chromium and WebKit, 41 in WebKit on a Mac, in every run looked at.
+      ok(r.n >= 30 && r.worst < 0.1, `film and sound apart by up to ${r.worst.toFixed(3)} s over ${r.n} readings`);
       return `${files.length} exports: the film moved ${moved.toFixed(2)} s in ${r.wall.toFixed(2)} s, within ${(r.worst * 1000).toFixed(0)} ms of its sound; ${r.after.played - r.before.played} cues played, none dropped`;
     });
     // The page's own frames with the same signals, at the film's size.
@@ -1692,7 +1716,10 @@ async function playerExportChecks(browser, url, browserName) {
       return out;
     }, FRAMES);
     const dir = await mkdtemp(join(tmpdir(), "psanim-player-export-"));
-    if (!files.length) out.push({ name: name("the files"), ok: browserName !== "chromium", note: "no format offered: NOT VERIFIED" });
+    // The formats --export-expect names must have come from the player too.
+    const missing = (exportExpect ?? []).map((e) => e.split("+")[0]).filter((e) => !files.some((f) => f.format === e));
+    if (missing.length) out.push({ name: name("the files"), ok: false, note: `the player exported no ${missing.join(", ")}, which --export-expect names` });
+    else if (!files.length) out.push({ name: name("the files"), ok: browserName !== "chromium", note: "no format offered: NOT VERIFIED" });
     for (const f of files) {
       await step(`the ${f.format} has the page's sound and picture`, async () => {
         const file = join(dir, `${browserName}.${f.format}`);
@@ -2114,12 +2141,14 @@ const args = process.argv.slice(2);
 let playground = null;
 let playgroundOnly = false;
 let exportExpect = null;
+let soundExpect = false;
 let exportColourOff = [];
 const wanted = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--playground") playground = resolve(args[++i] ?? "");
   else if (args[i] === "--playground-only") playgroundOnly = true;
   else if (args[i] === "--export-expect") exportExpect = (args[++i] ?? "").split(",").filter(Boolean);
+  else if (args[i] === "--sound-expect") soundExpect = true;
   else if (args[i] === "--export-colour-off") exportColourOff = (args[++i] ?? "").split(",").filter(Boolean);
   else wanted.push(args[i]);
 }
@@ -2150,9 +2179,12 @@ for (const name of names) {
   ran++;
   console.log(`${r.version ?? name}\n  ${r.ua}`);
   for (const c of r.results) {
+    judge(c);
     console.log(`  ${c.ok ? "ok  " : "FAIL"} ${c.name}${c.note ? `: ${c.note}` : ""}`);
     if (!c.ok) failed++;
   }
+  const none = r.results.filter((c) => c.ok && unverified(c)).length;
+  if (none) console.log(`  ${none} of ${r.results.length} checks NOT VERIFIED: passed with nothing checked (--sound-expect fails them)`);
 }
 server.close();
 await exit(failed ? 1 : ran ? 0 : 2);

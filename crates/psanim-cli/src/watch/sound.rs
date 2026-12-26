@@ -18,8 +18,7 @@ use crate::encode::Soundtrack;
 use crate::{Fail, credit, mix};
 
 /// The longest film whose sound is made, in seconds: it is held in memory,
-/// 0.2 MB a second and twice as much again while it is mixed. A movie
-/// meant to run for ever may declare a day.
+/// 0.2 MB a second. A movie meant to run for ever may declare a day.
 const LONGEST: f64 = 20.0 * 60.0;
 
 /// What a sound was made from: the same again needs no new one.
@@ -94,7 +93,7 @@ pub fn make(
     sounds.load_files(stopped)?;
     let bed = match c.extra.get("audio").map(PathBuf::from) {
         Some(path) => {
-            let source_seconds = Soundtrack::probe(&path).map_err(|e| match e {
+            let source_seconds = Soundtrack::probe(&path, stopped).map_err(|e| match e {
                 Ok(m) | Err(m) => m,
             })?;
             let track = Soundtrack {
@@ -106,18 +105,29 @@ pub fn make(
                 gain_db: crate::audio_gain(c).map_err(words)?.unwrap_or(0.0),
                 path,
             };
-            Some(track.decode(mix::RATE, stopped)?)
+            Some(track)
         }
         None => None,
     };
-    let track = sounds.render(key.seconds, bed, stopped)?;
-    Ok(wav16(&track, 2, mix::RATE))
+    let mut wav = wav16_head(2 * mix::frames(key.seconds), 2, mix::RATE);
+    sounds.stream(key.seconds, bed.as_ref(), stopped, &mut |part| {
+        push16(&mut wav, part);
+        Ok(())
+    })?;
+    Ok(wav)
 }
 
 /// A WAV file of 16-bit samples, which every browser plays.
 pub fn wav16(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
-    let data = (samples.len() * 2) as u32;
-    let mut b = Vec::with_capacity(44 + samples.len() * 2);
+    let mut b = wav16_head(samples.len(), channels, rate);
+    push16(&mut b, samples);
+    b
+}
+
+/// [`wav16`]'s bytes before its `samples` samples, with room for them.
+fn wav16_head(samples: usize, channels: u16, rate: u32) -> Vec<u8> {
+    let data = (samples * 2) as u32;
+    let mut b = Vec::with_capacity(44 + samples * 2);
     b.extend_from_slice(b"RIFF");
     b.extend_from_slice(&(36 + data).to_le_bytes());
     b.extend_from_slice(b"WAVEfmt ");
@@ -130,11 +140,14 @@ pub fn wav16(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
     b.extend_from_slice(&16u16.to_le_bytes());
     b.extend_from_slice(b"data");
     b.extend_from_slice(&data.to_le_bytes());
+    b
+}
+
+fn push16(b: &mut Vec<u8>, samples: &[f32]) {
     for s in samples {
         let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
         b.extend_from_slice(&v.to_le_bytes());
     }
-    b
 }
 
 #[cfg(test)]
@@ -144,8 +157,10 @@ mod tests {
     #[test]
     fn a_16_bit_wav_reads_back() {
         let w = wav16(&[0.5, -0.5, 2.0, -2.0], 2, 48_000);
-        let s = crate::analyze::read_wav(&w).unwrap().unwrap();
-        assert_eq!((s.rate, s.channels, s.samples.len()), (48_000, 2, 2));
+        let s = crate::analyze::read_wav(&mut std::io::Cursor::new(&w), w.len() as u64)
+            .unwrap()
+            .unwrap();
+        assert_eq!((s.rate, s.channels, s.samples()), (48_000, 2, 2));
         assert_eq!(w.len(), 44 + 8);
         assert_eq!(
             &w[48..52],

@@ -165,6 +165,12 @@ canvasbox 12 vmin inset [0 5] [0 60] plotframe
 << /Grow 0.4 1.8 ramp /Role /accent /Dim [1] /Size 13 >> bars
 ```
 
+The axis numbers have the decimals their ticks need (0.0 0.2 0.4, or 0 20
+40), so leave `/Decimals` and `/XDecimals` out unless you want more or
+fewer: `/Decimals 0` on an axis from 0 to 1 writes 0 0 0 1 1 1. For whole
+days or years on x, choose ticks that fall on them: `/XValues [2017 2020
+2023]` (ticks outside the range are left out), or fewer `/XTicks`.
+
 **A bar made of parts**: give `bars` or `hbars` an array for each bar
 instead of a number. The parts stand side by side, or on top of each
 other with `/Stack true`. `/Parts` names them (no legend to build: beside
@@ -274,6 +280,34 @@ canvasbox 16 vmin inset  zoom [0 120] [0 40] between  [0 100] plotframe      % t
 /n 0.4 2 /cubic-inout tween 0 23 between def
 /fg ink /title 20 face canvasbox 8 vmin inset /ne boxpoint moveto
 tbl n 2 div valueat 1 fmtnum (%) strcat showright
+```
+
+**A log axis** is a range with `/log` after its ends: `box [0 6]
+[1 100000 /log] plotframe`. Use one when the data spans several powers of
+ten, or when the story is a growth rate: equal steps up are equal
+multiples, and steady percentage growth is a straight line. Say so for a
+general audience ("each line up is ten times more"). Everything that
+places data follows it, and lines are straight on the picture. Zero and
+negative values are an error. `bars` refuse it, because a bar is read by its
+length from zero: use `dots` (with `/XNames`, a dot in each slot at i + 0.5).
+Bring marks in with `dots`, `trimpath` or `/Draw`, not by growing the
+data from 0. **To move the range, tween the exponent** with `10 e exp`: the
+decades then pass at an even pace, and `/Fade true` cross-fades the ticks.
+Look at the view it comes to rest in: if some labels stay part-faded there,
+change `/YTicks` (`/XTicks`); the number of powers shown labels every one.
+`/Short true` writes 10k and 1M (`/XShort` on x).
+
+```postscript
+% made-up numbers: a rumour that triples each day, and a town that hears it slowly
+/fast [ 0 1 10 { [ exch dup 3 exch exp ] } for ] def
+/slow [ 0 1 10 { [ exch dup 1.3 exch exp 40 mul ] } for ] def
+ground
+/top 10 1.6 3.4 /cubic-inout tween 2.3 5 between exp def       % 10^2.3 to 10^5
+[ 90 60 420 240 ] [0 10] [ 1 top /log ] plotframe
+<< /Fade true /Short true /XTicks 5 /XLabel (day) /YLabel (people who know) /YLabelAt /top /Size 13 >> plotaxes
+{ 0 1 1 { /i exch def chartroles i get ink 3 setlinewidth
+    [ fast slow ] i get plotline 0 0.3 3.4 ramp trimpath stroke } for } inplot
+[ fast slow ] [ (rumour) (news) ] << /Draw 0.3 3.4 ramp /Size 15 >> serieslabels
 ```
 
 **Name a line at its end, not in a legend.** `serieslabels` takes the

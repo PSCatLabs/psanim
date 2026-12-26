@@ -123,8 +123,9 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    (the browsers of `wasm-smoke` and `watch-smoke`, the `ffmpeg` of those
    and of `test`) whose last attempt ran out
    of time (#547) or that found no Ubuntu apt sources on its runner (the
-   error starts "no Ubuntu apt sources:", #551); any other install that
-   failed fast is not rerun.
+   error starts "no Ubuntu apt sources:", #551), or a browser install that
+   a package mirror answered with a 403 or a 5xx ("package mirror
+   refused:", #685); any other install that failed fast is not rerun.
 
 ## After merge
 

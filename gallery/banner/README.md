@@ -44,10 +44,13 @@ right, so the head and the paper coming out stay in view all through the turn.
 When the picture has rolled, the paper streams leftward out of the printer on
 the right.
 
-The camera's times (when the roll starts, when the printer leaves) were read
-from the job's plan, which is fixed by its parameters: the first page tears
-off at 9.8 s, the banner starts at 11.2 s, the five letters' pages tear at
-14.2, 19.3, 23.4, 27.6 and 32.5 s. Change the report or the speed and they move.
+The camera's times follow the job's. The printer publishes when each page
+tears off and when the big letters print (`/job /Tears componentvalue`,
+`/job /BannerPrint componentvalue`): the first page tears off at 9.8 s, the
+banner starts at 11.2 s, the five letters' pages tear at 14.2, 19.2, 23.4,
+27.6 and 32.5 s. When the roll starts and ends, when the printer leaves,
+when the sheets arrive and how long the film lasts are worked out from
+those, so a longer report or a slower printer moves them too.
 
 ## Techniques
 

@@ -21,12 +21,18 @@
 # added); only when that does not help do they fail with an error that
 # starts "no Ubuntu apt sources:". A rerun gets another runner.
 #
+# A package mirror that answers 403 or 5xx fails the download as fast (run
+# 49171994568: packages.microsoft.com, twice in 9 s, #685). When apt's own
+# errors say that and nothing else, scripts/ci_install_playwright.sh fails
+# with an error that starts "package mirror refused:". A 404 does not.
+#
 # This reruns the failed and cancelled jobs of the run's first attempt, once,
 # and only when every job that did not pass or skip is a starved job
 # (cancelled, no runner, no step), a failed install (every step that
 # failed or was cancelled is a named install step, and the job's
-# annotations say why: the script's "install timed out:" or "no Ubuntu apt
-# sources:", or the job's own time limit) or `ci-ok` itself. It reruns a
+# annotations say why: the script's "install timed out:", "no Ubuntu apt
+# sources:" or "package mirror refused:", or the job's own time limit) or
+# `ci-ok` itself. It reruns a
 # second attempt once more only when everything wrong with it is starved
 # jobs (two of the nine starved runs in the week to 2026-12-10 starved
 # again and passed on a third attempt), so a run gets at most two automatic
@@ -112,12 +118,14 @@ jobs:
               | select(($bad | length) > 0 and all($bad[]; IN($names[$job][]?)))
               | "\(.check_run_url | split("/") | last)\t\(.name)"' jobs.json > candidates.tsv
           # A candidate counts only on the first attempt, and only when its
-          # annotations say why: out of time, or no Ubuntu apt sources. One
-          # whose annotations cannot be read does not.
+          # annotations say why: out of time, no Ubuntu apt sources, or a
+          # package mirror's 403 or 5xx. One whose annotations cannot be read
+          # does not.
           [ "$ATTEMPT" = 1 ] || : > candidates.tsv
           install_ids='[]'
           timed_out=""
           no_sources=""
+          refused=""
           while IFS=$'\t' read -r id name; do
             if ! gh api "repos/$REPO/check-runs/$id/annotations?per_page=100" > annotations.json; then
               echo "could not read the annotations of $name; not counting it"
@@ -131,6 +139,10 @@ jobs:
                 and (.message | startswith("no Ubuntu apt sources:")))' annotations.json > /dev/null; then
               install_ids=$(jq -c --argjson id "$id" '. + [$id]' <<< "$install_ids")
               no_sources="${no_sources:+$no_sources, }$name"
+            elif jq -e 'any(.[]; .annotation_level == "failure"
+                and (.message | startswith("package mirror refused:")))' annotations.json > /dev/null; then
+              install_ids=$(jq -c --argjson id "$id" '. + [$id]' <<< "$install_ids")
+              refused="${refused:+$refused, }$name"
             fi
           done < candidates.tsv
           # Other: anything else that neither passed nor was skipped, ci-ok aside.
@@ -143,8 +155,9 @@ jobs:
           echo "never started: ${starved:-none}"
           echo "install timed out: ${timed_out:-none}"
           echo "install found no Ubuntu apt sources: ${no_sources:-none}"
+          echo "install refused by a package mirror: ${refused:-none}"
           echo "other failures: ${other:-none}"
-          if [ -z "$starved$timed_out$no_sources" ] || [ -n "$other" ]; then
+          if [ -z "$starved$timed_out$no_sources$refused" ] || [ -n "$other" ]; then
             echo "Nothing to rerun automatically."
             exit 0
           fi
@@ -168,5 +181,6 @@ jobs:
           why="${starved:+$starved never got a runner}"
           why="${why}${timed_out:+${why:+; }$timed_out ran out of time installing}"
           why="${why}${no_sources:+${why:+; }$no_sources found no Ubuntu apt sources}"
+          why="${why}${refused:+${why:+; }$refused was refused by a package mirror}"
           echo "::notice::rerunning run $RUN_ID (attempt $ATTEMPT): $why"
           gh run rerun "$RUN_ID" --failed -R "$REPO"

@@ -22,7 +22,7 @@
 /Range null param /rng exch def                   % [lo hi] fixed; null: 0 to just above the largest value shown
 /Least 1 param /least exch def                    % with no /Range: the lowest the top of the range goes, so a quiet signal is not magnified
 /Unit () param /unit exch def                     % after the y labels
-/Decimals 0 param /dec exch def                   % decimal places of the y labels
+/Decimals null param dup null ne { cvi } if /dec exch def   % decimal places of the y labels; null: as many as each needs (0 0.5 1)
 /Clock null param /clock exch def                 % [c0 rate]: label times as a clock (see the horizon entry)
 /Tick 3600 param /tick exch def                   % with /Clock: clock seconds between time labels
 /Fill true param /shade exch def                  % shade under the first line
@@ -88,10 +88,33 @@ labels null eq {
     0 top 1.15 mul least max
   } ifelse
   /hi exch def /lo exch def
-  /mono fs face /yl hi dec fmtnum unit strcat stringwidth pop fs 1.2 mul add def
+  % room for the y labels: the top of the range, and any label with decimals
+  % (0.25 beside 1), let in as far as it is shown, and before it comes in at
+  % the top, so that the plot glides. The look ahead is as long a range as this
+  % one, so its labels are the ones that will come.
+  /mono fs face /yw hi dec null eq { 0 } { dec } ifelse fmtnum unit strcat stringwidth pop def
+  /yl yw def
+  dec null eq {
+    /y0 lo hi min def /y1 lo hi max def        % /Range may run down
+    /ya y1 y0 sub 0.15 mul def
+    [ 0 ya ] { /ys exch def
+      /yt y0 ys add y1 ys add 4 fadeticks def
+      /yd yt y0 y1 null << /Fade true >> /Decimals .axisdecs def
+      0 1 yd length 1 sub { /i exch def
+        yd i get 0 ne {
+          /yv yt i 2 mul get def
+          yv yd i get /fmtnum load .ticklabel unit strcat stringwidth pop yw sub
+          yt i 2 mul 1 add get 2 mul 1 min mul
+          yv y1 gt { y1 ya add yv sub ya div mul } if
+          yw add yl max /yl exch def
+        } if
+      } for
+    } forall
+  } if
+  /yl yl fs 1.2 mul add def
   /plot [ bx yl add by fs 2.4 mul add bw yl sub bh fs 2.4 mul sub fs 1.6 mul sub ] def
   plot [ tc window sub tc ] [ lo hi ] plotframe
-  << /YTicks 4 /XTicks 0 /Fade true /Decimals dec /Suffix unit /Size fs >> plotaxes
+  << /YTicks 4 /XTicks 0 /Fade true dec null ne { /Decimals dec } if /Suffix unit /Size fs >> plotaxes
   % the lines
   { 0 1 n 1 sub { /i exch def
       [ 0 1 nk { /k exch def [ ta k dt mul add series i get k get ] } for ] plotline

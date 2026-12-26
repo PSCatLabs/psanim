@@ -345,6 +345,15 @@ To move it, in a pull request of its own:
    change (`docs/merge-checklist.md`): the Compare renders workflow
    (`gh workflow run compare.yml --ref <branch>`) builds each side on its
    own commit's pin, so it compares exactly the two toolchains.
+5. Check that the release's Rust API check still runs: it reads rustdoc's
+   JSON, whose format changes with Rust. No pull request that moves only
+   the pin runs it, so it would first fail at a release. Install the
+   versions `release.yml` pins (`cargo install --locked cargo-semver-checks
+   --version 0.52.0`, `cargo install --locked cargo-public-api --version
+   0.53.0`) and run `RUSTUP_TOOLCHAIN=<new> python3
+   scripts/semver_check.py`; if one cannot read the new format, move its
+   pin in `release.yml` to a version that can, and for cargo-public-api
+   `FORMAT` in the script (it does not check the format itself).
 
 ### Moving the PSCat version
 
@@ -403,10 +412,11 @@ job breaks on a new runner image, or when a newer browser is wanted:
 4. An install step that fails once, on a run that changed nothing near it,
    is the network or the runner: rerun it once (`gh run rerun <id>
    --failed`) and say so in the pull request. A second failure is the
-   version or the image. When the step's last attempt ran out of time, or
-   the runner's apt read no Ubuntu archive (the error starts "no Ubuntu apt
-   sources:"), `ci-rerun.yml` has already rerun the run once by itself
-   (#547, #551).
+   version or the image. When the step's last attempt ran out of time, the
+   runner's apt read no Ubuntu archive (the error starts "no Ubuntu apt
+   sources:"), or a mirror answered 403 or 5xx ("package mirror refused:"),
+   `ci-rerun.yml` has already rerun the run once by itself (#547, #551,
+   #685).
 
 ### Other sessions
 
@@ -458,16 +468,33 @@ Full reasoning in `docs/architecture.md`.
    (`.fadebegin` and friends), so a body sees its caller's stack.
 5. **The declaration is found by a probe pass**: the program runs in a
    throwaway interpreter until `animation`, which `quit`s. Code before
-   `animation` therefore runs twice; keep it to definitions. The probe's
-   printing is dropped (the real pass prints once), and `check` warns when
-   that code prints or takes over 50 ms (`Meta::preamble_warning`; the
-   host passes `Options::clock` because the engine keeps no clock). What a
-   component's setup prints does not count (`.setupbegin` / `.setupend`
-   bracket it in the probe and drop its output; #90): a movie as long as its
-   instance has to make it above `animation`. Not
-   removed: letting `animation` size the canvas in place would also have
-   to rebuild the interpreter's scale, seed and the `width` / `height`
-   the preamble sees, which is a larger change than the warning.
+   `animation` therefore runs twice; keep it to what the declaration is
+   computed from. The probe's printing is dropped (the real pass prints
+   once), and `check` notes that code when it takes over 50 ms
+   (`Meta::preamble_warning`; the host passes `Options::clock` because the
+   engine keeps no clock). The pass stays, for these reasons (#79, measured
+   2026-12-25 on an M4):
+   - PSCat 0.8.0 has no way found to change an interpreter's device scale
+     once it is built, so `animation` cannot size the canvas in place.
+   - Code above `animation` sees the declared `width`, `height`, `fps`,
+     `duration` and seed. Starting on defaults would change that, and a
+     `playlist`, which takes the canvas's size where it is defined, shows it.
+   - Reusing the pass instead of repeating it would compute the declaration
+     at the output's scale. Directions' `/Duration plan /End get`
+     then moves by 0.00007 s between `--scale 0.25` and 1.5, so a length on
+     a frame boundary could gain or lose a frame by the size it is shown at.
+   - The pass costs 1.6 ms and the time of the code above `animation`: at
+     most 32 ms in the 131 films, widgets, templates, examples and catalog
+     elements timed.
+
+   The pass runs at scale 1, and at the seed asked for (`Options::seed`,
+   `--seed`), so a length computed from random numbers is the one the frames
+   need (#781). With none asked for it runs at seed 1 even when the program
+   declares a `/Seed`, which is not known until the pass has read it (and
+   PSCat's noise operators, `gnoise2` and its kin, at 0, a new
+   interpreter's state, though the frames use 1).
+   Reading it again at that seed would change the length of films rendered
+   without `--seed`; `check` notes it instead (`Movie::seed_note`).
 6. **`backdrop` respects the CTM and clip** so reels can wipe and push
    clips that start with one.
 7. **PSCat changes are general.** Nothing in `pscat::host` knows about
@@ -482,7 +509,7 @@ Full reasoning in `docs/architecture.md`.
 9. **A box is `[x y w h]`, a plain array**, so `between` and `keyframes`
    already animate boxes and cameras. Keep it an array.
 10. **No library word owns a clock.** Animated quantities (`/Draw`,
-    `/Grow`, `/Reveal`, `u marker`) are numbers the caller computes, so
+    `/Grow`, `/Reveal`, `box u marker`) are numbers the caller computes, so
     every word works under any time scope. `width`, `height` and `vmin`
     come from a viewport stack (`within`), so every word works in any
     box.
@@ -614,7 +641,8 @@ built; `docs/roadmap.md` ranks it.
   (#37).
 - Cuts between storyboard beats that fade out and in leave a blank frame
   unless a transition joins them or something persists across them; `check`
-  looks around each beat start, and the end of each transition, for it.
+  looks around each beat start, and the end of each transition, for it
+  (inside a placed component, only the transitions' ends, #771).
 - `reelduration` cannot tell an undefined clip from an undefined
   transition when called before they are defined, so it takes built-in
   names and `t-...` for transitions. A custom transition with another name,
@@ -636,8 +664,8 @@ built; `docs/roadmap.md` ranks it.
   looks around beat starts and transition ends). A movie with state is scanned only around
   its sampled frames. Rendering a pure movie's frames is cheap enough
   that `--all` costs seconds; for the slowest pieces it is minutes.
-- Code before `animation` still runs twice (see decision 5); `check`
-  warns when it prints or takes over 50 ms, but nothing prevents it.
+- Code before `animation` runs twice (see decision 5); `check` notes it
+  when it takes over 50 ms, but nothing prevents it.
 - `MAX_OUTPUT` truncates printed text at 64 KB per collection. The text
   then ends with `[output truncated at 64 KB]` and `--json` says
   `"output_truncated": true`.

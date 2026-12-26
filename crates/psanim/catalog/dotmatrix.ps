@@ -221,8 +221,20 @@ tear /none eq not {
 } if
 /endtime tfinal hold add def
 /tearthere tn 0 gt def
+% when the big letters print: from the first sweep of the first to the last sweep of the last
+/bannerspan null
+  bstart 2 mul 1 nl 2 mul 1 sub {
+    swi exch get dup null eq { pop } {
+      1 index null eq { exch pop dup 0 get exch 1 get 2 array astore } { 1 get 1 index 1 3 -1 roll put } ifelse
+    } ifelse
+  } for
+def
 
 << /Size [ ww wh ] /Duration sheetmode { 1 } { endtime } ifelse /Background /transparent
+   /Publish <<
+     /Tears sheetmode { [] } { [ tears 0 tn getinterval { aload pop pop 1 index add 2 array astore } forall ] } ifelse  % [[start end] ...]: when each page tears off, in order; empty with /Tear /none or /Sheet
+     /BannerPrint sheetmode { null } { bannerspan } ifelse  % [start end]: when the big letters of /Banner print; null without one, or with /Sheet
+   >>
    /Title (Dot-matrix printer)
    /Description (A dot-matrix printer on tractor-feed paper: the head sweeps across laying down each character's dot columns as it passes, both ways if you like, the paper steps up a line at a time, the ribbon is faintly uneven, and the page tears off at its perforation. Draft or near-letter quality, green-bar or plain paper, and sideways banners.)
 >> animation

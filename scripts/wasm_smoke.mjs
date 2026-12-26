@@ -82,6 +82,22 @@ assert.equal(fromWidget.meta.width, 8);
 assert.ok(Math.abs(engine.render(0.5).data[0] - 128) <= 1, "openMovie passes the signals on");
 engine.open(LEVEL);
 assert.equal(engine.render(0.5).data[0], 255, "the signals were for one open");
+// An event column with no marked cell is the same as no column (#827):
+// pkaudio's beats are then its own, and no onsets are none.
+const HITS = "<< /Size [8 8] /Duration 3 >> animation /pkaudio use /scene { " +
+  "audiobeats =only ( ) print /audio.onset eventcount =only ( ) print /audio.beat eventcount =only 0 0 8 8 rectfill } def";
+const hits = (tracks, hit, rest) => {
+  const rows = Array.from({ length: 20 }, (_, k) =>
+    `${(0.5 + k / 10).toFixed(1)},${0.9 - 0.15 * (k % 5)}${k % 5 ? rest : hit}`);
+  engine.open(HITS, { signals: [`t,audio.level${tracks}`, `0,0${rest}`, ...rows].join("\n") });
+  engine.render(2.9);
+  return engine.takePrinted();
+};
+assert.equal(hits(",audio.onset!", ",x", ","), "4 4 0", "no beat column: pkaudio's own beats");
+assert.equal(hits(",audio.onset!,audio.beat!", ",x,", ",,"), "4 4 0", "an empty one: the same");
+assert.equal(hits(",audio.onset!,audio.beat!", ",x,x", ",,"), "4 4 4", "the file's beats");
+assert.equal(hits("", "", ""), "0 0 0", "no onset column");
+assert.equal(hits(",audio.onset!", ",", ","), "0 0 0", "an empty one: the same");
 assert.throws(() => engine.open(LEVEL, { params: { Level: 1 }, signals: "t,level\n0,loud\n" }),
   (e) => e.name === "PsAnimError" && e.info.kind === "signals" && /loud/.test(e.message));
 assert.equal(engine.meta, null);

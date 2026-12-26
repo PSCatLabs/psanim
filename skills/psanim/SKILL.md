@@ -56,8 +56,8 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   for it are uncached: they say nothing of what a render costs. Time such
   a film with `psanim bench`.
 - `check` samples 16 frames, and the frames around each storyboard beat
-  start, the end of each transition between beats and each `reel` clip
-  start, so a blank frame where one beat or clip ends and the next has not
+  start, each `reel` clip start and the end of each transition between
+  either (in a placed component's own storyboard too), so a blank frame where one beat or clip ends and the next has not
   begun is a warning (declare an intended dip with `/Cuts [t]`). A beat with no transition into it is a cut the
   storyboard means: not reported. A blank between sections that are
   neither, or an error in a branch taken only at t = 31, needs
@@ -71,6 +71,11 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   is meant: `/Bleed [t0 t1]` for a crop by the framing, `/TypeFloor size`
   for a miniature's or a device's tiny labels (`/TypeFloor [t0 t1 size]`
   when only those seconds draw them).
+- `check` has a note when two different texts show through each other for
+  more than a few frames (headings that cross-fade in one place), with the
+  frames and the `sheet` command to look at. It is a note because a
+  dissolve may be meant; "Carry something across the beats" in
+  `references/storytelling.md` has the ways round it.
 - `check` warns on a `keyframes` key the motion stops dead at: reached
   still moving (no easing, an `-in`) and left from rest (an `-in` or
   `-inout`), going on the same way. Fix the easings (an `-out` to leave,
@@ -104,7 +109,9 @@ the movie as `source` or `path`, and a film's soundtrack as `audio` (with
 `audio_offset`) to `check`, `sheet` and `frame` as well as the render:
 without it their `audio.*` signals are silent and you judge another film. When the tools are there, use them; the
 command line works the same and is what the commands above show. Without
-the plugin, build psanim from the repository and put it on `PATH`.
+the plugin, install the command: `cargo install psanim-cli --locked`, or
+a release's archive (macOS on Apple silicon, Linux x86_64) from
+<https://github.com/PSCatLabs/psanim/releases>.
 - A persistent movie (`/Persist true`) repaints from frame 0 for every
   `check`, `sheet` and `frame`: expect each to cost the film up to that
   moment.
@@ -211,7 +218,8 @@ print it: `now ==` or `(here) =` in the program shows up in the output of
 The core vocabulary above is enough for anything, and for most films it
 is too low: an entrance is three tweens, a diagram is arithmetic. The
 `pk` libraries are the level to write at. Load them in setup, after
-`animation` (before it only when `/Duration` is computed with them):
+`animation` (before it only when the declaration is computed with them:
+a `/Duration`, a visualizer's `/Size`, a chart's `/Cues`):
 
 ```postscript partial
 /pkstage use /pkmotion use       % almost always; the others load these
@@ -222,7 +230,7 @@ is too low: an entrance is three tweens, a diagram is arithmetic. The
 | `pkstage` | boxes (`[x y w h]`) and layout, themes (`/accent ink`, `/title 40 face`), `lookat` (camera by box), `spotlight` | [stage.md](references/stage.md) |
 | `pkmotion` | `2 /pop { ... } enters`: entrances, exits and emphasis for any drawing, by name | [stage.md](references/stage.md) |
 | (core) | `script` / `then` (one thing after another), `storyboard` (named beats), `cascade`, `within` | [stage.md](references/stage.md) |
-| (core) | `component`, `instance`, `place`: a movie written on its own, placed in another in a box at a time | [components.md](references/components.md) |
+| (core) | `component`, `instance`, `place`: a movie written on its own, placed in another in a box at a time; `componentvalue`: when things happen inside it | [components.md](references/components.md) |
 | (core) | `spec { ... } particles`: sparks, fireworks, confetti, snow; bursts and streams under gravity, drag and wind, every particle a function of time | [patterns.md](references/patterns.md#particles-without-state) |
 | (core) | `cellgrid`, `cellsteps`, `cellrows`, `cellcolors`: cellular automata (Life, Brian's Brain, Rule 30) run natively, in a pure movie; the `/automaton` catalog entry | [modes.md](references/modes.md#cellular-automata-a-simulation-that-stays-pure) |
 | (core) | `playlist`, `playlistduration`, `weektime`: a screen that cycles through scenes for ever, with transitions, a schedule and a safe area | [signage.md](references/signage.md) |
@@ -287,7 +295,7 @@ number still passes `check`). So:
 
 1. **Time: a `script`, not a list of seconds.** `seconds { ... } then`
    starts a step where the last one said the next should; inside it the
-   clock starts from 0, so `entering`, `0 0.6 tween` and `edge /Draw` are
+   clock starts from 0, so `entering`, `0 0.6 /cubic-out tween` and `edge /Draw` are
    written from zero. For a long film, a `storyboard` of named beats,
    each beat a script. The only absolute times should be things that
    belong to the whole film (the title, a closing `spotlight`). A film
@@ -327,7 +335,7 @@ number still passes `check`). So:
 | type that moves | `(TEXT) box /c placetext (TEXT) /glyphs 0.05 /mask-up kinetic` |
 | a title of several lines | `/title [ (BIG) (WORDS) ] box << /Gap 4 vmin >> textflow def`; then `title { showline } forall`, or `title 0 get /glyphs 0.05 /mask-up kinetic` |
 | a diagram | `(label) box /surface node`, `boxA boxB << /Draw u /Label (x) /Pulse u >> edge` |
-| a chart | `box [x0 x1] [y0 y1] plotframe`, `<< >> plotaxes`, `[v ...] << /Grow u >> bars`, `[[a b] ...] << /Stack true /Parts [(a) (b)] >> bars`, `[37] box << >> waffle`, `pts plotline 0 u trimpath stroke`, `lines names << /Draw u >> serieslabels`, `pts x << >> tracer`, `x y << /Label (x) >> plotmark` |
+| a chart | `box [x0 x1] [y0 y1] plotframe`, `<< >> plotaxes`, `[v ...] << /Grow u >> bars`, `[[a b] ...] << /Stack true /Parts [(a) (b)] >> bars`, `[37] box << >> waffle`, `pts plotline 0 u trimpath stroke`, `lines names << /Draw u >> serieslabels`, `pts x << >> tracer`, `x y << /Label (x) >> plotmark`; a log axis: `[1 1e6 /log]` as the range |
 | a dashboard | the `/dashboard` grid of catalog panels `/stat` `/gauge` `/horizon` `/timeseries` `/status` `/counter` reading `/Signal /cpu` from `--signals day.csv`; by hand `v box << /Thresholds [/good 70 /warn 90 /bad] >> stattile`, `/cpu 3 60 signalseries` |
 | code | `/src (...) /rust codetokens def` in setup, `src box << /Reveal u /Focus [2] >> codeblock` |
 | a sign, a word in another language, emoji | type it: a `face` font reads UTF-8 (`(2πr → 👋🏽 Grüße)`); `/pi sym` for Symbol's design. Korean, Japanese, Chinese, Thai, Arabic and Indic scripts draw empty boxes, and `check` names them |

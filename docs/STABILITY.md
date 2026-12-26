@@ -77,8 +77,16 @@ release may add a word whose name a movie already uses for its own.
 ### Experimental
 
 - **The `psanim` crate's Rust API** ([rust.md](rust.md)): `Movie`,
-  `Options` and the rest. No public Rust item is stable until the release
-  pipeline checks the API with `cargo semver-checks`, as PSCat's does.
+  `Options` and the rest. The release pipeline compares it with the last
+  release, types and the PSCat version included: a patch in which it finds
+  a break is refused, and so is a minor with one that was neither
+  deprecated in the release before nor recorded with its reason in
+  [rust-api-breaks.toml](rust-api-breaks.toml)
+  ([RELEASING.md](RELEASING.md#the-rust-api-check)). A recorded break needs
+  no [deprecation](#deprecation) while the API is Experimental. Before any
+  of it can be Stable: a decision on which items are the API (every public
+  module counts today, the engine's helpers included), and whether the
+  PSCat types it uses belong in it.
 - **The C ABI** of `psanim-ffi` (`crates/psanim-ffi/include/psanim.h`):
   the functions, constants, `psanim_options` and the error kinds may
   change in any release until it has users outside this repository. It
@@ -97,7 +105,8 @@ release may add a word whose name a movie already uses for its own.
   still, pop, loop seam) are heuristics and are tuned; the JSON keys that
   carry them are Stable, the verdict for a given movie is not.
 - **The gallery and the catalog**: the gallery films are examples, not an
-  API, and `psanim catalog` entries, their parameters and their drawing
+  API, and `psanim catalog` entries, their parameters, the values they
+  publish (`componentvalue`) and their drawing
   are polished freely. The website too.
 - **Timings and the defaults of limits**: speed, step counts, the default
   budgets. Set a limit explicitly when a host relies on it.

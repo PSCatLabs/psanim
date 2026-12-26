@@ -10,16 +10,56 @@
 use std::path::Path;
 use std::process::Command;
 
-#[test]
-fn engine_id_cuts_only_what_cannot_change_a_film() {
-    // The script needs Python 3.11 (tomllib); macOS's own python3 is 3.9.
-    // CI's Linux runner has a newer one, so the cases always run there.
+/// Whether there is a Python the script runs on: it needs 3.11 (tomllib),
+/// and macOS's own python3 is 3.9. CI's Linux runner has a newer one, so
+/// its cases always run there.
+fn modern_python() -> bool {
     let modern = Command::new("python3")
         .args(["-c", "import tomllib"])
         .status()
         .is_ok_and(|s| s.success());
     if !modern {
         eprintln!("skipped: python3 is missing or older than 3.11");
+    }
+    modern
+}
+
+/// On this tree, not only in the self-test's cases: the CLI's tests and its
+/// MCP server are not in the id, so an edit to one renders no film again. A
+/// second `#[cfg(test)]` at the left edge of `main.rs`, or a use of `mcp::`
+/// beside `mcp::run`, puts them in without a word (#710).
+#[test]
+fn the_engine_id_leaves_out_the_cli_s_tests_and_its_mcp_server() {
+    if !modern_python() {
+        return;
+    }
+    let code = "
+import sys
+sys.path.insert(0, 'scripts')
+import engine_id as e
+main = (e.ROOT / 'crates/psanim-cli/src/main.rs').read_text()
+labels = [label for label, _ in e.inputs(e.ROOT)]
+if e.MCP in labels or 'note' in labels:
+    print('mcp.rs')
+if 'mod tests {' in e.strip_test_module(main):
+    print('the tests of main.rs')
+";
+    let out = Command::new("python3")
+        .args(["-c", code])
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .output()
+        .expect("python3 runs");
+    let hashed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && hashed.is_empty(),
+        "in the engine id, though no film changes with it: {hashed}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn engine_id_cuts_only_what_cannot_change_a_film() {
+    if !modern_python() {
         return;
     }
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/engine_id.py");

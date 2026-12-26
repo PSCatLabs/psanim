@@ -28,8 +28,13 @@
 /vh nh n mul vgap n 1 sub mul add m 2 mul add def % and its height
 % stage boundaries, in seconds
 /paired times length n eq n 0 gt and { times 0 get type /arraytype eq } { false } ifelse def
+paired { times {
+  dup type dup /arraytype eq exch /packedarraytype eq or { length 2 ge } { pop false } ifelse
+  not { (pipeline: each of /Times is [start end], or each is a number) raise } if
+} forall } if
 /bounds paired { [] } { [
   times length n 1 add eq { times aload pop } {
+    n 0 eq { (pipeline: /Stages is empty: it needs the name of a stage, [ (build) ... ]) raise } if
     0 1 n { /i exch def lead i secs lead sub mul n div add } for
   } ifelse
 ] } ifelse def
@@ -38,8 +43,13 @@
 /ends   paired { [ times { 1 get } forall ] } { [ 1 1 n { bounds exch get } for ] } ifelse def
 /dur paired { ends n 1 sub get } { bounds n get } ifelse rest add def
 /driven value 0 ge signame length 0 gt or def
+/runs driven { [] } { [ 0 1 fail 0 ge fail n lt and { fail } { n 1 sub } ifelse
+  { /i exch def [ starts i get ends i get ] } for ] } ifelse def   % the stages after a failure never run
 
 << /Size vert { [ nw m 2 mul add vh ] } { [ nw n mul gap n 1 sub mul add m 2 mul add 120 ] } ifelse /Duration driven { 1 } { dur } ifelse /Loop driven /Background /transparent
+   /Publish <<
+     /Runs runs                                   % [[start end] ...]: when each stage runs, in order, up to the one that fails: it passes, or fails, at its end; empty when a value or a signal drives it
+   >>
    /Title (Pipeline)
    /Description (A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal. In a row, or a column for a narrow space.)
 >> animation

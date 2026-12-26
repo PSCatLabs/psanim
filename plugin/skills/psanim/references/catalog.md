@@ -59,6 +59,10 @@ A phone conversation of text messages: bubbles in two colours with tails, bounci
 | /Subtitle | `(online)` | under the name; "typing..." takes its place while they type |
 | /Theme | `/light` | /light /dark /mint /sunset, or a dictionary of colours changing one of them: << /me [0.9 0.3 0.5] >> |
 
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Arrivals | [t ...]: when each message of /Script arrives, in its order: its bubble begins to open, and reads about 0.3 s later |
+
 ## `/clock-analog`: Analog clock
 
 A round clock face with tapered hour and minute hands and a red second hand that either ticks with a little overshoot, like quartz, or sweeps. Themes, optional numerals. Time of day from a start time and the movie's own time, or from a host signal.
@@ -142,6 +146,10 @@ Confetti that tumbles, sways and flutters down around a message, which arrives w
 | /Message | `(Huzzah!)` | the headline; () for none |
 | /Palette | `/festive` | /festive, a theme name (its accents and fonts), or [[r g b] ...] |
 | /Style | `/cannons` | /cannons (from both bottom corners), /burst (from behind the message), /rain (a steady fall) |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Bursts | [t ...]: when each blast fires; /rain has none (its message pulses on those you give) |
 
 ## `/counter`: Counter
 
@@ -288,6 +296,11 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /Top | `3` | blank lines fed before the first printed one |
 | /Window | `[720 640]` | the picture's size: width height |
 
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /BannerPrint | [start end]: when the big letters of /Banner print; null without one, or with /Sheet |
+| /Tears | [[start end] ...]: when each page tears off, in order; empty with /Tear /none or /Sheet |
+
 ## `/eyes`: Eyes
 
 A pair of eyes whose pupils follow the pointer anywhere on the screen and which blink now and then, in a switchable style: normal, sexy, creepy, scary, cartoon, robot, sleepy, googly.
@@ -338,6 +351,10 @@ Shells rise on trails and burst into glowing stars that fall and fade behind a m
 | /Sky | `true` | paint a night sky; false to burst over your own picture |
 | /Style | `/show` | /show (six shells), /single (one, for a small success), /finale (a crescendo) |
 | /Weight | `1` | line weight of the stars and trails: more for a small placement |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Bursts | [t ...]: when each shell bursts |
 
 ## `/gauge`: Gauge
 
@@ -449,6 +466,10 @@ A number counting up on rolling digit drums: the units wheel spins, each wheel a
 | /Track | `null` | instead of From and To: a keyframes list [ t v t v /ease ... ] |
 | /Wheel | `[40 60]` | one wheel's window, width and height |
 
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Finish | t: when the last number is reached and the wheels come to rest; null if it never changes |
+
 ## `/pipeline`: Pipeline
 
 A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal. In a row, or a column for a narrow space.
@@ -468,6 +489,10 @@ A pipeline of stages lighting up in turn: each runs with a sweeping ring, then p
 | /Stages | `[(build) (test) (deploy)]` | the names, left to right (top to bottom when vertical) |
 | /Times | `[]` | N+1 times: stage i runs from Times[i] to Times[i+1]; or N [start end] pairs; empty for equal stages over /Seconds |
 | /Value | `-1` | 0 to the number of stages: a still, instead of time (1.5 is build done, test half way) |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Runs | [[start end] ...]: when each stage runs, in order, up to the one that fails: it passes, or fails, at its end; empty when a value or a signal drives it |
 
 ## `/progress`: Progress
 
@@ -491,6 +516,11 @@ A progress bar, ring or row of blocks. Determinate, driven by time, a value or a
 | /Times | `[]` | in /time mode: [t0 ... tn], it reads k/n at tk, eased by Ease between; empty for one fill over Seconds |
 | /Track | `[1 1 1]` | the empty part, faint |
 | /Value | `0.6` | 0 to 1, shown in /value mode |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Failure | t: when it reaches /FailAt and goes red; null if it never does |
+| /Finish | t: when it is full and goes green; null if it fails first, and when nothing timed fills it |
 
 ## `/spinner`: Spinner
 
@@ -529,6 +559,10 @@ An arrivals board of split-flap cells: rows of text that change on a schedule, e
 | /Scatter | `0.35` | seconds: each cell starts late by up to this |
 | /States | `[...]` | [ [time [row row ...]] ... ]: the board from that time on |
 | /Tail | `1.5` | seconds to hold after the last flap lands |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Changes | [[start end] ...]: for each state that changes the board, when its first flap falls and its last one lands |
 
 ## `/stat`: Stat panel
 
@@ -592,7 +626,7 @@ An old video terminal: phosphor text with glow, scanlines, a bowed screen, persi
 | /Hold | `1.5` | seconds to rest on the last screen |
 | /Persistence | `0.6` | 0 to 1: how long text lingers as it scrolls, is erased or the cursor blinks off |
 | /Phosphor | `/green` | /green /amber /white, or [r g b] |
-| /Plan | `null` | a plan made in the movie with sessionplan, used instead of Session (so the movie can read its marks) |
+| /Plan | `null` | a plan made in the movie with sessionplan, used instead of Session (to show one session on two terminals) |
 | /PowerOff | `0` | seconds the tube takes to switch off at the end, after /Hold (the picture squeezes to a bright line, then a dot, and goes dark); 0 for none. The entry lasts that much longer, and its last frame is a dark screen |
 | /PowerOn | `0` | seconds the tube takes to warm up at the start (a bright line opening to the screen); 0 for none |
 | /Prompt | `(hacker@vax:~$ )` | the prompt printed before each typed command |
@@ -601,6 +635,11 @@ An old video terminal: phosphor text with glow, scanlines, a bowed screen, persi
 | /Session | `[...]` | the script: [/type (cmd)] [/out (text)] [/lines (text) gap] [/progress (frames) gap] [/wait s] [/clear] [/mark /name] |
 | /Speed | `1` | typing speed, 1 is brisk |
 | /Typos | `0.03` | chance of a slip per letter, noticed, backspaced and fixed |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Marks | << /name t ... >>: when the session reaches each [/mark /name] |
+| /Plan | the plan on the screen, for `planmark`, `planlength`, `screenat` and `typedat` |
 
 ## `/testdots`: Test dots
 
@@ -624,6 +663,11 @@ A grid of test results arriving: dots fill in green or red, each at its own pace
 | /Times | `[]` | in /time mode: when each test comes in, in place of Seconds; empty for an uneven pace over Seconds |
 | /Value | `0.5` | 0 to 1, how many are in, in /value mode (below 0: not started) |
 
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Failures | [t ...]: when each failing test comes in, in order |
+| /Results | [t ...]: when each test comes in, by position; empty when a value or a signal drives it |
+
 ## `/timeseries`: Time series
 
 A scrolling line chart of up to four series with a legend; the y range follows the data and its ticks cross-fade as it moves. From host signals or arrays.
@@ -634,7 +678,7 @@ A scrolling line chart of up to four series with a legend; the y range follows t
 |---|---|---|
 | /Card | `true` | draw the panel's card behind it |
 | /Clock | `null` | [c0 rate]: label times as a clock (see the horizon entry) |
-| /Decimals | `0` | decimal places of the y labels |
+| /Decimals | `null` | decimal places of the y labels; null: as many as each needs (0 0.5 1) |
 | /Fill | `true` | shade under the first line |
 | /Height | `300` | its height in units |
 | /Labels | `null` | a legend entry per line; null: the signal names |
@@ -698,6 +742,11 @@ A Turing machine at work: a paper tape, a head on a carriage that reads a cell, 
 | /Table | `[...]` | the program: rows [state reads writes move next], move /L /R or /N; shown in this order |
 | /Tail | `3.5` | seconds to hold on the stopped machine (the camera pulls back in the first two) |
 | /Tape | `[]` | the cells at the start, left to right: 0 is blank, 1 a mark, 2 and up a digit; blank beyond |
+
+| Published | What a movie reads with `/x /Name componentvalue` |
+|---|---|
+| /Finish | t: when the machine halts; null if /MaxSteps stops it |
+| /Stamps | [t ...]: when the stamp meets the paper, once a step |
 
 ## `/twiddle`: Twiddle
 

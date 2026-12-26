@@ -99,12 +99,34 @@ to measure and once to show, would run the body's side effects twice
 as a layer, as without the key. It is opt-in for the same reason as
 `/Box`: a placed layer is resampled and the vector drawing is not.
 
+Two things were looked at and left out (#37). *The drawing's own axes on
+the layer path, without a box*: the offsets already have them with any
+`/Box` (they read its axes and units, not its place or size), `kinetic`
+has them with `/Vector true`, and a line of type has `textbox`. What is
+left is an unknown drawing, turned, under a wipe, a mask or a scale along
+one axis. That needs the ink measured along the turned axes, wipes and
+masks turned in the compositor, and a new key; turning the offset alone
+would leave `/mask-up` and `/unfold` in the canvas's directions under that
+key. *A clip the body sets, kept past a mask or wipe given its box*:
+PostScript cannot take one clip away and leave another, so the mask would
+have to be painted on a layer, for every such motion, since a body's clip
+is not known before it runs. The clip would still be where the drawing
+moves, not where it rests, and there is none at all while the drawing is
+absent.
+
 A motion's body may fail. When a `stopped` around the motion catches the
 error, the motion ends what it opened (its layers, its pose, its clip and
 change of coordinates, and the layers of effects inside the body) and
 stops again, so the `stopped` sees the same error. Only then: catching an
 error loses PSCat's record of where it happened, so an error nothing
 catches is left alone; it ends the frame, which drops it all.
+
+The component words do the same and more (#839). A motion's body is the
+caller's own procedure, so its `begin`s and colours are the caller's to
+put back; a component's setup is a program of its own, run with its
+namespace open, so after an error the dictionary stack and the graphics
+state go back too. A component or playlist that failed is not
+registered, and one of that name defined before it stays.
 
 ### 3. Time is scripted or storyboarded, never tabulated
 
@@ -220,7 +242,7 @@ libraries are about 2,000 lines of PostScript.
   bare name is accepted where the dictionary would hold one common
   option (`a b /elbow edge`).
 - Animated quantities are plain numbers the caller computes (`/Draw`,
-  `/Grow`, `/Reveal`, `u marker`), almost always with `tween` or `ramp`.
+  `/Grow`, `/Reveal`, `box u marker`), almost always with `tween` or `ramp`.
   No library word owns a clock. This keeps every word usable under any
   time scope, script or signal.
 - Library words that run a caller's procedure never leave a dictionary
@@ -231,6 +253,15 @@ libraries are about 2,000 lines of PostScript.
   mark with `1 setalpha` (#758). The marks that make a mask are the
   exception: they are not seen. A test draws the words that fade
   something at opacity 0 and looks for ink.
+- A component, a catalog entry included, need not follow that rule: it is
+  a film of its own and sets opacities as if it had the canvas to itself.
+  `place` applies the caller's opacity to the whole of it, on a layer when
+  that is below 1 and with none at 1 (#766). Multiplying in each entry was
+  the other way. It would have been some 200 lines, right at 0 but not at
+  0.5, where the parts of a clock or a phone show through each other, and
+  no help to the components users write, nor against `filmgrain` and
+  `vignette`, which take no opacity. A test places every entry and
+  visualizer at 0 and at 0.5.
 - Names are checked by a test against every PSCat library and against
   each other.
 - `credits` lives in pktype because it is set type measured with the
@@ -361,6 +392,56 @@ What makes a component more than a procedure is isolation:
 - **Library state.** Libraries that change a shared dictionary (pkstage's
   `theme`, pkchart's current plot) do it through `.mine`, which inside a
   component gives a private copy made on first use.
+
+- **What it publishes** (#74). The one way out of the namespace:
+  `/Publish` in the declaration, read with `componentvalue`. Films had
+  copied a celebration's burst times, or read a printer's plan with a debug
+  copy and typed the numbers in. The dictionary is in the declaration
+  because it is a promise, like /Size: a name that is not there cannot be
+  read, so an entry can still change everything else. A value is copied
+  when setup ends and again at each read, so a film that sorts or scales
+  what it got changes nothing inside. (A read-only reference would be
+  cheaper, but would turn that into an error, and some of what is
+  published is what the component draws from.)
+  Times are published on the component's own clock, because an instance has
+  no other: where it stands in the film is said at each `place`, and it may
+  be placed twice. So the conversion takes `place`'s own dictionary. A word
+  of its own for the conversion was not needed, and publishing lengths was
+  avoided (a length is not moved by /At): a part that lasts publishes
+  `[start end]`. Rejected names: `published`, `componentmarks` (not only
+  marks), `instancevalue` (the neighbours are `componentduration` and
+  `componentsize`), `placedtimes` (the second word), /Exports and /Outputs
+  for the key. A key per value in the declaration (/Marks, /Bursts) was
+  rejected because every new one would be vocabulary. Also rejected:
+  reading any name of the namespace (a debugger, not a contract).
+  What an entry publishes (#789) is what a film answers with a sound, a
+  caption or a cut, and no more. `/Finish` is one word for one moment, in
+  every entry that comes to an end of its own (`/progress`, `/odometer`,
+  `/turing`), and null when it does not get there; the others are named for
+  what is seen (`/Results`, `/Failures`, `/Runs`, `/Changes`, `/Stamps`).
+  What did not happen is left out of a list, so every time in it is one
+  where the picture changes. Rejected: `/Halt` (`/turing` has a parameter of
+  that name, the halting state), `/Stages` (`/pipeline`'s names), `/Fails`
+  (`/testdots`' positions), a `/Finish` for the entries whose list ends with
+  it, and every flap of `/splitflap` or carry of `/odometer` (hundreds of
+  times, where a film wants the start and the end).
+
+- **Unknown keys are errors** (#788) in the options of `place`,
+  `instance` and `componentvalue` and in a component's declaration, with
+  the keys there are. No piece, template or doc fence passed one, so an
+  error costs nothing that a `check` note would have spared, and a note is
+  not seen by someone who only renders. The options of `playlist` and of
+  its scenes, and the values that are one of a few names (/Before, /After,
+  /Orientation, /Clock), followed for the same reason (#793). The names
+  inside /Params are never an error: the showcase hands every visualizer
+  the same /Text and /Aspect and each reads what it knows, and a `param`
+  may be read as late as the scene. `check` has a note for a near miss
+  only: not read by any component given it, and a letter or a capital from
+  a name that was read and not given. No film, widget or doc fence in the
+  tree raises one, and a test keeps it so.
+  `componentduration` given `place`'s options is an error too, not
+  the part's end: a word called duration that answers with a time on the
+  film's clock would be read wrongly.
 
 Rejected: running each instance in its own interpreter (cost, and the
 drawing must land in the host's page); a `/Params` key in the declaration
@@ -535,7 +616,8 @@ overlapping.
 - **A failure leaves nothing behind.** Each word does everything that can
   fail (reading the data, roles, fonts, formatting) before it draws, and
   runs under `.guarded`, which ends any dictionary it began and raises the
-  error again as from the word. A caller that stops the error finds the
+  error again as from the word. A message of the library's own (`raise`)
+  passes through as it is. A caller that stops the error finds the
   dictionary stack and the graphics state as they were. Empty lines are
   skipped, a line of no length drawn in part is its start, and `lineat`
   refuses no points or x going back with a rangecheck.
@@ -583,10 +665,41 @@ Rejected: words for each form (`stackedbars`, `groupedbars`); values by
 series, `[ [a over the bars] [b over the bars] ]`, which reads well for
 lines but makes `/Names` and `/Ranks` index something else; a number
 beside each waffle name (it would be the count, or the value, and they
-differ). Not built: log scales. They change `plotpoint` and its inverse, the
-ticks and their cross-fade, where a bar starts (there is no zero), how
-`lineat`, `tracer` and `seriesline` read between points, and `barcues`'
-pitches.
+differ).
+
+## Log scales (added for #35)
+
+- **The range carries its scale**: `[1 1000 /log]`. A plot's geometry is
+  its box and its two ranges, so the scale belongs there, and one form
+  serves `plotframe`, `ruler`, and the `/Range` of `heatmap` and `barcues`,
+  which has to work above `animation`, where there is no plot frame. A
+  word that takes a range and has no log scale refuses it by name.
+- **Straight is straight on the picture.** `plotline` draws a straight
+  segment between two points, so `lineat` and `tracer` read by even ratios
+  on a log axis: the dot is on the line and its number is where the axis
+  says. `seriesline` spreads its values evenly across the frame, so on a
+  log x axis they stand at even ratios of x.
+- **No bars.** A bar is read by its length from zero, and a log axis has
+  none: the same two values look near or far with the axis's low end. The
+  error names the words that mark a position. `plotarea` stays, since it
+  closes a path and draws nothing itself, as it does over a cut linear axis.
+- **Zero and below stop the film**, with the word and the value, before the
+  word has drawn anything. A gap would say that there was no data.
+- **Ticks by how many decades are shown**, each set's opacity a continuous
+  function of it: round linear steps under about 0.8 of a decade, then 1 2
+  5, the decades, every second, every fourth. Each set holds the one above
+  it, so while a range moves ticks only come and go between those that
+  stay. The unnumbered lines at 2 to 9 are what tells a reader that the
+  axis is a log one.
+- **A moving range tweens the exponent**, which is one line of PostScript.
+  Teaching `between` to see `/log` in an array would give a core word a
+  meaning that only one library knows.
+
+Rejected: `/YLog true` on `plotaxes` (axes are optional, and drawing one
+would move the marks); options on `plotframe` (`ruler`, `heatmap` and
+`barcues` would each need a key of their own); a word for each combination
+(`semilogy`, `loglog`); exponents as the range, `[0 3 /log]` (read as 0 to
+3); a bar from the frame's low end.
 
 ## Writing over time (added for #12)
 
@@ -616,7 +729,8 @@ that code.
   a pause mean anything, and a changed word move all that comes after it.
 - **A stroke's ends are `/First` and `/Last`**, points: `/From` and `/To`
   are fractions along a stroke in the same chapter (dry media).
-- **No stroke takes less than a frame**, `/Least 0.04`: at 0.01 a dot
+- **No stroke takes less than a frame** at 25 a second or more,
+  `/Least 0.04`: at 0.01 a dot
   began and ended between two frames and came up under a lifted pen, which
   a blind viewer noticed. It is a time and not a length, as Chalk Proof's
   was, so it holds in any units.
