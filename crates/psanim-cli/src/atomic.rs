@@ -804,6 +804,44 @@ mod tests {
         fs::remove_dir_all(&far).unwrap();
     }
 
+    /// The same across two volumes, where a rename fails (#705): the
+    /// temporary folder and the one this test was built into, when they are
+    /// on different ones; where they are not, nothing to test, and it says
+    /// so.
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_directory_follows_a_frame_link_to_another_volume() {
+        use std::os::unix::fs::MetadataExt;
+        let d = dir("stagedir-xdev");
+        let exe = std::env::current_exe().unwrap();
+        let far = exe.with_file_name(format!("psanim-atomic-{}-xdev", std::process::id()));
+        fs::create_dir_all(&far).unwrap();
+        if fs::metadata(&d).unwrap().dev() == fs::metadata(&far).unwrap().dev() {
+            eprintln!(
+                "skipped: {} and {} are on one volume",
+                d.display(),
+                far.display()
+            );
+        } else {
+            fs::write(far.join("one.png"), b"old1").unwrap();
+            fs::write(d.join("probe"), b"").unwrap();
+            let err = fs::rename(d.join("probe"), far.join("probe")).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::CrossesDevices);
+            fs::remove_file(d.join("probe")).unwrap();
+            std::os::unix::fs::symlink(far.join("one.png"), d.join("frame_00001.png")).unwrap();
+            let s = StagedDir::create(&d).unwrap();
+            fs::write(s.path().join("frame_00000.png"), b"new0").unwrap();
+            fs::write(s.path().join("frame_00001.png"), b"new1").unwrap();
+            s.commit().unwrap();
+            assert_eq!(fs::read(d.join("frame_00000.png")).unwrap(), b"new0");
+            assert_eq!(fs::read(far.join("one.png")).unwrap(), b"new1");
+            assert_eq!(names(&d), ["frame_00000.png", "frame_00001.png"]);
+            assert_eq!(names(&far), ["one.png"]);
+        }
+        fs::remove_dir_all(&d).unwrap();
+        fs::remove_dir_all(&far).unwrap();
+    }
+
     /// A frame linked into a folder that is not there cannot be written:
     /// that is found before any frame moves, so the old sequence is whole
     /// (#705).
