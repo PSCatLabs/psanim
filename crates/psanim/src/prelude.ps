@@ -1803,6 +1803,18 @@ end
 /hitregion   { .hittag { .syshitregion }   { pop } ifelse } bind def
 /eohitregion { .hittag { .syseohitregion } { pop } ifelse } bind def
 
+% /name .ismovies bool   does the name find what the movie put in userdict, in
+% place of PostScript's, psanim's or a library's? (The engine asks, bound, as
+% the movie may have its own `begin`. The lowest dictionary is systemdict.)
+/.ismovies {
+  dup where not { 0 } if
+  countdictstack array dictstack dup 2 get dup 4 -1 roll eq {   % /name dicts userdict
+    dup /.base get 3 index 2 copy known
+    { get exch 3 index get ne exch pop exch pop }
+    { pop pop pop 0 get exch known } ifelse
+  } { pop pop pop 0 1 eq } ifelse
+} bind def
+
 % The prelude's own words, as the libraries' will be when they load: a
 % component sees these whatever names the movie defines (see .mkinst).
 /.base userdict dup length 256 add dict copy def

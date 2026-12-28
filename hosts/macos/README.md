@@ -171,7 +171,7 @@ A widget:
 | `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. With `hold` the movie's time stops at its end (the catalog clocks declare 24 hours), but the widget is still asked for a frame at its `fps` with the new `clock` signal, so a clock on the signal keeps the time; a held movie that reads no clock and no changed feed sleeps in the engine. A clock that also animates on movie time wants `run`. A widget with a recorded signal always runs (see the recording paragraph below; a `system` feed records unless it says `"record": false`). |
 | `fps` | The most frames a second to draw, never above the movie's `/FPS`. |
 | `timeout_ms` | The wall-clock budget for a load and for each frame (default 1000). |
-| `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, and `template`. With `template: true` the frame becomes a template image: brightness becomes opacity, squared against the brightest pixel so the clock's faint unlit segments stay faint, and macOS tints it black or white to suit the bar. |
+| `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, `template` and `brightness`. With `template: true` the frame becomes a template image: brightness becomes opacity, and macOS tints it black or white to suit the bar. `brightness` says how: `"normalized"` (the default) squares each pixel against the frame's own brightest, so any ink colour is solid and the clock's faint unlit segments stay faint; `"drawn"` keeps the brightness as drawn (white is opaque, in every frame), so a visualizer's soft passages are dimmer than its loud ones and its beats flash (#607). |
 | `panel` | `height` in points (default 120) and `params`, for the larger view. |
 | `place` | Where the widget is shown: `"menubar"` (the default), `"desktop"` (a window on the desktop, below other windows) or `"floating"` (above other windows), or a list: `["menubar", "desktop"]`. Desktop and floating exclude each other. |
 | `desktop` | The desktop or floating window, below. |
@@ -1238,8 +1238,8 @@ and right in turn, each with a flash of its dot and of a wide bar.
   1), against about a tenth of that in the movie, the frame queue and the
   host's own code. The replicants look tied to the Spaces, so a Mac with
   fewer may pay less; that was not measured.
-- **The menu-bar picture in a layer** (#273). A picture that is not a
-  template image is shown in a layer over the button (`BarPicture`). A
+- **The menu-bar picture in a layer** (#273, #407). The picture is shown
+  in a layer over the button (`BarPicture`). A
   layer's contents change is not a display of the button, so it updates
   no replicant. The button keeps a blank image of the picture's size, so
   the item's length, its clicks, menu, tooltip, the popover's anchor and
@@ -1252,9 +1252,14 @@ and right in turn, each with a flash of its dot and of a wide bar.
   was not seen). Their snapshot draws the layer: for the same frame, it is byte
   for byte the snapshot of the button with the picture as its image
   (20 by 20, 40 by 20, 36 by 18, 38 by 36 and 360 by 180 pixels at
-  scale 1). Template images (the clocks, the visualizers' bars, the
-  monitor) stay on the button, which tints them for the menu bar with
-  styling a plain layer does not have; they still pay the replicants.
+  scale 1). A template image (the clocks, the visualizers' bars, the
+  monitor) has to be tinted as the button tints it, so the button's own
+  cell draws it, once into the layer and again for each replicant's
+  snapshot, whose appearance may be another. A light or dark change of
+  the menu bar tints a picture that stands still again. The button's
+  blank image is then a template too: AppKit dims half of the replicants'
+  snapshots here, and dims them differently over a blank image that is
+  not one (found by measuring, not documented). ("What was run", #407.)
   An error glyph goes on the button as before, with the layer cleared.
   The other levers measured did not lower the cost: the `CGImage` in
   CoreGraphics' native byte order and a fixed item length; the host's
@@ -1615,6 +1620,68 @@ Xcode; Swift Testing ships with them), one external display at scale
   menu bar itself (nobody looked at the screen), another Space, a
   full-screen app, Mission Control, and a display at scale 2.
 
+- **Template pictures in the layer** (#407), on the same Mac (macOS
+  27.2.1, one display at scale 1, ten Spaces, 20 replicants an item), the
+  screen locked, the machine shared (load average 5 to 17). Timed as in
+  #273 above: `--timer --stats`, CPU of the app from `ps` over 60 s from
+  10 s after launch, frozen builds before and after in turn, every frame
+  set at 30 a second. Share of one core:
+
+  | Config, 30 fps | Before | After | WindowServer, before / after |
+  |---|---|---|---|
+  | visualizer `bars`, 40 by 20 px, template | 23.9%, 22.9%, 21.7% | 4.7%, 4.7%, 4.1% | 5.6%, 5.4%, 5.2% / 2.5%, 2.7%, 2.2% |
+  | the same view, not a template | 3.2% | 3.8% | 2.1% / 2.5% |
+
+  Two more pairs of the first row at a load of 2 to 4, after a last
+  change to how the layer finds its drawing: 19.9%, 23.8% before, 3.2%,
+  3.8% after.
+
+  Of the 7.3 to 8.0 ms of CPU a picture before, the movie took about 0.2,
+  the `CGImage` 0.01 and the host's main-thread part 0.15; the rest is
+  mostly AppKit's. A throwaway app with nothing else in it used 6.2 and
+  6.4 ms to set a template image on the button (20 replicant snapshots a
+  picture), as much in an `NSImageView` over the button, and 0.1 to 0.2
+  as a layer's contents. The cell's drawing costs 0.04 ms a picture.
+
+  The pictures were compared through `BarPicture.swift` itself in a
+  throwaway app: 2480 frames (the 20 visualizers' menu-bar views, two
+  loudnesses, 31 frames each, at 2x and 1x), in the light and dark
+  appearances, plain and vibrant, highlighted and not. The button's
+  snapshot with the picture as its image and with the layer, at scales 1
+  and 2, and the layer's own contents against the button's drawing: no
+  byte differs (another frame in its place: every one differs). So with
+  the 20 replicants' content for 25 of the frames, dimmed ones included,
+  and with six other sizes, odd ones too. Coloured pictures that are not
+  templates were compared between the old `BarPicture.swift` and the new
+  in the same way (ten pictures, five sizes, both scales, and the
+  replicants for one picture at each): no byte differs. Not seen: the
+  menu bar itself,
+  another Space or a second display (where the picture may now move once
+  a second only), a full-screen app, Mission Control, and a real display
+  at scale 2.
+
+- **Loudness in the menu bar** (#607), on an Apple M4, macOS 27.2.1. Every
+  visualizer's `Compact` view through `--render-once`, 31 frames over 2 s,
+  from one made-up piece (chords, kick, hats) at full level, 26 dB down
+  ("soft") and 40 dB down ("quiet"). The opacity of the brightest pixel,
+  averaged over the frames, at 2x, with `normalized` and `main`'s movies,
+  then with `"brightness": "drawn"` and this version's:
+
+  | View | `normalized`, loud / soft / quiet | `drawn`, loud / soft / quiet |
+  |---|---|---|
+  | `tunnel` | 1.00 / 1.00 / 1.00 | 0.99 / 0.60 / 0.37 |
+  | `waterfall` | 1.00 / 1.00 / 1.00 | 1.00 / 0.56 / 0.30 |
+  | `neon` | 1.00 / 1.00 / 1.00 | 1.00 / 0.88 / 0.77 |
+  | `starfield` | 1.00 / 1.00 / 1.00 | 1.00 / 0.91 / 0.83 |
+
+  Views that always hold a white pixel (`bars`, `spectrum`, the pets) show
+  loudness by shape, as before. When loud beats came in over a soft pad,
+  `waterfall`'s mean opacity went from 26% to 13% with `normalized` and from
+  25% to 26% with `drawn`. The clock as drawn would have been fainter
+  (its brightest pixel is 0.78 of white), so `normalized` stays the default:
+  the clock, pachinko, the build light and the eyes are byte-identical to
+  the old host's, 54 images. The app itself ran for 14 s with `--timer`
+  and a file; how macOS tints the picture in a real bar was not seen.
 - **Two hosts writing the positions file at once** (#232): two
   processes running the host's `PositionStore` (its sources compiled
   with a small driver, not the app, since the app writes the file only

@@ -90,7 +90,7 @@ fn lufs(file: &Path) -> f64 {
     let out = Command::new("ffmpeg")
         .args(["-hide_banner", "-nostats", "-i"])
         .arg(file)
-        .args(["-vn", "-af", "ebur128=framelog=quiet", "-f", "null", "-"])
+        .args(["-vn", "-af", "ebur128=framelog=verbose", "-f", "null", "-"])
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);

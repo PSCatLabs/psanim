@@ -226,7 +226,9 @@ roll back (modes.md).
 shadow psanim's own words for the rest of the program; `/index`, `/add`,
 `/count`, `/copy` shadow PostScript's. Prefix your names (`/bar-w`,
 `/cardframe`). psanim's own procedures are bound and keep working, but
-your code that expected the original will not.
+your code that expected the original will not. When such a name stands in the
+line that failed, the hint says "This movie redefines `sub` (line 19)": a
+fact, which may or may not be the cause.
 
 It goes the other way too: a name you defined **above** `/pkchart use` is
 the library's after it, if the library has a word of that name (`/ruler`,

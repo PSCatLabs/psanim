@@ -270,6 +270,8 @@ pub(crate) struct Ctx {
     /// in their place, each with that library (#820).
     pub replaced: std::collections::BTreeMap<String, String>,
     pub params_read: BTreeSet<String>,
+    /// The movie's text, for the report of an error.
+    pub source: std::rc::Rc<str>,
     /// What the interpreter said of the run that failed (its text in byte
     /// fonts, its steps), taken before an error's report ran code of its own.
     pub after_run: Option<(pscat::host::Utf8TextReport, u64)>,
@@ -473,6 +475,7 @@ impl Ctx {
             sounding: None,
             step_settled: false,
             params_seen: BTreeMap::new(),
+            source: "".into(),
             after_run: None,
             tempos: Default::default(),
             comps: Vec::new(),

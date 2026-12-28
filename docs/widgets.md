@@ -774,10 +774,12 @@ and has no Dock icon. `hosts/macos/README.md` covers building, running,
 the config format and what was run. In short:
 
 - **Shape**: one `NSStatusItem` per widget, showing the frame. With
-  `template: true` the frame is the button's image: brightness becomes
-  opacity and macOS tints it for a light or dark bar. Otherwise it is a
+  `template: true` the frame is a template image: brightness becomes
+  opacity (against the frame's brightest pixel, or as drawn with
+  `"brightness": "drawn"`, for the visualizers) and the button's cell
+  tints it for a light or dark bar. Either way it is shown in a
   layer over the button, which spares AppKit a snapshot of the button
-  for each of the item's off-screen replicants (#273). A click opens an `NSPopover` with the same
+  for each of the item's off-screen replicants (#273, #407). A click opens an `NSPopover` with the same
   widget at a larger size, on its own movie handle. Each handle has a
   serial queue of its own, since the library's calls block.
 - **Clock**: one display link (`NSView.displayLink`, macOS 14) on the

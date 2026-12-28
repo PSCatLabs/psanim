@@ -49,6 +49,12 @@ SONG="$(cd "$(dirname "$SONG")" && pwd)/$(basename "$SONG")"
 HOST="$ROOT/hosts/macos/menubar/.build/release/psanim-menubar"
 [[ -x "$HOST" ]] || "$ROOT/hosts/macos/build.sh"
 
+# In the menu bar a visualizer is as bright as it draws itself, so soft music
+# looks soft. The ridgelines keep each frame's brightest line solid: their
+# height shows the loudness, and their lines read better so (#607).
+BRIGHTNESS=drawn
+[[ "$NAME" == ridgelines ]] && BRIGHTNESS=normalized
+
 CONFIG="$(mktemp -t psanim-visualizer).json"
 trap 'rm -f "$CONFIG"' EXIT
 # Paths go into JSON: escape backslashes and quotes.
@@ -60,7 +66,7 @@ cat >"$CONFIG" <<JSON
       "name": "visualizer",
       "source": "$(json "$SOURCE")",
       "fps": 30,
-      "menubar": { "template": true, "params": { "Compact": 1 } },
+      "menubar": { "template": true, "brightness": "$BRIGHTNESS", "params": { "Compact": 1 } },
       "panel": { "height": 180 },
       "signals": { "audio": { "feed": "audio", "file": "$(json "$SONG")", "play": true, "loop": true } }
     }
