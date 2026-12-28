@@ -108,6 +108,12 @@ no menu-bar view. Both turn sound on (`"sound": { "on": true }`,
 nails and chimes when a pocket pays. **Mute Sound**, in the widget's menu
 (right-click it), silences it.
 
+For the 31st of December: `hosts/macos/examples/new-years-eve.json` floats
+`gallery/new-years-eve/new-years-eve.ps`, which counts down to midnight and
+then drops the ball, with fireworks, a tune and balloons
+([its README](../../gallery/new-years-eve/README.md)). Start it a minute or
+more before.
+
 ## Your own widgets.json
 
 The app reads `~/.config/psanim/widgets.json` when it is started with no
