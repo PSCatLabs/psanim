@@ -58,7 +58,7 @@ once an hour.
 
 **After hours out of sight** (a locked screen, a covered window, a hidden tab)
 the engine first runs the 30 ticks a second it missed, then draws. That costs
-about 1.6 µs a tick on an Apple M-series laptop:
+about 1.6 µs a tick in the app and 2.4 in a page, on an Apple M-series laptop:
 
 | Out of sight | The Mac app, which gives a picture 1 s | A page |
 |---|---|---|
