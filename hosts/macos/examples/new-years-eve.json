@@ -1,0 +1,14 @@
+{
+  "widgets": [
+    {
+      "name": "new-years-eve",
+      "source": "../../../gallery/new-years-eve/new-years-eve.ps",
+      "time": "run",
+      "fps": 30,
+      "params": { "Signal": "clock" },
+      "place": "floating",
+      "desktop": { "height": 360 },
+      "sound": { "on": true }
+    }
+  ]
+}
