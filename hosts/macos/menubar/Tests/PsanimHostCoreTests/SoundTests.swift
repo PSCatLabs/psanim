@@ -67,6 +67,16 @@ private func widget(_ sound: String) throws -> WidgetConfig {
     }
 }
 
+@Test func theNewYearsEveExampleCountsByTheClockAndSounds() throws {
+    let examples = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("examples")
+    let c = try HostConfig.load(examples.appendingPathComponent("new-years-eve.json"))
+    #expect(c.widgets.map(\.windowPlace) == [.floating])
+    #expect(c.widgets[0].time == .run && c.anySound)
+    #expect(FileManager.default.fileExists(atPath: c.sourceURL(c.widgets[0])!.path))
+}
+
 @Test func soundConfigRefusesBadValues() {
     #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"volume\": 1.5}") }
     #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"volume\": -0.1}") }
