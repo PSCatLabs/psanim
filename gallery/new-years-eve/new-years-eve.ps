@@ -116,7 +116,10 @@
 /showtime { live { livetime } { filmfrom { globaltime } globally add } ifelse } def
 
 << /Size [1280 720]
-   /Duration live { 2678400 } { theend filmfrom sub 1 max } ifelse
+   % Live, the host's clock runs on past this (time="run"). It is short so that a long
+   % catch-up cut short goes on from where it stopped: past it the engine keeps its
+   % newest checkpoints, two seconds apart; within it, 64 however long it is (#858).
+   /Duration live { 60 } { theend filmfrom sub 1 max } ifelse
    /FPS 30
    /Background [0.03 0.03 0.10]
    /Title (New Year's Eve)
@@ -375,22 +378,48 @@ motions /aloft { pop pose } put
 % A tick knows the host's clock only as of the frame it is run for, so the
 % notes go by the movie's own clock, set to the host's: `lead` is the one minus
 % the other, the least seen (the tick nearest its frame).
+%
+% After a gap (a locked screen, a covered window) the engine runs every tick of
+% it, a hundred thousand an hour, all on the clock of the frame that ends it. So
+% each tick leaves in `still` how the next can tell that it has nothing to do:
+%   resting    everything is made and the show is not on: the time, no finer than
+%              the tick before read it, is the same. It reads just that, so the
+%              host can sleep on it;
+%   samemaking balloons are being made, one for each time the clock moves;
+%   sameshow   in the show, when the tick before set `lead`: on the same clock
+%              this one would lower `lead` by a tick, `tn` would not move, and
+%              nothing would sound. The next that runs makes `lead` good.
 live {
   /heard 1e9 def /lead 1e9 def /clockwas -1 def
-  /step {
-    made balloons length lt {
-      signame signal dup clockwas ne { /clockwas exch def /made made 1 add def } { pop } ifelse
-    } if
+  /source { year 0 gt /weektime hassignal and { /weektime } { signame } ifelse } def   % what `untilnow` reads
+  /never { false } def
+  /resting { restname every signalfloor restclock eq dup { stepsettled } if } def
+  /samemaking { signame signal clockwas eq } def
+  /sameshow { showname signal showclock eq } def
+  /still /never load def
+  /skipping false def                        % `sameshow` was left, at `ledat` with `ttwas`
+  /step { still not {
+    /making made balloons length lt def
+    making { signame signal dup clockwas ne { /clockwas exch def /made made 1 add def } { pop } ifelse } if
     /tt livetime def
     tt -21 ge tt theend lt and {
+      skipping { now ledat sub 1.5 dt mul gt { /lead ttwas now dt sub sub def } if } if
       /d tt now sub def
-      d lead lt d lead sub 0.5 gt or { /lead d def } if
+      d lead lt d lead sub 0.5 gt or dup { /lead d def } if
+      making not and /skipping exch def
       /tn now lead add def
       tn heard sub dup 0 gt exch 0.35 lt and {
         score { dup 0 get dup heard gt exch tn le and { dup 1 get exch 2 get sound } { pop } ifelse } forall } if
       /heard tn def
-    } { made balloons length ge { stepsettled } if } ifelse
-  } def
+      skipping { /ledat now def /ttwas tt def /showname source def /showclock showname signal def /still /sameshow load def }
+               { /still /never load def } ifelse
+    } {
+      /skipping false def
+      made balloons length lt { /still /samemaking load def } {
+        stepsettled
+        /restname source def /restclock restname every signalfloor def /still /resting load def } ifelse
+    } ifelse
+  } if } def
 } if
 
 % ==============================================================================

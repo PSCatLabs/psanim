@@ -17,7 +17,7 @@ In a page, with `psanim.js`, `widget.js` and `psanim.wasm` beside it
 ([the web guide](../../docs/widgets-guide/web.md)):
 
 ```html
-<psanim-widget src="new-years-eve.ps" time="run" sound scale="1"
+<psanim-widget src="new-years-eve.ps" time="run" sound scale="1" timeout="30000"
                params='{"Signal": "clock"}'
                aria-label="A countdown to the New Year"></psanim-widget>
 ```
@@ -25,7 +25,8 @@ In a page, with `psanim.js`, `widget.js` and `psanim.wasm` beside it
 A browser plays sound only after a click or a key on the page. `scale="1"`
 draws 1280 by 720 pixels whatever the size of the box; without it a large
 widget on a Retina screen draws four times as many, which is too much for 30
-frames a second (below).
+frames a second (below). `time="run"` is needed: without it the widget stops
+making balloons and sounds after a minute.
 
 On a Mac, with [the menu-bar app](../../docs/widgets-guide/mac.md):
 
@@ -54,6 +55,25 @@ earlier Friday. After midnight the greeting stays up for a day, still. Set
 It draws 30 frames a second from 21 seconds before midnight until 41 seconds
 after, once a second while it counts, and after an hour of the new year
 once an hour.
+
+**After hours out of sight** (a locked screen, a covered window, a hidden tab)
+the engine first runs the 30 ticks a second it missed, then draws. That costs
+about 1.6 µs a tick on an Apple M-series laptop:
+
+| Out of sight | The Mac app, which gives a picture 1 s | A page |
+|---|---|---|
+| 1 hour | back in 0.2 s | 0.3 s |
+| 8 hours | back in about 4 s: cut short once, tried again after 2 s | 2 s |
+| 60 hours | back in about 6 minutes, nearly all of it waiting between tries | 15 s |
+
+While the Mac app waits to try again it shows a red exclamation mark.
+`"timeout_ms": 5000` in the widget's config lets it do 60 hours in about 20
+seconds. A page has no second try: a picture that takes longer than `timeout`
+stops the widget until the page is loaded again, so the markup above allows 30
+seconds (5 is the default, about 19 hours). When the picture is back it shows
+the present moment, and the sounds go on from there; those it missed are not
+played. The app's clock stops while the Mac sleeps (Apple's documentation; not
+tried here), so only the hours it was awake count.
 
 To see midnight now, move the clock with a file of signals, or run the film.
 
