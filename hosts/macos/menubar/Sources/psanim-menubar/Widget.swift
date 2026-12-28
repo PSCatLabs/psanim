@@ -11,7 +11,7 @@ final class Widget: NSObject, NSPopoverDelegate {
     /// The menu-bar item and its surface, when `place` has the menu bar.
     let item: NSStatusItem?
     let bar: Surface?
-    /// The bar's picture when it is not a template image (#273).
+    /// The bar's picture, except the error glyph (#273, #407).
     private var barPicture: BarPicture?
     /// The desktop or floating window, when `place` has one.
     private(set) var desk: Desk?
@@ -259,16 +259,14 @@ final class Widget: NSObject, NSPopoverDelegate {
         guard let button = item?.button else { return }
         let s = scale
         let size = NSSize(width: CGFloat(img.width) / s, height: CGFloat(img.height) / s)
-        if err == nil && !config.menubar.template {
+        if err == nil {
             // In a layer: an image set on the button costs a snapshot per replicant.
             let p = barPicture ?? BarPicture(button: button)
             barPicture = p
-            p.show(img, size: size)
+            p.show(img, size: size, template: config.menubar.template)
         } else {
             barPicture?.hide()
-            let ns = NSImage(cgImage: img, size: size)
-            ns.isTemplate = err == nil && config.menubar.template
-            button.image = ns
+            button.image = NSImage(cgImage: img, size: size)
         }
         if !button.title.isEmpty { button.title = "" }
         let tip = err.map { "\(config.name): \($0.kind): \($0.message)" } ?? config.name
