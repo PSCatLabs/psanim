@@ -26,7 +26,7 @@ A browser plays sound only after a click or a key on the page. `scale="1"`
 draws 1280 by 720 pixels whatever the size of the box; without it a large
 widget on a Retina screen draws four times as many, which is too much for 30
 frames a second (below). `time="run"` is needed: without it the widget stops
-making balloons and sounds after a minute.
+making sounds after an hour.
 
 On a Mac, with [the menu-bar app](../../docs/widgets-guide/mac.md):
 
@@ -64,7 +64,7 @@ about 1.6 µs a tick in the app and 2.4 in a page, on an Apple M-series laptop:
 |---|---|---|
 | 1 hour | back in 0.2 s | 0.3 s |
 | 8 hours | back in about 4 s: cut short once, tried again after 2 s | 2 s |
-| 60 hours | back in about 6 minutes, nearly all of it waiting between tries | 15 s |
+| 60 hours | back in about 5 minutes, nearly all of it waiting between tries | 15 s |
 
 While the Mac app waits to try again it shows a red exclamation mark.
 `"timeout_ms": 5000` in the widget's config lets it do 60 hours in about 20

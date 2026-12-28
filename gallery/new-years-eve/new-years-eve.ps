@@ -116,10 +116,11 @@
 /showtime { live { livetime } { filmfrom { globaltime } globally add } ifelse } def
 
 << /Size [1280 720]
-   % Live, the host's clock runs on past this (time="run"). It is short so that a long
-   % catch-up cut short goes on from where it stopped: past it the engine keeps its
-   % newest checkpoints, two seconds apart; within it, 64 however long it is (#858).
-   /Duration live { 60 } { theend filmfrom sub 1 max } ifelse
+   % Live, the host's clock runs on past this (time="run"). The engine keeps 64
+   % checkpoints within it and the newest few past it, as far apart: a minute, so a
+   % catch-up cut short goes on from close to where it stopped (#858). Nearer ones
+   % (a duration of 60 s has one every 2 s) cost the engine 35 MB a day.
+   /Duration live { 3600 } { theend filmfrom sub 1 max } ifelse
    /FPS 30
    /Background [0.03 0.03 0.10]
    /Title (New Year's Eve)
