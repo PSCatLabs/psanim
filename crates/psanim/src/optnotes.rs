@@ -213,11 +213,15 @@ fn read_in<'a>(movie: &'a str, testers: &BTreeSet<&str>) -> BTreeSet<&'a str> {
             read.insert(*t);
             continue;
         };
-        let after = outline(&tokens, &ends, k + 1);
+        let mut after = outline(&tokens, &ends, k + 1);
+        // `/Tint { get } stopped { ... } if def`: a procedure that is run,
+        // not the value, may be what reads it.
+        let runs = after.contains(&"{") && !matches!(after[..], ["{", "put" | "def", ..]);
+        after.retain(|t| *t != "{");
         let looked_for = matches!(after.first(), Some(&("get" | "eq" | "ne" | "load")))
             || after.windows(2).any(|w| w == ["exch", "get"])
             || (after.iter()).any(|t| matches!(*t, "known" | "where") || testers.contains(t));
-        let given = after.iter().any(|t| matches!(*t, "put" | "def"));
+        let given = !runs && after.iter().any(|t| matches!(*t, "put" | "def"));
         if looked_for || (open.last() != Some(&"<<") && !given) {
             read.insert(key);
         }
@@ -248,16 +252,16 @@ fn ends(tokens: &[&str]) -> Vec<usize> {
 }
 
 /// What follows a name, from token `from` up to the next name or the end of
-/// what encloses it: the first object may be a name, being its value, and an
-/// array, a procedure or a dictionary is left out whole, stepped over by
-/// `ends` so that a text nested deep takes no longer than a flat one.
+/// what encloses it: the first object may be a name, being its value. An array
+/// or a dictionary is left out whole and a procedure is its `{`, stepped over
+/// by `ends` so that a text nested deep takes no longer than a flat one.
 fn outline<'a>(tokens: &[&'a str], ends: &[usize], from: usize) -> Vec<&'a str> {
     let mut out = Vec::new();
     let mut k = from;
     while let Some(t) = tokens.get(k) {
         match *t {
             "}" | "]" | ">>" => break,
-            "{" | "[" | "<<" => {}
+            "[" | "<<" => {}
             t if t.starts_with('/') && k > from => break,
             t => out.push(t),
         }
@@ -535,6 +539,7 @@ mod tests {
              /card { /o exch def << /Fill o /Shpae (x) opt >> node } def",
             "/card { { exch /Shpae eq { show } { pop } ifelse } forall } def",
             "[/Shpae /Tag] { o exch get } forall",
+            "/card { /o exch def /tag o /Shpae { get } stopped { pop pop () } if def o node } def",
             "<< /Draw { dup /Shpae (x) lookup } >>",
         ] {
             assert_eq!(g.warnings(own, None), [""; 0], "{own}");
