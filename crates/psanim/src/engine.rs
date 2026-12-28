@@ -2932,7 +2932,7 @@ fn lib_shield(ctx: &Ctx) -> String {
 /// is a text whose line 1 is its own, and a frame runs a different one), so
 /// the movie is given this one while it loads; a backtrace line that
 /// carries it is a line of the movie, and is shown without a file.
-const MOVIE_FILE: &str = "<movie>";
+pub(crate) const MOVIE_FILE: &str = "<movie>";
 
 /// The name the prelude is read under: a frame that carries it is the
 /// engine's own plumbing, and is left out of a backtrace.
@@ -2942,6 +2942,7 @@ pub(crate) const PRELUDE_FILE: &str = "<psanim prelude>";
 /// their lines.
 fn load_movie(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, source: &str) -> Result<(), Error> {
     interp.set_main_file_name(Some(MOVIE_FILE));
+    ctx.borrow_mut().source = source.into();
     let r = run(interp, ctx, Phase::Setup, source);
     interp.set_main_file_name(None);
     r
@@ -3079,6 +3080,16 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
             .or_else(|| mod_of_a_real(d.name, d.command.as_deref(), &top))
             .or_else(|| explain(d.name, d.command.as_deref()))
     };
+    if e.limit.is_none() && !is_raised {
+        let after = (interp.utf8_text_findings(), interp.steps_used());
+        ctx.borrow_mut().after_run.get_or_insert(after);
+        let source = ctx.borrow().source.clone();
+        let fact = crate::redefined::fact(interp, &source, &d.backtrace, &e);
+        e.hint = match (fact, e.hint) {
+            (Some(fact), Some(hint)) => Some(format!("{fact} {hint}")),
+            (fact, hint) => fact.or(hint),
+        };
+    }
     if e.limit.is_none() {
         e.hint = crate::options::with_replaced(ctx, e.hint);
     }

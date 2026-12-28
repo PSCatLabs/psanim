@@ -124,22 +124,34 @@ ifelse
 
 % ---------------------------------------------------------------- compact
 /spcbase 7 def /spchmax 10.5 def         % the floor, the tallest bar
-/spcrefl [ 0.34 0.2 0.09 ] def           % the reflection's bands, 2 px each
+/spcrefl [ 0.14 0.06 0.02 ] def          % the reflection's bands, 2 px each, faint (#607)
+% y height opacity spcrect  -     bar spk's piece: a pixel and a half wide, which
+%   is whole pixels at 2x. At 1x (a device pixel a unit) its half pixel, on the
+%   left of an even bar and the right of an odd one, is drawn fainter than a
+%   half, so the gaps do not fill with grey (#607).
+/spcrect {
+  /spo exch def /sph exch def /spy exch def
+  spo setalpha
+  spfine {
+    spk 2 mod 0 eq { 1 0 } { 0.5 1.5 } ifelse
+    spk 2.5 mul add spy 1 sph 5 -1 roll
+    spk 2.5 mul add spy 1 sph rectfill
+    spo 0.3 mul setalpha rectfill
+  } { spk 2.5 mul 0.5 add spy 1.5 sph rectfill } ifelse
+} def
 /spcompact {
   1 setgray
+  /spfine 1 0 dtransform dup mul exch dup mul add sqrt 1.5 lt def
   0 1 spn 1 sub {
     /spk exch def
-    spk 2.5 mul 0.5 add /spx exch def
-    spb spk get spchmax mul 1 max /sph exch def
-    spx spcbase 1.5 sph rectfill
-    spc spk get dup 0.02 gt { spchmax mul spcbase add 1.1 add spx exch 1.5 1 rectfill } { pop } ifelse
+    spcbase spb spk get spchmax mul 1 max 1 spcrect
+    spc spk get dup 0.02 gt { spchmax mul spcbase add 1.1 add 1 1 spcrect } { pop } ifelse
     spb spk get 0.8 mul 6 mul /spl exch def          % how far the reflection reaches
     0 1 2 {
       /spj exch def
       spl spj 2 mul sub 2 min dup 0 gt {
         /spq exch def
-        spcrefl spj get setalpha
-        spx spcbase spj 2 mul sub spq sub 1.5 spq rectfill
+        spcbase spj 2 mul sub spq sub spq spcrefl spj get spcrect
       } { pop } ifelse
     } for
     1 setalpha
