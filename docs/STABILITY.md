@@ -152,6 +152,13 @@ the surface.
 - **Bugs that contradict the reference.** A word that does not do what
   [the reference](../skills/psanim/references/vocabulary.md) says is
   fixed in a patch release.
+- **An option the reference does not list.** It may become an error in a
+  minor release without being deprecated first, and so may a value the
+  reference does not list for an option that takes one of a few names.
+  Until then psanim passed over it, and nearly always it is a misspelling:
+  `/at 5` for `/At 5` in the options of `place` left the part at its
+  default start. The release's `CHANGELOG.md` section lists the change as
+  breaking.
 - **Experimental and Internal** surfaces, as above.
 
 ## Reporting a break
