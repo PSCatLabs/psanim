@@ -302,6 +302,39 @@ would each have to be told, and one forgotten puts the line off centre);
 and a word that runs a procedure with every `show` tracked (it would have
 to redefine `show` and `stringwidth` for code it did not write).
 
+**Vertical type is two things.** A line turned to run up the side of the
+frame is an option of the stack, `/Turn 90` or `-90`, because the box an
+author has is the one on the page: the stack is laid out along it and
+every line's `/Box` is again a box on the page, so what hangs on a line
+needs no turned coordinates. Upright letters one over the other are
+already a `textflow` of letters, and stay a recipe. Rejected: a word that
+runs a procedure in a turned box (`within` and `90 rotate` do that in one
+line, and it leaves the author working out where things came out);
+`/Turn` on `within` (it clips, and a letter's descender or its motion
+hangs outside its box); an option for stacked letters (it would only
+split the string, and the author wants the lines one by one anyway); and
+other angles (what fits a box at 8 degrees is a different question, and
+`rotate` answers the usual one, a finished block tilted).
+
+**Outline type is a state of the letter, not another drawing.** `/Outline`
+is the thickness and `/Fill` how far the inside has filled, both numbers
+the caller computes. The outline is centred on the letter's edge and thins
+to nothing as the inside fills by opacity, which is what lets it be a
+state: hollow and filled type have the same box, spacing and motion, and
+nothing thickens or steps when plain type takes over at 1. It thins late
+(by 1 - u²), or a light face would dim before it filled. The price is that
+hollow type reaches half a thickness past the filled letter. Rejected: an
+outline inside the edge, which has the filled letter's size (in two blind
+reviews the reviewer preferred the centred one at every shape: inside a
+heavy M or W the points of its corners run into the letter's far edge, and
+cut short they look chopped); a word `showoutline` (it would need the tracking, the place and
+the motion that a line and `kinetic` have); a motion (as with tracking, it
+cannot reach the letters, and the outline is where type rests, not how it
+arrives); and one number, the outline growing inward until the letter is
+full (how far that is depends on the heaviest stem of the face, so the
+last part of the tween would do nothing in one face and stop short in
+another).
+
 ## What was deliberately not built
 
 - **A scene graph or retained objects.** See idea 2: measuring the
