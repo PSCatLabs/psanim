@@ -198,6 +198,7 @@ fn testers_in(text: &str) -> Vec<&str> {
 /// false one.
 fn read_in<'a>(movie: &'a str, testers: &BTreeSet<&str>) -> BTreeSet<&'a str> {
     let tokens: Vec<&str> = tokens(movie).collect();
+    let ends = ends(&tokens);
     let mut read = BTreeSet::new();
     let mut open: Vec<&str> = Vec::new();
     for (k, t) in tokens.iter().enumerate() {
@@ -212,7 +213,7 @@ fn read_in<'a>(movie: &'a str, testers: &BTreeSet<&str>) -> BTreeSet<&'a str> {
             read.insert(*t);
             continue;
         };
-        let after = outline(&tokens[k + 1..]);
+        let after = outline(&tokens, &ends, k + 1);
         let looked_for = matches!(after.first(), Some(&("get" | "eq" | "ne" | "load")))
             || after.windows(2).any(|w| w == ["exch", "get"])
             || (after.iter()).any(|t| matches!(*t, "known" | "where") || testers.contains(t));
@@ -224,21 +225,43 @@ fn read_in<'a>(movie: &'a str, testers: &BTreeSet<&str>) -> BTreeSet<&'a str> {
     read
 }
 
-/// What follows a name, up to the next name or the end of what encloses it:
-/// the first object may be a name, being its value, and an array, a
-/// procedure or a dictionary is left out whole.
-fn outline<'a>(tokens: &[&'a str]) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    let mut depth = 0;
+/// For each token that opens an array, a procedure or a dictionary, where the
+/// one that closes it is (the end, if none does); for any other, itself.
+fn ends(tokens: &[&str]) -> Vec<usize> {
+    let mut ends: Vec<usize> = (0..tokens.len()).collect();
+    let mut open = Vec::new();
     for (k, t) in tokens.iter().enumerate() {
         match *t {
-            "{" | "[" | "<<" => depth += 1,
-            "}" | "]" | ">>" if depth == 0 => break,
-            "}" | "]" | ">>" => depth -= 1,
-            _ if depth > 0 => {}
-            t if t.starts_with('/') && k > 0 => break,
+            "{" | "[" | "<<" => {
+                ends[k] = tokens.len();
+                open.push(k);
+            }
+            "}" | "]" | ">>" => {
+                if let Some(from) = open.pop() {
+                    ends[from] = k;
+                }
+            }
+            _ => {}
+        }
+    }
+    ends
+}
+
+/// What follows a name, from token `from` up to the next name or the end of
+/// what encloses it: the first object may be a name, being its value, and an
+/// array, a procedure or a dictionary is left out whole, stepped over by
+/// `ends` so that a text nested deep takes no longer than a flat one.
+fn outline<'a>(tokens: &[&'a str], ends: &[usize], from: usize) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut k = from;
+    while let Some(t) = tokens.get(k) {
+        match *t {
+            "}" | "]" | ">>" => break,
+            "{" | "[" | "<<" => {}
+            t if t.starts_with('/') && k > from => break,
             t => out.push(t),
         }
+        k = ends[k] + 1;
     }
     out
 }
@@ -476,6 +499,16 @@ mod tests {
             bars.contains("Role") && !bars.contains("Colour"),
             "{bars:?}"
         );
+    }
+
+    /// Work grows with the text, not with its square: `check --untrusted` has
+    /// a time limit, and this is outside it (a square would take minutes).
+    #[test]
+    fn a_text_nested_deep_is_read_once() {
+        let deep = format!("/never {{ {} }} def /Tint get", "[ /A ".repeat(200_000));
+        let started = std::time::Instant::now();
+        assert!(read_in(&deep, &BTreeSet::new()).contains("Tint"));
+        assert!(started.elapsed().as_secs() < 10);
     }
 
     #[test]
