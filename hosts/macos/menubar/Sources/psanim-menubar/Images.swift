@@ -26,35 +26,11 @@ enum Images {
             decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    /// A template image for the menu bar: brightness becomes opacity, so a
-    /// lit digit and a faint unlit segment stay apart when macOS tints
-    /// them. The brightest pixel becomes opaque and the rest follow the
-    /// square of their brightness against it, which keeps a dim segment
-    /// (a sixth of the ink's brightness) at a few percent. With
-    /// premultiplied pixels the luminance already includes the alpha.
-    static func templatePixels(_ f: Frame) -> Data {
-        var out = Data(count: f.pixels.count)
-        f.pixels.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
-            var maxLum = 1.0
-            var i = 0
-            while i < src.count {
-                maxLum = max(maxLum, 0.2126 * Double(src[i]) + 0.7152 * Double(src[i + 1]) + 0.0722 * Double(src[i + 2]))
-                i += 4
-            }
-            out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
-                var i = 0
-                while i < src.count {
-                    let lum = 0.2126 * Double(src[i]) + 0.7152 * Double(src[i + 1]) + 0.0722 * Double(src[i + 2])
-                    let a = lum / maxLum
-                    dst[i] = 0
-                    dst[i + 1] = 0
-                    dst[i + 2] = 0
-                    dst[i + 3] = UInt8(max(0, min(255, (a * a * 255).rounded())))
-                    i += 4
-                }
-            }
-        }
-        return out
+    /// A menu-bar frame's pixels as its surface wants them: as drawn, or
+    /// as a template image (`Template`). The app and `--render-once` both
+    /// come through here.
+    static func barPixels(_ f: Frame, _ surface: SurfaceConfig) -> Data {
+        surface.template ? Template.pixels(f.pixels, surface.brightness) : f.pixels
     }
 
     /// The error state: a red rounded square with a white "!", drawn with

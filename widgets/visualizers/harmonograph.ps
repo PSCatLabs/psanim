@@ -179,7 +179,7 @@ ifelse
       /hgc exch def
       hgturnpath
       hgal  0.55 hgc hgtn 1 sub 1 max div 0.45 mul add  mul /hgca exch def   % this turn's alpha
-      compact 1 eq { /hgca hgal 0.8 hgflash 0.2 mul add mul def } if
+      compact 1 eq { /hgca hgal 0.5 exp 0.9 hgflash 0.1 mul add mul def } if   % (shown as faint as it is drawn, #607)
       compact 1 eq {
         1 setgray
         0.9 setlinewidth
