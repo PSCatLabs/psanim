@@ -19,8 +19,10 @@ use crate::error::closest;
 const MOST_CALLS: usize = 256;
 const MOST_KEYS: usize = 64;
 const MOST_NOTES: usize = 8;
-/// The longest file looked through for the keys it reads.
+/// The longest file looked through for the keys it reads, and the most
+/// procedures of the movie's own that may read one.
 const MOST_BYTES: u64 = 4 << 20;
+const MOST_READERS: usize = 4096;
 
 /// The options library words were given: each word with each set of keys,
 /// once, in the order they came.
@@ -33,12 +35,16 @@ pub(crate) struct Given {
     /// of its own, as the movie's may.
     files: BTreeSet<PathBuf>,
     entries: BTreeSet<&'static str>,
+    /// More files were run than are kept.
+    more: bool,
 }
 
 impl Given {
     pub fn file(&mut self, path: PathBuf) {
         if self.files.len() < MOST_CALLS {
             self.files.insert(path);
+        } else {
+            self.more |= !self.files.contains(&path);
         }
     }
 
@@ -83,9 +89,11 @@ impl Given {
 
     /// One line for each value outside its list, and for each key a word was
     /// given and does not know. A dictionary may be for several readers: a
-    /// key is left out when another word given the same keys knows it, or
-    /// when the movie's own text reads it: `movie`, or a file it ran. `roots`
-    /// are the folders the movie may read from (canonical), if it is confined.
+    /// key is left out when another word that may have had the same one knows
+    /// it ([`Seen::one`]), or when the movie's own text reads it: `movie`,
+    /// or a file it ran. `roots` are the folders the movie may read from
+    /// (canonical), if it is confined. In doubt nothing is said: a remark
+    /// missing costs less than a false one (#869).
     pub fn warnings(&self, movie: &str, roots: Option<&[PathBuf]>) -> Vec<String> {
         let mut out: Vec<String> = self.values.values().cloned().collect();
         if self.calls.is_empty() {
@@ -96,25 +104,44 @@ impl Given {
         for (word, _) in &self.calls {
             known.entry(word).or_insert_with(|| source.known(word));
         }
-        let files: Vec<String> = self
-            .files
-            .iter()
-            .filter_map(|p| text_of(p, roots))
+        let knows = |word: &str, key: &str| known[word].contains(key);
+        let unknown: BTreeSet<&str> = (self.calls.iter())
+            .flat_map(|(w, keys)| keys.iter().map(move |k| (w, k.as_str())))
+            .filter(|(w, k)| !knows(w, k))
+            .map(|(_, k)| k)
             .collect();
-        let texts = || {
-            std::iter::once(movie)
-                .chain(files.iter().map(String::as_str))
-                .chain(self.entries.iter().copied())
+        if unknown.is_empty() || self.more {
+            return out;
+        }
+        let given: BTreeSet<&str> = (self.calls.iter())
+            .flat_map(|(_, keys)| keys.iter().map(String::as_str))
+            .collect();
+        // Each text on its own, twice: the files together may be more than
+        // the movie's memory cap allows, and may be read for nothing else.
+        let texts = |each: &mut dyn FnMut(&str)| {
+            each(movie);
+            self.entries.iter().for_each(|t| each(t));
+            (self.files.iter()).all(|p| text_of(p, roots).map(|t| each(&t)).is_some())
         };
-        let testers: BTreeSet<&str> = texts().flat_map(testers_in).collect();
-        let own: BTreeSet<&str> = texts().flat_map(|t| read_in(t, &testers)).collect();
+        let mut readers = Readers::default();
+        let mut seen = Seen::default();
+        let all = texts(&mut |t| readers.look(t))
+            && readers.0.len() < MOST_READERS
+            && texts(&mut |t| seen.look(t, &readers, &unknown, &given));
+        if !all {
+            return out;
+        }
         let mut said = BTreeSet::new();
         for (word, keys) in &self.calls {
             for key in keys {
-                let taken = own.contains(key.as_str())
+                if out.len() >= MOST_NOTES {
+                    return out;
+                }
+                let taken = knows(word, key)
+                    || seen.read.contains(key)
                     || (self.calls.iter())
-                        .any(|(w, k)| k == keys && known[w.as_str()].contains(key.as_str()));
-                if !taken && said.insert((keys, key)) && out.len() < MOST_NOTES {
+                        .any(|(w, k)| knows(w, key) && k.contains(key) && seen.one(k, keys));
+                if !taken && said.insert((keys, key)) {
                     out.push(say(word, key, &source.offered(word)));
                 }
             }
@@ -235,71 +262,144 @@ fn keys_in(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// A file's text, if it is a plain file of a movie's size and inside
-/// `roots`: a movie may name a file it is refused, and what is in that one
-/// must not show in what `check` says.
+/// A file's text: empty if it is no plain file inside `roots` (a movie may
+/// name a file it is refused, and what is in that one must not show in what
+/// `check` says), `None` if it is too long to look through.
 fn text_of(path: &Path, roots: Option<&[PathBuf]>) -> Option<String> {
-    let path = std::fs::canonicalize(path).ok()?;
+    let nothing = Some(String::new());
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return nothing;
+    };
     if roots.is_some_and(|dirs| !dirs.iter().any(|d| path.starts_with(d))) {
-        return None;
+        return nothing;
     }
-    let meta = std::fs::metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > MOST_BYTES {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// The procedures of a text that look for a key they are handed: `/opt { 3
-/// 1 roll 2 copy known { get exch pop } { pop pop } ifelse } def`.
-fn testers_in(text: &str) -> Vec<&str> {
-    let mut found = Vec::new();
-    for (name, body) in definitions(text) {
-        if body.contains(&"known") {
-            found.push(name);
-        }
-    }
-    found
-}
-
-/// The names a movie's text reads from a dictionary. A bare `Tint` may be
-/// one, with the dictionary open. `/Tint` is one when what follows looks for
-/// it (`/Tint get`, `/Tint 2 copy known`, `o /Tint .5 opt`, `opt` being one
-/// of `testers`), and anywhere but in a `<< >>` unless `put` or `def` gives
-/// it a value there. A key too many keeps a remark back; one too few makes a
-/// false one.
-fn read_in<'a>(movie: &'a str, testers: &BTreeSet<&str>) -> BTreeSet<&'a str> {
-    let tokens: Vec<&str> = tokens(movie).collect();
-    let ends = ends(&tokens);
-    let mut read = BTreeSet::new();
-    let mut open: Vec<&str> = Vec::new();
-    for (k, t) in tokens.iter().enumerate() {
-        match *t {
-            "{" | "<<" => open.push(t),
-            "}" | ">>" => {
-                open.pop();
+    match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => {
+            if meta.len() > MOST_BYTES {
+                return None;
             }
-            _ => {}
         }
-        let Some(key) = t.strip_prefix('/') else {
-            read.insert(*t);
-            continue;
-        };
-        let mut after = outline(&tokens, &ends, k + 1);
-        // `/Tint { get } stopped { ... } if def`: a procedure that is run,
-        // not the value, may be what reads it.
-        let runs = after.contains(&"{") && !matches!(after[..], ["{", "put" | "def", ..]);
-        after.retain(|t| *t != "{");
-        let looked_for = matches!(after.first(), Some(&("get" | "eq" | "ne" | "load")))
-            || after.windows(2).any(|w| w == ["exch", "get"])
-            || (after.iter()).any(|t| matches!(*t, "known" | "where") || testers.contains(t));
-        let given = !runs && after.iter().any(|t| matches!(*t, "put" | "def"));
-        if looked_for || (open.last() != Some(&"<<") && !given) {
-            read.insert(key);
+        _ => return nothing,
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return nothing;
+    };
+    Some(match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    })
+}
+
+/// The movie's own procedures that look for a key they are handed: `true` for
+/// one that asks if it is there, `/opt { 3 1 roll 2 copy known { get exch pop
+/// } { pop pop } ifelse } def`; `false` for one that takes an operand and
+/// just reads, `/field { get } def` or `/of { style exch get } def`, but not
+/// `/pal { palette 0 get } def`.
+#[derive(Default)]
+struct Readers(BTreeMap<String, bool>);
+
+impl Readers {
+    fn look(&mut self, text: &str) {
+        for (name, body) in definitions(text) {
+            let has = |words: &[&str]| body.iter().any(|t| words.contains(t));
+            let asks = has(&["known"]);
+            let takes = matches!(body.first(), Some(&("get" | "load")))
+                || has(&["exch", "dup", "copy", "index", "roll"]);
+            if (asks || (takes && has(&["get", "load"]))) && self.0.len() < MOST_READERS {
+                *self.0.entry(name.to_string()).or_default() |= asks;
+            }
         }
     }
-    read
+}
+
+/// What the movie's texts do with the keys of the options it gives.
+#[derive(Default)]
+struct Seen {
+    /// The keys it reads from a dictionary, of those a word did not know.
+    read: BTreeSet<String>,
+    /// The keys it puts in a dictionary, or takes out of one, by name.
+    changed: BTreeSet<String>,
+}
+
+impl Seen {
+    /// A bare `Tint` may be read, with the dictionary open, and a string
+    /// that is the key and no more (`(Tint) get`). `/Tint` is when what
+    /// follows looks for it (`/Tint get`, `/Tint 2 copy known`, `/Tint field`
+    /// and `o /Tint .5 opt`, those two being `readers`), and anywhere but in
+    /// a `<< >>` unless `put` or `def` gives it a value there. In a `<< >>`
+    /// it is one when a procedure after it is run (`/Title o /Tint { get }
+    /// stopped pop`). A key too many keeps a remark back; one too few makes
+    /// a false one.
+    fn look(
+        &mut self,
+        text: &str,
+        readers: &Readers,
+        unknown: &BTreeSet<&str>,
+        given: &BTreeSet<&str>,
+    ) {
+        for t in lexemes(text) {
+            if let Some(s) = t.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
+                && unknown.contains(s)
+            {
+                self.read.insert(s.to_string());
+            }
+        }
+        let tokens: Vec<&str> = tokens(text).collect();
+        let ends = ends(&tokens);
+        let mut open: Vec<&str> = Vec::new();
+        for (k, t) in tokens.iter().enumerate() {
+            match *t {
+                "{" | "<<" => open.push(t),
+                "}" | ">>" => {
+                    open.pop();
+                }
+                _ => {}
+            }
+            let Some(key) = t.strip_prefix('/') else {
+                if unknown.contains(t) {
+                    self.read.insert(t.to_string());
+                }
+                continue;
+            };
+            if !given.contains(key) {
+                continue;
+            }
+            let mut after = outline(&tokens, &ends, k + 1);
+            if after.iter().any(|t| matches!(*t, "put" | "def" | "undef")) {
+                self.changed.insert(key.to_string());
+            }
+            let in_dict = open.last() == Some(&"<<");
+            // `/Tint { get } stopped { ... } if def`: a procedure that is run,
+            // not the value, may be what reads it.
+            let runs = match after[..] {
+                ["{"] => false,
+                ["{", next, ..] if in_dict => next != "bind",
+                ["{", "put" | "def", ..] => false,
+                _ if in_dict => after.windows(2).any(|w| w == ["exch", "{"]),
+                _ => after.contains(&"{"),
+            };
+            let first = after.first().and_then(|t| readers.0.get(*t));
+            after.retain(|t| *t != "{");
+            let looked_for = first.is_some()
+                || matches!(after.first(), Some(&("get" | "eq" | "ne" | "load")))
+                || after.windows(2).any(|w| w == ["exch", "get"])
+                || (after.iter())
+                    .any(|t| matches!(*t, "known" | "where") || readers.0.get(*t) == Some(&true));
+            let set = after.iter().any(|t| matches!(*t, "put" | "def"));
+            if unknown.contains(key) && (looked_for || runs || (!in_dict && !set)) {
+                self.read.insert(key.to_string());
+            }
+        }
+    }
+
+    /// Whether two calls given the keys `a` and `b` may have had the same
+    /// dictionary: with the same keys, or with some more that the movie puts
+    /// in one, or takes out, between the two.
+    fn one(&self, a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+        a == b
+            || ((a.is_subset(b) || b.is_subset(a))
+                && (a.symmetric_difference(b)).all(|k| self.changed.contains(k)))
+    }
 }
 
 /// For each token that opens an array, a procedure or a dictionary, where the
@@ -451,6 +551,11 @@ fn notes(body: &[&str]) -> bool {
 
 /// The names, numbers, braces, brackets and `<<` `>>` of PostScript text.
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
+    lexemes(text).filter(|t| !t.starts_with('('))
+}
+
+/// The same, with the `(strings)`.
+fn lexemes(text: &str) -> impl Iterator<Item = &str> {
     let b = text.as_bytes();
     let mut i = 0;
     std::iter::from_fn(move || {
@@ -473,6 +578,10 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
                             _ => {}
                         }
                         i += 1;
+                    }
+                    // Past the end after a last lone `\`.
+                    if let Some(s) = text.get(from..i) {
+                        return Some(s);
                     }
                 }
                 b'{' | b'}' | b'[' | b']' => return Some(&text[from..i]),
@@ -591,7 +700,10 @@ mod tests {
     fn a_text_nested_deep_is_read_once() {
         let deep = format!("/never {{ {} }} def /Tint get", "[ /A ".repeat(200_000));
         let started = std::time::Instant::now();
-        assert!(read_in(&deep, &BTreeSet::new()).contains("Tint"));
+        let keys = BTreeSet::from(["Tint"]);
+        let mut seen = Seen::default();
+        seen.look(&deep, &Readers::default(), &keys, &keys);
+        assert!(seen.read.contains("Tint"));
         assert!(started.elapsed().as_secs() < 10);
     }
 

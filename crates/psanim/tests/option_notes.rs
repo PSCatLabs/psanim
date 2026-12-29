@@ -144,6 +144,103 @@ fn what_a_word_takes_is_not_remarked_on() {
     );
 }
 
+/// A key the movie reads itself is no mistake, however it reads it (#869):
+/// each scene here has a second one, /Rol, which nobody reads.
+#[test]
+fn a_key_the_movie_reads_in_its_own_way_is_no_mistake() {
+    let o = "/o << /Badge (new) /Rol 1 >> def";
+    let show = "[0 0 50 50] o panel pop";
+    for (setup, scene) in [
+        // By a string.
+        (o, format!("o (Badge) get show {show}")),
+        (o, format!("o (Badge) cvn get show {show}")),
+        // While another dictionary is made.
+        (
+            o,
+            format!("[50 0 50 50] << /Title o /Badge {{ get }} stopped pop >> panel pop {show}"),
+        ),
+        (
+            o,
+            format!(
+                "[50 0 50 50] << /Title o /Badge 2 copy known {{ get }} {{ pop pop () }} ifelse >>
+                 panel pop {show}"
+            ),
+        ),
+        // By a procedure of its own.
+        (
+            &format!("{o} /field {{ get }} bind def"),
+            format!("/b o /Badge field def b show {show}"),
+        ),
+        (
+            &format!("{o} /of {{ o exch get }} def"),
+            format!("[50 0 50 50] << /Title /Badge of >> panel pop {show}"),
+        ),
+    ] {
+        let w = warned(setup, &scene);
+        assert_eq!(w.len(), 1, "{setup} {scene}: {w:?}");
+        assert!(
+            w[0].starts_with("`panel` was given /Rol,"),
+            "{scene}: {w:?}"
+        );
+    }
+}
+
+/// One dictionary for two words, the movie adding a key, or taking one out,
+/// between them (#869).
+#[test]
+fn a_dictionary_changed_between_two_words_is_still_for_both() {
+    let two = |change: &str, second: &str| {
+        warned(
+            "/o << /Fill /surface >> def",
+            &format!("(a) [0 0 50 50] o node {change} (b) [50 0 50 50] {second} paragraph"),
+        )
+    };
+    assert_eq!(two("o /Align /right put", "o"), [""; 0]);
+    assert_eq!(two("o begin /Align /right def end", "o"), [""; 0]);
+    // Another one, with a key the movie never changes in any.
+    let w = two("", "<< /Fill 0.5 /Align /right >>");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].starts_with("`paragraph` was given /Fill,"), "{w:?}");
+}
+
+/// What only looks like a reader keeps no remark back.
+#[test]
+fn a_key_nobody_reads_is_still_named() {
+    for (setup, options) in [
+        ("/pal { [1 0 0] 0 get } def", "/Colour pal"),
+        ("", "/Colour { 1 } bind"),
+        ("", "/Colour { 1 }"),
+        ("", "/Colour (A Colour)"),
+        ("", "/Colour 1 % (Colour) get\n"),
+    ] {
+        let w = warned(setup, &format!("[1 2] << {options} >> bars"));
+        assert_eq!(w.len(), 1, "{options}: {w:?}");
+        assert!(w[0].starts_with("`bars` was given /Colour,"), "{w:?}");
+    }
+}
+
+/// A file too long to look through may read any key: nothing is said (#869).
+#[test]
+fn a_file_too_long_to_look_through_keeps_remarks_back() {
+    let dir = std::env::temp_dir().join(format!("psanim-optlong-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = format!("%{}\n", "x".repeat(1022));
+    // `/`, or PostScript takes a Windows path's `\\` for an escape.
+    let file = dir.join("long.ps").display().to_string().replace('\\', "/");
+    let src = &format!(
+        "<< /Size [90 60] /Duration 1 /FPS 10 >> animation /pkchart use
+         ({file}) run /scene {{ [1 2] << /Colour (red) >> bars }} def"
+    );
+    for (kib, warnings) in [(4095, 1), (4097, 0)] {
+        std::fs::write(dir.join("long.ps"), line.repeat(kib)).unwrap();
+        let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        m.set_option_check(true);
+        m.render_frame(1).unwrap();
+        assert_eq!(m.option_warnings(src).len(), warnings, "{kib} KiB");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Frames are looked at only when asked: a render notes nothing.
 #[test]
 fn frames_are_noted_only_when_asked() {
