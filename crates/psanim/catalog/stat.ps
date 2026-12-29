@@ -16,7 +16,7 @@
 /Signal null param dup type /stringtype eq { cvn } if /sig exch def               % the host signal to show, e.g. /cpu; null plays /Values
 /Values null param /vals exch def              % without a signal: values played evenly across the duration (null: a demo)
 /Unit () param /unit exch def                  % written small after the number
-/Decimals 0 param /dec exch def                % decimal places
+/Decimals 0 param cvi /dec exch def            % decimal places
 /Short false param /short exch def             % true: 12.4k and 3.2M instead of 12,431 and 3,200,000
 /Thresholds null param /ths exch def           % [ /good 70 /warn 90 /bad ]: the number's colour by value; null: /fg
 /Spark 4 param /spark exch def                 % seconds of history in the sparkline (0: none)

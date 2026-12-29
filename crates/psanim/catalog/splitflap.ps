@@ -22,7 +22,7 @@
   [ 4.5 [ (0932 FENWICK   4) (0950 STONEBAY  1) (1008 MARSHGATE 3) (1025 HOLLOWAY  2) ] ]
 ] def
 /States demo param /states exch def                                % [ [time [row row ...]] ... ]: the board from that time on
-/Cols 0 param /cols0 exch def                                      % characters across; 0 for as many as the longest row
+/Cols 0 param cvi /cols0 exch def                                  % characters across; 0 for as many as the longest row
 /Cell [44 64] param aload pop /sfh exch def /sfw exch def          % one flap pair, width and height in canvas units
 /Gap 4 param /gap exch def                                         % between cells
 /Pad 10 param /pad exch def                                        % round the board
