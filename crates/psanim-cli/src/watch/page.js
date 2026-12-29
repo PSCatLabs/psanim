@@ -30,6 +30,10 @@ const SOON = 0.05;
 /** A step's sound this late is not played, in seconds. The clock is never
  * so far ahead of the pictures: the page was out of sight, or held up. */
 const LATE = 0.5;
+/** How near its end the soundtrack may be about to end, in seconds, and how
+ * long the film waits there to be told that it has, in ms. */
+const ENDING = 0.03;
+const ENDING_WAIT = 100;
 /** The most of a step's sounds that ring at once, as in a widget. */
 const RINGING = 32;
 /** Voices kept, in samples: 64 MB. */
@@ -61,6 +65,8 @@ let audio = null; // the <audio> element, once it can play
 let audioId = null;
 let blocked = false; // the browser wants a click before it plays sound
 let muted = false;
+let endingAt = null; // when the film came to its end before its soundtrack
+let reloadedAt = -Infinity; // when the soundtrack was last loaded again
 
 const running = () => playing && !waiting;
 const sounding = () => audio && !audio.paused && !audio.ended && !audio.seeking && audio.readyState >= 3;
@@ -91,6 +97,40 @@ function jump(t) {
 function afresh(t) {
   next = { t: startOf(frameAt(t)), n: 0 };
   reached = -Infinity;
+}
+
+/** Whether the soundtrack is at its end and the browser has not said so
+ * yet: it pauses the sound as it does. Moved before that, WebKit takes the
+ * end it was about to tell for one at the new place, and the sound stops
+ * there (#871, as in the player: #729). */
+const ending = () => audio && !audio.paused && audio.currentTime >= audio.duration - ENDING;
+
+/** Whether the film, at its end, waits for its soundtrack's. An end that is
+ * never told is not waited for long. */
+function waitsForSound() {
+  if (!ending()) return false;
+  endingAt ??= performance.now();
+  if (performance.now() - endingAt < ENDING_WAIT) return true;
+  audio.pause();
+  return false;
+}
+
+/** WebKit's idea of the soundtrack's length may still turn false, which
+ * silences it: shorter than what it has played of it. Load it again then, at
+ * most once a second; the film goes on, and the sound joins it. */
+function mend() {
+  if (!audio || !running() || performance.now() - reloadedAt < 1000) return;
+  const { duration, played } = audio;
+  if (!(played.length && played.end(played.length - 1) > duration + 0.05)) return;
+  reloadedAt = performance.now();
+  const again = audio;
+  again.addEventListener("loadedmetadata", () => {
+    if (audio !== again) return;
+    now();
+    seek(base);
+    run();
+  }, { once: true });
+  again.load();
 }
 
 /** Start or stop the clock and the sound, as `playing` and `waiting` say. */
@@ -276,13 +316,18 @@ function tick() {
     status();
     return;
   }
+  mend();
   let t = now();
   const end = film.movie.frames / film.movie.fps;
+  if (t < end) endingAt = null;
   if (t >= end && (running() || (playing && ready(last())))) {
     // What the last pictures sound comes with them: wait for those.
     if (sounds && !said.has(last()) && !frames.has(last())) {
       waiting = true;
       run();
+    } else if (waitsForSound()) {
+      // The last picture stays: both start again together.
+      base = t = end;
     } else {
       waiting = false;
       sound(t);
@@ -295,7 +340,8 @@ function tick() {
       // A save may have made the film shorter than it had been heard.
       next = next.t > end ? { t: 0, n: 0 } : { t: next.t - end, n: next.n };
       reached -= end;
-      seek(t % end);
+      seek(endingAt === null ? t % end : 0);
+      endingAt = null;
       run();
       t = base;
     }
