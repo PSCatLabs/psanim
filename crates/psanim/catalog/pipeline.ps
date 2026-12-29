@@ -12,7 +12,7 @@
 /Stages [(build) (test) (deploy)] param /stages exch def   % the names, left to right (top to bottom when vertical)
 /Times [] param /times exch def                 % N+1 times: stage i runs from Times[i] to Times[i+1]; or N [start end] pairs; empty for equal stages over /Seconds
 /Seconds 5 param /secs exch def                 % how long the whole run takes when Times is empty
-/Fail -1 param /fail exch def                   % the stage that fails (from 0), or -1; the stages after it are skipped
+/Fail -1 param cvi /fail exch def               % the stage that fails (from 0), or -1; the stages after it are skipped
 /Value -1 param /value exch def                 % 0 to the number of stages: a still, instead of time (1.5 is build done, test half way)
 /Signal () param /signame exch def              % the name of a movie signal, 0 to the number of stages, instead of time
 /Color [0.36 0.78 0.98] param /col exch def     % the stage that is running

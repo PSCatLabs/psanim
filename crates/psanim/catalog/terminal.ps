@@ -22,8 +22,8 @@
 
 /Session demo param /session exch def           % the script: [/type (cmd)] [/out (text)] [/lines (text) gap] [/progress (frames) gap] [/wait s] [/clear] [/mark /name]
 /Phosphor /green param /phos exch def           % /green /amber /white, or [r g b]
-/Rows 18 param /rows exch def                   % lines on the screen
-/Cols 50 param /cols exch def                   % characters across
+/Rows 18 param cvi /rows exch def               % lines on the screen
+/Cols 50 param cvi /cols exch def               % characters across
 /Font /Courier-Bold param dup type /stringtype eq { cvn } if /fontname exch def  % a monospace face; /Phosphor (or /Phosphor-Scan) is PSCat's 8x16 terminal face, loaded on demand (it has printable ASCII; other characters are drawn in Courier-Bold)
 /Prompt (hacker@vax:~$ ) param /prompt exch def % the prompt printed before each typed command
 /Speed 1 param /speed exch def                  % typing speed, 1 is brisk

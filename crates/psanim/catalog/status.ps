@@ -18,7 +18,7 @@
 /Labels null param /labels exch def                      % a name per lamp; null: the signal names
 /Thresholds [/good 70 /warn 90 /bad] param /ths exch def % the lamp's colour by value
 /Unit () param /unit exch def                            % after each value
-/Decimals 0 param /dec exch def                          % decimal places
+/Decimals 0 param cvi /dec exch def                      % decimal places
 /Lag 0 param /lag exch def                               % read the signals this many seconds late, so live values glide between updates
 /Card true param /card exch def                          % draw the panel's card behind it
 /Theme null param /thm exch def                          % a theme name, or null for the movie's own
