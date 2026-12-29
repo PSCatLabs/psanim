@@ -658,6 +658,55 @@ test("not seen, the sound is not played again before its end is told (#872)", ()
   p.pause();
 }));
 
+test("a frame drawn on the page's thread for long does not pass for a page not seen (Codex, PR #880)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  p.meta = { ...p.meta, duration: 4, fps: 30, cues: [{ t: 0, name: "tick", opts: {} }] };
+  const out = await fakeOut(p);
+  const played = [];
+  out.playCues = (cues) => played.push(...cues.map((c) => c.at));
+  const a = p.audioElement;
+  a.duration = 4;
+  p.play();
+  const at = async (t) => { a.currentTime = t; tickAfter(16); await settle(); };
+  await at(0.01);
+  const { driver } = p;
+  const frame = driver.frame.bind(driver);
+  driver.frame = (...args) => { env.now += 300; return frame(...args); };
+  await at(3.95);   // the next round's first cue is within this frame's reach
+  await at(3.98);
+  await at(4);      // the film waits for the sound's end
+  a.end();          // told before the next frame
+  a.fire("timeupdate");
+  intervals();
+  await settle();
+  tickAfter(16);
+  await settle();
+  assert.equal(p.round, 1);
+  assert.deepEqual(played, [0, 4], "the round's first cue is heard");
+  p.pause();
+  p.soundOut = null;
+}));
+
+test("a film that ends not seen stops its sound first and draws its end when seen (Codex, PR #880)", () => withFakeAudio(async () => {
+  const { p, worker } = await player({ audio: "song.wav" });
+  const a = p.audioElement;
+  a.duration = 60;
+  p.play();
+  tickAfter(16);
+  await settle();
+  const drawn = worker.frames.length;
+  env.now += 1000;
+  a.currentTime = 4.2;
+  a.fire("timeupdate");
+  await settle();
+  assert.deepEqual([p.playing, a.paused, p.time], [false, true, 4]);
+  assert.equal(worker.frames.length, drawn, "nothing is drawn that nobody sees");
+  tickAfter(16);
+  await settle();
+  assert.equal(worker.frames.length, drawn + 1);
+  assert.ok(worker.frames.at(-1).at > 3.99);
+}));
+
 test("not seen, the cues the last frame kept for the next round are not played (Codex, PR #880)", () => withFakeAudio(async () => {
   for (const [told, late] of [[true, false], [false, false], [true, true], [false, true]]) {
     const { p, worker } = await player({ audio: "song.wav", loop: "" });

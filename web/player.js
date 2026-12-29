@@ -543,7 +543,9 @@ export class PsAnimPlayer extends HTMLElement {
     }
     const sound = out?.request(this.soundEpoch, cues) ?? null;
     const cueGeneration = this.cueGeneration;
+    const began = performance.now();
     const frame = driver.frame(at, signals, [], null, [], sound);
+    this.framedAt += performance.now() - began;   // drawing on the page's thread is not a wait for a frame
     this.inflight = frame;
     guard(frame, driver, this.#timeout(), `the frame at ${at.toFixed(2)} s`, "the player")
       .then((r) => {
@@ -814,7 +816,10 @@ export class PsAnimPlayer extends HTMLElement {
         this.#playHeldCues();
       } else {
         this.time = this.meta.duration;
-        this.#request();
+        // Not seen, the last frame is drawn when the page is seen again:
+        // drawing on the page's thread would keep the sound going.
+        if (unseen) requestAnimationFrame(() => this.#request());
+        else this.#request();
         this.pause();
         return false;
       }
