@@ -3,6 +3,7 @@
 *.log
 .DS_Store
 /web/psanim.wasm
+/web/third-party/
 /.playwright-mcp
 /site/
 

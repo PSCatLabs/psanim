@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the browser engine and put it beside the player: web/psanim.wasm.
+# Build the browser engine and put it beside the player: web/psanim.wasm, and
+# in web/third-party/pscat/ the licences of what is compiled into it.
 #   scripts/build_wasm.sh
 # Needs the wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown).
 # No wasm-bindgen or wasm-pack: the module exports a plain C ABI (crates/psanim-wasm).
@@ -19,5 +20,16 @@ fi
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+simd128"
 cargo build --profile wasm -p psanim-wasm --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/wasm/psanim_wasm.wasm web/psanim.wasm
+# The fonts and assets PSCat compiles into the module carry their own licences:
+# PSCat's notices go beside it, the files a release ships (release.yml), from the
+# crate it was just built from. The site build copies them and stops without them.
+pscat=$(cargo metadata --format-version 1 --locked | python3 -c '
+import json, os, sys
+print(os.path.dirname(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "pscat")))')
+rm -rf web/third-party/pscat
+mkdir -p web/third-party/pscat
+for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
+  cp "$pscat/$f" "web/third-party/pscat/$(echo "$f" | tr / -)"
+done
 ls -l web/psanim.wasm | awk '{printf "web/psanim.wasm: %.1f MB", $5/1e6}'
 printf ' (%.1f MB gzipped)\n' "$(gzip -9 -c web/psanim.wasm | wc -c | awk '{print $1/1e6}')"

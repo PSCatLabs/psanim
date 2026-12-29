@@ -228,6 +228,7 @@ jobs:
           path: |
             target/release/psanim
             web/psanim.wasm
+            web/third-party/pscat
           retention-days: 1
 
   # One runner's share of the films. Only runners with films start.

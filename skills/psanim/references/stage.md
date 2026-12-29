@@ -197,7 +197,7 @@ rest the drawing is exactly as without a motion, as always.
   masks) need the real box.
 
 ```postscript
-ground /title 40 face /fg ink
+ground /title 40 face /fg ink          % `textbox` and `kinetic` are pktype's: /pktype use in setup
 gsave 120 60 translate 90 rotate 0 0 moveto
   0.3 << /Motion /mask-up /Box (SIDEWAYS) textbox >> { 0 0 moveto (SIDEWAYS) show } enters
 grestore

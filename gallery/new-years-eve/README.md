@@ -35,7 +35,7 @@ On a Mac, with [the menu-bar app](../../docs/widgets-guide/mac.md):
 hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/new-years-eve.json
 ```
 
-**Open it a minute or more before midnight.** It makes its 60 balloons, one a
+**Open it a minute or more before midnight.** It makes its balloons, one a
 frame, when it opens; opened later than that, the ones not yet made appear as
 they are ready.
 

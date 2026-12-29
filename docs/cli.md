@@ -255,7 +255,8 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
   `analyze`. The time counts only while nothing new comes, neither sound nor
   a report that has moved, so a long song on a slow machine is read to its
   end; a soundtrack that is skipped into gets the skipped sound's length on
-  top. The error names the file or the pass (exit 3).
+  top. The error names the file or the pass (exit 3). Only the measure of
+  the finished film is no error: the film stays, with a warning.
 - With `--json` the result has `"audio"`: the file, `"codec"` (`aac`,
   `opus`, `pcm_s16le` or `flac`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
   time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
@@ -609,7 +610,9 @@ thread and on 4 (Apple M4). For a longer one, raise the limit, or run `psanim an
 beside the sound is read first.
 
 `--audio-offset S` moves the signals with the soundtrack: its first
-sample, and the analysis's time 0, are at movie time `S`. Before the
+sample, and the analysis's time 0, are at movie time `S`. (Not those of a
+`--signals` file that has the sound's signals itself: its times are the
+movie's, and stay.) Before the
 soundtrack plays and after it ends the levels and bands read 0 (a row of
 silence half a window outside the sound is added as the file is read,
 not written into it). A GIF or PNG sequence has no sound, but the
@@ -887,7 +890,7 @@ become shorter goes to its last frame. Ctrl-C ends it.
   most: a `render` with no sounds, `--audio-gain` or `--loudness` leaves a
   louder one as it is. It needs ffmpeg, as for `render`: without it a WAV file's film plays silent
   and the page says why, and another format is an error. A film over 20
-  minutes long plays silent too.
+  minutes long plays without its soundtrack and `/Cues` too.
 - **What a step sounds** (`sound`) is played as the film comes to it, where
   `render` places it, in step with the soundtrack, from the built-in voices
   and the `--sounds` map (a file of the map needs ffmpeg). It plays once
@@ -1204,8 +1207,10 @@ sheet the message names before changing anything.
 `--json` has `sync` only when it was asked for: `name`,
 `tolerance_frames`, `events` (in the range), `looked_at`, `skipped` (the
 time was up), `typical_frames` and `typical_seconds` (null when no offset
-is shared; above 0 is late), and `looks`, one for each event: `t`, `frame`, `offset_frames` and
-`offset_seconds` (null when no change stands out) and `change`.
+is shared; above 0 is late), and `looks`, one for each event looked at: `t`, `frame`, `offset_frames` and
+`offset_seconds` (null when no change stands out) and `change`. Events that
+fall on one frame count as one, and one on the film's first frame, which has
+none before it to compare, is not counted.
 
 **Text.** `check` records the text each sampled frame draws (PSCat's
 record of what `show` painted: the string, its font, its em and its box)

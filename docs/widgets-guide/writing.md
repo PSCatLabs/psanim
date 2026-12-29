@@ -226,7 +226,9 @@ by listing it (a host's config names the file it runs). Each is also
 compiled into psanim (`VISUALIZERS` in `crates/psanim/src/catalog.rs`), so
 a movie can place one as a component by name, `/neon /viz-neon component`,
 in every host: add a new one there too (a test fails until you do).
-`bars.ps` is the first one and the one to copy.
+`bars.ps` is the first one and the one to copy. Those whose first lines say
+they are ported from twiddle come from a project by the same author; the
+ports are under this repository's licence.
 
 ```sh
 ./play-visualizer.sh --list                  # the visualizers there are
