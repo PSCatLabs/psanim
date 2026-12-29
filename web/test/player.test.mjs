@@ -639,8 +639,8 @@ test("not seen, a sound shorter than the timer is late plays in every round (Cod
 }));
 
 test("not seen, the cues the last frame kept for the next round are not played (Codex, PR #880)", () => withFakeAudio(async () => {
-  for (const told of [true, false]) {
-    const { p } = await player({ audio: "song.wav", loop: "" });
+  for (const [told, late] of [[true, false], [false, false], [true, true], [false, true]]) {
+    const { p, worker } = await player({ audio: "song.wav", loop: "" });
     p.meta = { ...p.meta, duration: 4, fps: 30, cues: [{ t: 0, name: "tick", opts: {} }] };
     const out = await fakeOut(p);
     const played = [];
@@ -650,8 +650,9 @@ test("not seen, the cues the last frame kept for the next round are not played (
     p.play();
     const at = async (t) => { a.currentTime = t; tickAfter(16); await settle(); };
     await at(0.01);
-    await at(3.95);
-    await at(3.98);   // the next round's first cue is within this frame's reach
+    if (late) worker.holds = (d) => d.type === "frame";   // answered only after the loop
+    await at(3.95);   // the next round's first cue is within this frame's reach
+    await at(3.98);
     assert.deepEqual(played, [0]);
     env.now += 270;
     a.currentTime = 4;
@@ -661,7 +662,11 @@ test("not seen, the cues the last frame kept for the next round are not played (
     env.now += 1000;
     intervals();
     assert.equal(p.round, 1);
-    assert.deepEqual(played, [0], "nothing sounds that nobody sees");
+    assert.equal(worker.held.length, late ? 1 : 0);
+    worker.holds = () => false;
+    worker.release();
+    await settle();
+    assert.deepEqual(played, [0], `nothing sounds that nobody sees (told ${told}, late ${late})`);
     p.pause();
     p.soundOut = null;
   }

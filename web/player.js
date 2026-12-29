@@ -830,6 +830,7 @@ export class PsAnimPlayer extends HTMLElement {
     const now = performance.now();
     if (!this.playing || now - this.framedAt < UNSEEN) return;
     this.heldCues = [];   // the last frame's, for a round nobody sees begin
+    this.cueGeneration++;   // and those of a frame still being drawn
     this.#advance(now, true);
   }
 
