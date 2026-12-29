@@ -62,6 +62,11 @@ fn an_option_a_word_does_not_know_is_named_with_the_nearest() {
             "(a) [0 0 90 30] << /Algn /left >> /words 0.1 << /Motion /rise >> kineticparagraph",
             "did you mean /Align?",
         ),
+        // Its spec takes this one; in the options it does nothing.
+        (
+            "(a) [0 0 90 30] << /Outline 0.02 >> /words 0.1 /rise kineticparagraph",
+            "It takes /Align /Leading /VAlign",
+        ),
         (
             "s << /Box [0 0 90 90] /Spede 9 >> creditsduration pop",
             "did you mean /Speed?",
@@ -117,6 +122,8 @@ fn what_a_word_takes_is_not_remarked_on() {
     for scene in [
         "(a) [0 0 90 30] << /Align /right /VAlign /middle /Leading 1.2 >> paragraph",
         "(a) [0 0 90 30] << /Align (center) >> paragraph",
+        "(a) [0 0 90 30] << /Align /left /Leading 1.2 >> /words 0.1
+         << /Motion /rise /Track 0.1 /Outline 0.02 /Fill 0.5 >> kineticparagraph",
         "(a) [0 0 50 50] /accent node",
         "[0 0 9 9] [50 50 9 9] << /Route [ 20 20 ] >> edge",
         "[0 0 9 9] [50 50 9 9] << /Route [ /s /n ] >> edge",

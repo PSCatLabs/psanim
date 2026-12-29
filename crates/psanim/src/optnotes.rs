@@ -486,8 +486,15 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
-    /// Names an entry mentions that are another word's.
-    const ELSEWHERE: &[(&str, &str)] = &[("barcues", "Cues"), ("hbars", "YLabelAt")];
+    /// Names an entry mentions that are another word's, or another operand's.
+    const ELSEWHERE: &[(&str, &str)] = &[
+        ("barcues", "Cues"),
+        ("hbars", "YLabelAt"),
+        // In its spec, not in its options.
+        ("kineticparagraph", "Track"),
+        ("kineticparagraph", "Outline"),
+        ("kineticparagraph", "Fill"),
+    ];
 
     #[test]
     fn the_libraries_are_read_as_postscript() {
