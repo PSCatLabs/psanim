@@ -115,9 +115,11 @@ const MEGABYTE: usize = 1024 * 1024;
 
 /// How a film stops, in setup or in its first frame, if it does.
 fn stopped(src: &str, setup: Limits, frame: Limits) -> Option<(String, Option<&'static str>)> {
-    let drawn =
-        Movie::load(src, &within(setup, frame)).and_then(|mut m| m.render_frame(0).map(|_| ()));
-    drawn.err().map(|e| (e.kind.to_string(), e.limit))
+    let e = match Movie::load(src, &within(setup, frame)) {
+        Ok(mut m) => m.render_frame(0).err(),
+        Err(e) => Some(e),
+    }?;
+    Some((e.kind.to_string(), e.limit))
 }
 
 fn past(limit: &'static str) -> Option<(String, Option<&'static str>)> {
