@@ -89,7 +89,8 @@ Be precise about these before hosting psanim for others:
   Worker when an open or a frame runs past their `timeout` (5000 ms unless
   set); with `thread="main"`, or `PsAnim` used directly, the module shares
   a thread with the page and a frame that takes long blocks it, bounded
-  only by the step limit (the elements set 50 M).
+  only by the step limit (the elements set 50 M a frame, which all the
+  samples of a motion-blurred frame share).
 - **Not a sandbox.** These are resource and access controls inside one
   process, built on PSCat's (see PSCat's `SECURITY.md`). They have not had
   an adversarial audit. For hostile input, add an operating-system

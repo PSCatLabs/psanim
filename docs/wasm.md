@@ -676,9 +676,10 @@ Native is about 1.5 to 2 times faster per thread and uses every core.
 - **Threads inside a movie.** One movie renders on one thread: the
   player's or widget's Worker, or the page's thread with `thread="main"`.
 - **Time limits inside the engine.** There is no clock in this target, so
-  the engine itself stops a frame only at its step limit. The elements add
-  a wall-clock limit from outside, by terminating their Worker
-  (`timeout`); `PsAnim` used directly has none.
+  the engine itself stops a frame only at its step limit, which all the
+  samples of a motion-blurred frame share. The elements add a wall-clock
+  limit from outside, by terminating their Worker (`timeout`); `PsAnim`
+  used directly has none.
 - **Files.** A program can `run` PSCat's built-in libraries and nothing
   else: no images from disk, no font packs.
 - **Every video format.** `exportVideo` makes MP4 (H.264, AAC) and WebM
