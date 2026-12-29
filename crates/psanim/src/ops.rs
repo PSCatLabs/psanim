@@ -2799,6 +2799,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         }
         Ok(())
     });
+    // (text) asked fits used .shrank -     the size a line of a `textflow`
+    //              asked for, the one its box is wide enough for, the one it got
+    reg(interp, ctx, ".shrank", |i, ctx| {
+        let (used, fits, asked) = (i.pop_f64()?, i.pop_f64()?, i.pop_f64()?);
+        let text = crate::engine::short_repr(&i.pop_value()?);
+        ctx.borrow_mut().shrunk.line(text, asked, fits, used);
+        Ok(())
+    });
     // /word [keys] .optkeys -  the keys of the options a library word got
     reg(interp, ctx, ".optkeys", |i, ctx| {
         let keys = i.pop_value()?;

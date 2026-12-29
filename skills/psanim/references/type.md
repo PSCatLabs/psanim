@@ -116,7 +116,8 @@ a gap of its own). The options:
 `/VAlign`, `/OneSize` and `/Turn` are the stack's; the others can be a line's own.
 When the stack is too tall, the fitted lines shrink together, so their
 edges still line up, inside the box's sides; a line with a `/Size` keeps
-it until the fitted ones are no larger than it. The one fitted line that
+it until the fitted ones are no larger than it (`psanim check` has a note
+when one comes out smaller than its `/Size`). The one fitted line that
 does not reach the others' edges is a very short one over a long one
 (`(I)` over `(REMEMBER)`): it is held to 8 times the size of the
 smallest, in every frame. That is what happens to

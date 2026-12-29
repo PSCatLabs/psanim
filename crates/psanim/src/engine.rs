@@ -2113,6 +2113,14 @@ impl Movie {
         (self.ctx.borrow().options_given).warnings(source, self.interp.read_roots())
     }
 
+    /// Lines a `textflow` set smaller than the /Size they were given, one
+    /// remark each with both sizes, for `check` (#756): in setup, and in the
+    /// frames drawn since [`Movie::set_option_check`]. A line without a /Size
+    /// is as large as its box lets it be, and none is made of it.
+    pub fn size_notes(&self) -> Vec<String> {
+        self.ctx.borrow().shrunk.notes()
+    }
+
     /// The keys where a track evaluated since [`Movie::set_key_check`] was
     /// turned on stops dead (#227): reached still moving and left from
     /// rest, the motion going on the same way, and not marked `/stop`. One

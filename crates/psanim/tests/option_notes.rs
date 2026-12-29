@@ -225,3 +225,62 @@ fn a_file_that_is_refused_or_only_text_changes_no_warning() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// `check` says when a `textflow` set a line smaller than its /Size, with
+/// both sizes and why (#756); a fitted line, or one at its size, is no news.
+#[test]
+fn a_textflow_smaller_than_its_size_is_noted() {
+    let notes = |setup: &str, scene: &str| {
+        let src = format!(
+            "<< /Size [200 100] /Duration 1 /FPS 10 >> animation /pktype use
+             /o << /Role /Helvetica /Size 40 >> def {setup}
+             /scene {{ {scene} }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        m.set_option_check(true);
+        for k in 0..10 {
+            m.render_frame(k).unwrap_or_else(|e| panic!("{scene}: {e}"));
+        }
+        m.size_notes()
+    };
+    let show = "textflow { showline } forall";
+    // Too wide, made in setup; too tall, made in the scene.
+    let wide = notes(
+        "/t [ (HELLO) ] [0 0 60 90] o textflow def",
+        "t { showline } forall",
+    );
+    assert_eq!(wide.len(), 1, "{wide:?}");
+    assert!(
+        wide[0].starts_with("`textflow` set (HELLO) at size "),
+        "{wide:?}"
+    );
+    let why = ", not at its /Size 40: the line is too wide for its box";
+    assert!(wide[0].ends_with(why), "{wide:?}");
+    let tall = notes(
+        "",
+        &format!("[ (A) (B) [ (C) << /Size 20 >> ] ] [0 0 190 40] o {show}"),
+    );
+    assert_eq!(tall.len(), 2, "{tall:?}");
+    let why = "not at its /Size 40: the stack is too tall for its box (another line as well)";
+    assert!(tall[0].ends_with(why), "{tall:?}");
+    assert!(tall[1].contains("set (C) at size ") && tall[1].contains("/Size 20"));
+    // One remark for a size that is animated, and for a text that counts.
+    let grows = "<< /Role /Helvetica /Size 40 now 60 mul add >>";
+    assert_eq!(
+        notes("", &format!("[ (HELLO) ] [0 0 60 90] {grows} {show}")).len(),
+        1
+    );
+    let counts = "[ now 10 mul round cvi 8 string cvs ( left) strcat ]";
+    assert_eq!(
+        notes("", &format!("{counts} [0 0 60 90] o {show}")).len(),
+        1
+    );
+    // Fitted to its box, at the size it asks for, or with nothing to show.
+    for quiet in [
+        "[ (FITTED) [ (small) << /Size 9 >> ] (AND MORE) ] [0 0 190 60] /Helvetica",
+        "[ (HI) ] [0 0 190 90] o",
+        "[ () 30 ] [0 0 190 20] o",
+    ] {
+        assert_eq!(notes("", &format!("{quiet} {show}")), [""; 0], "{quiet}");
+    }
+}

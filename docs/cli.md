@@ -1009,6 +1009,14 @@ runs reads (`/Tint get`, `/Tint 2 copy known`, or `Tint` with the dictionary
 open), is not remarked on. Which keys a word reads comes from the library's source, so a key it
 knows is never reported.
 
+**Type smaller than it was asked for.** `textflow` makes a line with a
+`/Size` smaller when it is too wide for its box, or when the whole stack is
+too tall. `check` has a note with the text, both sizes and which of the two it
+was: "`textflow` set (label) at size 22.8, not at its /Size 40: the stack is
+too tall for its box". A line without a `/Size` is fitted to the box on
+purpose, and a difference under a hundredth is not seen; neither gets a note.
+Lines with one text or one `/Size` share a note, which gives the smallest.
+
 **An event track with no events.** A movie that follows one (`/audio.beat
 tempo` or `/audio.beat 16 eventtime`, with `--audio` forgotten) still
 renders: nothing kicks, and a cut on a missing beat is a million seconds
