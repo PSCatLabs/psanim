@@ -110,3 +110,97 @@ fn a_blurred_frame_keeps_one_count_of_its_memory() {
         "{e}"
     );
 }
+
+const MEGABYTE: usize = 1024 * 1024;
+
+/// How a film stops, in setup or in its first frame, if it does.
+fn stopped(src: &str, setup: Limits, frame: Limits) -> Option<(String, Option<&'static str>)> {
+    let e = match Movie::load(src, &within(setup, frame)) {
+        Ok(mut m) => m.render_frame(0).err(),
+        Err(e) => Some(e),
+    }?;
+    Some((e.kind.to_string(), e.limit))
+}
+
+fn past(limit: &'static str) -> Option<(String, Option<&'static str>)> {
+    Some(("limitexceeded".to_string(), Some(limit)))
+}
+
+/// `taperpath` cuts a line into twelve pieces a width. The limits are looked
+/// at before they are made: a frame that made them all and gave them back
+/// was drawn, whatever it had taken (#883).
+#[test]
+fn a_taper_is_charged_before_it_is_made() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let film = |widths: u32| {
+        format!(
+            "<< /Size [8 8] /Duration 1 /FPS 1 >> animation
+             /w [ {widths} {{ 2 }} repeat ] def
+             /scene {{ newpath 0 0 moveto 8 8 lineto 0 8 moveto 8 0 lineto
+                       w taperpath newpath }} def"
+        )
+    };
+    let memory = Limits::none().with_max_memory(20 * MEGABYTE);
+    let steps = Limits::none().with_max_steps(20_000);
+    // 480,000 points, and five widths, as films have them.
+    for (widths, by_memory, by_steps) in [(20_000, past("memory"), past("steps")), (5, None, None)]
+    {
+        let film = film(widths);
+        assert_eq!(stopped(&film, Limits::none(), memory), by_memory);
+        // The interpreter's own count of its memory, too.
+        let mut own = steps.with_max_steps(1_000_000);
+        own.max_interp_memory = Some(20 * MEGABYTE);
+        assert_eq!(stopped(&film, Limits::none(), own), by_memory);
+        assert_eq!(stopped(&film, Limits::none(), steps), by_steps);
+    }
+}
+
+/// What the strokes of a /Write share is copied for each of them, and the
+/// copies are steps of the program's.
+#[test]
+fn the_strokes_of_a_write_are_charged() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let film = |kept: u32| {
+        format!(
+            "<< /Size [8 8] /Duration 1 /FPS 1 >> animation
+             /pkink use
+             /s newpath 0 1 63 {{ dup 0 moveto 10 lineto }} for capture def
+             [ << /Write s /Speed 100 /data {kept} array /Paint {{ pop }} >> ] paintplan pop
+             /scene {{ }} def"
+        )
+    };
+    // 64 copies of 60,000 values, a step for sixteen.
+    let steps = Limits::none().with_max_steps(200_000);
+    assert_eq!(stopped(&film(60_000), steps, Limits::none()), past("steps"));
+    assert_eq!(stopped(&film(1_000), steps, Limits::none()), None);
+}
+
+/// A text taken apart takes a hundred times its own size and more. That it
+/// has room is looked at first; the cap here is one the text itself and what
+/// is left of it at the end pass.
+#[test]
+fn a_text_taken_apart_is_held_to_the_memory_cap() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let film = |fill: u32, apart: &str| {
+        format!(
+            "<< /Size [8 8] /Duration 1 /FPS 1 >> animation /pktype use
+             /s 200000 string def 0 2 199998 {{ s exch {fill} put }} for
+             /scene {{ s {apart} pop }} def"
+        )
+    };
+    for (fill, apart) in [
+        (10, "splitlines"),
+        (32, "splitwords"),
+        (97, "true .charoffsets"),
+    ] {
+        let within = |mb| {
+            stopped(
+                &film(fill, apart),
+                Limits::none(),
+                Limits::none().with_max_memory(mb * MEGABYTE),
+            )
+        };
+        assert_eq!(within(8), past("memory"), "{apart}");
+        assert_eq!(within(64), None, "{apart}");
+    }
+}

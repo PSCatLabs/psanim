@@ -418,6 +418,34 @@ pub(crate) fn path_meter(i: &mut Interp) -> pathmath::Meter<impl FnMut(u64) -> O
     pathmath::Meter::new(|items| i.check_limits(items / PATH_ITEMS_PER_STEP))
 }
 
+/// For work whose size is known before it starts: charges `steps`, then
+/// stops the program if `bytes` more of heap would pass its memory limit
+/// (#883). The interpreter looks only at what is held already, so the room
+/// is taken, never written to, looked at and given back.
+pub(crate) fn room(i: &mut Interp, steps: u64, bytes: usize) -> OpResult {
+    i.check_limits(steps)?;
+    let limits = i.limits();
+    if limits.max_memory.is_none() && limits.max_interp_memory.is_none() {
+        return Ok(());
+    }
+    let mut taken: Vec<u8> = Vec::new();
+    if taken.try_reserve_exact(bytes).is_err() {
+        return Err(PsError::MemoryExceeded);
+    }
+    // Or the compiler may leave out an allocation nothing uses.
+    std::hint::black_box(&taken);
+    i.check_limits(0)
+}
+
+/// [`room`] for `items` things a walk makes, `bytes` of heap each.
+pub(crate) fn room_for(i: &mut Interp, items: usize, bytes: usize) -> OpResult {
+    room(
+        i,
+        items as u64 / PATH_ITEMS_PER_STEP,
+        items.saturating_mul(bytes),
+    )
+}
+
 /// A plane's dictionary as `onplane`, `projectpath` and `planepoint` take
 /// it.
 fn parse_plane(ctx: &Shared, v: &Value, who: &str) -> Result<Plane, PsError> {

@@ -53,13 +53,13 @@
   stringwidth pop exch setfont
 } bind def
 % - .capems -> h         the height of the current font's capitals, measured
-%   from its H, in ems; for a face with no outlined H from its /Ascent (a
-%   pixel face), or 0.72
+%   from its H, in ems; for a face with no outlined H from its /Ascent if it
+%   is a pixel face (one with /Bitmaps), or 0.72
 /.capems {
   gsave
     matrix setmatrix currentfont 100 fontsize 0.0001 max div scalefont setfont
     (H) .inkext { exch pop exch pop exch pop 100 div } {
-      currentfont dup /Ascent known { dup /Ascent get exch /FontMatrix get 3 get mul 100 div } { pop 0.72 } ifelse
+      currentfont dup /Bitmaps known 1 index /Ascent known and { dup /Ascent get exch /FontMatrix get 3 get mul 100 div } { pop 0.72 } ifelse
     } ifelse
   grestore
   dup 0.05 lt { pop 0.72 } if

@@ -37,6 +37,8 @@ const LIFT: f64 = 0.05;
 const LEAST: f64 = 0.04;
 /// And the least a /Least may be: a stroke takes some time.
 const MOMENT: f64 = 1e-4;
+/// Values of a /Write's strokes copied for one interpreter step.
+const VALUES_PER_STEP: u64 = 16;
 /// How long before a stroke starts `paintpen` leaves for it, at most: the
 /// pen rests through a pause and then moves.
 const TRAVEL: f64 = 0.35;
@@ -195,6 +197,100 @@ fn fitted(lengths: &[f64], room: f64, least: f64) -> Option<Vec<f64>> {
     }
 }
 
+/// Why a plan was not made: a mistake in it, or a limit of the program's.
+#[derive(Debug)]
+pub(crate) enum Stop {
+    Mistake(String),
+    Limit(PsError),
+}
+
+impl From<String> for Stop {
+    fn from(e: String) -> Stop {
+        Stop::Mistake(e)
+    }
+}
+
+/// The values in `v`, itself one, and roughly the heap a copy of it takes.
+fn weigh(v: &Value) -> (usize, usize) {
+    let own = std::mem::size_of::<Value>();
+    let all = |(n, bytes), (m, more)| (n + m, bytes + more);
+    match v {
+        Value::String(s) => (1, own + s.len()),
+        Value::Array(items) => items.iter().map(weigh).fold((1, own), all),
+        Value::Dict(entries) => entries
+            .iter()
+            .map(|(key, v)| {
+                let (n, bytes) = weigh(v);
+                (n, bytes + std::mem::size_of::<String>() + key.len())
+            })
+            .fold((1, own), all),
+        _ => (1, own),
+    }
+}
+
+/// An entry of the list, checked: one stroke, or those of a /Write, which
+/// differ from the first only in what `Copies` holds.
+struct Entry {
+    model: Checked,
+    copies: Option<Copies>,
+}
+
+struct Copies {
+    strokes: Vec<Written>,
+    times: Vec<f64>,
+    gaps: Vec<f64>,
+    /// The first one's.
+    t0: f64,
+    seed: i64,
+}
+
+impl Entry {
+    /// Its strokes. Each of a /Write's is a copy of the whole entry, what
+    /// the author keeps in it too, so `room` is asked for all of them first
+    /// (#883): how many values, and the bytes they take.
+    fn strokes(self, room: &mut dyn FnMut(usize, usize) -> OpResult) -> Result<Vec<Checked>, Stop> {
+        let model = self.model;
+        let Some(copies) = self.copies else {
+            return Ok(vec![model]);
+        };
+        let (values, bytes) = model
+            .dict
+            .iter()
+            .map(|(_, v)| weigh(v))
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let n = copies.strokes.len();
+        room(values.saturating_mul(n), bytes.saturating_mul(n)).map_err(Stop::Limit)?;
+        let mut t = copies.t0;
+        Ok(copies
+            .strokes
+            .into_iter()
+            .zip(copies.times)
+            .enumerate()
+            .map(|(j, (s, d))| {
+                let mut c = model.clone();
+                (c.t0, c.t1) = (t, t + d);
+                t = c.t1 + copies.gaps.get(j).copied().unwrap_or(0.0);
+                let mut set = |key: &str, v: Value| {
+                    c.dict.retain(|(k, _)| k != key);
+                    c.dict.push((key.to_string(), v));
+                };
+                for (key, v) in s.own {
+                    set(&key, v);
+                }
+                set("At", Value::Real(c.t0));
+                set("For", Value::Real(d));
+                set("Until", Value::Real(c.t1));
+                set("Seed", Value::Int(copies.seed.saturating_add(j as i64)));
+                set("Path", s.path);
+                set("Length", Value::Real(s.length));
+                set("First", s.from);
+                set("Last", s.to);
+                c
+            })
+            .collect())
+    }
+}
+
 /// Where an entry that gives no /At starts: the end of the one before it,
 /// or the end of the pause between them.
 struct Clock {
@@ -206,10 +302,10 @@ struct Clock {
     lift: bool,
 }
 
-/// The strokes an entry of the list stands for: one, or one for each stroke
+/// What an entry of the list stands for: one stroke, or one for each stroke
 /// of its /Write. `item` is its place in the list, `k` the index of its
 /// first stroke.
-fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Checked>, String> {
+fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Entry, String> {
     let at = |field: &str, what: &str| format!("paintplan: stroke {item}: /{field} {what}");
     let Some(write) = v.get("Write") else {
         for key in ["Speed", "Lift", "Least"] {
@@ -220,7 +316,10 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Ch
                 ));
             }
         }
-        return Ok(vec![check_stroke(item, k, v, clock.t)?]);
+        return Ok(Entry {
+            model: check_stroke(item, k, v, clock.t)?,
+            copies: None,
+        });
     };
     if let Some(Value::Name(n)) = v.get("Kind")
         && n != "along"
@@ -347,33 +446,16 @@ fn check_entry(item: usize, k: usize, v: &Value, clock: &Clock) -> Result<Vec<Ch
         Some((_, Value::Int(s))) => *s,
         _ => k as i64 + 1,
     };
-    let mut t = t0;
-    Ok(strokes
-        .into_iter()
-        .zip(times)
-        .enumerate()
-        .map(|(j, (s, d))| {
-            let mut c = model.clone();
-            (c.t0, c.t1) = (t, t + d);
-            t = c.t1 + gaps.get(j).copied().unwrap_or(0.0);
-            let mut set = |key: &str, v: Value| {
-                c.dict.retain(|(k, _)| k != key);
-                c.dict.push((key.to_string(), v));
-            };
-            for (key, v) in s.own {
-                set(&key, v);
-            }
-            set("At", Value::Real(c.t0));
-            set("For", Value::Real(d));
-            set("Until", Value::Real(c.t1));
-            set("Seed", Value::Int(seed.saturating_add(j as i64)));
-            set("Path", s.path);
-            set("Length", Value::Real(s.length));
-            set("First", s.from);
-            set("Last", s.to);
-            c
-        })
-        .collect())
+    Ok(Entry {
+        model,
+        copies: Some(Copies {
+            strokes,
+            times,
+            gaps,
+            t0,
+            seed,
+        }),
+    })
 }
 
 /// `item` is the entry's place in the list, which the errors name; `k` the
@@ -727,15 +809,21 @@ fn show(v: &Value) -> String {
 }
 
 /// The plan as the PostScript half keeps it, from the list of strokes.
-pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
+/// `room` is asked before the strokes of a /Write are made: see
+/// [`Entry::strokes`].
+pub(crate) fn compile(
+    items: &[Value],
+    room: &mut dyn FnMut(usize, usize) -> OpResult,
+) -> Result<Value, Stop> {
     if items.is_empty() {
-        return Err("paintplan: the plan has no strokes".into());
+        return Err("paintplan: the plan has no strokes".to_string().into());
     }
     if items.len() > MAX_STROKES {
         return Err(format!(
             "paintplan: {} strokes is more than {MAX_STROKES}",
             items.len()
-        ));
+        )
+        .into());
     }
     let mut checked: Vec<Checked> = Vec::new();
     let mut clock = Clock {
@@ -750,7 +838,8 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
                 return Err(format!(
                     "paintplan: item {item} is {}: a number in the list is a pause, in seconds, 0 or more",
                     show(v)
-                ));
+                )
+                .into());
             }
             clock = Clock {
                 t: clock.t + p,
@@ -758,7 +847,7 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
                 lift: false,
             };
         } else {
-            let strokes = check_entry(item, checked.len(), v, &clock)?;
+            let strokes = check_entry(item, checked.len(), v, &clock)?.strokes(room)?;
             clock = Clock {
                 t: strokes.last().map_or(clock.t, |c| c.t1),
                 pen: strokes
@@ -772,13 +861,16 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
                 return Err(format!(
                     "paintplan: {} strokes is more than {MAX_STROKES}",
                     checked.len()
-                ));
+                )
+                .into());
             }
         }
         end = end.max(clock.t);
     }
     if checked.is_empty() {
-        return Err("paintplan: the plan has no strokes, only pauses".into());
+        return Err("paintplan: the plan has no strokes, only pauses"
+            .to_string()
+            .into());
     }
     // The units in the order they are kept: by time, then stroke, then pass.
     let mut units: Vec<(f64, usize, i64)> = Vec::new();
@@ -793,23 +885,15 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
             if units.len() > MAX_UNITS {
                 return Err(format!(
                     "paintplan: the plan lays more than {MAX_UNITS} units (strokes and soak passes)"
-                ));
+                )
+                .into());
             }
         }
     }
     units.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     let reals = |xs: Vec<f64>| Value::Array(xs.into_iter().map(Value::Real).collect());
     let ints = |xs: Vec<i64>| Value::Array(xs.into_iter().map(Value::Int).collect());
-    Ok(Value::Dict(vec![
-        (
-            "Strokes".into(),
-            Value::Array(
-                checked
-                    .iter()
-                    .map(|c| Value::Dict(c.dict.clone()))
-                    .collect(),
-            ),
-        ),
+    let mut plan = vec![
         (
             "Kinds".into(),
             ints(checked.iter().map(|c| c.kind).collect()),
@@ -832,7 +916,10 @@ pub(crate) fn compile(items: &[Value]) -> Result<Value, String> {
                     .collect(),
             ),
         ),
-    ]))
+    ];
+    let strokes = checked.into_iter().map(|c| Value::Dict(c.dict)).collect();
+    plan.insert(0, ("Strokes".into(), Value::Array(strokes)));
+    Ok(Value::Dict(plan))
 }
 
 /// The units due: `[i, j)` of the units sorted by time. On a kept canvas
@@ -896,6 +983,36 @@ pub(crate) fn tip(
         })
         .max_by(|&a, &b| t0[a].total_cmp(&t0[b]).then(a.cmp(&b)))
         .map(|k| (k, ((now - t0[k]) / (t1[k] - t0[k])).clamp(0.0, 1.0)))
+}
+
+/// A point and its heading in degrees, given in the coordinates of the
+/// matrix `from`, in those of `to`: a stroke's /Path may move the
+/// coordinates, and its tip is wanted in the caller's (#883). As it is if
+/// they are the same, or if `to` has been squashed flat.
+fn tip_back(tip: (f64, f64, f64), from: &[f64; 6], to: &[f64; 6]) -> [f64; 3] {
+    let (x, y, a) = tip;
+    let det = to[0] * to[3] - to[1] * to[2];
+    if from == to || det == 0.0 || !det.is_finite() {
+        return [x, y, a];
+    }
+    // Through the page's coordinates, `w` 1 for a point and 0 for a direction.
+    let across = |x: f64, y: f64, w: f64| {
+        let u = from[0] * x + from[2] * y + (from[4] - to[4]) * w;
+        let v = from[1] * x + from[3] * y + (from[5] - to[5]) * w;
+        ((to[3] * u - to[2] * v) / det, (to[0] * v - to[1] * u) / det)
+    };
+    let (px, py) = across(x, y, 1.0);
+    if from[..4] == to[..4] {
+        return [px, py, a];
+    }
+    let (sin, cos) = a.to_radians().sin_cos();
+    let (dx, dy) = across(cos, sin, 0.0);
+    let turned = if dx == 0.0 && dy == 0.0 {
+        a
+    } else {
+        dy.atan2(dx).to_degrees()
+    };
+    [px, py, turned]
 }
 
 /// Where the pen is at `now`, over the /along strokes of a plan.
@@ -971,10 +1088,31 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "paintplan takes an array of strokes: [ << /Kind /along /At 1 /For 2 /Path { ... } /Paint { ... } >> ... ] paintplan",
             );
         };
-        match compile(items) {
+        // The plan is made here and then again in the interpreter: room for
+        // this entry's strokes twice, and once for those that wait.
+        let mut waiting = 0usize;
+        let made = compile(items, &mut |values, bytes| {
+            waiting = waiting.saturating_add(bytes);
+            let steps = values as u64 / VALUES_PER_STEP;
+            crate::ops::room(i, steps, waiting.saturating_add(bytes))
+        });
+        match made {
             Ok(plan) => i.push_value(&plan),
-            Err(msg) => fail(ctx, PsError::Rangecheck, msg),
+            Err(Stop::Mistake(msg)) => fail(ctx, PsError::Rangecheck, msg),
+            Err(Stop::Limit(e)) => Err(e),
         }
+    });
+    // x y a m1 m0 .tipback x y a
+    reg(interp, ctx, ".tipback", |i, _| {
+        let matrix = |i: &mut Interp| -> Result<[f64; 6], PsError> {
+            <[f64; 6]>::try_from(i.pop_numbers()?).map_err(|_| PsError::Rangecheck)
+        };
+        let (to, from) = (matrix(i)?, matrix(i)?);
+        let (a, y, x) = (i.pop_f64()?, i.pop_f64()?, i.pop_f64()?);
+        for v in tip_back((x, y, a), &from, &to) {
+            i.push_real(v);
+        }
+        Ok(())
     });
     // UT all .paintdue i j
     reg(interp, ctx, ".paintdue", |i, ctx| {
@@ -1156,6 +1294,55 @@ fn refuse_plan_in_group(i: &Interp, ctx: &Shared) -> OpResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Room for the copies a /Write's strokes are is asked for before any is
+    /// made: for every value of the entry, once a stroke.
+    #[test]
+    fn a_write_asks_for_room_first() {
+        let mut interp = Interp::new();
+        interp
+            .run_str(
+                "[ << /Write [ 8 { << /Path { } /Length 5 >> } repeat ]
+                      /Speed 100 /data 1000 array /Paint { } >> ]",
+            )
+            .unwrap();
+        let list = interp.pop_value().unwrap();
+        let items = list.as_array().unwrap();
+        let mut asked = Vec::new();
+        let refused = compile(items, &mut |values, bytes| {
+            asked.push((values, bytes));
+            Err(PsError::MemoryExceeded)
+        });
+        assert!(matches!(refused, Err(Stop::Limit(PsError::MemoryExceeded))));
+        let least = 8 * 1000;
+        assert_eq!(asked.len(), 1);
+        let (values, bytes) = asked[0];
+        assert!((least..least + 8 * 20).contains(&values), "{values}");
+        assert!(bytes >= least * std::mem::size_of::<Value>(), "{bytes}");
+        // With room, they are made.
+        let plan = compile(items, &mut |_, _| Ok(())).unwrap();
+        assert_eq!(plan.get("Strokes").unwrap().as_array().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn a_tip_is_told_in_the_callers_coordinates() {
+        let same = [2.0, 0.0, 0.0, 2.0, 5.0, 6.0];
+        // To the bit, where nothing moved.
+        assert_eq!(tip_back((0.1, 0.2, 0.3), &same, &same), [0.1, 0.2, 0.3]);
+        // Moved by (100, 50) in units of 2.
+        let moved = [2.0, 0.0, 0.0, 2.0, 205.0, 106.0];
+        assert_eq!(
+            tip_back((60.0, 20.0, 0.0), &moved, &same),
+            [160.0, 70.0, 0.0]
+        );
+        // A quarter turn: a heading along x is one along y.
+        let turned = [0.0, 2.0, -2.0, 0.0, 5.0, 6.0];
+        let [x, y, a] = tip_back((3.0, 1.0, 0.0), &turned, &same);
+        assert!((x + 1.0).abs() < 1e-12 && (y - 3.0).abs() < 1e-12 && (a - 90.0).abs() < 1e-12);
+        // Coordinates squashed flat have no way back.
+        let flat = [0.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+        assert_eq!(tip_back((1.0, 2.0, 3.0), &same, &flat), [1.0, 2.0, 3.0]);
+    }
 
     #[test]
     fn due_keeps_each_unit_on_one_step() {
