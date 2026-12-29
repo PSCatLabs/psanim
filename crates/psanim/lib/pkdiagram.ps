@@ -51,6 +51,7 @@
   end
 } bind def
 /node {
+  dup /node .optnote
   2 index type /arraytype eq {
     2 index .runsok? not { /node errordict /typecheck get exec } if
     2 index .texcheck
@@ -59,6 +60,7 @@
     dup type /nametype eq { /nd-o 1 dict def nd-o exch /Fill exch put } { /nd-o exch def } ifelse
     /nd-b exch def /nd-l exch def
     /nd-shape nd-o /Shape /box .opt def
+    /node /Shape nd-shape [ /box /pill /circle /diamond /cylinder /plain ] .optvalue
     /nd-full nd-b def
     nd-shape /cylinder eq { /nd-b [ nd-b aload pop 0.80 mul ] def } if   % the label sits below the rim
     nd-b aload pop /nd-h exch def /nd-w exch def /nd-y exch def /nd-x exch def
@@ -102,6 +104,7 @@
 %                               on the top edge. opts: a role for the line, or
 %                               << /Stroke /muted /Ink /muted /Size 16 >>
 /group {
+  dup /group .optnote
   12 dict begin
     dup type /nametype eq { /gp-o 1 dict def gp-o exch /Stroke exch put } { /gp-o exch def } ifelse
     /gp-b exch def /gp-l exch def
@@ -296,9 +299,13 @@
 %   /Draw is how much of it is drawn (animate it with a tween); the label
 %   fades in over the second half; pulses are comets at the given places.
 /edge {
+  dup /edge .optnote
   24 dict begin
     dup type /dicttype ne { /ed-o 1 dict def ed-o exch /Route exch put } { /ed-o exch def } ifelse
     /ed-b exch def /ed-a exch def
+    ed-o /Route /straight .opt dup type /arraytype eq { pop } {
+      /edge /Route 3 -1 roll [ /straight /elbow /hv /vh /arc /arc-right ] .optvalue
+    } ifelse
     /ed-u ed-o /Draw 1 .opt 0 1 clamp def
     /ed-w ed-o /Width theme /stroke get .opt def
     ed-u 0 gt {

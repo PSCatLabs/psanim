@@ -1059,6 +1059,8 @@ impl Movie {
             decl.step_rate
         };
         ctx.borrow_mut().setup_sim = None;
+        // From here on only if asked for (`set_option_check`).
+        ctx.borrow_mut().note_options = false;
         ctx.borrow_mut().step_rate = if mode == Mode::Pure {
             decl.fps
         } else {
@@ -2094,6 +2096,21 @@ impl Movie {
     /// [`Movie::key_warnings`]; off by default. Looking changes no pixels.
     pub fn set_key_check(&mut self, on: bool) {
         self.ctx.borrow_mut().record_stops = on;
+    }
+
+    /// Note the options library words are given in the frames drawn, for
+    /// [`Movie::option_warnings`]; off by default. Noting changes no pixels.
+    pub fn set_option_check(&mut self, on: bool) {
+        self.ctx.borrow_mut().note_options = on;
+    }
+
+    /// Options a library word was given and passed over, such as `/Colour`
+    /// for `bars`, one line each: in setup, and in the frames drawn since
+    /// [`Movie::set_option_check`] (#840). One that another word given the
+    /// same keys does take is left out, and so is one that `source`, the
+    /// movie's text, reads itself: one dictionary may serve several.
+    pub fn option_warnings(&self, source: &str) -> Vec<String> {
+        (self.ctx.borrow().options_given).warnings(source, self.interp.read_roots())
     }
 
     /// The keys where a track evaluated since [`Movie::set_key_check`] was

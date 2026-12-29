@@ -46,6 +46,14 @@ pub(crate) fn group_fail<T>(
     fail(ctx, PsError::Rangecheck, hint)
 }
 
+/// Note the file named on top of the stack, if one is, as run by the movie.
+fn note_file(i: &Interp, c: &mut Ctx) {
+    if let Some(pscat::object::Value::String(s)) = i.operand_stack().last().map(|o| &o.value) {
+        let path = String::from_utf8_lossy(&s.borrow_bytes()).into_owned();
+        c.options_given.file(path.into());
+    }
+}
+
 /// Refuse to open a layer, or to work on the canvas's pixels, while a
 /// transparency group is open: the program is painting on the group's
 /// layer, and a canvas swap would exchange the page below it, so the
@@ -1294,9 +1302,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // --- files loaded with `run` (see the prelude's `run` and `bind`) ----
-    // - .libenter -   a `run` begins loading a file
-    reg(interp, ctx, ".libenter", |_, ctx| {
+    // - .libenter -   a `run` begins loading a file, named on the stack
+    reg(interp, ctx, ".libenter", |i, ctx| {
         let mut c = ctx.borrow_mut();
+        note_file(i, &mut c);
         c.lib_runs = c.lib_runs.saturating_add(1);
         Ok(())
     });
@@ -2570,6 +2579,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_string(full.to_string_lossy().as_bytes());
         Ok(())
     });
+    // (path) .optfile (path)   the file is about to be run: `check` looks
+    //                          there too for the option keys a movie reads
+    reg(interp, ctx, ".optfile", |i, ctx| {
+        note_file(i, &mut ctx.borrow_mut());
+        Ok(())
+    });
 
     // v .readtextfail -     `readtext` was handed v, not a file name: fail
     //                       naming `readtext` and what it wanted, with v
@@ -2767,6 +2782,35 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let c = ctx.borrow();
         c.silent.note(&probe, &c.signals, false);
         push_answer(i, c.ask(probe))
+    });
+    // - .optnotes? bool        whether anyone asks what options were given
+    reg(interp, ctx, ".optnotes?", |i, ctx| {
+        let on = ctx.borrow().note_options;
+        i.push_value(&Value::Bool(on))
+    });
+    // /word /Key v [names] .optval -     a value that is one of a few names
+    reg(interp, ctx, ".optval", |i, ctx| {
+        let names = i.pop_value()?;
+        let (v, key, word) = (i.pop_value()?, i.pop_value()?, i.pop_value()?);
+        if let (Value::Name(word), Value::Name(key), Value::Array(names)) = (word, key, names) {
+            ctx.borrow_mut()
+                .options_given
+                .value(&word, &key, &v, &names);
+        }
+        Ok(())
+    });
+    // /word [keys] .optkeys -  the keys of the options a library word got
+    reg(interp, ctx, ".optkeys", |i, ctx| {
+        let keys = i.pop_value()?;
+        let word = i.pop_value()?;
+        if let (Value::Name(word), Value::Array(keys)) = (word, keys) {
+            let names = keys.iter().filter_map(|k| match k {
+                Value::Name(n) => Some(n.to_string()),
+                _ => None,
+            });
+            ctx.borrow_mut().options_given.note(&word, names);
+        }
+        Ok(())
     });
     // bpm who .temponote -   the tempo in force in the component who, or in
     //                        the movie (null), when setup ends: kept for

@@ -1056,6 +1056,16 @@ end
 } bind def
 /.unitlen { 1 0 dtransform dup mul exch dup mul add sqrt } bind def   % device length of a unit here
 /.compcur { .compst /a get .compst /n get 1 sub get } bind def
+% opts /word .optnote -     what a library word was given for options, for
+%                         `check` to see whether it knows them (#840); every
+%                         one that takes a dictionary of them starts with it
+/.optnote {
+  .optnotes? 2 index type /dicttype eq and { [ 3 -1 roll { pop } forall ] .optkeys } { pop pop } ifelse
+} bind def
+% /word /Key v [ /name ... ] .optvalue -     the same for a value that is one of a
+%                         few names: the list stands beside the code that reads
+%                         the value, which takes any other for its default
+/.optvalue { .optnotes? { .optval } { pop pop pop pop } ifelse } bind def
 % dict key default .dget -> value      dict's value for key, or the default
 /.dget { 3 1 roll 2 copy known { get exch pop } { pop pop } ifelse } bind def
 % /name .mine -> dict     the library state dictionary called name, as this
@@ -1160,7 +1170,7 @@ end
     dup /src get exch pop dup type /nametype eq {
       .catsource cvx exec
     } { dup type /stringtype eq {
-      .comppath run
+      .comppath .optfile run
     } {
       dup animation
       dup /Setup known { /Setup get exec } { pop } ifelse
@@ -1358,7 +1368,7 @@ end
 % (path)|array  .plsrc  array    a playlist's entries, or a file that holds them
 /.plsrc {
   dup type /stringtype eq {
-    mark exch .comppath run
+    mark exch .comppath .optfile run
     counttomark 1 ne { cleartomark (a playlist file holds one array: [ [hold /scene] [dur /transition] ... ]) .comperror } if
     exch pop
   } if

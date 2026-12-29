@@ -59,10 +59,12 @@
 %   /Look   how far the pupil has turned right (-1..1, in eye widths)
 %   /Ink    the eye [0.11 0.07 0.05]     /Shine  [1 0.96 0.91]
 /eye {
+  dup /eye .optnote
   12 dict begin
     /fg-o exch def /fg-r exch def /fg-y exch def /fg-x exch def
     /fg-get { fg-o 2 index known { pop fg-o exch get } { exch pop } ifelse } def
     /fg-st /State /open fg-get def
+    /eye /State fg-st [ /open /blink /grin /sleep ] .optvalue
     /fg-lk /Look 0 fg-get def
     /Ink [0.11 0.07 0.05] fg-get rgbof setrgbcolor
     /fg-sh [ /Shine [1 0.96 0.91] fg-get rgbof ] def
@@ -93,6 +95,7 @@
 %   is a smile; /Open (0..1) opens it downward into a D with a tongue.
 %   opts: /Open 0  /Ink [0.11 0.07 0.05]  /Tongue [1 0.56 0.66]
 /mouth {
+  dup /mouth .optnote
   12 dict begin
     /fg-o exch def /fg-w exch def /fg-y exch def /fg-x exch def
     /fg-get { fg-o 2 index known { pop fg-o exch get } { exch pop } ifelse } def

@@ -24,6 +24,7 @@ fn every_entry_runs_on_its_own_and_says_what_it_is() {
         let mut m = Movie::load(src, &Options::default())
             .unwrap_or_else(|e| panic!("/{name} does not load: {e}"));
         assert_eq!(m.setup_warnings(), Vec::<String>::new(), "/{name}");
+        m.set_option_check(true);
         let meta = m.meta().clone();
         assert!(meta.title.is_some(), "/{name} declares no /Title");
         assert!(
@@ -47,6 +48,7 @@ fn every_entry_runs_on_its_own_and_says_what_it_is() {
                 "/{name} frame {k} is empty"
             );
         }
+        assert_eq!(m.option_warnings(src), [""; 0], "/{name}");
     }
 }
 

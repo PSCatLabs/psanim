@@ -836,7 +836,8 @@ fn load_visualizer(path: &Path, compact: bool, aspect: Option<f64>, signals: Sig
         opts.params.insert("Aspect".into(), Param::Number(a));
     }
     let src = std::fs::read_to_string(path).unwrap();
-    let m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    m.set_option_check(true);
     assert_eq!(
         m.setup_warnings(),
         Vec::<String>::new(),
@@ -895,6 +896,8 @@ fn every_visualizer_sleeps_through_silence() {
             assert!(asleep == later, "{name} slept, but its picture moved");
             m.render_at(10.0).unwrap();
             assert!(!m.unchanged_at(10.5), "{name} sleeps through music");
+            let src = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(m.option_warnings(&src), [""; 0], "{name}");
         }
     }
 }

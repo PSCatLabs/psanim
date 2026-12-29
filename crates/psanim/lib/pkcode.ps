@@ -80,6 +80,7 @@
 %      /Numbers bool   line numbers      /Title (file.rs)  a title bar
 %      /Size s /Leading 1.4 /Plate true >>
 /codeblock {
+  dup /codeblock .optnote
   40 dict begin
     .codelayout
     /cb-base currentalpha def
@@ -128,6 +129,7 @@
 % tokens box opts n codelinebox -> box     where line n is drawn, for
 %                                          notes, arrows and marks
 /codelinebox {
+  1 index /codelinebox .optnote
   40 dict begin
     /cb-n exch def .codelayout
     /cb-len 0 cb-t cb-n get { dup type /stringtype eq { charcount add } { pop } ifelse } forall def
@@ -155,6 +157,7 @@
 %   u = 1: removed lines redden and close up, then added lines open, green.
 %   opts as for codeblock (/Title /Size /Leading /Plate).
 /codediff {
+  1 index /codediff .optnote
   40 dict begin
     /cd-u exch 0 1 clamp def
     /cd-rows 3 index def

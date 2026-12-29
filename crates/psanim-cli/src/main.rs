@@ -2016,6 +2016,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     movie.set_text_check(true);
     // Keys where a `keyframes` track stops dead (#227).
     movie.set_key_check(true);
+    // Options a library word passes over (#840).
+    movie.set_option_check(true);
     let meta = movie.meta().clone();
     let (first, end) = range(&c, &meta)?;
     // The events to compare the picture with: a name nothing has stops the
@@ -2950,6 +2952,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     notes.extend(overlaps.notes(&meta));
     let overlap_ms = overlap_started.elapsed().as_secs_f64() * 1e3;
     warnings.extend(movie.key_warnings());
+    warnings.extend(movie.option_warnings(&source));
     warnings.extend(movie.setup_warnings());
     events::silent(&movie, &opts.signals, &mut warnings, &mut notes);
     let song = c.extra.get("audio");

@@ -57,6 +57,7 @@ fn problems(name: &str, source: &str) -> Vec<String> {
         Ok(m) => m,
         Err(e) => return vec![format!("{name}: {e}")],
     };
+    m.set_option_check(true);
     let meta = m.meta().clone();
     let mut out = Vec::new();
     if !meta.shadowed.is_empty() {
@@ -88,6 +89,7 @@ fn problems(name: &str, source: &str) -> Vec<String> {
             Ok(_) => {}
         }
     }
+    out.extend((m.option_warnings(source).iter()).map(|w| format!("{name}: {w}")));
     // It ends on the finished picture: the last second does not change.
     let last = meta.frames - 1;
     let before = last - meta.fps.round() as u64;
