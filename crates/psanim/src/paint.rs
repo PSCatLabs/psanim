@@ -246,8 +246,8 @@ struct Copies {
 
 impl Entry {
     /// Its strokes. Each of a /Write's is a copy of the whole entry, what
-    /// the author keeps in it too, so `room` is asked for all of them first,
-    /// and for the interpreter's own copy of each (#883): values, and bytes.
+    /// the author keeps in it too, so `room` is asked for all of them first
+    /// (#883): how many values, and the bytes they take.
     fn strokes(self, room: &mut dyn FnMut(usize, usize) -> OpResult) -> Result<Vec<Checked>, Stop> {
         let model = self.model;
         let Some(copies) = self.copies else {
@@ -259,7 +259,7 @@ impl Entry {
             .map(|(_, v)| weigh(v))
             .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         let n = copies.strokes.len();
-        room(values.saturating_mul(n), bytes.saturating_mul(2 * n)).map_err(Stop::Limit)?;
+        room(values.saturating_mul(n), bytes.saturating_mul(n)).map_err(Stop::Limit)?;
         let mut t = copies.t0;
         Ok(copies
             .strokes
@@ -1088,8 +1088,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "paintplan takes an array of strokes: [ << /Kind /along /At 1 /For 2 /Path { ... } /Paint { ... } >> ... ] paintplan",
             );
         };
+        // The plan is made here and then again in the interpreter: room for
+        // this entry's strokes twice, and once for those that wait.
+        let mut waiting = 0usize;
         let made = compile(items, &mut |values, bytes| {
-            crate::ops::room(i, values as u64 / VALUES_PER_STEP, bytes)
+            waiting = waiting.saturating_add(bytes);
+            let steps = values as u64 / VALUES_PER_STEP;
+            crate::ops::room(i, steps, waiting.saturating_add(bytes))
         });
         match made {
             Ok(plan) => i.push_value(&plan),
@@ -1313,7 +1318,7 @@ mod tests {
         assert_eq!(asked.len(), 1);
         let (values, bytes) = asked[0];
         assert!((least..least + 8 * 20).contains(&values), "{values}");
-        assert!(bytes >= 2 * least * std::mem::size_of::<Value>(), "{bytes}");
+        assert!(bytes >= least * std::mem::size_of::<Value>(), "{bytes}");
         // With room, they are made.
         let plan = compile(items, &mut |_, _| Ok(())).unwrap();
         assert_eq!(plan.get("Strokes").unwrap().as_array().unwrap().len(), 8);
