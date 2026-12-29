@@ -829,6 +829,9 @@ export class PsAnimPlayer extends HTMLElement {
   #unseen() {
     const now = performance.now();
     if (!this.playing || now - this.framedAt < UNSEEN) return;
+    // The last `timeupdate` comes when the sound is over and `ended` is not
+    // told yet: played again from there, WebKit's now and then stands still.
+    if (this.audio?.ended && !this.audioOver) return;
     this.heldCues = [];   // the last frame's, for a round nobody sees begin
     this.cueGeneration++;   // and those of a frame still being drawn
     this.#advance(now, true);
@@ -915,7 +918,7 @@ export class PsAnimPlayer extends HTMLElement {
     a.addEventListener("timeupdate", () => { if (a === this.audio) this.#unseen(); });
     a.addEventListener("ended", () => {
       if (a !== this.audio) return;
-      this.audioTold = true;
+      this.audioTold = this.audioOver = true;
       // Just after the event, not inside it (`#advance` says why). A hidden
       // page's timers come once a second; a message comes at once.
       const { port1, port2 } = new MessageChannel();
@@ -1035,6 +1038,7 @@ export class PsAnimPlayer extends HTMLElement {
    * it was playing, and goes on without. */
   #audioPlay(reloaded = false) {
     const a = this.audio;
+    this.audioOver = false;   // until its next `ended`
     let p;
     try {
       p = a.play();

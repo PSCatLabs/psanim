@@ -638,6 +638,26 @@ test("not seen, a sound shorter than the timer is late plays in every round (Cod
   p.pause();
 }));
 
+test("not seen, the sound is not played again before its end is told (#872)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 4;   // as long as the film
+  p.play();
+  tickAfter(16);
+  a.currentTime = 3;
+  tickAfter(16);
+  const plays = a.plays;
+  env.now += 1000;
+  Object.assign(a, { _t: 4, heard: 4, paused: true, ended: true });
+  a.fire("timeupdate");
+  intervals();
+  assert.deepEqual([p.round, a.plays], [0, plays], "it is over, but `ended` has not come");
+  a.fire("ended");
+  await settle();
+  assert.deepEqual([p.round, a.plays, a.paused], [1, plays + 1, false]);
+  p.pause();
+}));
+
 test("not seen, the cues the last frame kept for the next round are not played (Codex, PR #880)", () => withFakeAudio(async () => {
   for (const [told, late] of [[true, false], [false, false], [true, true], [false, true]]) {
     const { p, worker } = await player({ audio: "song.wav", loop: "" });
