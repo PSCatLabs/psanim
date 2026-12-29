@@ -7,6 +7,9 @@ use psanim::{Budget, Limits, Movie, Options};
 #[global_allocator]
 static ALLOC: pscat::TrackingAllocator = pscat::TrackingAllocator;
 
+/// One test at a time: they share the process whose heap one of them counts.
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn within(setup: Limits, frame: Limits) -> Options {
     Options {
         budget: Budget { setup, frame },
@@ -28,6 +31,7 @@ fn publishing(turns: u32) -> String {
 /// left of its steps.
 #[test]
 fn publish_gets_what_setup_left() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let steps = |n| Limits::none().with_max_steps(n);
     let Err(e) = Movie::load(
         &publishing(100_000),
@@ -42,27 +46,29 @@ fn publish_gets_what_setup_left() {
 }
 
 /// The samples of a blurred frame share its steps, and its heap is counted
-/// from one level all the same: the second sample here is past the cap, and
-/// counted from what the first one held it would not be.
+/// from one level all the same: the third sample here is past the cap, and
+/// counted from what the second one held it would not be.
 #[test]
 fn a_blurred_frame_keeps_one_count_of_its_memory() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let src = "<< /Size [8 8] /Duration 1 /FPS 1 /MotionBlur 4 /Shutter 1 >> animation
         /scene {
           /kept 200 array def
           0 1 now 4 mul floor 1 add 25 mul 1 sub cvi { kept exch 60000 array put } for
         } def";
     let one = {
-        let before = pscat::memtrack::live_bytes();
         let mut m = Movie::load(&src.replace("/MotionBlur 4", ""), &Options::default()).unwrap();
+        let before = pscat::memtrack::live_bytes();
         m.render_frame(0).unwrap();
         pscat::memtrack::live_bytes() - before
     };
+    // Sample 3 is past it; counted from what sample 2 held, none is.
     let frame = Limits::none()
         .with_max_steps(1_000_000_000)
-        .with_max_memory(one + one / 2);
+        .with_max_memory(one * 5 / 2);
     let mut m = Movie::load(src, &within(Limits::none(), frame)).unwrap();
     let Err(e) = m.render_frame(0) else {
-        panic!("samples of 1, 2, 3 and 4 times {one} bytes passed a cap of 1.5 times it")
+        panic!("samples of 1, 2, 3 and 4 times {one} bytes passed a cap of 2.5 times it")
     };
     assert_eq!(
         (&*e.kind, e.limit),

@@ -3930,19 +3930,29 @@ mod tests {
         }
     }
 
-    /// And its time: a cap of an eighth of the frame's 64 samples, eight
-    /// times one sample, stops it.
+    /// And its time: a cap of four samples' worth stops a frame of 16.
     #[test]
     fn the_samples_of_a_blurred_frame_share_its_time() {
-        let src = "<< /Size [8 8] /Duration 2 /FPS 10 /MotionBlur 64 >> animation
-            /scene { 200000 { } repeat } def";
+        let src = "<< /Size [8 8] /Duration 2 /FPS 10 /MotionBlur 16 >> animation
+            /scene { 300000 { 1 pop } repeat } def";
         let mut m = Movie::load(src, &Options::default()).unwrap();
-        let began = Instant::now();
-        pixels(&mut m, 3);
-        let whole = began.elapsed();
-        cap(&mut m, Limits::none().with_max_time(whole / 8));
+        // Under a cap it never meets, which looks at the clock as often; the
+        // quickest of three, as a machine that stalls makes one look long.
+        cap(
+            &mut m,
+            Limits::none().with_max_time(Duration::from_secs(1000)),
+        );
+        let whole = (0..3)
+            .map(|_| {
+                let began = Instant::now();
+                pixels(&mut m, 3);
+                began.elapsed()
+            })
+            .min()
+            .unwrap();
+        cap(&mut m, Limits::none().with_max_time(whole / 4));
         let Err(e) = m.render_frame(3) else {
-            panic!("a frame of about {whole:?} passed a cap of an eighth of it")
+            panic!("a frame of {whole:?} passed a cap of a quarter of it")
         };
         assert_eq!((&*e.kind, e.limit), ("limitexceeded", Some("time")), "{e}");
         assert_eq!(m.interp.limits(), m.frame_limits);
