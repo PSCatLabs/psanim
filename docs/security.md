@@ -82,8 +82,8 @@ Be precise about these before hosting psanim for others:
   make a great deal in one step, psanim asks for the room before it starts:
   `taperpath`, the strokes of a `/Write` in `paintplan`, `splitlines`,
   `splitwords`, and text read by its characters. 41 lines tapered over
-  60,000 widths would take 5 GB; under a limit of 64 MB they stop at a
-  peak of 17 MB. Others are only noticed after: under the same limit,
+  60,000 widths would take 5 GB; under a limit of 64 MB they stop
+  with the peak under 20 MB. Others are only noticed after: under the same limit,
   `projectpath` on 20,000 large curves peaked at 537 MB, and `typingplan`
   on a text of a million characters at 343 MB, before the error came
   (macOS, one thread). Leave room above the limit, or cap the process as
