@@ -1,6 +1,6 @@
 //! The catalog: every entry is a movie on its own and a component in another.
 
-use psanim::{CATALOG, Movie, Options, catalog};
+use psanim::{CATALOG, Movie, Options, Param, Scale, catalog};
 
 /// The name pkpixel's table gives the face in PSCat's `lib/fonts/{file}.ps`
 /// (the first, if the file defines several), without the slash.
@@ -169,6 +169,85 @@ fn an_unknown_entry_names_the_ones_there_are() {
     .expect("an error")
     .to_string();
     assert!(e.contains("/spinner"), "{e}");
+}
+
+/// An entry with one parameter given from outside, at a quarter of its size.
+fn with_param(src: &str, key: &str, value: Param) -> Result<Movie, String> {
+    let mut o = Options {
+        scale: Scale::Factor(0.25),
+        ..Options::default()
+    };
+    o.params.insert(key.to_string(), value);
+    Movie::load(src, &o).map_err(|e| e.to_string())
+}
+
+/// Its frame count and middle picture, or its error.
+fn middle(src: &str, key: &str, value: Param) -> Result<(u64, Vec<u8>), String> {
+    let mut m = with_param(src, key, value)?;
+    let n = m.meta().frames;
+    let f = m.render_frame(n / 2).map_err(|e| e.to_string())?;
+    Ok((n, f.premultiplied.to_vec()))
+}
+
+/// A plain number from `--param`, or from a page, is a real (`3.0`), and an
+/// index, a count or a number of decimals takes only an integer: such a
+/// parameter needs `cvi` in its entry (#867). Each number is tried one above
+/// its default too, since a 0 or a -1 often switches the parameter off.
+#[test]
+fn every_numeric_parameter_takes_the_real_that_param_gives() {
+    let mut bad = Vec::new();
+    let mut tried = 0;
+    for (name, src) in CATALOG {
+        let params = Movie::load(src, &Options::default())
+            .unwrap_or_else(|e| panic!("/{name}: {e}"))
+            .meta()
+            .params
+            .clone();
+        for (key, default) in &params {
+            let Ok(d) = default.parse::<f64>() else {
+                continue;
+            };
+            tried += 1;
+            if d.fract() != 0.0 {
+                if let Err(e) = middle(src, key, Param::parse(default)) {
+                    bad.push(format!("/{name} {key}={d}: {e}"));
+                }
+                continue;
+            }
+            for v in [d as i64, d as i64 + 1] {
+                let real = middle(src, key, Param::parse(&v.to_string()));
+                let whole = middle(src, key, Param::Int(v));
+                if real != whole || (v == d as i64 && real.is_err()) {
+                    let real = real.err().unwrap_or_else(|| "another picture".to_string());
+                    bad.push(format!("/{name} {key}={v}: {real}"));
+                }
+            }
+        }
+    }
+    // Numbers whose default is null, or a name.
+    for (name, key, v) in [
+        ("automaton", "Rule", 30),
+        ("eyes", "Lag", 1),
+        ("horizon", "Extent", 50),
+        ("horizon", "To", 6),
+        ("timeseries", "Decimals", 2),
+    ] {
+        let (_, src) = CATALOG.iter().find(|(n, _)| *n == name).unwrap();
+        let real = middle(src, key, Param::parse(&v.to_string()));
+        if real.is_err() || real != middle(src, key, Param::Int(v)) {
+            bad.push(format!("/{name} {key}={v}"));
+        }
+    }
+    assert!(tried > 100, "only {tried} numeric parameters found");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn a_fraction_still_counts_where_it_means_something() {
+    let src = |name| CATALOG.iter().find(|(n, _)| *n == name).unwrap().1;
+    let pipeline = |key, v| middle(src("pipeline"), key, Param::Number(v)).unwrap();
+    assert_ne!(pipeline("Value", 1.5), pipeline("Value", 1.0));
+    assert_ne!(pipeline("Seconds", 2.5).0, pipeline("Seconds", 2.0).0);
 }
 
 // ---- /fire ------------------------------------------------------------------

@@ -31,7 +31,7 @@
 /Clock null param /clock exch def                % [c0 rate]: label times as a clock, c0 seconds (since midnight) at time 0, rate clock seconds per second
 /Tick 10800 param /tick exch def                 % with /Clock: clock seconds between the time labels
 /Unit () param /unit exch def                    % after each readout
-/Decimals 0 param /dec exch def                  % decimal places of the readout
+/Decimals 0 param cvi /dec exch def              % decimal places of the readout
 /Role /accent2 param /role exch def              % the colour above zero
 /NegRole /accent3 param /negrole exch def        % the colour below zero
 /Card true param /card exch def                  % draw the panel's card behind it

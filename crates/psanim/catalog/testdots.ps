@@ -10,8 +10,8 @@
 %                      /Times [t0 t1 ...], the moment each test comes in, on its own clock:
 %                      in step with a log the film prints (a test with no time never comes in).
 
-/Count 24 param /count exch def                 % how many tests
-/Cols 12 param /cols exch def                   % dots per row
+/Count 24 param cvi /count exch def             % how many tests
+/Cols 12 param cvi /cols exch def               % dots per row
 /Fails [7 18] param /fails exch def             % which tests fail, by position from 0
 /FailRate 0 param /failrate exch def            % or: the chance that each of the others fails, by seed
 /Mode /time param /mode exch def                % /time (they arrive over /Seconds) or /value (shows /Value, a still)

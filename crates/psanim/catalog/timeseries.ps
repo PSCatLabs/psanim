@@ -18,7 +18,7 @@
 /Labels null param /labels exch def               % a legend entry per line; null: the signal names
 /Roles [/accent2 /accent /accent3 /good] param /roles exch def   % the lines' colours
 /Window 4 param /window exch def                  % seconds shown
-/Points 120 param /npts exch def                  % readings per line
+/Points 120 param cvi /npts exch def              % readings per line
 /Range null param /rng exch def                   % [lo hi] fixed; null: 0 to just above the largest value shown
 /Least 1 param /least exch def                    % with no /Range: the lowest the top of the range goes, so a quiet signal is not magnified
 /Unit () param /unit exch def                     % after the y labels

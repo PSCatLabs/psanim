@@ -16,7 +16,7 @@
 /Range [0 100] param /rng exch def                       % the values at the two ends of the arc
 /Thresholds [/good 70 /warn 90 /bad] param /ths exch def % the colours by value
 /Unit (%) param /unit exch def                           % written small after the number
-/Decimals 0 param /dec exch def                          % decimal places
+/Decimals 0 param cvi /dec exch def                      % decimal places
 /Label () param /lbl exch def                            % a word under the number
 /Lag 0 param /lag exch def                               % read the signal this many seconds late, so live values glide between updates
 /Card true param /card exch def                          % draw the panel's card behind it

@@ -19,7 +19,7 @@
 /Count 0.75 param /cfrac exch def                % the part of the duration spent counting; then it settles and holds
 /Ease /expo-out param /eas exch def              % how the count runs: fast and slowing is the convention
 /Short false param /short exch def               % true: 12.4k instead of 12,431
-/Decimals 0 param /dec exch def                  % decimal places
+/Decimals 0 param cvi /dec exch def              % decimal places
 /Prefix () param /pre exch def                   % before the number, e.g. ($)
 /Suffix () param /suf exch def                   % after it, e.g. (+)
 /Icon /star param /icon exch def                 % /star /commit /check /bolt /flame, or /none
