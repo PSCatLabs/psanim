@@ -993,18 +993,23 @@ impl Movie {
         let publishes = (ctx.borrow().decl.as_ref()).is_some_and(|d| d.get("Publish").is_some());
         if publishes {
             let setup = options.budget.setup;
-            let go_on = |interp: &mut Interp, limits| {
+            let capped = setup.max_steps.is_some() || setup.max_time.is_some();
+            let put = |interp: &mut Interp, limits| {
                 relimit(interp, limits, heap_base)
                     .map_err(|e| Error::new(Phase::Setup, "internal", e))
             };
-            go_on(&mut interp, left_of(setup, setup_steps, setup_time))?;
+            if capped {
+                put(&mut interp, left_of(setup, setup_steps, setup_time))?;
+            }
             run(
                 &mut interp,
                 &ctx,
                 Phase::Setup,
                 ".selfpub 0 get .pubsnap pop",
             )?;
-            go_on(&mut interp, setup)?;
+            if capped {
+                put(&mut interp, setup)?;
+            }
         }
         if trace {
             let roots: String = std::iter::once(decl.scene.as_str())
