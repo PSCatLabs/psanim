@@ -23,9 +23,9 @@ Our answer has three parts.
    *state you re-base for a procedure* (`translate`, `gsave`). psanim's
    core extended that to time. The libraries extend it twice more, to
    the canvas and to the look, and stop there.
-3. **Few orthogonal ideas beat many convenient ones.** There are about
-   140 new words, but five ideas. A reader who knows the five can guess
-   most of the words.
+3. **Few orthogonal ideas beat many convenient ones.** There are
+   a few hundred words, but five ideas. A reader who knows the five can
+   guess most of the words.
 
 ## The five ideas
 
@@ -72,8 +72,8 @@ putting a procedure in `motions` that returns a pose dictionary.
 
 Costs, stated plainly: a moving thing is rasterized, so a large scale-up
 is soft while it moves; each concurrent motion is a canvas-sized layer
-(a few ms at 720p); and a motion applied to something that covers the
-frame measures the frame.
+(measured at about 1 to 1.5 ms at 720p, `docs/roadmap.md`); and a motion
+applied to something that covers the frame measures the frame.
 
 When the author knows the box, measuring is optional (#37): a motion
 given it (`<< /Motion /pop /Box b >>`) applies its pose as a change of
@@ -186,11 +186,12 @@ for the common case.
 | `pkdiagram` | `node`, `edge`, `connect`, `arrow`, `pulse`, `group`, `note`, `circled` | pktype |
 | `pkcode` | `codeblock`, `codelinebox`, `codediff` | native tokenizer and diff |
 | `pkchart` | `plotframe`, `plotaxes`, `bars`, `hbars`, `plotline`, `plotmark`, `plotrule`, `serieslabels`, `tracer`, `dots`, `donut`, `waffle`, `ruler`, `plotregion`; for dashboards `stattile`, `dial`, `horizon`, `sparkline`, `heatmap`, `statuslight`, `panel`, `thresholdrole` | pktype |
-| `pkink` | `revealalong`, `revealband`, `around`, `brushstroke`, `boxgradient` | pkstage |
+| `pkink` | `revealalong`, `revealband`, `around`, `brushstroke`, `boxgradient`; painting over time: `capture`, `paintplan`, `paintkept`, `paintlive`, `paintpen` | pkstage |
 | `pkfigure` | `squashed`, `limb`, `eye`, `mouth`, `spring`, `dancepose`, `restpose`, `blendpose` | pkstage |
 | `pkpixel` | `pixelfont`, `pixelcols`, `pixeltext`, `pixelpicture` | none |
 | `pkaudio` | `bandheld`, `audiobeats`, `beatpulse`, `audioquiet`, `audiopattern`, `audiophase` | native beat and silence rules |
 | `pkphysics` | `worldnew`, `worldadd`, `worldstep`, `worldballs`, `worldevents`, `worldpinage`, `worldpocketcount`, `worldremove`, `worldpocketclear`, `worldarc` | native step and removal |
+| `pkpachinko` | `pachinkonew`, `pachinkostep`, `pachinkoscene`, `pachinkomode`, `pachinkoreel`, `pachinkoburst`, `pachinkolamps` | pkphysics |
 
 Libraries are PostScript source compiled into the binary and loaded with
 `/pkmotion use`. They are opt-in so that a movie's namespace holds only
@@ -233,7 +234,7 @@ anything that is data processing rather than drawing (tokenizing,
 diffing, number formatting, tick selection, ranks), and anything that
 needs the flattened path (`taperpath`). In PostScript: everything that
 draws, so an author can read a library word, copy it and change it. The
-libraries are about 2,000 lines of PostScript.
+libraries are in `crates/psanim/lib/`.
 
 ### Conventions
 

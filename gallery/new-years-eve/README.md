@@ -13,8 +13,9 @@ It is one program and two things:
 
 ## The widget
 
-In a page, with `psanim.js`, `widget.js` and `psanim.wasm` beside it
-([the web guide](../../docs/widgets-guide/web.md)):
+In a page, with psanim's web files beside it: [the web
+guide](../../docs/widgets-guide/web.md) lists them under "1. The files",
+with the ones that `sound` needs:
 
 ```html
 <psanim-widget src="new-years-eve.ps" time="run" sound scale="1" timeout="30000"

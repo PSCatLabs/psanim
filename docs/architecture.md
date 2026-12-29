@@ -164,7 +164,8 @@ a `restore` of its own, so drawing cannot disturb the simulation. Ticks
 are fixed, so the result does not depend on the output frame rate.
 
 Seeking uses the same mechanism as purity, nested: every two seconds of
-movie the engine takes another `save` *inside* the previous ones. To go
+movie (every 64th of the film, if that is longer) the engine takes another
+`save` *inside* the previous ones. To go
 back, it restores the newest checkpoint at or before the target (which
 invalidates the later ones, as PostScript defines) and replays ticks from
 there. `rand` is seeded per tick, so a replay is exact.

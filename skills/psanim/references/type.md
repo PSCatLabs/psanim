@@ -930,7 +930,7 @@ smaller than 22. In `vmin` these are 10 to 15, 5.5 to 7.5, 4 to 5 and 3.
 
 
 - Three sizes are enough: a headline (`fitface` or 8 to 12 vmin), body
-  (3.5 to 4.5 vmin), a small label (2 to 2.5 vmin). One weight contrast.
+  (3.5 to 4.5 vmin), a small label (3 vmin, no smaller). One weight contrast.
 - One accent colour for the one thing the frame is about; everything else
   `/fg` and `/muted`.
 - Leave text on screen long enough to read twice: about 0.3 s per word

@@ -48,9 +48,10 @@ and the target"). A browser without wasm SIMD cannot compile the module
 at all. With it, `scripts/browser_smoke.mjs` passed in Playwright's
 Chromium 159 and WebKit 27.2 (#465), and on 10 December 2026 in Safari 27.2
 and Firefox 162.0 with the module built at `10327fa`, after #465 (below).
-The sizes above are of the module without it: with it, at `511e12d` on
-the same Mac, `scripts/build_wasm.sh` wrote 17,324,563 bytes (7,382,640 by
-`gzip -9`, 7.47 MB by Node's zlib), 0.12 MB less.
+Of the sizes above, only that of 26 December is of the module with it.
+At `511e12d`, on the same Mac, `scripts/build_wasm.sh` with it wrote
+17,324,563 bytes (7,382,640 by `gzip -9`, 7.47 MB by Node's zlib),
+0.12 MB less.
 
 ## The pk libraries in the browser
 

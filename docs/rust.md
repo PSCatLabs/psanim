@@ -281,6 +281,15 @@ call; past that the text ends with a line `[output truncated at 64 KB]`.
 `Movie::last_frame_steps()` is the interpreter's step count for the last
 frame when a step budget is set.
 
+What `psanim check` says about a film, a host can ask for too, one line
+each: `Movie::setup_warnings()` (values left on the stack by setup, and
+the like) and `Movie::text_warnings()` (a character no font has). For
+options, call `Movie::set_option_check(true)` before the frames are
+drawn: `Movie::option_warnings(source)` then names each option that a
+library word was given and does not know (`source` is the movie's text),
+and `Movie::size_notes()` each line `textflow` set smaller than its
+`/Size`. The check changes no pixels.
+
 ## Building blocks
 
 Usable without a `Movie`: `psanim::ease` (easing curves by name),
