@@ -63,13 +63,13 @@ fn publish_keeps_the_count_of_the_interpreters_memory() {
         let _held = Movie::load(&src, &Options::default()).unwrap();
         pscat::memtrack::live_bytes() - before
     };
-    let load = |cap| {
+    let holding = |cap| {
         let mut setup = Limits::none().with_max_steps(1_000_000_000);
         setup.max_interp_memory = Some(cap);
-        Movie::load(&src, &within(setup, Limits::none()))
+        within(setup, Limits::none())
     };
-    assert!(load(all * 3 / 2).is_ok());
-    let Err(e) = load(all * 3 / 4) else {
+    assert!(Movie::load(&src, &holding(all * 3 / 2)).is_ok());
+    let Err(e) = Movie::load(&src, &holding(all * 3 / 4)) else {
         panic!("a film that holds {all} bytes loaded within three quarters of them")
     };
     assert_eq!(
