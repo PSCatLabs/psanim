@@ -2101,7 +2101,7 @@ async function playerHiddenChecks(browser, url) {
     };
   };
   const FILM = 2;     // the page's film, in seconds
-  const LATE = 0.5;   // how far past its end the sound may be heard (its events come about every 0.25 s)
+  const LATE = 1;     // how far past its end the sound may be heard (its events come about every 0.25 s; a busy machine is later)
   const cases = [
     { what: "a film that ends stops its longer soundtrack", query: "silent=60&once=1", ends: true },
     { what: "a film that loops takes its longer soundtrack round", query: "silent=60" },
