@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use pscat::host::{Utf8TextReport, Value};
 use pscat::{Interp, Limits, Page, PsError};
@@ -57,7 +58,8 @@ pub struct MotionBlur {
 pub struct Budget {
     /// For the program's top level.
     pub setup: Limits,
-    /// For each frame (and each simulation tick).
+    /// For each frame, all its motion-blur samples together (and for each
+    /// simulation tick).
     pub frame: Limits,
 }
 
@@ -473,6 +475,9 @@ pub struct Movie {
     accum: Accumulator,
     blurred: Vec<u8>,
     frame_limits: Limits,
+    /// The heap level [`Limits::max_memory`] counts a frame's growth from:
+    /// the one when the limits were last put on afresh.
+    heap_base: usize,
     /// The host's stop flag, kept to put back after the engine's own
     /// save/restore plumbing ran without it ([`Movie::unbudgeted`]).
     interrupt: Option<Arc<AtomicBool>>,
@@ -965,6 +970,7 @@ impl Movie {
             };
         }
         configure(&mut interp, &ctx, options)?;
+        let heap_base = pscat::memtrack::live_bytes();
         interp
             .set_limits(options.budget.setup)
             .map_err(|e| Error::new(Phase::Load, "options", e.to_string()))?;
@@ -972,23 +978,43 @@ impl Movie {
         interp.set_transparent_background();
         seed_random(&mut interp, &ctx, decl.seed)?;
         load_prelude(&mut interp, &ctx)?;
+        let watch = stopwatch(options.budget.setup);
         load_movie(&mut interp, &ctx, source)?;
         let setup_steps = interp.steps_used();
+        let setup_time = read(watch);
         // Dropped below, before the first frame: noted here for `check`,
         // while only the program's own operands can be on the stack.
         let setup_left = (interp.operand_count(), top_operands(&mut interp));
         // What a movie that places this one could read (`componentvalue`):
         // nobody reads it here, but a mistake in it is this file's, so it is
         // made as it would be there, and dropped. From the program's own
-        // object, not `decl`'s copy: setup may have filled it since.
+        // object, not `decl`'s copy: setup may have filled it since. It is
+        // setup's work, so it gets what setup left of its budget (#868).
         let publishes = (ctx.borrow().decl.as_ref()).is_some_and(|d| d.get("Publish").is_some());
         if publishes {
+            let setup = options.budget.setup;
+            let capped = setup.max_steps.is_some() || setup.max_time.is_some();
+            let put = |interp: &mut Interp, mut limits: Limits| {
+                // PSCat begins its count of the interpreter's own memory
+                // again, so what is held already comes off that cap.
+                let held = interp.interp_memory_used().unwrap_or(0);
+                limits.max_interp_memory =
+                    (interp.limits().max_interp_memory).map(|max| max.saturating_sub(held));
+                relimit(interp, limits, heap_base)
+                    .map_err(|e| Error::new(Phase::Setup, "internal", e))
+            };
+            if capped {
+                put(&mut interp, left_of(setup, setup_steps, setup_time))?;
+            }
             run(
                 &mut interp,
                 &ctx,
                 Phase::Setup,
                 ".selfpub 0 get .pubsnap pop",
             )?;
+            if capped {
+                put(&mut interp, setup)?;
+            }
         }
         if trace {
             let roots: String = std::iter::once(decl.scene.as_str())
@@ -1083,6 +1109,7 @@ impl Movie {
             .collect();
 
         interp.clear_operands();
+        let heap_base = pscat::memtrack::live_bytes();
         interp
             .set_limits(options.budget.frame)
             .map_err(|e| Error::new(Phase::Load, "options", e.to_string()))?;
@@ -1161,6 +1188,7 @@ impl Movie {
             accum: Accumulator::default(),
             blurred: Vec::new(),
             frame_limits: options.budget.frame,
+            heap_base,
             interrupt: options.interrupt.clone(),
             stale: false,
             last_steps: 0,
@@ -1772,13 +1800,13 @@ impl Movie {
                 Some(mb) => {
                     let len = self.interp.canvas_premultiplied_rgba8().len();
                     self.accum.clear(len);
-                    for s in 0..mb.samples {
-                        let offset = (f64::from(s) + 0.5) / f64::from(mb.samples) * mb.shutter
-                            / self.meta.fps;
-                        self.ctx.borrow().reads.set_offset(offset);
-                        self.draw_pure(index, time + offset, phase)?;
-                        self.accum.add(self.interp.canvas_premultiplied_rgba8());
+                    let drawn = self.draw_samples(index, time, phase, mb);
+                    // The next frame has a budget of its own.
+                    let (now, full) = (self.interp.limits(), self.frame_limits);
+                    if now != full {
+                        self.put_limits(phase, full)?;
                     }
+                    drawn?;
                     self.accum.resolve(&mut self.blurred);
                     from_accum = true;
                 }
@@ -1845,6 +1873,66 @@ impl Movie {
             }
         }
         Ok(from_accum)
+    }
+
+    /// Draw the moments of a motion-blurred frame and add them up. They are
+    /// one frame's work: from the second on, each gets the steps and the
+    /// time the ones before it left (#868).
+    fn draw_samples(
+        &mut self,
+        index: u64,
+        time: f64,
+        phase: Phase,
+        mb: MotionBlur,
+    ) -> Result<(), Error> {
+        let watch = stopwatch(self.frame_limits);
+        for s in 0..mb.samples {
+            if s > 0 {
+                self.go_on_with_frame(phase, watch)?;
+            }
+            let offset = (f64::from(s) + 0.5) / f64::from(mb.samples) * mb.shutter / self.meta.fps;
+            self.ctx.borrow().reads.set_offset(offset);
+            self.draw_pure(index, time + offset, phase).map_err(|mut e| {
+                if matches!(e.limit, Some("steps" | "time")) {
+                    e.hint = Some(format!(
+                        "All {} samples of a motion-blurred frame share its budget. Lower /MotionBlur or the detail, precompute in setup what does not change from frame to frame, or raise the budget.",
+                        mb.samples
+                    ));
+                }
+                e
+            })?;
+            self.accum.add(self.interp.canvas_premultiplied_rgba8());
+        }
+        Ok(())
+    }
+
+    /// Leave the interpreter what this frame, `watch` old, has not used of
+    /// its steps and its time.
+    fn go_on_with_frame(&mut self, phase: Phase, watch: Option<Instant>) -> Result<(), Error> {
+        let full = self.frame_limits;
+        if full.max_steps.is_none() && full.max_time.is_none() {
+            return Ok(());
+        }
+        let left = left_of(full, self.last_steps, read(watch));
+        let spent = left.max_steps == Some(0)
+            || left.max_time.is_some_and(|t| t < Duration::from_millis(1));
+        // PSCat cannot carry this count over a change of limits, and begun
+        // again for each sample it would bound nothing: then the samples
+        // keep the full caps, and stop once they have used them up.
+        if full.max_interp_memory.is_some() && !spent {
+            return Ok(());
+        }
+        self.put_limits(phase, left)
+    }
+
+    /// Change the limits part way through a frame's work.
+    fn put_limits(&mut self, phase: Phase, limits: Limits) -> Result<(), Error> {
+        relimit(&mut self.interp, limits, self.heap_base).map_err(|e| {
+            // Never left running without the host's caps.
+            let e = Error::new(phase, "internal", format!("the frame budget: {e}"));
+            self.poisoned = Some(e.clone());
+            e
+        })
     }
 
     /// Drop what the ticks a frame just sought to read (#211). They ran at
@@ -2502,18 +2590,16 @@ impl Movie {
         if let Some(max) = self.frame_limits.max_memory {
             limits = limits.with_max_memory(max);
         }
+        // What they are now: a motion-blurred frame may be part way through.
+        let now = self.interp.limits();
         self.interp
             .set_limits(limits)
             .map_err(|e| Error::new(phase, "internal", e.to_string()))?;
         self.interp.set_interrupt(None);
         let ran = self.exec(phase, program);
         self.interp.set_interrupt(self.interrupt.clone());
-        if let Err(e) = self.interp.set_limits(self.frame_limits) {
-            // Never left running without the host's caps.
-            let e = Error::new(phase, "internal", format!("the frame budget: {e}"));
-            self.poisoned = Some(e.clone());
-            return Err(e);
-        }
+        self.heap_base = pscat::memtrack::live_bytes();
+        self.put_limits(phase, now)?;
         ran
     }
 
@@ -2775,6 +2861,34 @@ struct Asleep {
     /// up to `through` on them, as a host drawing every frame would have,
     /// and only the ones after it on the inputs as they are now.
     inputs: Option<(crate::signals::Signals, u64)>,
+}
+
+/// A clock for the time cap of `limits`, if there is one; none on wasm32,
+/// where reading it panics and PSCat enforces no time cap.
+fn stopwatch(limits: Limits) -> Option<Instant> {
+    (limits.max_time.is_some() && !cfg!(target_arch = "wasm32")).then(Instant::now)
+}
+
+fn read(watch: Option<Instant>) -> Duration {
+    watch.map_or(Duration::ZERO, |began| began.elapsed())
+}
+
+/// What is left of `limits` after `steps` and `time`.
+fn left_of(mut limits: Limits, steps: u64, time: Duration) -> Limits {
+    limits.max_steps = limits.max_steps.map(|max| max.saturating_sub(steps));
+    limits.max_time = limits.max_time.map(|max| max.saturating_sub(time));
+    limits
+}
+
+/// Put `limits` on for work already begun: the heap's growth is still
+/// counted from `heap_base`, where `set_limits` alone would count it from
+/// now.
+fn relimit(interp: &mut Interp, limits: Limits, heap_base: usize) -> Result<(), String> {
+    interp.set_limits(limits).map_err(|e| e.to_string())?;
+    if limits.max_memory.is_some() {
+        interp.set_memory_base(heap_base);
+    }
+    Ok(())
 }
 
 /// Register the operators and apply the host's policy to a new interpreter.
@@ -3706,6 +3820,13 @@ mod tests {
                 ),
             ),
             (
+                "motion-blurred",
+                format!(
+                    "<< /Size [32 24] /Duration 3 /FPS 10 /MotionBlur 3 >> animation /pkmotion use
+                     /scene {{ {draw} }} def"
+                ),
+            ),
+            (
                 "stateful",
                 format!(
                     "<< /Size [32 24] /Duration 3 /FPS 10 >> animation /pkmotion use
@@ -3785,6 +3906,61 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The samples of a motion-blurred frame share its step budget (#868):
+    /// a cap one sample is well inside stops the frame, one the whole frame
+    /// is inside draws what no cap does, and the next frame has it all.
+    #[test]
+    fn the_samples_of_a_blurred_frame_share_its_steps() {
+        let src = "<< /Size [16 8] /Duration 2 /FPS 10 /MotionBlur 8 >> animation
+            /scene { 5000 { } repeat now 0.4 mul setgray now 8 mul 0 8 8 rectfill } def";
+        let mut free = Movie::load(src, &Options::default()).unwrap();
+        let mut m = Movie::load(src, &Options::default()).unwrap();
+        cap(&mut m, Limits::none().with_max_steps(u64::MAX));
+        pixels(&mut m, 3);
+        let total = m.last_frame_steps();
+        assert!(total > 8 * 5000, "{total}");
+        for k in [4, 5] {
+            cap(&mut m, Limits::none().with_max_steps(total + 100));
+            assert!(pixels(&mut m, k) == pixels(&mut free, k), "frame {k}");
+            assert!(pixels(&mut m, k + 1) == pixels(&mut free, k + 1));
+            cap(&mut m, Limits::none().with_max_steps(total / 2));
+            let Err(e) = m.render_frame(k) else {
+                panic!("the samples of frame {k} took {total} steps on half of them")
+            };
+            assert_eq!((&*e.kind, e.limit), ("limitexceeded", Some("steps")), "{e}");
+            assert!(e.hint.unwrap().contains("All 8 samples"));
+            assert_eq!(m.interp.limits(), m.frame_limits);
+        }
+    }
+
+    /// And its time: a cap of four samples' worth stops a frame of 16.
+    #[test]
+    fn the_samples_of_a_blurred_frame_share_its_time() {
+        let src = "<< /Size [8 8] /Duration 2 /FPS 10 /MotionBlur 16 >> animation
+            /scene { 300000 { 1 pop } repeat } def";
+        let mut m = Movie::load(src, &Options::default()).unwrap();
+        // Under a cap it never meets, which looks at the clock as often; the
+        // quickest of three, as a machine that stalls makes one look long.
+        cap(
+            &mut m,
+            Limits::none().with_max_time(Duration::from_secs(1000)),
+        );
+        let whole = (0..3)
+            .map(|_| {
+                let began = Instant::now();
+                pixels(&mut m, 3);
+                began.elapsed()
+            })
+            .min()
+            .unwrap();
+        cap(&mut m, Limits::none().with_max_time(whole / 4));
+        let Err(e) = m.render_frame(3) else {
+            panic!("a frame of {whole:?} passed a cap of a quarter of it")
+        };
+        assert_eq!((&*e.kind, e.limit), ("limitexceeded", Some("time")), "{e}");
+        assert_eq!(m.interp.limits(), m.frame_limits);
     }
 
     /// The recovery of a guard cut short runs `restore` by name again, so a
