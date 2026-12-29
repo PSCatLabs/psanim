@@ -7,6 +7,7 @@ import { openMovie } from "../widget-core.js";
 export const env = {
   now: 0,              // performance.now(), in milliseconds
   frames: [],          // requestAnimationFrame callbacks waiting
+  intervals: new Set(), // setInterval callbacks, run by `intervals()`
   fetches: new Map(),  // url -> a function giving the Response (or a promise of one)
   workers: [],         // FakeWorkers made
   engine: null,        // an engine for openMovie (widget-core.js): opens answer with it, not env.meta
@@ -25,6 +26,11 @@ export function animationFrame() {
   for (const f of due) f?.(env.now);
 }
 
+/** Run each setInterval callback once. */
+export function intervals() {
+  for (const f of [...env.intervals]) f();
+}
+
 /** Let promises and posted messages settle. */
 export async function settle(times = 20) {
   for (let i = 0; i < times; i++) await new Promise((r) => setImmediate(r));
@@ -35,6 +41,8 @@ Object.defineProperty(globalThis, "performance", {
 });
 globalThis.devicePixelRatio = 1;
 globalThis.requestAnimationFrame = (f) => env.frames.push(f) - 1;
+globalThis.setInterval = (f) => { env.intervals.add(f); return f; };
+globalThis.clearInterval = (f) => { env.intervals.delete(f); };
 globalThis.cancelAnimationFrame = (id) => { env.frames[id] = null; };
 globalThis.fetch = async (url, { signal } = {}) => {
   signal?.throwIfAborted();

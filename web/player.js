@@ -116,6 +116,10 @@ function orStopped(work, signal) {
   return Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", stop));
 }
 
+/** With no animation frame for this long, in ms, the page is not seen, and
+ * the soundtrack's end and loop are kept without one (`#unseen`). */
+const UNSEEN = 250;
+
 /** sound-out.js, loaded when a player gets `sound` or `audio`. */
 let soundModule = null;
 function soundOuts() {
@@ -757,47 +761,71 @@ export class PsAnimPlayer extends HTMLElement {
     const loop = (this.loop = (this.loop ?? 0) + 1);
     const tick = (now) => {
       if (!this.playing || loop !== this.loop) return;
-      const a = this.audio;
-      if (a && !this.audioAway && this.#audioMisled()) this.#audioReload();
-      const was = this.time;
-      if (this.#audioEnds()) {
-        // The film waits those few milliseconds, so that both start
-        // together; an end that is never told is not waited for. From here,
-        // not from the event: played again inside `ended`, WebKit's sound
-        // now and then says it plays and stands still.
-        const late = performance.now() - this.audioAwayAt > 100;
-        if (late) a.pause();
-        if (late || this.audioTold) this.#audioBack();
-      } else if (a && this.#audioDrives()) {
-        // The soundtrack's clock is the film's.
-        this.time = a.currentTime;
-      } else {
-        this.time += (now - this.lastTick) / 1000;
-      }
-      this.lastTick = now;
-      if (this.time >= this.meta.duration) {
-        if (this.#loops() && a && !this.audioAway && this.#audioEnding()) {
-          this.time = was;
-          this.#audioLeaves("looping");
-        } else if (this.#loops()) {
-          this.time %= this.meta.duration;
-          this.round++;
-          // The sound goes round with it (or, past its end, plays again).
-          if (a && this.#audioTo(this.time)) this.#audioPlay();
-          this.#playHeldCues();
-        } else {
-          this.time = this.meta.duration;
-          this.#request();
-          this.pause();
-          return;
-        }
-      }
+      this.framedAt = performance.now();
+      if (!this.#advance(now)) return;
       // While a frame is being drawn the newest time asked for is drawn
       // next: a slow frame drops frames rather than falling behind.
       this.#request();
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
+    this.framedAt = performance.now();
+    if (!this.audio) return;
+    const unseen = setInterval(() => {
+      if (this.playing && loop === this.loop) this.#unseen();
+      else clearInterval(unseen);
+    }, UNSEEN);
+  }
+
+  /** Bring the film's clock to `now`, over its end or round its loop with
+   * the soundtrack. False when that ended it. */
+  #advance(now) {
+    const a = this.audio;
+    if (a && !this.audioAway && this.#audioMisled()) this.#audioReload();
+    const was = this.time;
+    if (this.#audioEnds()) {
+      // The film waits those few milliseconds, so that both start
+      // together; an end that is never told is not waited for. From here,
+      // not from the event: played again inside `ended`, WebKit's sound
+      // now and then says it plays and stands still.
+      const late = performance.now() - this.audioAwayAt > 100;
+      if (late) a.pause();
+      if (late || this.audioTold) this.#audioBack();
+    } else if (a && this.#audioDrives()) {
+      // The soundtrack's clock is the film's.
+      this.time = a.currentTime;
+    } else {
+      // (A frame's time may be a little before `#unseen`'s last.)
+      this.time += Math.max(0, now - this.lastTick) / 1000;
+    }
+    this.lastTick = Math.max(now, this.lastTick);
+    if (this.time >= this.meta.duration) {
+      if (this.#loops() && a && !this.audioAway && this.#audioEnding()) {
+        this.time = was;
+        this.#audioLeaves("looping");
+      } else if (this.#loops()) {
+        this.time %= this.meta.duration;
+        this.round++;
+        // The sound goes round with it (or, past its end, plays again).
+        if (a && this.#audioTo(this.time)) this.#audioPlay();
+        this.#playHeldCues();
+      } else {
+        this.time = this.meta.duration;
+        this.#request();
+        this.pause();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** A page that is not seen gets no animation frames, but its soundtrack
+   * plays on: the film's end and its loop come to it from here, by the
+   * sound's own events and a timer (#872). Nothing is drawn, and the cues
+   * passed are not played. */
+  #unseen() {
+    const now = performance.now();
+    if (this.playing && now - this.framedAt >= UNSEEN) this.#advance(now);
   }
 
   pause() {
@@ -878,7 +906,19 @@ export class PsAnimPlayer extends HTMLElement {
     this.audioWarned = false;
     this.audioAway = null;
     this.audioLoadedAt = -Infinity;
-    a.addEventListener("ended", () => { if (a === this.audio) this.audioTold = true; });
+    a.addEventListener("timeupdate", () => { if (a === this.audio) this.#unseen(); });
+    a.addEventListener("ended", () => {
+      if (a !== this.audio) return;
+      this.audioTold = true;
+      // Just after the event, not inside it (`#advance` says why). A hidden
+      // page's timers come once a second; a message comes at once.
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        if (a === this.audio) this.#unseen();
+      };
+      port2.postMessage(null);
+    });
     a.addEventListener("error", () => this.#audioWarn(`cannot play ${value}: ${a.error?.message || `media error ${a.error?.code}`}`));
   }
 

@@ -3,7 +3,7 @@
 //   node --test web/test/*.test.mjs   (crates/psanim/tests/web.rs runs it)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { env, settle, animationFrame, emptyWasm } from "./dom.mjs";
+import { env, settle, animationFrame, intervals, emptyWasm } from "./dom.mjs";
 
 const { PsAnimPlayer } = await import("../player.js");
 env.fetches.set(new URL("../psanim.wasm", import.meta.url).href,
@@ -551,6 +551,90 @@ test("at the film's loop the sound is not moved until its end has been told, and
   assert.deepEqual([p.time, p.round, a.seeks], [2.5, 2, []]);
   p.play();
   assert.deepEqual([a.currentTime, a.paused, a.loads], [2.5, false, 0]);
+  p.pause();
+}));
+
+test("a page that is not seen, with no animation frames: the soundtrack still stops at the film's end (#872)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav" });
+  const a = p.audioElement;
+  a.duration = 60;   // the film is 4 s
+  p.play();
+  a.currentTime = 1;
+  tickAfter(16);
+  // The tab is hidden: from here the sound's own events and timers come.
+  env.now += 1000;
+  a.currentTime = 2;
+  a.fire("timeupdate");
+  assert.deepEqual([p.time, p.playing, a.paused], [2, true, false]);
+  env.now += 2100;
+  a.currentTime = 4.1;
+  a.fire("timeupdate");
+  assert.deepEqual([p.time, p.playing, a.paused], [4, false, true], "both stop at the film's end");
+  // Shown again, the frame that waited changes nothing.
+  tickAfter(5000);
+  assert.deepEqual([p.time, p.playing, a.paused], [4, false, true]);
+  intervals();
+  assert.equal(env.intervals.size, 0, "the timer ends with the film");
+}));
+
+test("not seen, a loop takes the soundtrack round, one longer, as long and shorter than the film (#872)", () => withFakeAudio(async () => {
+  for (const [length, told] of [[60, false], [4, true], [1.5, true]]) {
+    const { p, worker } = await player({ audio: "song.wav", loop: "" });
+    const a = p.audioElement;
+    a.duration = length;
+    p.play();
+    a.currentTime = 1;
+    tickAfter(16);
+    await settle();
+    const drawn = worker.frames.length;
+    if (!told) {
+      env.now += 3100;
+      a.currentTime = 4.1;
+      a.fire("timeupdate");
+    } else {
+      // Its last event before `ended`; at the loop the end is waited for.
+      env.now += (length - 1) * 1000;
+      a.currentTime = length;
+      a.fire("timeupdate");
+      assert.equal(p.round, 0);
+      a.end();
+      assert.equal(p.round, 0, "not inside the event (#729)");
+      await settle();
+      if (length < 4) {
+        env.now += 2600;   // silent to the film's end: only the timer comes
+        intervals();
+      }
+    }
+    assert.equal(p.round, 1, `a sound of ${length} s goes round`);
+    assert.ok(p.time < 0.2 && Math.abs(a.currentTime - p.time) < 1e-9, `film ${p.time}, sound ${a.currentTime}`);
+    assert.equal(a.paused, false);
+    await settle();
+    assert.equal(worker.frames.length, drawn, "nothing is drawn meanwhile");
+    // Shown again: a frame at the sound's time.
+    a.currentTime = 1.2;
+    tickAfter(1000);
+    await settle();
+    assert.deepEqual([p.time, worker.frames.at(-1).at, p.round], [1.2, 1.2, 1]);
+    p.pause();
+  }
+}));
+
+test("a frame whose time is just before the timer's does not take the film back (#872)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 1;
+  p.play();
+  a.currentTime = 1;
+  a.end();
+  env.now += 500;
+  intervals();
+  const at = p.time;
+  env.now -= 10;
+  animationFrame();
+  assert.equal(p.time, at);
+  env.now += 60;
+  animationFrame();
+  assert.ok(Math.abs(p.time - at - 0.05) < 1e-9, `${p.time - at}`);
   p.pause();
 }));
 

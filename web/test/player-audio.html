@@ -18,7 +18,8 @@
   Picture and sound should be together after a play, a scrub to the
   middle, a pause and a play, and each loop. Query: thread=main|worker
   (default worker), autoplay=1 (the attribute, which a soundtrack passes
-  over). "Save it as a video" exports the film (player.exportVideo, #722),
+  over), silent=SECONDS (a silent soundtrack of that length, and silent
+  cues), once=1 (no loop). "Save it as a video" exports the film (player.exportVideo, #722),
   while it plays if it does, and shows the file beside the player: it
   should look and sound the same, one round of it. scripts/browser_smoke.mjs
   drives the page through window.playerAudio.
@@ -82,9 +83,11 @@ function signals(seconds, beats) {
   return new Blob([rows.join("\n") + "\n"], { type: "text/csv" });
 }
 
+const q = new URLSearchParams(location.search);
+const silent = Number(q.get("silent") ?? 0);
 const FILM = `%!PS
 << /Size [320 180] /Duration ${LENGTH} /FPS 30 /Title (Clicks)
-   /Cues [ [0.25 /chime 0.4] [0.75 /boop 0.8] ] >> animation
+   /Cues [ [0.25 /chime ${silent ? 0 : 0.4}] [0.75 /boop ${silent ? 0 : 0.8}] ] >> animation
 /scene {
   /audio.level signal dup dup setrgbcolor 0 0 320 180 rectfill
   0.9 0.3 0.2 setrgbcolor now ${LENGTH} div 300 mul 10 add 20 20 20 rectfill
@@ -92,15 +95,14 @@ const FILM = `%!PS
   /audio.beat eventcount 4 string cvs show
 } def`;
 
-const q = new URLSearchParams(location.search);
-const wav = URL.createObjectURL(soundtrack(LENGTH, BEATS));
+const wav = URL.createObjectURL(silent ? soundtrack(silent, []) : soundtrack(LENGTH, BEATS));
 const csv = URL.createObjectURL(signals(LENGTH, BEATS));
 const boop = URL.createObjectURL(soundtrack(0.12, [], { hz: 220, gain: 0.5 }));
 const map = URL.createObjectURL(new Blob([JSON.stringify({ boop })], { type: "application/json" }));
 const player = document.createElement("psanim-player");
 player.setAttribute("thread", q.get("thread") ?? "worker");
 if (q.get("autoplay") === "1") player.setAttribute("autoplay", "");
-player.setAttribute("loop", "");
+if (q.get("once") !== "1") player.setAttribute("loop", "");
 player.setAttribute("audio", wav);
 player.setAttribute("signals", csv);
 player.setAttribute("sounds", map);
