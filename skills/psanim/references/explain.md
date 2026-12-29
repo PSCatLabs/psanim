@@ -231,28 +231,32 @@ u A B between
 
 A bar chart you can hear: `barcues` turns the bars' values and their
 `/Grow` timing into a cue list, one rising tone a bar, its pitch its
-height (220 Hz at the bottom of the axis, two octaves up at the top). A
-pure scene cannot sound, so the chart is a simulation whose `step`
-sounds each cue on its tick. A large `/Stagger` makes the bars rise one
-at a time, so the notes do not overlap; `/Ease /linear` makes each bar
-rise evenly, in step with its glide, and `/Count true` counts its label
-up with it (`gallery/bars-you-can-hear`):
+height (220 Hz at the bottom of the axis, two octaves up at the top). The
+declaration's `/Cues` takes that list, and the chart stays a pure movie.
+So load pkchart and build the list above `animation`, and give `barcues`
+its `/Range`: no plot frame is drawn yet. A large `/Stagger` makes the
+bars rise one at a time, so the notes do not overlap; `/Ease /linear`
+makes each bar rise evenly, in step with its glide, and `/Count true`
+counts its label up with it:
 
 ```postscript
 %!PS
-<< /Size [640 360] /Duration 6 /FPS 30 >> animation
 /pkchart use
 /A [ 30 72 45 ] def
+<< /Size [640 360] /Duration 6 /FPS 30
+   /Cues A << /Time [0.5 4.4] /Stagger 4 /Range [0 100] >> barcues
+>> animation
 /box canvasbox 12 vmin inset def
-box [0 3] [0 100] plotframe
-/cues A << /Time [0.5 4.4] /Stagger 4 /Range [0 100] >> barcues def
-/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def
 /scene {
   ground box [0 3] [0 100] plotframe
   << /XNames [ (a) (b) (c) ] /Size 12 >> plotaxes
   A << /Grow 0.5 4.4 ramp /Stagger 4 /Ease /linear /Count true /Size 13 >> bars
 } def
 ```
+
+In a movie that is a simulation anyway, its `step` can sound each cue on
+the tick it falls in instead: `psanim api barcues` has the line, and
+`gallery/bars-you-can-hear` is a film made that way.
 
 The plot frame's box is the **data rectangle**: tick labels and axis
 titles are drawn outside it, about three times `/Size` to the left and

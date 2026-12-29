@@ -30,8 +30,9 @@ and Windows (`docs/roadmap.md`, "Platform", says exactly what runs where):
 - `crates/psanim`: engine. Pure, stateful (`step`) and persistent
   (`/Persist`, with optional `overlay`) movies; motion blur; params,
   signals, events; budgets; structured errors with PostScript backtraces.
-- `crates/psanim-cli`: `info check frame sheet render bench api`, and
-  `mcp` (`src/mcp.rs`), the same commands as MCP tools for agents.
+- `crates/psanim-cli`: the command line (`psanim help` lists its commands:
+  `check`, `watch`, `sheet`, `render`, `analyze`, `catalog` and the rest),
+  and `mcp` (`src/mcp.rs`), which serves some of them as MCP tools for agents.
   MP4, WebM, GIF, PNG sequence exercised.
 - `plugin/`: the Claude Code and Codex plugin (the skill, copied from
   `skills/psanim/` by `scripts/sync_plugin_skill.sh`, and a launcher that
@@ -49,13 +50,13 @@ and Windows (`docs/roadmap.md`, "Platform", says exactly what runs where):
   `include` list is what it ships; the members pin the engine exactly in
   `[workspace.dependencies]`. `docs/RELEASING.md`, "crates.io";
   what a version keeps stable, `docs/STABILITY.md`.
-- **The pk libraries** (second build): `crates/psanim/lib/pk*.ps`, seven
+- **The pk libraries** (second build): `crates/psanim/lib/pk*.ps`,
   libraries in PostScript loaded with `/name use`, and their native
   halves in `src/vocab.rs` (operators), `src/motion.rs` (the motion
   table and poses), `src/code.rs` (tokenizer, diff), plus
-  `raster::composite_placed`. About 140 new words; one reference table
-  for all of it. `tests/libraries.rs` checks what the words
-  promise and that they compose. Read `docs/vocabulary-design.md` before
+  `raster::composite_placed`. One reference table for all of it
+  (`psanim api --libs` lists the libraries). `tests/libraries.rs` checks
+  what the words promise and that they compose. Read `docs/vocabulary-design.md` before
   changing them and `docs/vocabulary-evaluation.md` for what agents did
   with them.
 - `gallery/`: the films on the site. `skills/psanim/`: the agent skill, now
@@ -67,10 +68,8 @@ and Windows (`docs/roadmap.md`, "Platform", says exactly what runs where):
   with its own names, clock, seed, parameters and box (blur, glow,
   grain and vignette stay inside it; operators and library words mean
   what it was written against). `crates/psanim/catalog/*.ps` holds
-  ready-made entries compiled in (`psanim catalog`): spinner, progress,
-  testdots, pipeline, terminal, fire, fireworks, confetti, clocks,
-  credits, crawl, chat, twiddle, splitflap, odometer, ledmatrix,
-  dotmatrix, stat, gauge, horizon, timeseries, status, counter. New core
+  ready-made entries compiled in, from spinners and clocks to charts and
+  characters (`psanim catalog` lists them). New core
   words: particles, onplane (perspective), playlist, typing and session
   plans, time of day, signals with a past. New library: pkfigure
   (character rigs). `<psanim-widget>` runs a movie live in a page

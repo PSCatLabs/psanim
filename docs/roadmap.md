@@ -23,7 +23,7 @@ What psanim does not do today, stated plainly, and what would come next.
 **Model**
 
 - A movie sees sound as signals only: a file's analysis or a live feed. `render --audio` muxes a
-  soundtrack into MP4 and WebM (`docs/cli.md`, "A soundtrack"), and
+  soundtrack into MP4, WebM, ProRes and FFV1 (`docs/cli.md`, "A soundtrack"), and
   `<psanim-player audio>` plays one in the page, its clock driving the
   film (#197; `docs/wasm.md`, "A soundtrack"). `psanim analyze` turns a
   sound file into signals in the names and scales of the audio contract

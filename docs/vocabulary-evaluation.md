@@ -748,10 +748,10 @@ main `e5fa03e`:
   rise (about 10% opaque). Every step and beat now starts on a frame,
   so every entrance's first frame is a whole frame in (about 37%, as the
   steps' lines show).
-- Not fixed: where the path back leaves from a step mid-column (the
-  template's own content), the room under that step is still empty
-  until the path back plays. Opening it as the path back plays would move
-  the rows below; that is left for its own review.
+- Left for its own review then, and fixed since (#749): where the path
+  back leaves from a step mid-column (the template's own content), the
+  room under that step stood empty until the path back played. The rows
+  below now move down to open it when it plays.
 
 ## 6. A film to a song
 
@@ -781,7 +781,7 @@ before writing. What they reported, and what was done:
   entrances do. The chapter now has a switch for it.
 - `stage.md` still taught an entrance that lands early. Corrected.
 - The first map had three bands, and the agent wrote a script to see all
-  16. It is now a file, `examples/song-map.ps`, with all of them.
+  16. It is now a file, the skill's `examples/song-map.ps`, with all of them.
 - The second agent moved its hits to the nearest frame by hand, which is
   where its "a frame early" comes from. Measured since on the same song, a
   plain cut at `k beatat` reads 0 on all 26 of its beats; the chapter says
@@ -814,9 +814,11 @@ advice twice, so it was not quite alone.
 
 - That films are written faster or with fewer tokens. On a small task
   they were not.
-- That films are better. Authors' self-scores did not move, and no
-  independent viewer judged anything. Nobody, human or agent, watched
-  a film play: every agent judged motion from stills.
+- That the libraries make better films. Authors' self-scores did not
+  move, and the blind reviews of experiments 4 and 5 compared models and
+  templates, never a film with the libraries against one without. Nobody,
+  human or agent, watched a film play: every agent judged motion from
+  stills.
 - That `script` helps. In experiments 1 to 3 it was never chosen; in
   experiment 4, after the skill argued for it, most films used it, but
   no edit was then made to them to measure the benefit.

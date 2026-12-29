@@ -31,8 +31,9 @@ Reading it:
 
 - **Pure movies scale with cores**: 3 to 5 times on this 10-core machine
   (4 performance cores, 6 efficiency cores, and the figure includes each
-  worker loading the program). Every pure piece renders faster than it
-  plays.
+  worker loading the program). Every pure piece but Halftone renders
+  faster than it plays: Halftone gives 21.9 frames a second for a film of
+  30.
 - **Stateful and persistent movies use one thread.** Murmuration spends
   its time in the simulation (a 1,200-bird flock in interpreted
   PostScript, two ticks a frame, about 30 ms a tick); Tidewater in paintkit's watercolour washes.
@@ -814,7 +815,7 @@ machine**: other sessions were building and rendering (load average about
 The median frame (about 0.2 ms either way) is a frame that adds no
 stroke: a persistent movie draws each stroke once, so the cost sits in
 the load and the frames where strokes appear. The drychalk row of
-"PSCat's libraries, per frame" above predates this move.
+"PSCat's libraries, per frame" below predates this move.
 
 ## Kept stroke rasters: `cachedlayer` (#171)
 

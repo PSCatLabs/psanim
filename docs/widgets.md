@@ -594,10 +594,11 @@ clocks, pointer, visibility, feeds, threads, processes. PSCat's
 `pscat::host` knows nothing about animation (`docs/DEVELOPMENT.md`, decision
 7). Widgets need nothing new from PSCat to exist.
 
-What PSCat has today was read at commit `92dbb728` of its `main`. The
-lock pins `ef600eeb`. Between the two, `src/` changed only in fonts,
-`gfx.rs`, `pdf*.rs` and three lines of `interp.rs`; none of the files
-cited here except `font.rs`:
+What PSCat has was read for this comparison at commit `92dbb728` of its
+`main`, when psanim still pinned a commit (`ef600eeb`; of the files cited
+here only `font.rs` differed between the two). psanim now takes PSCat from
+crates.io, and `Cargo.lock` has the version. What a widget host needs is
+there:
 
 - **Host API** (`src/host.rs`): `register_operator` (it can also replace
   a built-in, which is how psanim overrides `showpage`, and until #170
@@ -699,8 +700,8 @@ psanim then depended on PSCat.
   a later 0.8.x psanim never tested, unless pswidget pins PSCat too. Each
   change that crosses the boundary means moving pins, and pswidget's CI
   would build psanim's wasm (today the Pages and release workflows do,
-  the release one with the Node smoke test; the `test` job does not run
-  the widget page). `README.md`, `docs/wasm.md`,
+  and CI's `wasm-smoke` job, which also runs the Node smoke test and the
+  widget page's checks in a browser). `README.md`, `docs/wasm.md`,
   `docs/DEVELOPMENT.md`, `skills/psanim/references/modes.md` and
   `scripts/build_site.py` refer to the widget files and would need links.
 - **Cost**: another pin to move, cross-repo changes for most features,
@@ -744,8 +745,9 @@ What that system would need, beyond this first step:
   (time, inputs, stored values).
 - **Text input.** Keys arrive as events today, with the last key code as
   a signal. Real text fields need the host to own the string (and IME,
-  accessibility) and pass it as a parameter or a text signal; psanim
-  signals are numbers only.
+  accessibility) and pass it as a parameter or as a text signal
+  (`textsignal`), which a page sets with `setText` and a native host with
+  `psanim_set_text`.
 - **Accessibility.** A canvas is opaque to screen readers. A widget
   should declare its text alternative (`/Label (Build: tests failing)`),
   computed per frame like everything else, and the host should mirror it
@@ -803,8 +805,9 @@ the config format and what was run. In short:
   issue #176): the microphone or a sound file, analyzed into the audio
   contract's signals (`audio.level`, `audio.band.0`..`15`, `audio.onset`;
   [audio.md](audio.md)) and recorded 100 times a second, with the
-  waveform banks `audio.wave.l` and `audio.wave.r` set before each frame. Text is turned into
-  numbers by a `map`, since signals are numbers. A feed can be recorded:
+  waveform banks `audio.wave.l` and `audio.wave.r` set before each frame. A word that
+  a command or an address answers is turned into a number by a `map`. A
+  feed can be recorded:
   each reading is given to the movie with its time
   (`psanim_record_signal`), so `signalago` and `signalbetween` read the
   past, and a panel opened later is given the last 300 readings. The
