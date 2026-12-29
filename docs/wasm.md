@@ -35,10 +35,11 @@ fonts and libraries. The pk libraries are a small part: their sources are
 what else grew since (pkaudio, pkphysics, pkpachinko, the visualizers, a
 PSCat version) was not separated. That growth went unnoticed,
 so `scripts/wasm_smoke.mjs` now prints the size on every run and fails past
-a budget of 18.0 MB (7.8 MB gzipped), and when this page,
+a budget of 20.0 MB (8.7 MB gzipped), and when this page,
 `docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB
-(0.3 MB gzipped) from what was built: raise the budget on purpose, and
-update the three together.
+(0.3 MB gzipped) from what was built. The budget is only a guard against a
+sudden jump: raise it when features need the room. The sizes in the three
+pages are what makes slow growth noticed: update them together.
 
 The module uses WebAssembly's 128-bit SIMD (`-C target-feature=+simd128`
 in `scripts/build_wasm.sh`, #465), which tiny-skia's pipelines use: about

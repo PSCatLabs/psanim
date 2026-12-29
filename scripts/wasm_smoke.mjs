@@ -9,13 +9,12 @@ import { pointerReadings, openMovie, drawFrame } from "../web/widget-core.js";
 const bytes = readFileSync(new URL("../web/psanim.wasm", import.meta.url));
 
 // Size budget (#458), in MB of 10^6 bytes as build_wasm.sh prints them.
-// Measured 2026-12-10 on macOS (Rust 1.100.1): 17.44 MB, 7.50 MB gzipped by Node's zlib
-// (build_wasm.sh's gzip -9 says 7.4), almost all of it PSCat's fonts and
-// libraries. 16.25 MB (0.2.0) to 17.44 MB once went
-// unnoticed. A breach means something new got embedded or the code grew a
-// lot: decide on purpose, then raise it (and the sizes the docs give, below).
-const BUDGET_MB = 18.0;
-const BUDGET_GZ_MB = 7.8;
+// Measured 2026-12-29 on macOS (Rust 1.100.1): 17.95 MB, 7.66 MB gzipped by Node's zlib,
+// almost all of it PSCat's fonts and libraries. This is only a guard against a sudden
+// jump (something large embedded by mistake), not a target: when features need the
+// room, raise it. Slow growth is noticed by the sizes the docs give, below.
+const BUDGET_MB = 20.0;
+const BUDGET_GZ_MB = 8.7;
 const mb = bytes.length / 1e6;
 const gzMb = gzipSync(bytes, { level: 9 }).length / 1e6;
 console.log(`psanim.wasm: ${bytes.length} bytes, ${mb.toFixed(2)} MB of ${BUDGET_MB} (${(BUDGET_MB - mb).toFixed(2)} to spare); ` +
