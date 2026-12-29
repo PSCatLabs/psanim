@@ -248,8 +248,9 @@ psanim sheet film.ps --audio song.ogg --from 5.0 --to 5.8 --count 24 --cols 6 -o
    every beat read "on it"**, whatever your entrances do. So give the pulse a
    switch, `/pulse /pulse 1 param def` and `kick pulse mul`, and measure with
    `--param pulse=0`. A beat you did not use then has "no clear change",
-   which is fine. Look at the ones you meant. The text shows the first and the
-   last 12 beats, where a drift shows; `--json` has them all, in `sync.looks`, with how much of the
+   which is fine. Look at the ones you meant. It looks at up to 64 beats, spread
+   over the film (`--all`: every one). The text shows the first and the last
+   12 of them, where a drift shows; `--json` has them all, in `sync.looks`, with how much of the
    picture each `change` was: one far smaller than your other hits is on the
    beat and still not seen. A beat mostly falls between two
    frames, and the count is from the later one, where `kick` is near its highest and a cut

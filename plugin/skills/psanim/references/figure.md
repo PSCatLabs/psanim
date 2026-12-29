@@ -102,8 +102,8 @@ index of the current beat; `/Since`, the seconds since it; `/Length`, the
 seconds a beat lasts; `/Loud` and `/Sing`, both 0..1. Below, a backing
 dancer for Twiddle in about twenty-five lines, on the movie's `tempo`
 (on a real track, `/audio.beat tempo`: his `/Beat` is below 0 before the
-first beat, so draw `restpose` then, and `/Since` is the fraction times
-`1 counts`):
+first beat, so draw `restpose` then, and `/Since` is
+`/audio.beat sinceevent`):
 
 ```postscript
 %!PS
