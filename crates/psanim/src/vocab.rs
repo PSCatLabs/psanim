@@ -400,10 +400,11 @@ pub fn nice_ticks(lo: f64, hi: f64, n: f64) -> Vec<f64> {
     out
 }
 
-/// The heap an item of a text taken apart takes, up to two copies of it at
-/// once: a word or a line of a byte or two (172 and 155 bytes measured), or
-/// where a character starts (100).
+/// The heap a word or a line of a text taken apart takes, two copies of it
+/// at once: 172 and 155 bytes measured, for one of a byte.
 const TEXT_ITEM: usize = 172;
+/// And where a character starts, as a number (measured too).
+const CHAR_START: usize = 100;
 
 /// A subpath as `taperpath` cuts it: every edge into pieces short against
 /// the whole, since a long straight run has no points along it for the
@@ -1652,7 +1653,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let utf8 = i.pop_bool()?;
         let s = i.pop_string()?;
         let starts = char_offsets(&s, utf8);
-        crate::ops::room(i, 0, starts.len().saturating_mul(TEXT_ITEM))?;
+        crate::ops::room(i, 0, starts.len().saturating_mul(CHAR_START))?;
         i.push_value(&Value::Array(
             starts.into_iter().map(|k| Value::Int(k as i64)).collect(),
         ))?;
@@ -1690,11 +1691,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     reg(interp, ctx, "splitlines", |i, _| {
         let s = i.pop_string()?;
+        let ends = s.iter().filter(|b| **b == b'\n').count();
+        crate::ops::room(i, 0, (ends + 1).saturating_mul(TEXT_ITEM))?;
         let mut lines: Vec<&[u8]> = s.split(|b| *b == b'\n').collect();
         if lines.last().is_some_and(|l| l.is_empty()) && lines.len() > 1 {
             lines.pop();
         }
-        crate::ops::room(i, 0, lines.len().saturating_mul(TEXT_ITEM))?;
         i.push_value(&Value::Array(
             lines
                 .into_iter()
