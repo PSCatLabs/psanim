@@ -49,7 +49,8 @@ whatever *it* changes is rolled back as usual.
 - The result does not depend on the output frame rate: ticks are fixed.
 - `rand` inside `step` is seeded per tick, so a replay repeats exactly.
 - Seeking backward replays ticks from the nearest checkpoint (the engine
-  takes one every two seconds of movie). Frames render on one thread.
+  takes one every two seconds of movie, or every 64th of the film if that
+  is longer). Frames render on one thread.
   Past `/Duration` (a live widget under `run`) it keeps only the newest
   few, so a host open for hours holds a bounded number.
 - **Sleeping at rest** (a live widget). A frame of a simulation is drawn

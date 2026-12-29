@@ -179,13 +179,16 @@ signal from JavaScript ([Widgets in a web page](web.md)):
 | Sound | `/audio.level signal`, `/audio.band 16 signalbank`, `/audio.onset sinceevent` | the Mac's `audio` feed |
 | The widget's own time | `now` | how long it has been open, by its `time` mode |
 
-A fragment that reads the pointer and the clock:
+A scene's body that reads the pointer and the clock (a signal is a real
+number, so `fmod`, not `mod`):
 
-```postscript partial
-/x /mousex signal def                    % the pointer, in canvas units, y up
-/t /clock signal 60 mod def              % seconds into the minute
-/c /click sinceevent def                 % seconds since the last click
-c 0.3 lt { 1 0 0 setrgbcolor } if        % flash red just after a click
+```postscript
+/x /mousex signal def  /y /mousey signal def      % the pointer, in canvas units, y up
+/t /clock signal 60 fmod def                      % seconds into the minute
+/c /click sinceevent def                          % seconds since the last click
+c 0.3 lt { 1 0 0 } { 1 1 1 } ifelse setrgbcolor   % red just after a click
+x y 8 0 360 arc fill                              % a dot under the pointer
+0 0 t 60 div width mul 4 rectfill                 % a line that fills once a minute
 ```
 
 ## Catalog entries that make good widgets

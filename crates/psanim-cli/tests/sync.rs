@@ -312,7 +312,7 @@ fn sync_leaves_the_rest_of_the_report_alone() {
         for k in ["load_ms", "mean_frame_ms", "slowest_frame"] {
             o.remove(k);
         }
-        for k in ["pop_scan", "beat_scan", "reel_scan"] {
+        for k in ["pop_scan", "beat_scan", "reel_scan", "overlap_scan"] {
             o[k].as_object_mut().unwrap().remove("ms");
         }
         o["movie"].as_object_mut().unwrap().remove("preamble_ms");

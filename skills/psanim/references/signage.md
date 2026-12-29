@@ -303,10 +303,11 @@ and room, contrast and font weight move it.
 - **The browser player.** `<psanim-player src="lobby.ps" autoplay loop>`
   loops a `/Loop true` movie for ever: the player wraps its time at the
   movie's duration (read in `web/player.js`; not run on a playlist in a
-  browser for this chapter). The browser build has no files and no
-  `--param`: write the list inline (`[ ... ] playlist`, component
-  dictionaries, procedures), and have the page put the start time into
-  the program text it hands to the engine. Two cases:
+  browser for this chapter). The browser build has no files: write the
+  list inline (`[ ... ] playlist`, component dictionaries, procedures).
+  `<psanim-player>` has no `--param` either, so for it the page puts the
+  start time into the program text; `<psanim-widget params='{"Time": ...}'>`
+  and `engine.open(source, { params })` do take parameters. Two cases:
   - *No schedule.* `/Duration /name playlistduration /Loop true` repeats
     every loop; nothing more is needed. A clock tile then shows the
     start time again after each wrap.
