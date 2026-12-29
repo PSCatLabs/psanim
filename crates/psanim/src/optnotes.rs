@@ -123,6 +123,79 @@ impl Given {
     }
 }
 
+/// The lines `textflow` set smaller than the /Size they asked for (#756).
+#[derive(Debug, Default)]
+pub(crate) struct Shrunk(Vec<Small>);
+
+/// The smallest of the lines with one text or one /Size: a size that is
+/// animated, or a text that counts, is said once.
+#[derive(Debug)]
+struct Small {
+    text: String,
+    asked: f64,
+    used: f64,
+    /// The line is too wide for its box, not the stack too tall.
+    wide: bool,
+    others: BTreeSet<String>,
+}
+
+impl Shrunk {
+    /// A line with `text` asked for size `asked`, fits its box's width at
+    /// `fits` and came out at `used`. Less than a hundredth is not seen.
+    pub fn line(&mut self, text: String, asked: f64, fits: f64, used: f64) {
+        if used >= 0.99 * asked {
+            return;
+        }
+        let wide = fits <= used;
+        let same = |s: &&mut Small| s.wide == wide && (s.text == text || s.asked == asked);
+        let Some(s) = self.0.iter_mut().find(same) else {
+            if self.0.len() < MOST_NOTES {
+                let others = BTreeSet::new();
+                self.0.push(Small {
+                    text,
+                    asked,
+                    used,
+                    wide,
+                    others,
+                });
+            }
+            return;
+        };
+        let smaller = used * s.asked < s.used * asked;
+        let other = if smaller {
+            (s.asked, s.used) = (asked, used);
+            std::mem::replace(&mut s.text, text)
+        } else {
+            text
+        };
+        if s.others.len() < MOST_KEYS {
+            s.others.insert(other);
+        }
+    }
+
+    pub fn notes(&self) -> Vec<String> {
+        let size = |v: f64| (v * 10.0).round() / 10.0;
+        let line = |s: &Small| {
+            let why = if s.wide {
+                "the line is too wide for its box"
+            } else {
+                "the stack is too tall for its box"
+            };
+            let more = match s.others.iter().filter(|t| **t != s.text).count() {
+                0 => String::new(),
+                1 => " (another line as well)".into(),
+                n => format!(" ({n} other lines as well)"),
+            };
+            let (asked, used) = (size(s.asked), size(s.used));
+            format!(
+                "`textflow` set {} at size {used}, not at its /Size {asked}: {why}{more}",
+                s.text
+            )
+        };
+        self.0.iter().map(line).collect()
+    }
+}
+
 /// The one of `names` that `text` was meant for: a capital apart, two letters
 /// changed over, or [`closest`].
 fn nearest<'a>(text: &str, names: impl Iterator<Item = &'a str> + Clone) -> Option<&'a str> {

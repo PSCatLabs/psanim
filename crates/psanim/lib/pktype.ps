@@ -683,6 +683,7 @@ end
         /tf-fit tf-w tf-iw div def
         /tf-fixed tf-own /Size known tf-o /Size known or def
         /Slot false /None tf-none /Fitted tf-fixed not
+        /Asked tf-fixed { /Size 0 .tfget } { 0 } ifelse
         /Size tf-fixed { /Size 0 .tfget tf-fit min } { tf-fit } ifelse 0.0001 max
         /Cap tf-cap /Rise tf-it tf-cap sub .tfpast /Drop tf-ib neg .tfpast
         /Text tf-s /Font tf-role /Track tf-t /W tf-iw
@@ -740,6 +741,8 @@ end
         /tf-z tf-r /None get { tf-any } { tf-r /Now get } ifelse def
         /tf-bw tf-r /None get { 0 } { tf-r /W get tf-z mul } ifelse def
         /tf-bh tf-r /None get { 0 } { tf-r /Cap get tf-z mul } ifelse def
+        .optnotes? tf-r /None get not and
+          { tf-r /Text get tf-r /Asked get tf-r /Size get tf-z .shrank } if
         << /Text tf-r /Text get
            /Box [ tf-bx tf-w tf-bw sub tf-r /F get mul add  tf-top tf-r /Top get sub tf-bh sub  tf-bw  tf-bh ] tf-turn .tfpage
            /Font tf-r /Font get /Size tf-z /Track tf-r /Track get
