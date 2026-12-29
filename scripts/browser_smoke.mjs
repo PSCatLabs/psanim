@@ -11,7 +11,8 @@
 // announcements for a screen reader (#78; Playwright's browsers, and the
 // accessibility tree itself in Chromium); a player whose soundtrack's clock
 // drives the film, with a signals CSV and cues (#197; Playwright's browsers
-// only, main and worker thread); a movie exported to MP4 and WebM in
+// only, main and worker thread), and goes on to the film's end or round its
+// loop in a page that is not seen (#872); a movie exported to MP4 and WebM in
 // the page (#7), and one exported from a player with a soundtrack, signals
 // and sounds, against the page's own picture (#722), read back with ffprobe
 // and ffmpeg (in every run, the --playground-only ones included; it needs
@@ -2066,6 +2067,108 @@ async function playerAudioChecks(browser, url, browserName, thread) {
   return out;
 }
 
+/**
+ * The player's soundtrack while its page is not seen (#872): the same page
+ * with a silent soundtrack, no animation frames, and timers once a second,
+ * as a hidden tab has them (a headless browser hides none, so the page is
+ * made to be so). A film that ends stops its longer sound; one that loops
+ * takes it round, whether it is longer than the film or as long; and seen
+ * again, film and sound are together, and no cue passed meanwhile comes late.
+ */
+async function playerHiddenChecks(browser, url) {
+  const out = reporting();
+  const hide = () => {
+    const frame = window.requestAnimationFrame.bind(window);
+    const { setInterval: every, setTimeout: after } = window;
+    let hidden = false;
+    let waiting = [];
+    window.requestAnimationFrame = (f) => frame((t) => { if (hidden) waiting.push(f); else f(t); });
+    window.setTimeout = (f, ms = 0, ...rest) => after(f, hidden ? Math.max(ms, 1000) : ms, ...rest);
+    window.setInterval = (f, ms, ...rest) => {
+      let last = performance.now();
+      return every(() => {
+        if (hidden && performance.now() - last < 1000) return;
+        last = performance.now();
+        f(...rest);
+      }, ms);
+    };
+    Object.defineProperty(document, "visibilityState", { get: () => (hidden ? "hidden" : "visible") });
+    Object.defineProperty(document, "hidden", { get: () => hidden });
+    window.hideThePage = (on) => {
+      hidden = on;
+      document.dispatchEvent(new Event("visibilitychange"));
+      if (!on) for (const f of waiting.splice(0)) window.requestAnimationFrame(f);
+    };
+  };
+  const FILM = 2;     // the page's film, in seconds
+  const LATE = 1;     // how far past its end the sound may be heard (its events come about every 0.25 s; a busy machine is later)
+  const cases = [
+    { what: "a film that ends stops its longer soundtrack", query: "silent=60&once=1", ends: true },
+    { what: "a film that loops takes its longer soundtrack round", query: "silent=60" },
+    { what: "a film that loops takes a soundtrack as long as it round", query: `silent=${FILM}` },
+  ];
+  for (const { what, query, ends } of cases) {
+    const name = `player with a soundtrack, not seen: ${what}, and is in step when seen again (#872)`;
+    await started(name);
+    const page = await (await browser.newContext({ viewport: { width: 700, height: 500 } })).newPage();
+    const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+    const state = () => page.evaluate(() => {
+      const { player } = window.playerAudio;
+      const a = player.audioElement;
+      return { playing: player.playing, time: player.time, round: player.round, sound: a.currentTime, paused: a.paused, cues: player.soundStats?.played ?? 0 };
+    });
+    try {
+      await page.addInitScript(hide);
+      await page.goto(`${url}/web/test/player-audio.html?${query}`);
+      await page.waitForFunction(() => window.playerAudio?.player.meta, null, { timeout: 15000 });
+      await page.click("psanim-player .play");
+      await page.waitForFunction(() => window.playerAudio.player.audioElement.currentTime > 1, null, { timeout: 5000 });
+      await page.evaluate(() => window.hideThePage(true));
+      const before = await state();
+      let most = 0;
+      const until = Date.now() + 6500;
+      while (Date.now() < until) {
+        most = Math.max(most, (await state()).sound);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const s = await state();
+      ok(most < FILM + LATE, `the sound went on to ${most.toFixed(2)} s, the film is ${FILM} s: ${JSON.stringify(s)}`);
+      if (ends) ok(!s.playing && s.paused && s.time === FILM, `it has not ended: ${JSON.stringify(s)}`);
+      else ok(s.playing && !s.paused && s.round >= 2, `not 2 rounds in 6.5 s: ${JSON.stringify(s)}`);
+      ok(s.cues === before.cues, `${s.cues - before.cues} cues played meanwhile`);
+      await page.evaluate(() => window.hideThePage(false));
+      const seen = await page.evaluate(async () => {
+        const { player } = window.playerAudio;
+        const a = player.audioElement;
+        const at = performance.now();
+        const cues = [];
+        let [worst, n] = [0, 0];
+        while (performance.now() - at < 1500) {
+          await new Promise((r) => requestAnimationFrame(r));
+          cues.push(player.soundStats?.played ?? 0);
+          if (a.paused || a.ended || a.seeking || !player.playing) continue;
+          worst = Math.max(worst, Math.abs(player.time - a.currentTime));
+          n++;
+        }
+        return { worst, n, cues: cues.at(-1) };
+      });
+      const t = await state();
+      if (ends) {
+        ok(!t.playing && t.paused && t.time === FILM && t.sound === s.sound, `seen again, it went on: ${JSON.stringify(t)}`);
+      } else {
+        ok(t.playing && seen.n >= 10 && seen.worst < 0.06, `seen again, film and sound apart by up to ${seen.worst.toFixed(3)} s over ${seen.n} readings: ${JSON.stringify(t)}`);
+        ok(seen.cues - s.cues <= 3, `${seen.cues - s.cues} cues in the 1.5 s after`);
+      }
+      out.push({ name, ok: true, note: `the sound was heard to ${most.toFixed(2)} s at most${ends ? "" : `, ${s.round} rounds; then apart by at most ${(seen.worst * 1000).toFixed(1)} ms over ${seen.n} readings`}` });
+    } catch (e) {
+      out.push({ name, ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    } finally {
+      await page.close();
+    }
+  }
+  return out;
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
@@ -2114,6 +2217,7 @@ async function run(name, url) {
       for (const thread of ["main", "worker"]) {
         r.results.push(...(await group(`the player's soundtrack checks, ${thread} thread (#197)`, () => playerAudioChecks(browser, url, name, thread))));
       }
+      r.results.push(...(await group("the player's soundtrack while its page is not seen (#872)", () => playerHiddenChecks(browser, url))));
     }
     if (playground) {
       r.results.push(...(await group("the playground checks (#457)", () => playgroundChecks(browser, url, name))));
