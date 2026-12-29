@@ -577,6 +577,31 @@ def piece_files(p):
         shutil.copy(f, out / f.name)
     return [f.name for f in files]
 
+def licence_files(p):
+    """The licence texts kept with a piece (OFL*.txt, LICENSE*): copied beside its
+    film, since the page offers the program for download on its own."""
+    d, n = p["src"].parent, p["name"]
+    files = sorted(f for g in ("OFL*.txt", "LICENSE*") for f in d.glob(g))
+    out = SITE / "gallery" / n
+    out.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        shutil.copy(f, out / f.name)
+    return [f.name for f in files]
+
+def readme_linker(name, copied):
+    """Links of a piece's README, as links of the gallery page: a file copied beside
+    the film stays on the site, another film is its entry on the page, and the rest
+    go where a guide's links would (linker)."""
+    to_page = linker("gallery.html", f"gallery/{name}/README.md")
+    def link(href):
+        if href in copied:
+            return f"gallery/{name}/{href}"
+        film = re.fullmatch(r"\.\./([a-z0-9-]+)/(README\.md)?", href)
+        if film and (ROOT / "gallery" / film.group(1) / f"{film.group(1)}.ps").exists():
+            return f"#{film.group(1)}"
+        return to_page(href)
+    return link
+
 def duration_text(seconds):
     """Seconds the way the table shows them: one decimal at most, none if whole ("37.6 s", "41 s")."""
     return f"{round(seconds, 1):g} s"
@@ -613,7 +638,8 @@ def build_gallery():
         desc = (info or {}).get("description") or ""
         # The README without its title line; its first heading is the page's.
         readme = re.sub(r"^# .*\n", "", p["readme"], count=1)
-        readme_html, _ = markdown(readme) if readme else ("", [])
+        licences = licence_files(p)
+        readme_html, _ = markdown(readme, readme_linker(n, licences)) if readme else ("", [])
         # A film with a soundtrack, or sounds its ticks made (render.json's "sounds"), starts
         # unmuted: its controls play it with sound.
         muted = "" if audio_of(p["src"]) or (p["render"] or {}).get("sounds") else " muted"
@@ -637,6 +663,9 @@ def build_gallery():
         files = piece_files(p)
         others = ("" if not files else '\n<p class="links">Its other files: ' + " · ".join(
             source_link("gallery.html", f"gallery/{n}/{f}", f"gallery/{n}/{f}", text=html.escape(f)) for f in files) + "</p>")
+        if licences:
+            others += ('\n<p class="links">Licence, to keep with a copy: ' + " · ".join(
+                f'<a href="gallery/{n}/{f}">{html.escape(f)}</a>' for f in licences) + "</p>")
         cards.append(f"""<article class="piece" id="{n}">
 <div class="media">{media}{credit_html((info or {}).get("soundtrack_credit"))}</div>
 <div class="about">

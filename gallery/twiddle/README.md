@@ -29,7 +29,7 @@ is his rule: nothing may look like a reaction to music unless it is one.
 ## Techniques
 
 - **The film's length comes from the song.** `/audio.beat 0 eventtime` is
-  when the station comes in, the last beat is when the set is switched off,
+  when the station comes in, the set is switched off just after the last beat,
   and the film ends 5.5 seconds later. Without the recording it still
   loads: he sleeps through it.
 - **A song keeps to a part of the level's scale.** `audio.level` is on a

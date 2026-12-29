@@ -329,8 +329,8 @@ Roughly in order of value:
 5. **Linear-light compositing** and 16-bit intermediates for layers.
 6. **Incremental rendering**: cache frames by a hash of program,
    options and time so an edit that changes one clip re-renders only its
-   frames; cache static layers within a render; checkpoints on disk for
-   persistent paintings.
+   frames; checkpoints on disk for persistent paintings. (Within a render,
+   `cachedlayer` keeps a layer that stays the same.)
 7. **Group opacity and placed layers in PSCat itself**, so layered and
    moving frames can export as vector. *Where it stands (#109):* PSCat
    0.8.0 has group opacity (`begingroup` / `endgroup`, with `/Alpha` and
