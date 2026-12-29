@@ -6501,6 +6501,78 @@ fn a_flow_stacks_lines_by_the_gap_and_fits_any_box() {
 }
 
 #[test]
+fn a_flow_in_a_pixel_face_is_drawn_where_its_boxes_are() {
+    // The pixels painted, against each line's /Box (#863).
+    for (face, rows) in [
+        ("Phosphor", 10.0),
+        ("Phosphor-Scan", 10.0),
+        ("Pinpoint-Draft", 7.0),
+        ("Pinpoint-NLQ", 7.0),
+        ("Pinpoint-Sparse", 7.0),
+        ("Diode7", 7.0),
+        ("Diode5", 5.0),
+    ] {
+        let page = [20.0, 30.0, 520.0, 330.0];
+        let flow = |items: &str| {
+            format!(
+                "/pkpixel use /{face} pixelface pop
+                 /f [ {items} ] [ 20 30 520 330 ] << /Role /{face} /Gap 12 >> textflow def"
+            )
+        };
+        let lines = |items: &str, n: usize| -> Vec<([f64; 4], Vec<f64>)> {
+            let boxes = printed(600, 400, &(flow(items) + " f { /Box get == } forall"));
+            let line = |k: usize| {
+                let scene = format!("{} /scene {{ f {k} get showline }} def", flow(items));
+                let ink = ink_box(&mut sized(600, 400, &scene), 0.0);
+                (ink, nums(boxes.lines().nth(k).unwrap()))
+            };
+            (0..n).map(line).collect()
+        };
+        for (ink, b) in lines("(NIGHT) (BUS)", 2) {
+            // Within the part of a row that a round dot leaves dark.
+            let near = 1.5 + 0.2 * b[3] / rows;
+            assert!((ink[1] - b[1]).abs() < near, "{face}: {ink:?} {b:?}");
+            assert!((ink[3] - b[1] - b[3]).abs() < near, "{face}: {ink:?} {b:?}");
+        }
+        // Descenders hang in the gap, which opens for them, and the last
+        // line's stay in the box.
+        let l = lines("(gypsy) (HAT) (jumpy,)", 3);
+        for k in 0..2 {
+            assert!(l[k].0[1] > l[k + 1].0[3], "{face}: {k} {l:?}");
+        }
+        for (ink, _) in &l {
+            assert!(ink[1] > page[1] - 1.5, "{face}: {l:?}");
+            assert!(ink[3] < page[1] + page[3] + 1.5, "{face}: {l:?}");
+        }
+        // `capheight` is that height, and turned coordinates change nothing.
+        let set = format!("/pkpixel use /{face} pixelface 90 scalefont setfont");
+        let v = nums(&printed(
+            9,
+            9,
+            &format!("{set} capheight == 30 rotate 2 1 scale capheight =="),
+        ));
+        let mut m = sized(
+            400,
+            300,
+            &format!("{set} /scene {{ {set} 50 50 moveto (H) show }} def"),
+        );
+        let h = ink_box(&mut m, 0.0)[3] - 50.0;
+        assert!(
+            (h - v[0]).abs() < 1.5 + 0.2 * v[0] / rows,
+            "{face}: {v:?} {h}"
+        );
+        assert!((v[0] - v[1]).abs() < 1e-6, "{face}: {v:?}");
+    }
+    // Drawn taller than wide: its own height. Upside down there is none to
+    // tell, and the 0.72 of the boxed words stands.
+    for (matrix, cap) in [("[50 0 0 80 0 0]", 80.0), ("[50 0 0 -50 0 0]", 36.0)] {
+        let set = format!("/pkpixel use /Diode5 pixelface {matrix} makefont setfont");
+        let v = nums(&printed(9, 9, &format!("{set} capheight ==")));
+        assert!((v[0] - cap).abs() < 1e-6, "{matrix}: {v:?}");
+    }
+}
+
+#[test]
 fn fitted_lines_share_their_edges_in_a_wide_box_too() {
     // Where a short line alone would be held by the box's height.
     for (items, w, h) in [
