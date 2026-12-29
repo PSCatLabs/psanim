@@ -96,6 +96,9 @@ impl Given {
     /// missing costs less than a false one (#869).
     pub fn warnings(&self, movie: &str, roots: Option<&[PathBuf]>) -> Vec<String> {
         let mut out: Vec<String> = self.values.values().cloned().collect();
+        if self.calls.is_empty() {
+            return out;
+        }
         let source = Source::read();
         let mut known: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for (word, _) in &self.calls {
