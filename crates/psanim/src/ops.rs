@@ -424,7 +424,8 @@ pub(crate) fn path_meter(i: &mut Interp) -> pathmath::Meter<impl FnMut(u64) -> O
 /// is taken, never written to, looked at and given back.
 pub(crate) fn room(i: &mut Interp, steps: u64, bytes: usize) -> OpResult {
     i.check_limits(steps)?;
-    if i.limits().max_memory.is_none() {
+    let limits = i.limits();
+    if limits.max_memory.is_none() && limits.max_interp_memory.is_none() {
         return Ok(());
     }
     let mut taken: Vec<u8> = Vec::new();

@@ -1164,11 +1164,12 @@ fn the_tip_is_where_a_moved_path_draws() {
           (/ ) print
         } def";
     let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
-    for t in [0.5, 2.0] {
+    // On the first, on the way from it to the second, and on the second.
+    for t in [0.5, 1.25, 2.0] {
         m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
     }
     assert_eq!(
         m.take_output().trim(),
-        "160 70 0 | 160 70 / 0 50 90 | 0 50 /"
+        "160 70 0 | 160 70 / | 168 56 / 0 50 90 | 0 50 /"
     );
 }

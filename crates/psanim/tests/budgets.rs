@@ -145,6 +145,10 @@ fn a_taper_is_charged_before_it_is_made() {
     {
         let film = film(widths);
         assert_eq!(stopped(&film, Limits::none(), memory), by_memory);
+        // The interpreter's own count of its memory, too.
+        let mut own = steps.with_max_steps(1_000_000);
+        own.max_interp_memory = Some(20 * MEGABYTE);
+        assert_eq!(stopped(&film, Limits::none(), own), by_memory);
         assert_eq!(stopped(&film, Limits::none(), steps), by_steps);
     }
 }

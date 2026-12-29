@@ -83,10 +83,11 @@ Be precise about these before hosting psanim for others:
   `taperpath`, the strokes of a `/Write` in `paintplan`, `splitlines`,
   `splitwords`, and text read by its characters. 41 lines tapered over
   60,000 widths would take 5 GB; under a limit of 64 MB they stop at a
-  peak of 17 MB. Others are only noticed after: `projectpath` on 20,000 large
-  curves peaked at 537 MB, and `typingplan` on a text of a million
-  characters at 343 MB, before the error came (macOS, one thread). Leave
-  room above the limit, or cap the process as well.
+  peak of 17 MB. Others are only noticed after: under the same limit,
+  `projectpath` on 20,000 large curves peaked at 537 MB, and `typingplan`
+  on a text of a million characters at 343 MB, before the error came
+  (macOS, one thread). Leave room above the limit, or cap the process as
+  well.
 - **The memory limit counts the process heap**, not one movie's share.
   With several worker threads the cap is on the total. Each open layer is
   a full canvas (4 bytes a pixel); the limit of 16 layers bounds that at
