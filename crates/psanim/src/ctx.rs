@@ -266,6 +266,9 @@ pub(crate) struct Ctx {
     /// on: in setup, and in the frames `psanim check` draws (#840).
     pub options_given: crate::optnotes::Given,
     pub note_options: bool,
+    /// The lines a `textflow` set smaller than their /Size, noted while
+    /// `note_options` is on (#756).
+    pub shrunk: crate::optnotes::Shrunk,
     /// Names the movie had defined when a library it loaded put its own words
     /// in their place, each with that library (#820).
     pub replaced: std::collections::BTreeMap<String, String>,
@@ -500,6 +503,7 @@ impl Ctx {
             key_stops: Vec::new(),
             near_params: Vec::new(),
             options_given: Default::default(),
+            shrunk: Default::default(),
             note_options: true,
             replaced: Default::default(),
             params_read: BTreeSet::new(),

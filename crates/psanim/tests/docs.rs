@@ -137,6 +137,10 @@ fn exercise(
     if let Some(w) = movie.option_warnings(source).first() {
         return Err(format!("{what}: {w}"));
     }
+    // Nor type set smaller than it asks for (#756).
+    if let Some(n) = movie.size_notes().first() {
+        return Err(format!("{what}: {n}"));
+    }
     if !any_ink {
         return Err(format!("{what}: every sampled frame is one flat colour"));
     }

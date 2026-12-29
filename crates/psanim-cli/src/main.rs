@@ -2953,6 +2953,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let overlap_ms = overlap_started.elapsed().as_secs_f64() * 1e3;
     warnings.extend(movie.key_warnings());
     warnings.extend(movie.option_warnings(&source));
+    notes.extend(movie.size_notes());
     warnings.extend(movie.setup_warnings());
     events::silent(&movie, &opts.signals, &mut warnings, &mut notes);
     let song = c.extra.get("audio");
