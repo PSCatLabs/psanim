@@ -778,8 +778,8 @@ export class PsAnimPlayer extends HTMLElement {
   }
 
   /** Bring the film's clock to `now`, over its end or round its loop with
-   * the soundtrack. False when that ended it. */
-  #advance(now) {
+   * the soundtrack. False when that ended it. `unseen`: from `#unseen`. */
+  #advance(now, unseen = false) {
     const a = this.audio;
     if (a && !this.audioAway && this.#audioMisled()) this.#audioReload();
     const was = this.time;
@@ -804,7 +804,10 @@ export class PsAnimPlayer extends HTMLElement {
         this.time = was;
         this.#audioLeaves("looping");
       } else if (this.#loops()) {
-        this.time %= this.meta.duration;
+        // Unseen it may be up to a second past the end: the next round is
+        // heard from its start, not from there, which may be past the end
+        // of a short sound (Codex, PR #880).
+        this.time = unseen ? 0 : this.time % this.meta.duration;
         this.round++;
         // The sound goes round with it (or, past its end, plays again).
         if (a && this.#audioTo(this.time)) this.#audioPlay();
@@ -825,7 +828,9 @@ export class PsAnimPlayer extends HTMLElement {
    * passed are not played. */
   #unseen() {
     const now = performance.now();
-    if (this.playing && now - this.framedAt >= UNSEEN) this.#advance(now);
+    if (!this.playing || now - this.framedAt < UNSEEN) return;
+    this.heldCues = [];   // the last frame's, for a round nobody sees begin
+    this.#advance(now, true);
   }
 
   pause() {

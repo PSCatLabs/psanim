@@ -619,6 +619,54 @@ test("not seen, a loop takes the soundtrack round, one longer, as long and short
   }
 }));
 
+test("not seen, a sound shorter than the timer is late plays in every round (Codex, PR #880)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 0.1;   // the film is 4 s
+  p.play();
+  tickAfter(16);
+  a.end();
+  await settle();
+  for (let round = 1; round <= 3; round++) {
+    const plays = a.plays;
+    env.now += 4300;   // 0.2 s and more past the film's end
+    intervals();
+    assert.deepEqual([p.round, p.time, a.currentTime, a.plays, a.paused], [round, 0, 0, plays + 1, false]);
+    a.end();
+    await settle();
+  }
+  p.pause();
+}));
+
+test("not seen, the cues the last frame kept for the next round are not played (Codex, PR #880)", () => withFakeAudio(async () => {
+  for (const told of [true, false]) {
+    const { p } = await player({ audio: "song.wav", loop: "" });
+    p.meta = { ...p.meta, duration: 4, fps: 30, cues: [{ t: 0, name: "tick", opts: {} }] };
+    const out = await fakeOut(p);
+    const played = [];
+    out.playCues = (cues) => played.push(...cues.map((c) => c.at));
+    const a = p.audioElement;
+    a.duration = 4;
+    p.play();
+    const at = async (t) => { a.currentTime = t; tickAfter(16); await settle(); };
+    await at(0.01);
+    await at(3.95);
+    await at(3.98);   // the next round's first cue is within this frame's reach
+    assert.deepEqual(played, [0]);
+    env.now += 270;
+    a.currentTime = 4;
+    if (told) a.fire("timeupdate");   // the film waits for the end to be told
+    a.end();
+    await settle();
+    env.now += 1000;
+    intervals();
+    assert.equal(p.round, 1);
+    assert.deepEqual(played, [0], "nothing sounds that nobody sees");
+    p.pause();
+    p.soundOut = null;
+  }
+}));
+
 test("a frame whose time is just before the timer's does not take the film back (#872)", () => withFakeAudio(async () => {
   const { p } = await player({ audio: "song.wav", loop: "" });
   const a = p.audioElement;
