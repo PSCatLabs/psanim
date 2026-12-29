@@ -512,6 +512,71 @@ const CHECKS = {
       must((await w.page.evaluate(() => window.__audio.length)) === 1, "the save fetched the same sound again");
     });
   },
+
+  "at a loop the soundtrack is moved once its end is told": async (browser, edit) => {
+    return watching(browser, { text: film(RED), flags: ["--audio", tone()], edit }, async (w) => {
+      await w.shows(RED);
+      await w.until("there is a soundtrack", async () => (await w.sound())?.seconds > 0);
+      await w.scrub(100);
+      // WebKit's clock may be at the end before it says so, and a sound moved
+      // then is lost (#871). Every browser's is here: for its last 40 ms.
+      await w.page.evaluate(() => {
+        const a = window.__audio.at(-1);
+        const { get, set } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime");
+        const early = () => !a.paused && get.call(a) > a.duration - 0.04;
+        window.__moves = [];
+        Object.defineProperty(a, "currentTime", {
+          get: () => (early() ? a.duration : get.call(a)),
+          set: (t) => {
+            window.__moves.push({ to: t, early: early() });
+            set.call(a, t);
+          },
+        });
+      });
+      await w.page.locator("#play").click();
+      const rounds = 2;
+      for (let i = 0; i < rounds; i++) {
+        await w.round();
+        await w.until("the sound plays in the new round", async () => {
+          const s = await w.sound();
+          return !s.paused && s.at > 0.2 && s.at < 2;
+        });
+      }
+      const moves = await w.page.evaluate(() => window.__moves);
+      must(moves.length >= rounds, `the sound was moved ${moves.length} times in ${rounds} rounds`);
+      must(!moves.some((m) => m.early), `the sound was moved before its end was told: ${JSON.stringify(moves)}`);
+    });
+  },
+
+  "a soundtrack whose length turns false is loaded again": async (browser, edit) => {
+    return watching(browser, { text: film(RED), flags: ["--audio", tone()], edit }, async (w) => {
+      await w.shows(RED);
+      await w.until("there is a soundtrack", async () => (await w.sound())?.seconds > 0);
+      await w.scrub(0);
+      await w.page.locator("#play").click();
+      await w.until("the sound plays", async () => (await w.sound()).at > 0.3);
+      // As WebKit does when it has taken one end for another (#871).
+      await w.page.evaluate(() => {
+        const a = window.__audio.at(-1);
+        const { load } = a;
+        window.__loads = 0;
+        Object.defineProperty(a, "duration", { get: () => 0.0003, configurable: true });
+        a.load = () => {
+          window.__loads += 1;
+          delete a.duration;
+          load.call(a);
+        };
+      });
+      await w.until("the sound is loaded again", () => w.page.evaluate(() => window.__loads > 0));
+      const apart = await w.until("it plays on, with the picture", async () => {
+        const [s, p] = [await w.sound(), await w.picture()];
+        const d = Math.abs(s.at - p.frame / FPS);
+        return !s.paused && s.at > 0.5 && d < 0.2 && `${(d * 1000).toFixed(0)} ms`;
+      });
+      must((await w.page.evaluate(() => window.__loads)) === 1, "it was loaded more than once");
+      return `${apart} apart after it`;
+    });
+  },
 };
 
 /** Answer a request for a frame `late` ms late, and say it took `ms` to
@@ -987,6 +1052,8 @@ function inTurn(heard) {
 // --- The breaks, for --prove ---
 
 const HEAVY = "a film too heavy to play goes on after each stall";
+const TOLD = "at a loop the soundtrack is moved once its end is told";
+const FALSE = "a soundtrack whose length turns false is loaded again";
 const STALL = "a stall with a soundtrack ends, however few frames are kept";
 const MIDDLE = "a pause in the middle of a frame keeps the sounds still to come, and only those";
 const LATE = "sounds whose samples come late keep their distance";
@@ -1014,6 +1081,8 @@ const BREAKS = [
   { name: "the error stays", from: '$("error").hidden = !e;', to: 'if (e) $("error").hidden = false;', fails: ["an error shows over the last good picture, and clears"] },
   { name: "the sound is not started", from: "audio.play().then(", to: "Promise.resolve().then(", fails: ["the soundtrack runs with the picture"] },
   { name: "the sound does not follow the slider", from: "if (audio) audio.currentTime = t;", to: "", fails: ["the soundtrack runs with the picture"] },
+  { name: "the sound is moved at once at a loop", from: "} else if (waitsForSound()) {", to: "} else if (false) {", fails: [TOLD] },
+  { name: "a false length is not seen", from: "  mend();\n", to: "", fails: [FALSE] },
   { name: "a stalled film waits for a frame it never asks for", from: "const list = waiting ? [at] : [];", to: "const list = [];", fails: [HEAVY] },
   { name: "a stall waits for more frames than are asked for", from: "const list = wanted(at).filter((k) => k >= at);", to: "const list = Array.from({ length: 30 }, (_, j) => at + j);", fails: [STALL] },
   { name: "a player put to rest is not woken", from: "if (playing && atRest()) player.resume().catch(() => {});\n    };", to: "};", fails: [ONCE] },
