@@ -29,8 +29,8 @@ what the engine does about that, and what it does not.
 |---|---|---|---|
 | Reading files | `Options::read_roots` (PSCat read roots: `..` and symlink escapes refused) | open | built-in libraries only |
 | | | CLI default: the program's own directory | |
-| Endless or heavy setup | `Budget::setup` steps and time | none | 400 M steps, 30 s |
-| Endless or heavy frame or tick | `Budget::frame` steps and time | none | 200 M steps, 20 s |
+| Endless or heavy setup, its `/Publish` included | `Budget::setup` steps and time | none | 400 M steps, 30 s |
+| Endless or heavy frame (all its motion-blur samples together) or tick | `Budget::frame` steps and time | none | 200 M steps, 20 s |
 | Memory | `Limits::max_memory` (needs `pscat::TrackingAllocator`; the CLI installs it) | none | 1 GiB of heap growth |
 | A render that must stop now | `Options::interrupt` flag | unset | Ctrl-C raises it while `frame`, `sheet`, `render` or `catalog --sheet` writes; a second Ctrl-C kills the process (tested on Unix with SIGINT, SIGTERM and SIGHUP, on Windows with Ctrl-Break) |
 | Huge canvases | 8000 pixels a side, enforced by PSCat | always | always |
@@ -89,7 +89,8 @@ Be precise about these before hosting psanim for others:
   Worker when an open or a frame runs past their `timeout` (5000 ms unless
   set); with `thread="main"`, or `PsAnim` used directly, the module shares
   a thread with the page and a frame that takes long blocks it, bounded
-  only by the step limit (the elements set 50 M).
+  only by the step limit (the elements set 50 M a frame, which all the
+  samples of a motion-blurred frame share).
 - **Not a sandbox.** These are resource and access controls inside one
   process, built on PSCat's (see PSCat's `SECURITY.md`). They have not had
   an adversarial audit. For hostile input, add an operating-system
