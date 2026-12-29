@@ -276,6 +276,7 @@ enum RenderOnce {
                 print("  \(w.name): file \(name): \(e.message)")
             }
             for (k, v) in tracker.signals(prefix: name, now: until) { held[k] = v }
+            for (k, v) in tracker.texts(prefix: name) { texts[k] = v }
         }
         return events
     }
