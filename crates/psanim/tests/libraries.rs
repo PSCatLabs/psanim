@@ -6242,9 +6242,10 @@ fn capheight_is_the_height_the_capitals_are_drawn_at() {
     let v: Vec<&str> = out.split_whitespace().collect();
     assert_eq!((v[0], v[3]), ("true", "true"), "{out}");
     assert!((v[1].parse::<f64>().unwrap() - 8.0).abs() < 0.01, "{out}");
-    // A face without outlines: the 0.72 the boxed words use.
+    // A face without outlines: the 0.72 the boxed words use, also when it
+    // says how far it ascends, which is not how tall its capitals are.
     let out = eval_at(
-        "/bits << /FontType 3 /FontMatrix [0.001 0 0 0.001 0 0] /FontBBox [0 0 0 0]
+        "/bits << /FontType 3 /Ascent 1000 /FontMatrix [0.001 0 0 0.001 0 0] /FontBBox [0 0 0 0]
            /Encoding 256 array 0 1 255 { 1 index exch /.notdef put } for
            /BuildChar { pop pop 500 0 0 0 500 500 setcachedevice 0 0 500 500 rectfill } >> def
          /Bits bits definefont pop",

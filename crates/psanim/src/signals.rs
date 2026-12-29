@@ -613,6 +613,14 @@ impl Signals {
                 .text
                 .parse()
                 .map_err(|_| format!("row {}: time '{}' is not a number", n + 2, cells[0].text))?;
+            // `NaN` and `inf` parse, and are no place on a timeline.
+            if !t.is_finite() {
+                return Err(format!(
+                    "row {}: time '{}' is not a finite number",
+                    n + 2,
+                    cells[0].text
+                ));
+            }
             for (name, cell) in header.iter().zip(&cells).skip(1) {
                 // Empty is no value; `""` is the empty text in a text column.
                 if cell.text.is_empty() && !(cell.quoted && name.ends_with('$')) {
@@ -882,6 +890,15 @@ mod tests {
         assert_eq!(s.text("title", 0.0), Some("Live"));
         s.set_text("title", None);
         assert_eq!(s.text("title", 5.0), None);
+        // Nor is a time off the end of every timeline a time (#883).
+        for (time, row) in [("NaN", 2), ("inf", 3), ("-infinity", 3)] {
+            let first = if row == 3 { "0,1\n" } else { "" };
+            let e = Signals::from_csv(&format!("t,x\n{first}{time},1\n")).unwrap_err();
+            assert_eq!(
+                e,
+                format!("row {row}: time '{time}' is not a finite number")
+            );
+        }
         // Quotes that do not close, or text after them, name the row.
         let e = Signals::from_csv("t,x$\n0,\"open\n").unwrap_err();
         assert!(e.contains("row 2") && e.contains("closing quote"), "{e}");

@@ -1143,3 +1143,32 @@ fn writing_seeks_as_it_plays_and_ends_on_the_whole_board() {
     assert_eq!(played[149], board);
     assert_eq!(frames(&[299], Some(60.0))[0], board);
 }
+
+/// A /Path may move the coordinates it draws in. The tip is told in those
+/// the plan is painted in, its heading too (#883).
+#[test]
+fn the_tip_is_where_a_moved_path_draws() {
+    let src = "<< /Size [240 120] /Duration 4 >> animation
+        /pkink use
+        /p [
+          << /At 0 /For 1 /Path { 100 50 translate 10 20 moveto 110 20 lineto } /Paint { pop } >>
+          0.5
+          << /For 1 /Path { 90 rotate 2 1 scale 0 0 moveto 50 0 lineto } /Paint { pop } >>
+        ] paintplan def
+        /told { round cvi 10 string cvs print ( ) print } def
+        /scene {
+          0.5 0.5 scale 7 9 translate
+          p painttip { pop 3 1 roll exch told told told } if
+          (| ) print
+          p paintpen { pop pop exch told told } if
+          (/ ) print
+        } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    for t in [0.5, 2.0] {
+        m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert_eq!(
+        m.take_output().trim(),
+        "160 70 0 | 160 70 / 0 50 90 | 0 50 /"
+    );
+}

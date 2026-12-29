@@ -400,9 +400,60 @@ pub fn nice_ticks(lo: f64, hi: f64, n: f64) -> Vec<f64> {
     out
 }
 
-/// The outline of a stroke along `polys` whose width follows `widths`,
+/// The heap an item of a text taken apart takes, up to two copies of it at
+/// once: a word or a line of a byte or two (172 and 155 bytes measured), or
+/// where a character starts (100).
+const TEXT_ITEM: usize = 172;
+
+/// A subpath as `taperpath` cuts it: every edge into pieces short against
+/// the whole, since a long straight run has no points along it for the
+/// width to change at.
+struct Cut {
+    pts: Vec<(f64, f64)>,
+    step: f64,
+    /// The points it is cut into.
+    len: usize,
+}
+
+impl Cut {
+    fn pieces(a: (f64, f64), b: (f64, f64), step: f64) -> usize {
+        ((b.0 - a.0).hypot(b.1 - a.1) / step).ceil().max(1.0) as usize
+    }
+}
+
+/// How `polys` are cut for so many widths: only counted, for the pieces to
+/// be charged before they are made.
+fn cuts(polys: Vec<pathmath::Poly>, widths: usize) -> Vec<Cut> {
+    let cut = |poly: pathmath::Poly| {
+        let mut pts = poly.points;
+        if poly.closed && pts.len() > 1 {
+            pts.push(pts[0]);
+        }
+        pts.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 1e-9);
+        if pts.len() < 2 {
+            return None;
+        }
+        let total: f64 = pts
+            .windows(2)
+            .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+            .sum();
+        let step = total / (widths as f64 * 12.0).max(24.0);
+        let len = pts.windows(2).fold(1usize, |n, w| {
+            n.saturating_add(Cut::pieces(w[0], w[1], step))
+        });
+        Some(Cut { pts, step, len })
+    };
+    polys.into_iter().filter_map(cut).collect()
+}
+
+/// The heap a point of a [`Cut`] takes while its outline is made: two
+/// segments of the outline, and as much for the path the interpreter makes
+/// of them (one path of 720,000 points: 204 bytes a point, measured).
+const TAPER_POINT: usize = 4 * std::mem::size_of::<PathSegment>();
+
+/// The outline of a stroke along `runs` whose width follows `widths`,
 /// spread evenly along each subpath's length.
-fn taper(polys: &[pathmath::Poly], widths: &[f64]) -> Vec<PathSegment> {
+fn taper(runs: &[Cut], widths: &[f64]) -> Vec<PathSegment> {
     let width_at = |u: f64| -> f64 {
         if widths.len() == 1 {
             return widths[0];
@@ -411,37 +462,22 @@ fn taper(polys: &[pathmath::Poly], widths: &[f64]) -> Vec<PathSegment> {
         let k = (x.floor() as usize).min(widths.len() - 2);
         widths[k] + (widths[k + 1] - widths[k]) * (x - k as f64)
     };
-    let mut out = Vec::new();
-    for poly in polys {
-        let mut pts = poly.points.clone();
-        if poly.closed && pts.len() > 1 {
-            pts.push(pts[0]);
-        }
-        pts.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 1e-9);
-        if pts.len() < 2 {
-            continue;
-        }
-        // A long straight run has no points along it for the width to
-        // change at: cut every edge into pieces short against the whole.
-        let total: f64 = pts
-            .windows(2)
-            .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
-            .sum();
-        let step = total / (widths.len() as f64 * 12.0).max(24.0);
-        let mut fine = vec![pts[0]];
-        for w in pts.windows(2) {
-            let d = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
-            let n = (d / step).ceil().max(1.0) as usize;
+    let mut out = Vec::with_capacity(runs.iter().map(|r| 2 * r.len + 1).sum());
+    for run in runs {
+        let mut pts = Vec::with_capacity(run.len);
+        pts.push(run.pts[0]);
+        for w in run.pts.windows(2) {
+            let n = Cut::pieces(w[0], w[1], run.step);
             for k in 1..=n {
                 let u = k as f64 / n as f64;
-                fine.push((
+                pts.push((
                     w[0].0 + (w[1].0 - w[0].0) * u,
                     w[0].1 + (w[1].1 - w[0].1) * u,
                 ));
             }
         }
-        let pts = fine;
-        let mut acc = vec![0.0];
+        let mut acc = Vec::with_capacity(pts.len());
+        acc.push(0.0);
         for w in pts.windows(2) {
             let d = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
             acc.push(acc.last().unwrap() + d);
@@ -1615,11 +1651,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".charoffsets", |i, _| {
         let utf8 = i.pop_bool()?;
         let s = i.pop_string()?;
+        let starts = char_offsets(&s, utf8);
+        crate::ops::room(i, 0, starts.len().saturating_mul(TEXT_ITEM))?;
         i.push_value(&Value::Array(
-            char_offsets(&s, utf8)
-                .into_iter()
-                .map(|k| Value::Int(k as i64))
-                .collect(),
+            starts.into_iter().map(|k| Value::Int(k as i64)).collect(),
         ))?;
         Ok(())
     });
@@ -1643,11 +1678,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     reg(interp, ctx, "splitwords", |i, _| {
         let s = i.pop_string()?;
-        i.push_value(&Value::Array(
+        let words = || {
             s.split(|b| *b == b' ' || *b == b'\t' || *b == b'\n')
                 .filter(|w| !w.is_empty())
-                .map(|w| Value::String(w.to_vec()))
-                .collect(),
+        };
+        crate::ops::room(i, 0, words().count().saturating_mul(TEXT_ITEM))?;
+        i.push_value(&Value::Array(
+            words().map(|w| Value::String(w.to_vec())).collect(),
         ))?;
         Ok(())
     });
@@ -1657,6 +1694,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         if lines.last().is_some_and(|l| l.is_empty()) && lines.len() > 1 {
             lines.pop();
         }
+        crate::ops::room(i, 0, lines.len().saturating_mul(TEXT_ITEM))?;
         i.push_value(&Value::Array(
             lines
                 .into_iter()
@@ -1854,8 +1892,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "taperpath takes the widths along the stroke: [0 8 0] taperpath fill",
             );
         }
-        let polys = flat_path(i, ctx)?;
-        i.set_current_path(&taper(&polys, &widths))
+        let runs = cuts(flat_path(i, ctx)?, widths.len());
+        let points = runs.iter().fold(0usize, |n, r| n.saturating_add(r.len));
+        crate::ops::room_for(i, points, TAPER_POINT)?;
+        i.set_current_path(&taper(&runs, &widths))
     });
 }
 
@@ -2096,7 +2136,7 @@ mod tests {
             points: vec![(0.0, 0.0), (10.0, 0.0), (20.0, 0.0)],
             closed: false,
         }];
-        let out = taper(&polys, &[0.0, 4.0, 0.0]);
+        let out = taper(&cuts(polys, 3), &[0.0, 4.0, 0.0]);
         // One closed outline, widest in the middle, pointed at the ends.
         assert!(matches!(out[0], PathSegment::MoveTo(x, y) if x == 0.0 && y == 0.0));
         assert!(matches!(out.last(), Some(PathSegment::Close)));
@@ -2122,6 +2162,6 @@ mod tests {
             points: vec![(0.0, 0.0), (20.0, 0.0)],
             closed: false,
         }];
-        assert!(taper(&line, &[0.0, 4.0, 0.0]).len() > 20);
+        assert!(taper(&cuts(line, 3), &[0.0, 4.0, 0.0]).len() > 20);
     }
 }
