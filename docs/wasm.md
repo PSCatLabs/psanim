@@ -13,7 +13,7 @@ until a release lists it as Stable.
 
 ```sh
 rustup target add wasm32-unknown-unknown     # once
-scripts/build_wasm.sh                        # writes web/psanim.wasm
+scripts/build_wasm.sh                        # writes web/psanim.wasm, its notices in web/third-party/
 ```
 
 No wasm-bindgen, wasm-pack or bundler: `crates/psanim-wasm` exports a
