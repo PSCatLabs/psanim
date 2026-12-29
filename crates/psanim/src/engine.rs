@@ -994,7 +994,12 @@ impl Movie {
         if publishes {
             let setup = options.budget.setup;
             let capped = setup.max_steps.is_some() || setup.max_time.is_some();
-            let put = |interp: &mut Interp, limits| {
+            let put = |interp: &mut Interp, mut limits: Limits| {
+                // PSCat begins its count of the interpreter's own memory
+                // again, so what is held already comes off that cap.
+                let held = interp.interp_memory_used().unwrap_or(0);
+                limits.max_interp_memory =
+                    (interp.limits().max_interp_memory).map(|max| max.saturating_sub(held));
                 relimit(interp, limits, heap_base)
                     .map_err(|e| Error::new(Phase::Setup, "internal", e))
             };

@@ -45,6 +45,40 @@ fn publish_gets_what_setup_left() {
     m.render_frame(0).unwrap();
 }
 
+/// And within one count of the interpreter's own memory, which PSCat begins
+/// again when its limits change: what setup holds still counts.
+#[test]
+fn publish_keeps_the_count_of_the_interpreters_memory() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    // 50 arrays, over 100 MB, in setup, and as many in /Publish.
+    let fill = |name| format!("/{name} 50 array def 0 1 49 {{ {name} exch 60000 array put }} for");
+    let src = format!(
+        "<< /Size [8 8] /Duration 1 /FPS 1 /Publish {{ {} << /T 1 >> }} >> animation
+         {} /scene {{ }} def",
+        fill("b"),
+        fill("a")
+    );
+    let all = {
+        let before = pscat::memtrack::live_bytes();
+        let _held = Movie::load(&src, &Options::default()).unwrap();
+        pscat::memtrack::live_bytes() - before
+    };
+    let load = |cap| {
+        let mut setup = Limits::none().with_max_steps(1_000_000_000);
+        setup.max_interp_memory = Some(cap);
+        Movie::load(&src, &within(setup, Limits::none()))
+    };
+    assert!(load(all * 3 / 2).is_ok());
+    let Err(e) = load(all * 3 / 4) else {
+        panic!("a film that holds {all} bytes loaded within three quarters of them")
+    };
+    assert_eq!(
+        (&*e.kind, e.limit),
+        ("limitexceeded", Some("memory")),
+        "{e}"
+    );
+}
+
 /// The samples of a blurred frame share its steps, and its heap is counted
 /// from one level all the same: the third sample here is past the cap, and
 /// counted from what the second one held it would not be.
