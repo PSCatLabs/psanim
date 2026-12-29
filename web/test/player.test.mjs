@@ -3,7 +3,7 @@
 //   node --test web/test/*.test.mjs   (crates/psanim/tests/web.rs runs it)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { env, settle, animationFrame, emptyWasm } from "./dom.mjs";
+import { env, settle, animationFrame, intervals, emptyWasm } from "./dom.mjs";
 
 const { PsAnimPlayer } = await import("../player.js");
 env.fetches.set(new URL("../psanim.wasm", import.meta.url).href,
@@ -551,6 +551,212 @@ test("at the film's loop the sound is not moved until its end has been told, and
   assert.deepEqual([p.time, p.round, a.seeks], [2.5, 2, []]);
   p.play();
   assert.deepEqual([a.currentTime, a.paused, a.loads], [2.5, false, 0]);
+  p.pause();
+}));
+
+test("a page that is not seen, with no animation frames: the soundtrack still stops at the film's end (#872)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav" });
+  const a = p.audioElement;
+  a.duration = 60;   // the film is 4 s
+  p.play();
+  a.currentTime = 1;
+  tickAfter(16);
+  // The tab is hidden: from here the sound's own events and timers come.
+  env.now += 1000;
+  a.currentTime = 2;
+  a.fire("timeupdate");
+  assert.deepEqual([p.time, p.playing, a.paused], [2, true, false]);
+  env.now += 2100;
+  a.currentTime = 4.1;
+  a.fire("timeupdate");
+  assert.deepEqual([p.time, p.playing, a.paused], [4, false, true], "both stop at the film's end");
+  // Shown again, the frame that waited changes nothing.
+  tickAfter(5000);
+  assert.deepEqual([p.time, p.playing, a.paused], [4, false, true]);
+  intervals();
+  assert.equal(env.intervals.size, 0, "the timer ends with the film");
+}));
+
+test("not seen, a loop takes the soundtrack round, one longer, as long and shorter than the film (#872)", () => withFakeAudio(async () => {
+  for (const [length, told] of [[60, false], [4, true], [1.5, true]]) {
+    const { p, worker } = await player({ audio: "song.wav", loop: "" });
+    const a = p.audioElement;
+    a.duration = length;
+    p.play();
+    a.currentTime = 1;
+    tickAfter(16);
+    await settle();
+    const drawn = worker.frames.length;
+    if (!told) {
+      env.now += 3100;
+      a.currentTime = 4.1;
+      a.fire("timeupdate");
+    } else {
+      // Its last event before `ended`; at the loop the end is waited for.
+      env.now += (length - 1) * 1000;
+      a.currentTime = length;
+      a.fire("timeupdate");
+      assert.equal(p.round, 0);
+      a.end();
+      assert.equal(p.round, 0, "not inside the event (#729)");
+      await settle();
+      if (length < 4) {
+        env.now += 2600;   // silent to the film's end: only the timer comes
+        intervals();
+      }
+    }
+    assert.equal(p.round, 1, `a sound of ${length} s goes round`);
+    assert.ok(p.time < 0.2 && Math.abs(a.currentTime - p.time) < 1e-9, `film ${p.time}, sound ${a.currentTime}`);
+    assert.equal(a.paused, false);
+    await settle();
+    assert.equal(worker.frames.length, drawn, "nothing is drawn meanwhile");
+    // Shown again: a frame at the sound's time.
+    a.currentTime = 1.2;
+    tickAfter(1000);
+    await settle();
+    assert.deepEqual([p.time, worker.frames.at(-1).at, p.round], [1.2, 1.2, 1]);
+    p.pause();
+  }
+}));
+
+test("not seen, a sound shorter than the timer is late plays in every round (Codex, PR #880)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 0.1;   // the film is 4 s
+  p.play();
+  tickAfter(16);
+  a.end();
+  await settle();
+  for (let round = 1; round <= 3; round++) {
+    const plays = a.plays;
+    env.now += 4300;   // 0.2 s and more past the film's end
+    intervals();
+    assert.deepEqual([p.round, p.time, a.currentTime, a.plays, a.paused], [round, 0, 0, plays + 1, false]);
+    a.end();
+    await settle();
+  }
+  p.pause();
+}));
+
+test("not seen, the sound is not played again before its end is told (#872)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 4;   // as long as the film
+  p.play();
+  tickAfter(16);
+  a.currentTime = 3;
+  tickAfter(16);
+  const plays = a.plays;
+  env.now += 1000;
+  Object.assign(a, { _t: 4, heard: 4, paused: true, ended: true });
+  a.fire("timeupdate");
+  intervals();
+  assert.deepEqual([p.round, a.plays], [0, plays], "it is over, but `ended` has not come");
+  a.fire("ended");
+  await settle();
+  assert.deepEqual([p.round, a.plays, a.paused], [1, plays + 1, false]);
+  p.pause();
+}));
+
+test("a frame drawn on the page's thread for long does not pass for a page not seen (Codex, PR #880)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  p.meta = { ...p.meta, duration: 4, fps: 30, cues: [{ t: 0, name: "tick", opts: {} }] };
+  const out = await fakeOut(p);
+  const played = [];
+  out.playCues = (cues) => played.push(...cues.map((c) => c.at));
+  const a = p.audioElement;
+  a.duration = 4;
+  p.play();
+  const at = async (t) => { a.currentTime = t; tickAfter(16); await settle(); };
+  await at(0.01);
+  const { driver } = p;
+  const frame = driver.frame.bind(driver);
+  driver.frame = (...args) => { env.now += 300; return frame(...args); };
+  await at(3.95);   // the next round's first cue is within this frame's reach
+  await at(3.98);
+  await at(4);      // the film waits for the sound's end
+  a.end();          // told before the next frame
+  a.fire("timeupdate");
+  intervals();
+  await settle();
+  tickAfter(16);
+  await settle();
+  assert.equal(p.round, 1);
+  assert.deepEqual(played, [0, 4], "the round's first cue is heard");
+  p.pause();
+  p.soundOut = null;
+}));
+
+test("a film that ends not seen stops its sound first and draws its end when seen (Codex, PR #880)", () => withFakeAudio(async () => {
+  const { p, worker } = await player({ audio: "song.wav" });
+  const a = p.audioElement;
+  a.duration = 60;
+  p.play();
+  tickAfter(16);
+  await settle();
+  const drawn = worker.frames.length;
+  env.now += 1000;
+  a.currentTime = 4.2;
+  a.fire("timeupdate");
+  await settle();
+  assert.deepEqual([p.playing, a.paused, p.time], [false, true, 4]);
+  assert.equal(worker.frames.length, drawn, "nothing is drawn that nobody sees");
+  tickAfter(16);
+  await settle();
+  assert.equal(worker.frames.length, drawn + 1);
+  assert.ok(worker.frames.at(-1).at > 3.99);
+}));
+
+test("not seen, the cues the last frame kept for the next round are not played (Codex, PR #880)", () => withFakeAudio(async () => {
+  for (const [told, late] of [[true, false], [false, false], [true, true], [false, true]]) {
+    const { p, worker } = await player({ audio: "song.wav", loop: "" });
+    p.meta = { ...p.meta, duration: 4, fps: 30, cues: [{ t: 0, name: "tick", opts: {} }] };
+    const out = await fakeOut(p);
+    const played = [];
+    out.playCues = (cues) => played.push(...cues.map((c) => c.at));
+    const a = p.audioElement;
+    a.duration = 4;
+    p.play();
+    const at = async (t) => { a.currentTime = t; tickAfter(16); await settle(); };
+    await at(0.01);
+    if (late) worker.holds = (d) => d.type === "frame";   // answered only after the loop
+    await at(3.95);   // the next round's first cue is within this frame's reach
+    await at(3.98);
+    assert.deepEqual(played, [0]);
+    env.now += 270;
+    a.currentTime = 4;
+    if (told) a.fire("timeupdate");   // the film waits for the end to be told
+    a.end();
+    await settle();
+    env.now += 1000;
+    intervals();
+    assert.equal(p.round, 1);
+    assert.equal(worker.held.length, late ? 1 : 0);
+    worker.holds = () => false;
+    worker.release();
+    await settle();
+    assert.deepEqual(played, [0], `nothing sounds that nobody sees (told ${told}, late ${late})`);
+    p.pause();
+    p.soundOut = null;
+  }
+}));
+
+test("a frame whose time is just before the timer's does not take the film back (#872)", () => withFakeAudio(async () => {
+  const { p } = await player({ audio: "song.wav", loop: "" });
+  const a = p.audioElement;
+  a.duration = 1;
+  p.play();
+  a.currentTime = 1;
+  a.end();
+  env.now += 500;
+  intervals();
+  const at = p.time;
+  env.now -= 10;
+  animationFrame();
+  assert.equal(p.time, at);
+  env.now += 60;
+  animationFrame();
+  assert.ok(Math.abs(p.time - at - 0.05) < 1e-9, `${p.time - at}`);
   p.pause();
 }));
 

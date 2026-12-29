@@ -265,6 +265,21 @@ minute (648 loops in all; the reload was needed at 3 of them); a stall set
 off on purpose was over in 66 to 89 ms, 8 times of 8. Not run in Safari
 itself.
 
+**In a tab that is not seen** (#872) the soundtrack plays on, as a
+`<video>`'s does, and stops at the film's end or goes round with a film
+that loops. Browsers give such a page no animation frames, so the player
+goes by the sound's own events there (`timeupdate`): a song longer than the
+film may be heard a moment past its end, and where the song is shorter than
+a film that loops, the next round waits for a timer, which browsers slow
+down in such a page. Nothing is drawn and no cue plays meanwhile; seen
+again, the film goes on where the sound is. `scripts/browser_smoke.mjs`
+checks it with a page made to look hidden (no frames, timers once a
+second), since a headless browser hides none. On 28 December 2026 it
+passed in Playwright's headless Chromium 159 and WebKit 27.2 on a Mac, ten
+times each: the sound was heard to 2.25 s at most with a 2 s film, and film
+and sound were within 16 ms after the return. Not run with a really hidden tab, nor in
+Safari or Firefox.
+
 ## Saving a video
 
 `player.exportVideo()` renders the movie to a video file in the page,
