@@ -112,7 +112,7 @@ For the 31st of December: `hosts/macos/examples/new-years-eve.json` floats
 `gallery/new-years-eve/new-years-eve.ps`, which counts down to midnight and
 then drops the ball, with fireworks, a tune and balloons
 ([its README](../../gallery/new-years-eve/README.md)). Start it a minute or
-more before.
+more before. Without the app, [it runs in a page](https://pscatlabs.github.io/psanim/new-year.html).
 
 ## Your own widgets.json
 
