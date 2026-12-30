@@ -343,7 +343,23 @@ def linker(page, source):
         return f"https://github.com/PSCatLabs/psanim/blob/main/{target}"  # a file in the repository
     return link
 
-def shell(page, title, body, toc=None, wide=False):
+DESCRIPTION = "psanim: programmable animation in PostScript, on the PSCat graphics engine."
+
+def card_tags(page, card):
+    """The tags from which Facebook, KakaoTalk and others make a shared link's preview:
+    absolute addresses, and the picture's size, so that the first share shows it."""
+    image, width, height, alt = card["image"]
+    tags = [("property", "og:type", "website"), ("property", "og:site_name", "psanim"),
+            ("property", "og:url", SITE_URL + page), ("property", "og:title", card["title"]),
+            ("property", "og:description", card["description"]), ("property", "og:image", SITE_URL + image),
+            ("property", "og:image:width", width), ("property", "og:image:height", height),
+            ("property", "og:image:alt", alt), ("name", "twitter:card", "summary_large_image")]
+    return f'<link rel="canonical" href="{SITE_URL}{page}">\n' + "".join(
+        f'<meta {kind}="{key}" content="{html.escape(str(value))}">\n' for kind, key, value in tags)
+
+def shell(page, title, body, toc=None, wide=False, card=None):
+    """A whole page. `card`: what a link to it shows where it is shared: its title, its
+    description (the page's own too) and (image, width, height, alt); without it, no preview."""
     nav = []
     top = [("index.html", "psanim"), ("gallery.html", "Gallery"), ("guide/writing.html", "Guide"),
            ("widgets/mac.html", "Widgets"), ("visualizers.html", "Visualizers"), ("pachinko.html", "Pachinko"),
@@ -374,8 +390,8 @@ def shell(page, title, body, toc=None, wide=False):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)} · psanim</title>
-<meta name="description" content="psanim: programmable animation in PostScript, on the PSCat graphics engine.">
-<link rel="stylesheet" href="{rel(page, 'site.css')}">
+<meta name="description" content="{html.escape(card["description"] if card else DESCRIPTION)}">
+{card_tags(page, card) if card else ""}<link rel="stylesheet" href="{rel(page, 'site.css')}">
 <link rel="icon" href="{rel(page, 'img/favicon.ico')}" sizes="32x32">
 <link rel="icon" href="{rel(page, 'img/favicon-32.png')}" type="image/png">
 <link rel="apple-touch-icon" href="{rel(page, 'img/favicon-180.png')}">
@@ -813,6 +829,37 @@ def build_pachinko():
                 .replace(f"{{{{FILM_{tag}}}}}", film).replace(f"{{{{CMD_{tag}}}}}", html.escape(cmd)))
     write("pachinko.html", shell("pachinko.html", "Pachinko", body, wide=True))
 
+# What a shared link to the New Year page shows. The picture is a frame of the film, kept in
+# git: psanim frame gallery/new-years-eve/new-years-eve.ps --at 15.8 -o card.png, then
+# ffmpeg -i card.png -vf "crop=1280:672:0:0,scale=1200:630" -q:v 3 docs/img/new-year-card.jpg
+NEW_YEAR_CARD = {
+    "title": "Happy New Year! 새해 복 많이 받으세요",
+    "description": "A countdown, fireworks, Auld Lang Syne and a greeting in seven languages. Press play: it has sound.",
+    "image": ("img/new-year-card.jpg", 1200, 630, "2027 in silver balloons, with fireworks and confetti over a city at night"),
+}
+
+def build_new_year(pieces):
+    """The New Year page (#888): the film, and the same program live, counting to the
+    visitor's midnight. Its address is shared: it stays new-year.html."""
+    n = "new-years-eve"
+    p = next(p for p in pieces if p["name"] == n)
+    out = SITE / "gallery" / n     # build_gallery put the licence there
+    shutil.copy(p["src"], out / f"{n}.ps")
+    shutil.copy(ROOT / "docs/img/new-year-card.jpg", SITE / "img/new-year-card.jpg")
+    # The live part's picture until it runs, in any year: midnight without the year in balloons.
+    (SITE / "new-year").mkdir(exist_ok=True)
+    draw("the New Year page's still", ["frame", p["src"], "--param", "Year=0", "--at", "15.8"],
+         SITE / "new-year/still.png", "the page has no picture before the countdown runs")
+    film = (f'<video controls playsinline preload="none" poster="gallery/{n}/poster.png" src="gallery/{n}/{n}.mp4" '
+            'aria-label="The film: midnight on New Year\'s Eve"></video>') if p["has_video"] else NOT_RENDERED
+    markup = re.search(r"^```html\n(.*?)^```", p["readme"], re.S | re.M).group(1)
+    body = part("new-year.html")
+    for tag, value in [("FILM", film), ("LENGTH", f'{p["info"]["duration"]:g} seconds'),
+                       ("SOURCE", source_link("new-year.html", f"gallery/{n}/{n}.ps", f"gallery/{n}/{n}.ps", text="read it")),
+                       ("LICENCE", f"gallery/{n}/OFL.txt"), ("MARKUP", html.escape(markup))]:
+        body = body.replace("{{" + tag + "}}", value)
+    write("new-year.html", shell("new-year.html", "Happy New Year", body, wide=True, card=NEW_YEAR_CARD))
+
 def build_eval():
     """The model comparison: the same briefs given to several models, each
     film with its source and, if a blind review was made, its scores. Built
@@ -948,6 +995,7 @@ def main():
     build_home(pieces)
     build_playground()
     build_pachinko()
+    build_new_year(pieces)
     build_eval()
     add_analytics()
     pages = len(list(SITE.rglob("*.html")))

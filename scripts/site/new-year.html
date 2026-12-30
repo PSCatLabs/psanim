@@ -1,0 +1,186 @@
+<section class="play newyear">
+  <h1>Happy New Year</h1>
+  <p class="ny-ko" lang="ko">새해 복 많이 받으세요! 재생 버튼을 누르면 소리와 함께 볼 수 있어요.</p>
+  <p class="lede">The ball drops, fireworks go up, Auld Lang Syne plays, and foil balloons rise with a greeting in seven languages. Press play: it has sound.</p>
+  {{FILM}}
+  <p class="ny-small">{{LENGTH}} with sound, every frame and every note made by one PostScript program: {{SOURCE}}. The letters are from open fonts (<a href="{{LICENCE}}">licence</a>).</p>
+
+  <h2>Live, to your own midnight</h2>
+  <p>The same program also runs in the page and counts down by your clock.</p>
+  <div class="ny-stage" id="ny-stage">
+    <img src="new-year/still.png" width="1280" height="720" alt="Midnight: fireworks and confetti over a city, the ball at the foot of its pole">
+    <p id="ny-loading" hidden>Loading the engine (about 8 MB)…</p>
+  </div>
+  <p id="ny-status" class="ny-status" role="status">The live countdown needs JavaScript. The film above does not.</p>
+  <p class="ny-buttons">
+    <button type="button" id="ny-live" class="primary" hidden>Start the countdown</button>
+    <button type="button" id="ny-now" hidden>See midnight now</button>
+    <button type="button" id="ny-sound" hidden>Turn sound on</button>
+    <span id="ny-hush" hidden>Silent while the film plays.</span>
+  </p>
+
+  <div class="ny-two">
+    <div>
+      <h2>On your Mac's desktop</h2>
+      <p>The countdown can float above your windows. Build psanim's menu-bar app from a clone (<a href="widgets/mac.html">the steps</a>), then:</p>
+      <pre class="code cmd"><code>hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/new-years-eve.json</code></pre>
+      <p>Open it a minute or more before midnight: it makes its balloons as it opens.</p>
+    </div>
+    <div>
+      <h2>In a page of your own</h2>
+      <p>Put <a href="gallery/new-years-eve/new-years-eve.ps" download>the program</a> and <a href="{{LICENCE}}" download>its fonts' licence</a> beside psanim's web files (<a href="widgets/web.html">which ones</a>), and write:</p>
+      <pre class="code"><code>{{MARKUP}}</code></pre>
+      <p>It is right from 26 December to 1 January. <code>"Year"</code>, in <code>params</code>, is the year that begins: 2027 unless you say.</p>
+    </div>
+  </div>
+</section>
+<style>
+  .newyear { max-width: 1008px; }
+  .newyear h2 { font: italic 600 28px/1.15 var(--serif); margin: 44px 0 8px; }
+  .newyear .ny-ko { font-size: 18px; margin: 0 0 6px; word-break: keep-all; }
+  .newyear .lede { margin: 0 0 18px; }
+  .newyear video, .ny-stage { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; border: 1px solid var(--line); background: #05060a; }
+  .newyear .ny-small, .newyear .ny-status { color: var(--dim); font-size: 14.5px; margin: 10px 0 0; }
+  .ny-stage { position: relative; overflow: hidden; margin-top: 14px; }
+  .ny-stage img, .ny-stage psanim-widget { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  .ny-stage.running img { opacity: 0.25; }
+  .ny-stage #ny-loading { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; text-align: center; }
+  .ny-stage #ny-loading[hidden] { display: none; }
+  .ny-buttons { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 0; min-height: 42px; }
+  .newyear .ny-buttons button { min-height: 42px; font-size: 15px; }
+  .newyear button[hidden] { display: none; }
+  .ny-buttons span { color: var(--dim); font-size: 14px; }
+  .ny-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 34px; }
+  @media (max-width: 760px) { .play.newyear { padding: 18px 16px 0; } .ny-two { grid-template-columns: minmax(0, 1fr); } }
+</style>
+<script type="module">
+  const $ = (id) => document.getElementById("ny-" + id);
+  const stage = $("stage"), film = document.querySelector(".newyear video");
+  const MINUTE = 60000;
+
+  /** The New Year nearest this moment, by the visitor's own clock and date.
+   * The program is told only the time and the weekday, so it is right from
+   * six days before midnight until a day after: `open`. The page knows the date. */
+  function season(now = new Date()) {
+    const y = now.getFullYear();
+    const year = now < new Date(y, 0, 2) ? y : y + 1;
+    return { year, left: new Date(year, 0, 1) - now, open: now >= new Date(year - 1, 11, 26) };
+  }
+
+  let mode = "still";       // "still", "live" (the countdown), "midnight" (the film's clock, from 23:59:45)
+  let widget = null;
+  let sound = false;        // what the visitor asked for
+  let seenNow = false;      // the stage is on the screen
+  let failed = "";
+  // By itself it starts only where the engine's 8 MB and its movement are welcome: elsewhere, a tap.
+  let byItself = !matchMedia("(max-width: 760px), (pointer: coarse), (prefers-reduced-motion: reduce)").matches;
+
+  // Safari lets a page sound only from within a tap, and the widget is not there yet at the first
+  // one: the page wakes the sound for it. Loaded before the tap; without it all but the sound works.
+  let wakeSound = () => {};
+  import("./widget-core.js").then((core) => { wakeSound = core.resumePageContext; }, () => {});
+
+  const filmSounds = () => !!film && !film.paused && !film.muted && film.volume > 0;
+
+  async function put(next) {
+    widget?.remove();
+    widget = null;
+    mode = next;
+    failed = "";
+    paint();
+    if (next === "still") return;
+    const w = widget = document.createElement("psanim-widget");
+    const { year } = season();
+    const fail = (why) => {
+      if (w !== widget) return;
+      put("still");
+      failed = `The live countdown could not run here (${why}). The film above has it all.`;
+      paint();
+    };
+    w.addEventListener("psanim-error", (e) => fail(e.detail?.message ?? "an error"));
+    w.addEventListener("psanim-load", () => { if (w === widget) $("loading").hidden = true; });
+    const pixels = stage.clientWidth * Math.min(devicePixelRatio || 1, 2);
+    const set = {
+      src: "gallery/new-years-eve/new-years-eve.ps",
+      time: next === "live" ? "run" : "hold",
+      params: JSON.stringify(next === "live" ? { Signal: "clock", Year: year } : { Start: "23:59:45", Year: year }),
+      scale: Math.min(1, Math.max(0.25, pixels / 1280)).toFixed(2),   // never more than the program's own 1280 by 720
+      timeout: "30000",
+      "aria-label": next === "live" ? `A live countdown to ${year}` : `Midnight, as ${year} begins`,
+    };
+    for (const [k, v] of Object.entries(set)) w.setAttribute(k, v);
+    try {
+      await import("./widget.js");
+    } catch (e) {
+      return fail(e.message);
+    }
+    if (w !== widget) return;
+    paint();
+    stage.append(w);
+  }
+
+  function say(el, text) { if (el.textContent !== text) el.textContent = text; }
+
+  function paint() {
+    const { year, left, open } = season();
+    const begun = left <= 0;
+    stage.classList.toggle("running", mode !== "still");
+    if (mode === "still") $("loading").hidden = true;
+    else if (!widget?.isConnected) $("loading").hidden = false;
+    // One of the two sounds at a time: the film first, while it plays.
+    widget?.toggleAttribute("sound", sound && !filmSounds());
+    say($("status"), failed
+      || (mode === "midnight" ? "Midnight, from fifteen seconds before."
+        : open && begun ? `${year} has begun where you are. Happy New Year!`
+        : mode === "live" ? `Counting down to ${year} where you are.${sound ? "" : " Turn the sound on for the bells and the tune."}`
+        : open ? "Ready when you are: it loads about 8 MB."
+          : `The countdown opens on 26 December ${year - 1}. You can see midnight now.`));
+    $("live").hidden = !open || mode === "live";
+    say($("live"), mode === "midnight" ? (begun ? "Back to now" : "Back to the countdown") : begun ? "See it live" : "Start the countdown");
+    // Not when the real one is about to come: it would be missed.
+    $("now").hidden = open && left < 2 * MINUTE && left > -MINUTE;
+    say($("now"), mode === "midnight" ? "Once more" : "See midnight now");
+    $("sound").hidden = mode === "still";
+    say($("sound"), sound ? "Turn sound off" : "Turn sound on");
+    $("hush").hidden = !(mode !== "still" && sound && filmSounds());
+  }
+
+  /** Every second, and as the page is seen again: the date may have moved on. */
+  function check() {
+    const { left, open } = season();
+    if (mode === "live" && !open) put("still");
+    else if (mode === "midnight" && open && left > 0 && left < MINUTE) put("live");   // back in time for the real one
+    else if (mode === "still" && open && byItself && seenNow) {
+      byItself = false;
+      put("live");
+    } else paint();
+  }
+
+  function withSound(next) {
+    wakeSound();
+    sound = true;
+    film?.pause();
+    byItself = false;
+    put(next);
+  }
+  $("live").addEventListener("click", () => withSound("live"));
+  $("now").addEventListener("click", () => withSound("midnight"));
+  $("sound").addEventListener("click", () => {
+    sound = !sound;
+    if (sound) {
+      wakeSound();
+      film?.pause();
+    }
+    paint();
+  });
+  for (const e of ["play", "pause", "ended", "volumechange"]) film?.addEventListener(e, paint);
+  new IntersectionObserver((seen) => {
+    seenNow = seen.at(-1).isIntersecting;
+    check();
+  }).observe(stage);
+  document.addEventListener("visibilitychange", check);
+  (function tick() {
+    check();
+    setTimeout(tick, 1000 - (Date.now() % 1000));
+  })();
+</script>

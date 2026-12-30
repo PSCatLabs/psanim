@@ -3,13 +3,15 @@
 A countdown to midnight on the 31st of December. The ball comes down its
 pole and lands on the first stroke; fireworks and confetti go up, Auld Lang
 Syne plays, the new year swells up in silver balloons, and foil balloons rise
-and settle into a greeting in six languages.
+and settle into a greeting in seven languages.
 
 It is one program and two things:
 
 - **a film** of 56 seconds with sound (1280x720, 30 fps), from 23:59:45;
 - **a live widget**, for a page or the Mac's desktop, that counts to the real
   midnight and then does the same.
+
+[Watch it, and count down live, on the site](https://pscatlabs.github.io/psanim/new-year.html).
 
 ## The widget
 
@@ -76,7 +78,9 @@ the present moment, and the sounds go on from there; those it missed are not
 played. The app's clock stops while the Mac sleeps (Apple's documentation; not
 tried here), so only the hours it was awake count.
 
-To see midnight now, move the clock with a file of signals, or run the film.
+To see midnight now, move the clock with a file of signals, or run the film: in a
+page, the same element without `Signal`, and with `time="hold"`. The site's page
+does that, and it shows the countdown only from 26 December to 1 January.
 
 ## The greetings
 
@@ -84,6 +88,7 @@ To see midnight now, move the clock with a file of signals, or run the film.
 |---|---|---|
 | Happy New Year! | English | |
 | 새해 복 많이 받으세요 | Korean | [Duolingo](https://blog.duolingo.com/happy-new-year-translations), [Wiktionary](https://en.wiktionary.org/wiki/Happy_New_Year) |
+| あけましておめでとうございます | Japanese, polite, said once the year has begun | [Wikipedia](https://en.wikipedia.org/wiki/Japanese_New_Year), [Wiktionary](https://en.wiktionary.org/wiki/%E3%81%82%E3%81%91%E3%81%BE%E3%81%97%E3%81%A6%E3%81%8A%E3%82%81%E3%81%A7%E3%81%A8%E3%81%86%E3%81%94%E3%81%96%E3%81%84%E3%81%BE%E3%81%99) |
 | 新年快樂 | Chinese, traditional characters | [Cochrane Taiwan](https://taiwan.cochrane.org/news/lunar-new-year-greeting-cheer-you-cochrane-taiwan), [SBS Chinese](https://www.sbs.com.au/language/chinese/en/article/eight-lunar-new-year-greetings-you-need-to-know/uja83cxd6), Wiktionary |
 | สวัสดีปีใหม่ | Thai | [Wikivoyage](https://en.wikivoyage.org/wiki/Thai_phrasebook), Wiktionary |
 | ¡Feliz Año Nuevo! | Spanish | Duolingo, Wiktionary |
@@ -118,14 +123,15 @@ At 1280 by 720, on an Apple M-series laptop with other work running:
 
 | | `psanim bench`, one thread | The widget in headless Chromium |
 |---|---|---|
-| Counting | 7 ms | 10 ms (14 at most) |
-| Midnight: shells, confetti, the year | 19 ms | 25 ms (30 at most) |
-| Balloons rising, the tune | 12 ms | 16 ms (32 at most) |
-| Every balloon up, at rest | 7 ms | 10 ms (12 at most) |
+| Counting | 7 ms | 9 ms (20 at most) |
+| Midnight: shells, confetti, the year | 20 ms | 26 ms (33 at most; 65 once) |
+| Balloons rising, the tune | 16 ms | 19 ms (76 at most) |
+| Every balloon up, at rest | 8 ms | 9 ms (13 at most) |
 
 A frame at 30 a second has 33 ms. The figures are medians, of balloons
-already made. The browser column is the widget above at `scale="1"`, which
-drew 29 to 30 frames a second throughout. Without `scale`, 1280 wide on a
+already made (30 December 2026, with seven greetings; the browser's from three
+runs). The browser column is the widget above at `scale="1"`, which drew 28 to 30
+frames a second throughout. It made its 79 balloons in its first 8 seconds. Without `scale`, 1280 wide on a
 Retina screen (2560 by 1440 pixels), an earlier version of it fell to 12 to 15
 frames a second after midnight.
 
@@ -140,7 +146,7 @@ frames a second after midnight.
 - **The letters** are outlines from four faces under the
   [SIL Open Font License 1.1](OFL.txt): Fredoka (Latin and numerals,
   the Fredoka Project Authors), Jua (Korean, the Jua Project Authors), Zen
-  Maru Gothic (Chinese, the Zen Maru Gothic Project Authors) and Mali (Thai,
+  Maru Gothic (Japanese and Chinese, the Zen Maru Gothic Project Authors) and Mali (Thai,
   the Mali Project Authors).
 - **The balloon functor** is the first part of `lib/fontkit.ps` from
   [PSCat](https://github.com/PSCatLabs/pscat), commit `05b9c40e`, unchanged,
@@ -151,6 +157,6 @@ frames a second after midnight.
 
 ```sh
 psanim check  gallery/new-years-eve/new-years-eve.ps --all
-psanim sheet  gallery/new-years-eve/new-years-eve.ps --at 5.2,14.8,15.4,18,28.8,55 -o eve.png
+psanim sheet  gallery/new-years-eve/new-years-eve.ps --at 5.2,14.8,15.4,18,30.5,55 -o eve.png
 psanim render gallery/new-years-eve/new-years-eve.ps -o new-years-eve.mp4
 ```

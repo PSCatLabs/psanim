@@ -26,6 +26,7 @@ from fontTools.ttLib import TTFont
 FACES = [
     ("latin", "fredoka/Fredoka[wdth,wght].ttf", {"wght": 600}, "Happy New Year!|¡Feliz Año Nuevo!|Bonne année !|0123456789:|until midnight day days"),
     ("korean", "jua/Jua-Regular.ttf", None, "새해 복 많이 받으세요"),
+    ("japanese", "zenmarugothic/ZenMaruGothic-Bold.ttf", None, "あけましておめでとうございます"),
     ("chinese", "zenmarugothic/ZenMaruGothic-Bold.ttf", None, "新年快樂"),
     ("thai", "mali/Mali-Bold.ttf", None, "สวัสดีปีใหม่"),
 ]
