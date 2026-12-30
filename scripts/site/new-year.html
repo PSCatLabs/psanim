@@ -70,10 +70,15 @@
   let mode = "still";       // "still", "live" (the countdown), "midnight" (the film's clock, from 23:59:45)
   let widget = null;
   let sound = false;        // what the visitor asked for
-  let near = false;         // the stage is on the screen, or almost
+  let seenNow = false;      // the stage is on the screen
   let failed = "";
   // By itself it starts only where the engine's 8 MB and its movement are welcome: elsewhere, a tap.
   let byItself = !matchMedia("(max-width: 760px), (pointer: coarse), (prefers-reduced-motion: reduce)").matches;
+
+  // Safari lets a page sound only from within a tap, and the widget is not there yet at the first
+  // one: the page wakes the sound for it. Loaded before the tap; without it all but the sound works.
+  let wakeSound = () => {};
+  import("./widget-core.js").then((core) => { wakeSound = core.resumePageContext; }, () => {});
 
   const filmSounds = () => !!film && !film.paused && !film.muted && film.volume > 0;
 
@@ -94,7 +99,7 @@
     };
     w.addEventListener("psanim-error", (e) => fail(e.detail?.message ?? "an error"));
     w.addEventListener("psanim-load", () => { if (w === widget) $("loading").hidden = true; });
-    const pixels = stage.clientWidth * (devicePixelRatio || 1);
+    const pixels = stage.clientWidth * Math.min(devicePixelRatio || 1, 2);
     const set = {
       src: "gallery/new-years-eve/new-years-eve.ps",
       time: next === "live" ? "run" : "hold",
@@ -126,12 +131,12 @@
     widget?.toggleAttribute("sound", sound && !filmSounds());
     say($("status"), failed
       || (mode === "midnight" ? "Midnight, from fifteen seconds before."
-        : mode === "live" ? (begun ? `${year} has begun where you are. Happy New Year!`
-          : `Counting down to ${year} where you are.${sound ? "" : " Turn the sound on for the bells and the tune."}`)
+        : open && begun ? `${year} has begun where you are. Happy New Year!`
+        : mode === "live" ? `Counting down to ${year} where you are.${sound ? "" : " Turn the sound on for the bells and the tune."}`
         : open ? "Ready when you are: it loads about 8 MB."
           : `The countdown opens on 26 December ${year - 1}. You can see midnight now.`));
     $("live").hidden = !open || mode === "live";
-    say($("live"), mode === "midnight" ? "Back to the countdown" : "Start the countdown");
+    say($("live"), mode === "midnight" ? (begun ? "Back to now" : "Back to the countdown") : begun ? "See it live" : "Start the countdown");
     // Not when the real one is about to come: it would be missed.
     $("now").hidden = open && left < 2 * MINUTE && left > -MINUTE;
     say($("now"), mode === "midnight" ? "Once more" : "See midnight now");
@@ -145,14 +150,15 @@
     const { left, open } = season();
     if (mode === "live" && !open) put("still");
     else if (mode === "midnight" && open && left > 0 && left < MINUTE) put("live");   // back in time for the real one
-    else if (mode === "still" && open && byItself && near) {
+    else if (mode === "still" && open && byItself && seenNow) {
       byItself = false;
       put("live");
     } else paint();
   }
 
   function withSound(next) {
-    sound = true;             // a tap: the browser lets it sound
+    wakeSound();
+    sound = true;
     film?.pause();
     byItself = false;
     put(next);
@@ -161,14 +167,17 @@
   $("now").addEventListener("click", () => withSound("midnight"));
   $("sound").addEventListener("click", () => {
     sound = !sound;
-    if (sound) film?.pause();
+    if (sound) {
+      wakeSound();
+      film?.pause();
+    }
     paint();
   });
   for (const e of ["play", "pause", "ended", "volumechange"]) film?.addEventListener(e, paint);
   new IntersectionObserver((seen) => {
-    near = seen.at(-1).isIntersecting;
+    seenNow = seen.at(-1).isIntersecting;
     check();
-  }, { rootMargin: "100px" }).observe(stage);
+  }).observe(stage);
   document.addEventListener("visibilitychange", check);
   (function tick() {
     check();
