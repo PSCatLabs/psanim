@@ -838,6 +838,21 @@ NEW_YEAR_CARD = {
     "image": ("img/new-year-card.jpg", 1200, 630, "2027 in silver balloons, with fireworks and confetti over a city at night"),
 }
 
+# The same, for the page with only the countdown.
+COUNTDOWN_CARD = NEW_YEAR_CARD | {
+    "title": "새해 카운트다운 · New Year Countdown",
+    "description": "새해까지 남은 시간 · The time left until midnight where you are, then fireworks.",
+}
+
+def countdown_page():
+    """Only the live countdown, for a link sent to a phone (#891): no header, no text to read.
+    Its address is shared: it stays countdown.html."""
+    body = part("countdown.html")
+    for tag, value in [("TITLE", html.escape(COUNTDOWN_CARD["title"])), ("DESCRIPTION", html.escape(COUNTDOWN_CARD["description"])),
+                       ("CARD", card_tags("countdown.html", COUNTDOWN_CARD))]:
+        body = body.replace("{{" + tag + "}}", value)
+    return body
+
 def build_new_year(pieces):
     """The New Year page (#888): the film, and the same program live, counting to the
     visitor's midnight. Its address is shared: it stays new-year.html."""
@@ -859,6 +874,7 @@ def build_new_year(pieces):
                        ("LICENCE", f"gallery/{n}/OFL.txt"), ("MARKUP", html.escape(markup))]:
         body = body.replace("{{" + tag + "}}", value)
     write("new-year.html", shell("new-year.html", "Happy New Year", body, wide=True, card=NEW_YEAR_CARD))
+    write("countdown.html", countdown_page())
 
 def build_eval():
     """The model comparison: the same briefs given to several models, each
