@@ -6,6 +6,179 @@ change the language, the CLI or the library API, and a patch release does
 not. Release candidates (`-rc.N`) have no section of their own: a release's
 section covers its candidates.
 
+## [0.4.0] - 2026-12-30
+
+The 0.4 release is about making films to music. psanim can now analyse a
+song, find its beats, play it beside the picture and show it on a contact
+sheet, and `psanim watch` plays a film while you edit it. Charts and type
+gained new forms, and `check` says much more about what is wrong with a
+film. Some films that worked in 0.3.0 change or stop: they are listed under
+"Breaking". Each item names the pull request or issue to read for the
+detail.
+
+### Breaking
+
+**A film can stop with an error**
+
+- **An unknown option is an error in `place`, `instance`, `playlist` and a component's declaration** (#791, #795). 0.3.0 passed over it, so `/at 5` for `/At 5` started the part at 0. Correct the name or take the option out; a value that the component reads with `param` goes inside `/Params`.
+- **So is an unknown value of `/Before` or `/After` in `place`, `/Clock` on a playlist and `/Orientation` on its scenes** (#795). 0.3.0 took `/After /hlod` for `/hide`, and left a scene with `/Orientation /landscap` out. Write one of the values that the error lists.
+- **Nine new library words replace a movie's own word of the same name, if it is defined above `use`** (#746, #747, #767, #821): `waffle`, `ruler` and `plotregion` (pkchart), `textflow`, `showline`, `placeline` and `capheight` (pktype, which pkchart, pkcode and pkdiagram load too), `capture` and `paintpen` (pkink). The film stops or draws something else, and `check` warns about it. Define your word after `use`, or give it another name.
+- **Path words count their work against a step limit** (#815). A film run with `--max-steps` that measures, trims or resamples long paths can stop with "the frame budget ran out (steps)". Raise the limit, or measure the path once in setup.
+- **All samples of a motion-blurred frame share one budget** (#873). This applies under `--max-steps`, `--max-seconds` or `--untrusted`, under the step limit that the browser elements have by default, and under a budget that a host sets (a Rust host that also sets `max_interp_memory` still gives each sample the whole budget, and stops between samples once it is used up). Each sample used to have the whole budget, so a heavy blurred film that passed can now stop with "the frame budget ran out". Use fewer `/MotionBlur` samples or a higher limit. A film without limits is unchanged.
+- **`render --audio` can run into a memory limit** (#717, #772). It now analyses the song, so with `--max-memory-mb`, or the limit of `psanim mcp`, a song that is too long for the limit stops the render before it starts. Raise the limit, or give a `--signals` file with the sound's own signals, such as an `audio.level` column (0 throughout for a still picture).
+- **A signals file with a time that is `NaN` or infinite is refused, with its row** (#885). 0.3.0 crashed if it was the only time, and loaded the file otherwise. Correct the row or take it out.
+- **A component placed below full opacity takes one of the 16 nested layers** (#810). A film that places one inside 16 layers stops with "more than 16 nested layers". Place it at `1 setalpha`, or use one layer less.
+- **Flat `bars` and `hbars` stop at `/Stack true` and at `/Parts`.** Both options are new and need a list of parts for each bar. 0.3.0 passed over them. Take them out, or give each bar its parts.
+- **An `/odometer` with an empty or cut-off `/Track`, or a `/splitflap` with an empty `/Drum`, fails as the film loads** (#838). 0.3.0 failed when it drew it, so this stops only a film that sets one up and never shows it. Give `/Track` a time and a value and `/Drum` its characters, or remove the instance.
+
+**A film can look different**
+
+- **A component placed below full opacity fades as one picture** (#810). A film that leaves an opacity set before `place` now gets the whole component at that opacity, where 0.3.0 kept many parts solid and let others show through. Write `1 setalpha` before `place` to have it solid.
+- **Library words keep the opacity they are called at** (#763): the chart words, `spotlight`, `captions`, `credits`, `codeblock`, `codediff`, most emoji and the pachinko skin. They used to draw some parts solid, and some left the opacity at 1. Write `1 setalpha` where you want them, or what follows them, solid.
+- **`--seed` also reaches the code above `animation`** (#790). A film whose `/Duration` or `/Cues` come from random numbers can get longer or shorter when you give a seed. For the same length at every seed, call `srand` with a number of your own before `rand`, as in `7 srand rand`.
+- **`render --audio` gives the movie the song's signals** (#717). A movie that reads `audio.level` or another `audio.*` signal got 0 when only `--audio` was given, and now moves with the song. To keep the old picture, give a `--signals` file with the sound's own signals, such as an `audio.level` column (0 throughout for a still picture), which still wins.
+- **`fontsize` is right in a pixel face** (#760). It was many times too large, so `showin`, `paragraph`, `textbox`, `typewrite` and others put such type off the page. If your film corrects for that, take the correction out.
+- **`hbars` start at zero** (#825). On a range that goes below zero they started at the left edge of the frame, so bars were too long and a value below zero ran the wrong way. There is nothing to write.
+- **`hbars` obey `/Dim` and `/Accent`** (#825). 0.3.0 ignored both, so a film that gives one now has muted bars. Take the option out to keep every bar bright.
+- **`bars` stay inside an axis that stops short of zero** (#825). On an axis from 90 to 100 they filled the canvas below the frame while they rose, and now they rise from the axis. There is nothing to write.
+- **`plotaxes` and `/timeseries` write the decimals that their ticks need** (#778, #786). An axis from 0 to 1 read 0 0 0 1 1 1 and now reads 0.0 0.2 0.4 and so on; one of whole numbers looks the same. For the old labels give `/Decimals 0`, and `/XDecimals 0` for the x axis of `plotaxes`.
+- **`plotaxes` leaves out ticks outside the range** (#778). A value in `/XValues` or `/YValues` beyond either end had its label and grid line drawn outside the plot. Widen the range in `plotframe` to have it shown.
+- **A `heatmap` takes a range that runs down** (#825). `/Range [10 0]` drew every cell in one colour, and now gives the low values the high colour. Write `[0 10]` for the usual order.
+- **`audiophase`, `audiorise`, `bandgains`, `windphase` and `windphaseat` hear steady sound between two readings** (#796, #804). Where readings are further apart than `/QuietFor` (1.5 s by default), motion that used to stop between them goes on. `windphase` can come to rest at another place. If you had raised a speed to make up for it, lower it again.
+- **`/twiddle` dances to how loud each beat is** (#740). With `/Beat` on an event track and `/Level` on a signal, he takes the level at the beat, where 0.3.0 followed it from frame to frame. There is nothing to write.
+- **A sleeping ball falls when the ball under it slides away slowly** (#741). In pkphysics it stayed in mid-air, so a heap that is pushed gently can end up differently. There is nothing to write.
+- **A ball no longer passes through a wall when other balls or pins push it far in one step.** In pkphysics it could be pushed out through the floor. A crowded heap can end up differently. There is nothing to write.
+- **`resamplepath` can pick another point where one part of a path ends and the next begins.** It now keeps the end of the first part, where rounding could take the start of the next. There is nothing to write.
+- **`painttip` gives the brush's place and heading in the caller's coordinates when a stroke's `/Path` moves its own** (#885), with `translate`, `rotate` or `scale`. 0.3.0 gave them in the path's. A film that put the difference right itself must stop doing so.
+- **Five visualizers look a little different in the menu bar** (#769): `bars`, `spectrum`, `synthwave`, `harmonograph` and `tunnel`, in their `/Compact` views. Their full-size views are the same. `showcase` shows those views, so it changes with them. To have a view get dimmer when the music is soft, add `"brightness": "drawn"` to the widget's `menubar` block; without it the Mac app scales the brightness as 0.3.0 did.
+
+### Sound
+
+- **`psanim analyze`** turns a sound file into the signals a movie reads, in
+  bounded memory, and `--audio` does the same on the fly: `render`, `frame`,
+  `sheet`, `check` and `watch` all give the movie the song's signals. The
+  analysis is kept in your cache folder, up to 256 MiB (#192, #717, #772,
+  #785, #794).
+- **Beats.** `analyze` finds them, `/audio.beat tempo` follows them, and
+  `eventtime` gives the time of an event (#193, #727, #736).
+- **Seeing sound in stills.** `sheet` draws a strip of the sound under each
+  row of frames, so the picture is taller than before when the film is given
+  sound; `sheet --events` picks the frames at events, and `check --sync` looks
+  at how picture and sound line up (#196, #732).
+- **Loudness and credit.** `render --loudness -14` brings a film to a set
+  loudness, `--audio-gain` sets the soundtrack's level, and the soundtrack's
+  title, artist and licence are written into the film (#195, #719, #822,
+  #848).
+- **In the browser** `<psanim-player audio>` plays a soundtrack whose clock
+  drives the film, and a saved video has the soundtrack, the signals and the
+  sound files (#197, #718, #726, #731, #805, #823). In a hidden tab the sound
+  keeps to the film's end and loop (#880).
+- `render` mixes, limits and muxes the sound in blocks (#704, #797).
+- Notes for a film and a song of different lengths, and rests in `analyze`
+  (#744, #754, #816).
+- `psanim mcp`: `check`, `sheet` and `frame` take a soundtrack (#728).
+
+### Live preview
+
+- **`psanim watch FILM.ps`** shows the film in a page that follows the file:
+  save, and the new version takes its place; an error is shown over the last
+  good picture. It plays the soundtrack and the sounds a simulation makes
+  (#27, #743, #753, #765, #874).
+
+### Libraries and the language
+
+- **Charts:** stacked and grouped bars, `waffle`, `ruler`, `plotregion`, a
+  level y title, and log scales (#35, #746, #757, #774).
+- **Type:** `textflow` stacks fitted lines down a box, with `showline`,
+  `placeline` and `capheight`; letter spacing with `/Track` in `textflow`,
+  `kinetic` and `kineticparagraph` (#34, #747, #864).
+- **Type can run up the side of the frame, and can be hollow and fill**
+  (#780). `textflow` takes `/Turn 90` or `/Turn -90`. A `textflow` line,
+  `kinetic` and `kineticparagraph` take `/Outline`, the outline's thickness in
+  ems, and `/Fill`, from 0 (hollow) to 1 (plain type).
+- **Writing over time:** `capture`, a paint plan timed by a writing speed
+  (`/Write`), and `paintpen` for the place of the pen (#12, #767).
+- **Storyboards** carry an element and a heading across beats, and keep beats
+  on the music (#33, #742).
+- `componentvalue`: a movie reads the times and values that a placed component
+  publishes (#74, #782), and six more catalog entries publish when things
+  happen in them (#812).
+- Motions: the reference says how a turned drawing moves in its own
+  directions, and what becomes of a clip its body sets (#37, #811).
+
+### Checking a film
+
+- **`psanim check` warns about an option that a library word does not know**
+  (#845, #878), and names the nearest one it takes: `[1 2] << /Rol /accent >>
+  bars` gives "did you mean /Role?". It also warns about a value outside a
+  fixed list, such as `/Align /centre`. The film draws as before. In Rust:
+  `Movie::set_option_check` and `Movie::option_warnings`.
+- **A note when `textflow` sets a line smaller than its `/Size`** (#862), with
+  both sizes and the cause. In Rust: `Movie::size_notes`.
+- Notes for two different texts that show through each other (#813), values
+  that setup leaves on the operand stack (#724), an event track with no events
+  (#739), and a psanim word that the film replaces or a library's word
+  that takes the place of the film's own (#792, #821). A film that passed
+  still exits with 0.
+- `check` looks at the frames where transitions end: a reel's, a storyboard's
+  and those inside placed components (#762, #768, #801).
+- It no longer warns when code before `animation` prints (#779).
+  `preamble_printed` in `--json` now also counts what a component's setup
+  prints there.
+- `frame` and `sheet --at` say so when a time is past the end (`notes` in
+  `--json`). They still show the last frame (#779).
+- Clearer messages for wrong `/Cues`, `/FPS 0`, empty or short lists given to
+  a catalog entry, and an error caught inside a component's words (#832, #838,
+  #844).
+
+### Widgets and hosts
+
+- **`"brightness": "drawn"`** in the macOS menu bar lets a visualizer look as
+  loud as the music (#607, #769).
+- The menu bar draws its pictures with about a fifth of the CPU (#407, #853).
+- A New Year's Eve countdown widget and its film (#850, #852, #859).
+- A native clock window for Linux, meant for a Chromebook's Linux container
+  (#601).
+
+### Fixes
+
+- **The memory limit holds** in `taperpath`, `splitlines` and `splitwords`,
+  which could go far past it (#885).
+- MP4 sound with ffmpeg 9.1 (#735), and an ffmpeg that hangs is stopped wherever a command waits for one (#837).
+- Songs with no stated length render, late sound files are heard whole, and a
+  cancelled MCP render leaves no files (#822).
+- A PNG sequence can follow a frame linked to another volume (#798).
+- Whole-number parameters of catalog entries take the number that `--param`
+  gives (#875).
+- `resamplepath` and `resampleeach` walk the path once (#815).
+- `pkink`: a nested paint plan that ends early leaves the outer stack check alone (#799).
+- `check`'s memory on films with much text, turned pixel faces, and `gsave`s
+  left after an error (#825).
+
+### Gallery, site and documentation
+
+- Gallery films made to their sound: Twiddle dances to a real rag, and
+  Typewriter Song (#202, #740).
+- The skill has a chapter on films to music (#737), what a social feed covers
+  (#725), and a `process.ps` template that makes room for a sentence when it
+  comes (#749).
+- `docs/STABILITY.md`: an option that the reference does not list may become an
+  error in a minor release (#857).
+- Licence texts beside the New Year film and the browser engine, and working
+  gallery links (#884). What the pre-release review found out of date (#833,
+  #879).
+
+### Build, CI and release
+
+- The Rust API is checked against the last version on crates.io before a
+  release (#406, #770, #817).
+- CI: path filters name every input (#831), a refused package mirror is tried
+  again (#814), the site build stops for a film that does not render (#807),
+  the commands in the docs are read by the CLI's own parser (#808), two checks
+  that passed with nothing checked now fail (#800), and two rules that already
+  held have tests (#776, #836).
+- The browser module may grow to 20 MB (#884).
+
 ## [0.3.0] - 2026-12-16
 
 The 0.3 release is about sound, live visualizers and widgets. A movie can
