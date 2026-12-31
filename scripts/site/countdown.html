@@ -10,12 +10,13 @@
 <link rel="icon" href="img/favicon-32.png" type="image/png">
 <link rel="apple-touch-icon" href="img/favicon-180.png">
 <style>
-  html, body { margin: 0; height: 100%; background: #05060a; color: #f4f1e8; font: 17px/1.35 system-ui, sans-serif; }
+  html, body { margin: 0; background: #05060a; color: #f4f1e8; font: 17px/1.35 system-ui, sans-serif; }
   body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
     min-height: 100vh; min-height: 100dvh; box-sizing: border-box;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-  /* As large as the window lets it be, with room for the buttons under it. */
-  #stage { position: relative; overflow: hidden; width: min(100%, (100vh - 120px) * 16 / 9); aspect-ratio: 16 / 9; }
+  /* As large as the window lets it be, with room for the buttons under it. It keeps its shape:
+     where the buttons need more rows than that, the page scrolls. */
+  #stage { position: relative; flex: none; overflow: hidden; width: min(100%, (100vh - 120px) * 16 / 9); aspect-ratio: 16 / 9; }
   @supports (height: 100dvh) { #stage { width: min(100%, (100dvh - 120px) * 16 / 9); } }
   #stage img, #stage psanim-widget { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
   #stage.running img { opacity: 0.25; }
@@ -30,12 +31,14 @@
   a { color: #b9b6ad; font-size: 15px; }
   @media (max-height: 480px) {     /* a phone on its side: the picture, and one row of buttons */
     body { gap: 8px; }
+    button { font-size: 15px; padding: 8px 14px; }
     #stage { width: min(100%, (100vh - 64px) * 16 / 9); }
     #film { display: none; }
     #film.needed { display: block; }
   }
   @supports (height: 100dvh) { @media (max-height: 480px) { #stage { width: min(100%, (100dvh - 64px) * 16 / 9); } } }
 </style>
+<noscript><style>#film { display: block !important; }</style></noscript>
 </head>
 <body>
 <main id="stage">
